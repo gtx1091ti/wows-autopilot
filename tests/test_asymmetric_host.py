@@ -23,6 +23,25 @@ from tests import test_director_recovery_host as host_fixtures
 ROOT=Path(__file__).resolve().parents[1]
 
 
+class ReplayReceiptTests(unittest.TestCase):
+    def test_menu_and_slot_confirmations_are_independent_of_button_insertion(self):
+        record=host.compact_ui_receipt
+        self.assertIsNone(record(dict(kind='scoped_input',input_inserted=True)))
+        self.assertIsNone(record(dict(kind='support_acknowledgment',action=dict(kind='consumable'))))
+        event=dict(kind='support_acknowledgment',action=dict(kind='secondary_lock',target_id=21),
+                   confirmed=False,sequence=125,ack_elapsed_s=.8)
+        self.assertEqual(record(event),dict(kind='secondary_marker_receipt',source_frame=125,
+                                          target_id=21,confirmed=False,elapsed_s=.8))
+        event['confirmed']=True
+        self.assertTrue(record(event)['confirmed'])
+        self.assertIsNone(record(dict(kind='torpedo_cycle',action='adjust_view')))
+        row=record(dict(kind='torpedo_cycle',action='return',confirmed_launchers=[1],
+                        reason='reload_confirmed',solution={'large':True},target='123'))
+        self.assertEqual(row['observed_reloads'],[1])
+        self.assertNotIn('solution',row)
+        self.assertEqual(record(dict(kind='torpedo_slot_trial',phase='completed'))['phase'],'completed')
+
+
 class AsymmetricPlanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):consumable_fixtures.ConsumableTrainingExecutionTests.setUpClass()

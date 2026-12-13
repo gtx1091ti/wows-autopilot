@@ -84,6 +84,25 @@ SOURCES = (
 )
 
 
+def compact_ui_receipt(event):
+    """Retain UI acknowledgments separately from successful input insertion."""
+    kind=event.get('kind')
+    if kind=='support_acknowledgment':
+        action=event.get('action')
+        if not isinstance(action,dict) or action.get('kind')!='secondary_lock':return None
+        return dict(kind='secondary_marker_receipt',source_frame=event.get('sequence'),
+                    target_id=action.get('target_id'),confirmed=event.get('confirmed'),
+                    elapsed_s=event.get('ack_elapsed_s'))
+    if kind=='torpedo_slot_trial':
+        return {k:event.get(k) for k in ('kind','source_frame','previous','phase','target')}
+    if kind=='torpedo_cycle' and event.get('action')=='return':
+        # A reload observation is not a hit or damage attribution.
+        return dict(kind='torpedo_mode_receipt',source_frame=event.get('source_frame'),
+                    reason=event.get('reason'),target_id=event.get('target'),
+                    observed_reloads=event.get('confirmed_launchers'))
+    return None
+
+
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -621,6 +640,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         if formal:
             from wows_autopilot.capture_zones import LiveZones
             sandbox_display.live_zones=LiveZones(Path(binding.executable).parents[3]/'replays')
+        pending_ui_receipts=[]
         def record_sandbox(world,frame,*,force=False):
             decision=runtime.decision if runtime is not None and runtime.decision else {}
             proposal=(decision.get('foundation') or {}).get('proposal') or {}
@@ -662,7 +682,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                                               'expired':getattr(runtime,'discarded_decisions',0)}
             display_state['input_handoff']=getattr(runtime,'input_handoff',None)
             display_state['operator_control']=operator_control.receipt() if operator_control is not None else None
-            display_state['operations']=list(display_operations);display_operations.clear()
+            display_state['operations']=display_operations+pending_ui_receipts
+            display_operations.clear();pending_ui_receipts.clear()
             sandbox_log.write_frame(display_state)
             try:publish_status(ROOT/'output/live-battle-status.json',display_state)
             except OSError:pass
@@ -680,7 +701,13 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_operations.append(dict(kind=event['kind'],source_frame=event.get('source_frame')))
             if event.get('kind')=='map_projection_calibration_verified':
                 display_builder.accept_map_projection_calibration(event['calibration'])
-            if event.get('kind')=='scoped_input':
+            if event.get('kind') in ('support_acknowledgment','torpedo_slot_trial','torpedo_cycle'):
+                # Do not trigger a new publication or serialize per-frame solutions.
+                summary=compact_ui_receipt(event)
+                if summary is not None:
+                    pending_ui_receipts.append(summary)
+                    if len(pending_ui_receipts)>16:del pending_ui_receipts[:-16]
+            elif event.get('kind')=='scoped_input':
                 receipt=event.get('receipt') or {}
                 if receipt.get('kind')!='camera_mouse':
                     display_operations.append(dict(receipt))
@@ -692,6 +719,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     'input_game_clock','minimum_ready_guns','input_inserted','observed_hp_loss','pure_main_damage_established',
                     'feedback_observed_game_clock','feedback_source_frame','terminal_game_clock','outcome_truncated_by_battle_end',
                     'ribbon_events','remaining_seconds','reason','aim_part','flight_time_s')})
+                if event.get('kind')=='shot_outcome':
+                    display_operations[-1]['reload_transition_verified']=event.get('reload_transition_verified')
                 if event.get('kind')=='shot_input':
                   try:
                     # Compact aim solution for review: aim point height and the predicted impact pose.
@@ -712,7 +741,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     display_state.update(capture_id=capture,state='ended',
                         completion=event.get('completion',event.get('error',event.get('state'))),
                         updated_utc=datetime.now(timezone.utc).isoformat(),display_only=True)
-                    display_state['operations']=list(display_operations);display_operations.clear()
+                    display_state['operations']=display_operations+pending_ui_receipts
+                    display_operations.clear();pending_ui_receipts.clear()
                     publish_status(ROOT/'output/live-battle-status.json',display_state)
                     sandbox_log.write_frame(display_state)
             except (OSError,ValueError,TypeError,AttributeError,StopIteration):
