@@ -76,6 +76,25 @@ class SecondaryTrainingExecutionTests(unittest.TestCase):
             self.assertNotIn('confirmed',receipt)
             self.assertAlmostEqual(receipt['screen_age_ms'],75)
 
+    def test_retry_advances_move_without_delaying_press_or_release(self):
+        for retry in (False,True):
+            f=self.fixture()
+            f.action['longer_hover']=retry
+            self.authorize(f)
+            sent={}
+            original=f.backend.send
+            def trace(name,*args):
+                sent[name]=f.clock.now-50.
+                original(name,*args)
+            f.backend.send=trace
+            f.io.click(f.action['point'],ctrl=True)
+            self.assertAlmostEqual(sent['move_absolute'],.02 if retry else .04)
+            self.assertAlmostEqual(sent['mouse_down'],.075)
+            self.assertAlmostEqual(sent['mouse_up'],.115)
+            self.assertAlmostEqual(sent['key_up'],.14)
+            self.assertEqual(f.gate.input_events[-1]['hover_ms'],55 if retry else 35)
+            self.assertEqual(len(f.backend.events),5)
+
     def test_secondary_order_cannot_silently_switch_target_or_camera_owner(self):
         for mutation in ('target','order','side','view'):
             with self.subTest(mutation=mutation):

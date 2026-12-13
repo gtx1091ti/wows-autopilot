@@ -11,12 +11,30 @@ CONSUMABLES={
 SECONDARY_RETRY_SECONDS=2.  # battle 11: lock clicks are camera-neutral; a missed lock is retried quickly
 SECONDARY_ATTEMPT_RESET_SECONDS=12.
 
+
+def recent_fast_callbacks(frame):
+    """Use an existing half-second callback batch, never request extra sampling."""
+    batch=frame.get('own_motion_samples')
+    if not isinstance(batch,dict) or batch.get('clock')!='game_seconds' or batch.get('errors')!=0:
+        return False
+    rows=batch.get('rows')
+    if (not isinstance(rows,list) or not 24<=len(rows)<=40 or type(batch.get('ticks')) is not int
+            or batch['ticks']<28 or type(batch.get('missed')) is not int or not 0<=batch['missed']<=1):
+        return False
+    try:
+        return (.38<=rows[-1][0]-rows[0][0]<=.56 and 0<=frame['game_clock']-rows[-1][0]<=.04
+                and all(0<b[0]-a[0]<=.024 for a,b in zip(rows[-6:-1],rows[-5:])))
+    except (KeyError,TypeError,IndexError):
+        return False
+
+
 class BattleSupport:
     def __init__(self,secondary_range=12.5,dwell=12,max_attempts_per_state=2,allowed_kinds=None,allowed_consumable_names=None):
         if type(max_attempts_per_state) is not int or not 1<=max_attempts_per_state<=5:raise ValueError('bounded support attempts required')
         self.secondary_range=secondary_range;self.dwell=dwell;self.context=None
         self.pending={};self.suppressed_until={};self.confirmed_target=None;self.lock_since=0
         self.max_attempts_per_state=max_attempts_per_state;self.attempts={};self.attempt_expiry={}
+        self.last_marker_miss=None
         self.allowed_kinds=frozenset(('secondary_lock','consumable') if allowed_kinds is None else allowed_kinds)
         if not self.allowed_kinds<={'secondary_lock','consumable'}:raise ValueError('unknown support input kind')
         self.allowed_consumable_names=frozenset(CONSUMABLES if allowed_consumable_names is None else allowed_consumable_names)
@@ -29,6 +47,7 @@ class BattleSupport:
     def update(self,world,frame,now):
         context=(world.source_session,world.battle_serial)
         if context!=self.context:
+            self.last_marker_miss=None
             self.pending.clear();self.suppressed_until.clear();self.attempts.clear();self.attempt_expiry.clear();self.confirmed_target=None;self.context=context
         own=next(s for s in world.ships if s.own)
         self.consumables={v['icon']:v for v in world.consumables}
@@ -40,6 +59,7 @@ class BattleSupport:
                     s.alive and s.team_id!=own.team_id]
         target=priorities[0] if len(priorities)==1 else None
         if target!=self.confirmed_target:
+            self.last_marker_miss=None
             self.confirmed_target=target;self.lock_since=now
             if target is not None:
                 for key in list(self.attempts):
@@ -74,6 +94,7 @@ class BattleSupport:
             if confirmed or negative or now-pending['time']>=3:
                 event={'action':action,'confirmed':confirmed,'sequence':world.sequence}
                 if action['kind']=='secondary_lock':
+                    self.last_marker_miss=(action['target_id'],now) if negative and not confirmed else None
                     event.update(negative_samples=pending.get('negatives',0),early_retry=negative,
                                  ack_elapsed_s=now-pending['time'])
                 if pending.get('consumable_binding'):event.update(consumable_confirmation=proof,effect_verified=False)
@@ -137,12 +158,17 @@ class BattleSupport:
             x,y=hud_marker_point(target.screen_xy,dims,ClientRect(0,0,binding.width,binding.height))
         except ValueError:
             self.last_secondary_reason='target_outside_window';return None
-        return {'kind':'secondary_lock','target_id':target.entity_id,'point':[x,y],'camera_view':view,
+        action={'kind':'secondary_lock','target_id':target.entity_id,'point':[x,y],'camera_view':view,
                 'reason':'near torpedo threat' if emergency(target) else 'secondary target priority'}
+        miss=self.last_marker_miss
+        if miss and miss[0]==target.entity_id and 0<now-miss[1]<=2.5 and recent_fast_callbacks(frame):
+            action['longer_hover']=True
+        return action
 
     def submitted(self,action,world,now):
         token=action.get('name','secondary_lock')
         if token in self.pending:raise ValueError('action already awaiting acknowledgment')
+        if token=='secondary_lock':self.last_marker_miss=None
         attempt_key=self.attempt_key(token,action.get('target_id'),action.get('camera_view'))
         if self.attempts.get(attempt_key,0)>=self.max_attempts_per_state:raise ValueError('support attempt budget exhausted for observed state')
         charges=self.consumables.get(CONSUMABLES[token][0],{}).get('num',0) if token in CONSUMABLES else 0

@@ -648,26 +648,29 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 self._wait(duration)
         self._action(perform)
 
-    def click(self, position=None, ctrl=False, duration=.04, *, before_press=None):
+    def click(self, position=None, ctrl=False, duration=.04, *, before_press=None, longer_hover=False):
         """Run an optional nonblocking deadline check immediately before down.
 
         The check follows focus validation and any cursor/modifier waits. It
         must raise to reject input and must not perform I/O or wait itself.
         """
         if not .01<=duration<=.5:raise ValueError('click duration out of range')
+        if type(longer_hover) is not bool or longer_hover and (ctrl is not True or position is None):
+            raise ValueError('hover retry requires an absolute Ctrl click')
         if before_press is not None and not callable(before_press):raise ValueError('click check must be callable')
         if position is not None and (len(position) != 2 or any(not isinstance(v, (float, int)) for v in position)):
             raise ValueError('invalid click position')
         def perform():
             if ctrl:
                 self._down('key', 'ctrl')
-                self._wait(.04)  # game must enter cursor mode before the absolute move
+                self._wait(.02 if longer_hover else .04)
             if position is not None:
                 self.check()
                 self.backend.send('move_absolute', *position)
                 # Give the guest a second frame to consume the marker hover.
                 # The original before_press freshness gate is still required.
-                self._wait(.035 if ctrl else .02)
+                # The retry redistributes the same 75 ms pre-press budget.
+                self._wait((.055 if longer_hover else .035) if ctrl else .02)
             self._down('mouse', 'left', before_press)
             self._wait(duration)
             if ctrl:
