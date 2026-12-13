@@ -30,6 +30,26 @@ class PortFlow:
             return cls(source, **options)
         return None
 
+    @classmethod
+    def queue_label(cls,source,state,*,clock=time.time):
+        """Display only. Do not mutate the continuation or authorization reader."""
+        if not state or state.get('in_battle') is not False:return None
+        try:
+            flow=cls.installed(source,clock=clock)
+            if flow is None:return None
+            current=flow.read()
+            if not current:return None
+            sample,row=current
+            session=datetime.fromisoformat(state['session']).replace(tzinfo=timezone.utc).timestamp()
+            if abs(session-sample['session'])>5 or state.get('battle_seq')!=sample.get('battle_serial'):
+                return None
+            if row.get('phase')!='transition':return None
+            return {'matchmaking_route':'正在匹配','between_routes':'等待页面切换',
+                    'awaiting_window_change':'等待页面切换','battle_loading':'正在加载战斗',
+                    'loading_overlay':'等待港口加载'}.get(row.get('reason'))
+        except (OSError,RuntimeError,ValueError,KeyError,TypeError,OverflowError):
+            return None
+
     def report_once(self, reason):
         if self.last_report != reason and self.report:
             self.report(reason)

@@ -65,6 +65,21 @@ class FlowTests(unittest.TestCase):
                 self.assertEqual(self.flow.observe(self.visual),WAIT)
         self.visual.assert_not_called()
 
+    def test_live_route_sequence_never_reopens_the_port_before_loading(self):
+        # 13699633, 2026-12-14 guest. The top layer did not change at
+        # either edge of the matchmaking interval.
+        for seq,balancer,port in [(136,True,False),(137,True,False),(184,False,False),(185,False,False)]:
+            self.publish(change=dict(seq=seq),routes=dict(state='observed',flags=dict(
+                port=port,balancer=balancer)))
+            self.assertEqual(self.flow.observe(self.visual),WAIT)
+            state=json.loads(self.flow.task.read_bytes())
+            self.assertEqual(PortFlow.queue_label(self.source,state,clock=lambda:self.now),
+                             '正在匹配' if balancer else '等待页面切换')
+            for invalid in (dict(in_battle=True),dict(session='bad'),dict(battle_seq=1)):
+                self.assertIsNone(PortFlow.queue_label(self.source,dict(state,**invalid),clock=lambda:self.now))
+            self.assertIsNone(PortFlow.queue_label(self.source,state,clock=lambda:self.now+2))
+        self.visual.assert_not_called()
+
     def publish(self,phase='port', *,session=0,age=0,change=None,routes=None):
         self.seq+=1
         rows=deepcopy(self.sample['changes'][:1 if phase=='daily' else 2])

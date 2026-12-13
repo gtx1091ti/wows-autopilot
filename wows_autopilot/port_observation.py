@@ -73,6 +73,10 @@ def inspect_port(snapshot, *, session, now, build):
             if any(flags.get(k) is True for k in ('ship_preview','default_ship_preview',
                                                    'collection_preview','research')):
                 return outcome('overlay','preview_route')
+            # In the live guest the chat layer stayed on top for eight
+            # seconds between leaving matchmaking and the loading window.
+            if flags.get('port') is False and top=='ChatNotificationsPanel':
+                return outcome('transition','between_routes')
     ship = _one(fields, 'shipSelection')
     mode = _one(fields, 'battleType', selected=True)
     denials = mode.get('denials')

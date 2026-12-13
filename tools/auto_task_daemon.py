@@ -621,13 +621,15 @@ class Daemon:
         total = '%d/%d' % (done, self.task['count']) if self.task['count'] else '%d/不限' % done
         guard = ' · 前台守护' if self.task['guard'] else ''
         if self.continuation is not None:
-            phase = '已请求继续，等待新对局确认'
+            label = PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state)
+            phase = '已请求继续，' + (label or '等待新对局确认')
         elif self.child_kind in ('dead_exit','results_exit'):
             phase = '正在处理战后页面'
         elif self.child_kind == 'take_over':
             phase = '接管当前战斗'
         elif self.child_kind == 'next_battle':
-            phase = '战斗中' if state and state.get('in_battle') else '排队 / 等待匹配'
+            phase = ('战斗中' if state and state.get('in_battle') else
+                     PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state) or '等待匹配确认')
         elif self.failures and time.monotonic() < self.next_launch:
             phase = '异常，%d 秒后重试' % max(1, int(self.next_launch - time.monotonic()))
         elif state and state.get('in_battle'):

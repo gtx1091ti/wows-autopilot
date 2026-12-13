@@ -73,6 +73,24 @@ class ContinuationTests(unittest.TestCase):
             self.assertEqual(write.call_count,3)
 
     @unittest.skipUnless(os.name=='nt','Windows service')
+    def test_queue_status_is_display_only_and_skipped_during_active_play(self):
+        from tools import auto_task_daemon as daemon
+        d=daemon.Daemon.__new__(daemon.Daemon)
+        d.task=dict(count=2,completed=0,guard=False)
+        d.child_kind='next_battle'
+        d.continuation=None
+        with patch.object(daemon.PortFlow,'queue_label',return_value='正在匹配') as label:
+            self.assertIn('战斗中',d.card_status(dict(in_battle=True)))
+            label.assert_not_called()
+            self.assertIn('正在匹配',d.card_status(dict(in_battle=False)))
+            d.continuation=object()
+            self.assertIn('已请求继续，正在匹配',d.card_status(dict(in_battle=False)))
+            label.return_value=None
+            self.assertIn('等待新对局确认',d.card_status(dict(in_battle=False)))
+            self.assertIsNotNone(d.continuation)
+            self.assertEqual(d.task['completed'],0)
+
+    @unittest.skipUnless(os.name=='nt','Windows service')
     def test_late_helper_failure_does_not_requeue_or_rebind_until_new_battle(self):
         from tools import auto_task_daemon as daemon
         with (TemporaryDirectory() as folder, patch.object(daemon,'game_window',return_value=(22,42)),
