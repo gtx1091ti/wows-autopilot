@@ -1,0 +1,84 @@
+import json
+import math
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
+
+import solver
+from wows_autopilot.battle_archive import finalize_archive
+from wows_autopilot.camera_response import scope_pixels_per_count, wide_mouse_counts,frustum_for_stage
+from wows_autopilot.replay_retention import REPLAY,compact
+from wows_autopilot.sandbox_replay_codec import SandboxReplayWriter
+from wows_autopilot.viewport_contract import validate_stage_client_mapping
+
+class DistributionTests(unittest.TestCase):
+    def test_game_install_is_idempotent_and_preserves_unrelated_mods(self):
+        with tempfile.TemporaryDirectory() as folder:
+            install=Path(folder)
+            game=install/'client folder'
+            build=game/'bin'/solver.BUILD
+            (build/'bin64').mkdir(parents=True)
+            (build/'bin64/WorldOfWarships64.exe').touch()
+            base=build/'res_mods'
+            (base/'gui').mkdir(parents=True)
+            uss=base/'gui/uss_settings.xml'
+            uss.write_text('<uss_settings.xml><mods><xmlfile>existing</xmlfile></mods></uss_settings.xml>')
+            source=install/'sandbox'
+            import shutil
+            shutil.copytree(solver.ROOT/'sandbox/AutoTask',source/'AutoTask')
+            shutil.copytree(solver.ROOT/'sandbox/TelemetryProbe',source/'TelemetryProbe')
+            with patch.object(solver,'ROOT',install):
+                solver.configure_mods(game)
+                solver.configure_mods(game)
+            self.assertEqual(len(ET.parse(uss).findall('mods/xmlfile')),2)
+            self.assertEqual(len(ET.parse(uss).findall('mods/swffile')),1)
+            self.assertIn('existing',uss.read_text())
+            self.assertTrue((base/'PnFMods/TelemetryProbe/pause.json').is_file())
+            self.assertTrue((base/'PnFMods/AutoTask/Main.py').is_file())
+
+    def test_only_verified_replay_survives_and_unrelated_files_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            probe=root/'probe'
+            probe.mkdir()
+            (probe/'previous.json').write_bytes(b'original')
+            key='asymmetric-battle-20261213T115027406615Z'
+            dest=root/'evidence/telemetry/trials'/key
+            dest.mkdir(parents=True)
+            log=dest/'director-training.jsonl'
+            log.write_text('test')
+            with SandboxReplayWriter(dest/REPLAY) as writer:
+                writer.write_frame({'capture_id':key,'source_frame':7})
+            finalize_archive(dest)
+            journal=probe/('journal-'+key+'-status.json')
+            journal.write_text(json.dumps({'state':'closed','binding':{'initial_capture_limits':{'id':key}}}))
+            payload=(dest/REPLAY).read_bytes()
+            (dest/REPLAY).write_bytes(payload[:-3])
+            with self.assertRaises(ValueError):compact(root,probe,key,set())
+            self.assertTrue(log.exists())
+            (dest/REPLAY).write_bytes(payload)
+            self.assertEqual(compact(root,probe,key,set()),1)
+            self.assertEqual({p.name for p in root.rglob('*') if p.is_file()},{REPLAY,'previous.json'})
+            with self.assertRaises(ValueError):compact(root,probe,'../'+key,set())
+
+    def test_viewports(self):
+        reference=dict(schema=1,mode='binocular',reference_stage_ui=[1920,1080],
+                       reference_fov=.138,pixels_per_count=[1.2,.5])
+        wide={'mode':'wide','axes':{k:{'radians_per_count':.001} for k in 'xy'}}
+        baseline=None
+        for w,h,scale in ((1024,768,1),(1280,720,1),(1920,1080,1),(1920,1200,1.25),
+                          (2560,1440,1.5),(3440,1440,1.25),(3840,2160,2),(5120,1440,2),(1080,1920,1.5)):
+            with self.subTest(client=(w,h),scale=scale):
+                stage=(w/scale,h/scale)
+                frame={'components':{'global':{'stage':[{'data':dict(width=stage[0],height=stage[1],scale=scale)}]}}}
+                validate_stage_client_mapping(frame,SimpleNamespace(width=w,height=h,dpi=144,coordinate_space='physical_client_pixels'))
+                angle=frustum_for_stage(stage,.138)
+                gx,gy=scope_pixels_per_count(stage,angle,reference)
+                self.assertAlmostEqual(gx,1.2*stage[1]/1080)
+                self.assertAlmostEqual(gy,.5*stage[1]/1080)
+                count=wide_mouse_counts((stage[1]*.1,-stage[1]*.02),stage,math.radians(40)*w/h,wide)
+                if baseline is None:baseline=count
+                for actual,expected in zip(count,baseline):self.assertAlmostEqual(actual,expected)

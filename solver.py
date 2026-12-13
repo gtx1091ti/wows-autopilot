@@ -1,6 +1,6 @@
 """Self-contained Windows launcher. No scheduled task or external launcher scripts."""
 from pathlib import Path
-import argparse, hashlib, json, os, shutil, subprocess, sys, time
+import argparse, json, os, shutil, subprocess, sys, time
 from xml.etree import ElementTree as ET
 
 ROOT=Path(__file__).resolve().parent
@@ -31,7 +31,11 @@ def configure_mods(game):
     text=old.decode('utf-8-sig')
     doc=ET.fromstring(text)
     mods=doc.find('mods')
-    if mods is None or text.count('</mods>')!=1:raise ValueError('unexpected uss_settings.xml layout')
+    if mods is None:raise ValueError('unexpected uss_settings.xml layout')
+    if not len(mods) and '</mods>' not in text:
+        import re
+        text=re.sub(r'<mods\s*/>', '<mods></mods>',text,count=1)
+    if text.count('</mods>')!=1:raise ValueError('unexpected uss_settings.xml layout')
     for tag,value in [('xmlfile','../unbound/mods/AutoTask/port.xml'),('swffile','../unbound/flash/AutoTaskPort.swf')]:
         if value not in [v.text for v in mods.findall(tag)]:
             text=text.replace('</mods>',f'<{tag}>{value}</{tag}></mods>')
@@ -88,14 +92,22 @@ def setup(game):
     run([RUNTIME,'tools/vm_runtime.py','verify'])
     run([VISION,'-c','from rapidocr_onnxruntime import RapidOCR;RapidOCR(use_angle_cls=False)'])
     initialize_state()
+    run([RUNTIME,'-c','from solver import warm_cache; warm_cache()'])
     configure_mods(game)
     write(CONFIG,json.dumps({'game':str(game),'build':BUILD},ensure_ascii=False).encode('utf8'))
+
+def warm_cache():
+    from types import SimpleNamespace as NS
+    import numpy as np
+    from wows_autopilot.alpha_capsule import AlphaCapsule
+    AlphaCapsule(NS(width=42.,height=42.),NS(edges=np.empty((0,2,2))),np.zeros((8,8),bool),
+                 dict(x=0.,y=0.,width=1.,height=1.))
 
 def initialize_state():
     for path in ('evidence/telemetry/trials','output/auto-task','output/map-distance-fields/packed'):
         (ROOT/path).mkdir(parents=True,exist_ok=True)
     # Fixed state slots are overwritten, not created per match.
-    for key in ('output/live-battle-status.json','output/auto-task-status.json',
+    for key in ('evidence/live-window.json','output/service.lock','output/live-battle-status.json','output/auto-task-status.json',
                 'output/asymmetric-battle-fields.json','output/asymmetric-battle-staged-plan.json',
                 'output/asymmetric-battle-live-plan.json'):
         if not (ROOT/key).exists():write(ROOT/key,b'{}')
@@ -118,16 +130,16 @@ def main():
     if args.mode=='board':return run(board)
     os.environ['WOWS_GAME_ROOT']=json.loads(CONFIG.read_bytes())['game']
     if args.mode=='client':return run([VISION,'tools/launch_vm_client.py','--ensure-port'])
-    if args.mode=='once':
-        print('Focus the game window within 5 seconds.',flush=True)
-        time.sleep(5)
-        run([RUNTIME,'tools/bind_foreground_game.py'])
-        run([RUNTIME,'tools/vm_runtime.py','verify','--client'])
-        return run([RUNTIME,'tools/run_asymmetric_battle.py','--execute','--next-battle','--auto-queue','--queue-wait-seconds','600'])
     import msvcrt
     with (ROOT/'output/service.lock').open('a+b') as lock:
         try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
         except OSError:raise RuntimeError('another solver service is running')
+        if args.mode=='once':
+            print('Focus the game window within 5 seconds.',flush=True)
+            time.sleep(5)
+            run([RUNTIME,'tools/bind_foreground_game.py'])
+            run([RUNTIME,'tools/vm_runtime.py','verify','--client'])
+            return run([RUNTIME,'tools/run_asymmetric_battle.py','--execute','--next-battle','--auto-queue','--queue-wait-seconds','600'])
         run([RUNTIME,'tools/vm_runtime.py','verify'])
         child=subprocess.Popen(board) if args.mode=='start' else None
         try:
