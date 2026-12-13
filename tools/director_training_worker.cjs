@@ -9,7 +9,7 @@ const {createDynamics}=require('../wows_autopilot/shared_motion.js');
 const {terrainSteeringAt}=require('../wows_autopilot/sustained_tactics.js');
 const {CloseQuartersReverse}=require('../wows_autopilot/close_quarters_reverse.js');
 const {selectPlatformControl,steeringSafety,checkPath,STALL_KN,STALL_S,ESCAPE_REVERSE_HOLD_S}=require('../wows_autopilot/platform_safety.js');
-const {TorpedoEvasion,project:projectProgram,advanceAge}=require('../wows_autopilot/torpedo_evasion.js');
+const {TorpedoEvasion,project:projectProgram,advanceAge,DT:evasionDt}=require('../wows_autopilot/torpedo_evasion.js');
 const {BattleTerrainBinding}=require('../wows_autopilot/terrain_field.js');
 const {FieldRouter}=require('../wows_autopilot/field_router.js');
 // WP14: route clearance measured from the live forecast audit (tools/wp14_measured_margins.py).
@@ -230,10 +230,13 @@ class DirectorFoundation extends DecisionFoundation {
     const model=this.platformDynamics,ctx={...safety,tracks:safety.tracks||[]};
     const jam=safety.jammed_axes||[];
     if(jam.length){this.torpedoEvasion.reset();return null;}
-    // Terrain, map boundary and ships keep the platform guard's rules, compared with holding the current order.
+    // An overriding programme must clear the full navigation horizon. A
+    // deteriorating hold is not evidence of a safe path (Greece, frame 1025).
     const quiet={...ctx,tracks:[]},start=advanceAge(model,ctx);
-    const hold=checkPath(projectProgram(model,start,ctx.current,[{at:0,...ctx.current}],16),quiet,null);
-    const terrainCheck=points=>checkPath(points,quiet,null,hold).hazards.length===0;
+    const terrainCheck=(points,phases)=>{
+      const path=(points.length-1)*evasionDt>=16?points:projectProgram(model,start,ctx.current,phases,16);
+      return checkPath(path,quiet,null).hazards.length===0;
+    };
     const result=this.torpedoEvasion.update(model,ctx,{telegraph:steering.gear,rudder:steering.rudder},now,{terrainCheck});
     return result;
   }

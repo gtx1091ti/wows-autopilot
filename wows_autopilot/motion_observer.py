@@ -4,6 +4,7 @@ from dataclasses import dataclass,replace
 from math import atan2,degrees,hypot,isfinite,pi
 from .control_rollout import MotionState,Controls,step
 from .position_speed import PositionSpeed
+from .sampled_speed import estimate, blend_speed
 from .world_state import own_navigation_position
 
 @dataclass(frozen=True)
@@ -15,6 +16,7 @@ class MotionSample:
     state: MotionState
     controls: Controls
     marker_step_deg: float | None = None
+    sampled_speed_delta: float = 0.
 
     def for_world(self,world):
         if ((world.source_session,world.battle_serial,world.sequence,world.game_clock)!=(
@@ -123,7 +125,8 @@ class MotionObserver:
 
     def sample(self,world):
         state,controls=self.update(world)
-        sample=MotionSample(world.source_session,world.battle_serial,world.sequence,world.game_clock,state,controls)
+        sample=MotionSample(world.source_session,world.battle_serial,world.sequence,world.game_clock,state,controls,
+                            sampled_speed_delta=state.speed_knots-self.position_speed.speed_knots)
         own=next(s for s in world.ships if s.own)
         if self.dynamics is None or own_navigation_position(world,own,self.width,self.height)[2]!='native_affine':
             self._marker_anchor=None
@@ -205,4 +208,12 @@ class MotionObserver:
             drift.append((world.game_clock,own.metric_xz_km,own.map_xy,own.heading_degrees,
                           state.speed_knots,state.course_slip_deg))
             state=align_repeated_marker(tuple(drift),state)
+        samples=getattr(world,'native_position_samples',())
+        if (samples and self.dynamics is not None and getattr(own,'native_xz',None) is not None
+                and not getattr(world,'jammed_axes',None) and not getattr(world,'collision_warning_level',None)):
+            fast=estimate(samples,world.game_clock,world.native_unit_km,state.heading_deg,
+                          self.parameters.km_per_second_per_knot)
+            speed=blend_speed(state,current,fast,self.parameters)
+            if speed!=state.speed_knots:
+                state=replace(state,speed_knots=speed)
         return state,current

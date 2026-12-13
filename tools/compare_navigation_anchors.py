@@ -18,7 +18,7 @@ from wows_autopilot.motion_observer import MotionObserver
 from wows_autopilot.world_state import WorldBuilder,component_rows,own_navigation_position
 
 
-def load(folder,model,*,motion_samples=None):
+def load(folder,model,*,motion_samples=None,displacement_only=False):
     with (folder/'director-training.jsonl').open('rb') as lines:
         proof=next((json.loads(line)['calibration'] for line in lines
                     if b'"map_projection_calibration_verified"' in line),None)
@@ -45,12 +45,15 @@ def load(folder,model,*,motion_samples=None):
                 sample=observer.sample(world)
                 motion_samples[world.sequence]=sample
                 state,c=sample.for_world(world)
-            if own_navigation_position(world,own,w,h)[2]!='native_affine':continue
+            # Early samples have no bound origin. They can only be used for
+            # relative displacement from native coordinates, not absolute error.
+            bound=own_navigation_position(world,own,w,h)[2]=='native_affine'
+            if not bound and not (displacement_only and own.native_xz is not None):continue
             # Reference is evaluated directly from the raw ship pose and proof, independent of the observer.
             position=f['own_ship']['position']
             native=((position['x']-proof['origin_native']['x'])*proof['native_unit_km']+w/2,
                     (position['z']-proof['origin_native']['z'])*proof['native_unit_km']+h/2)
-            if math.dist(native,(state.x,state.north))>.001:raise ValueError('origin differs from raw native position')
+            if bound and math.dist(native,(state.x,state.north))>.001:raise ValueError('origin differs from raw native position')
             marker=(own.map_xy[0]*w,(1-own.map_xy[1])*h)
             records.append((world.game_clock,world.sequence,state,c,native,marker))
     return records

@@ -640,6 +640,18 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     (display_state.get('decision_source') or {}).get('sourceSequence')==proposal.get('sourceSequence')):return
             display_state.update(sandbox_display.update(capture,proposal,world,frame,decision,
                 reload_view=getattr(runtime,'reload_status',None),secondary_range_km=None if formal else 12.5))
+            # Retain only the matching, pre-action sample for exact motion replay.
+            # A final status can be published after the world has moved on.
+            sample=getattr(runtime,'_motion_sample',None)
+            if (sample is not None and sample.sequence==world.sequence and
+                    sample.game_clock==world.game_clock and sample.session==world.source_session and
+                    sample.battle_serial==world.battle_serial):
+                display_state['motion_seed']=dict(sequence=sample.sequence,clock=sample.game_clock,
+                    initial=vars(sample.state).copy(),controls=vars(sample.controls).copy(),
+                    marker_step_deg=sample.marker_step_deg,sampled_speed_delta=sample.sampled_speed_delta,
+                    profile_sha256=(motion_bundle.get('identity') or {}).get('candidate_sha256'))
+            else:
+                display_state.pop('motion_seed',None)
             display_state['input_handoff']=getattr(runtime,'input_handoff',None)
             display_state['operator_control']=operator_control.receipt() if operator_control is not None else None
             display_state['operations']=list(display_operations);display_operations.clear()

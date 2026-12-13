@@ -13,7 +13,7 @@ if not 0<GUARD_KM<.3:raise ValueError('invalid measured field buffer')
 
 PROXY_REASONS={'public_obstacle','shore_tip_clearance_decreases','obstruction_without_inherited_shore_proxy'}
 
-def assess_field_branches(result,arena,binding,*,passive=None,lowering=False):
+def assess_field_branches(result,arena,binding,*,passive=None,lowering=False,pinned_braking=False):
     field=binding.field
     branches=result.get('trajectories') or []
     if not branches:return
@@ -21,6 +21,10 @@ def assess_field_branches(result,arena,binding,*,passive=None,lowering=False):
     def poses(points):
         return np.array([(p['x']-w/2,p['north']-h/2,p['heading_degrees']) for p in points])
     passive_gaps=capsule_clearance(field,poses(passive)) if passive is not None else None
+    pinned_coast=False
+    if pinned_braking and lowering and binding.occupied is not None and passive_gaps is not None:
+        coast=binding.occupied.intersections(binding,poses(passive))
+        pinned_coast=bool(coast['initial'] and coast['inherited'] and not coast['new'] and passive_gaps[0]<=0)
     hold=result.get('hold_baseline')
     hold_min=float(capsule_clearance(field,poses(hold['path'])).min()) if hold else None
     if hold:result['hold_baseline']=dict(boundary_km=hold['boundary_km'],field_km=hold_min)
@@ -40,6 +44,15 @@ def assess_field_branches(result,arena,binding,*,passive=None,lowering=False):
             proof['segments']=parts
             allowed=bool(parts['initial']) and not parts['new'] and (lowering or (
                 relative>=-.001 if base_delta < -1e-9 else absolute_delta>=-.005))
+            if not allowed and pinned_coast and len(path)>=5:
+                # The hull is pinned, so a long free-water acceleration is
+                # inapplicable to unloading ahead thrust. Require the first
+                # second of each trajectory AND the five-second drift to
+                # remain on the original shore. Never reuse this for reverse.
+                early=binding.occupied.intersections(binding,path[:5])
+                allowed=bool(early['inherited'] and not early['new'])
+                proof['pinned_braking']=dict(allowed=allowed,early_new=early['new'],
+                                            checked_seconds=1.,passive_seconds=5.)
             if not allowed:hazards.append(dict(kind='shore_tip_clearance_decreases',new_segments=parts['new']))
             relief.append(dict(mode=branch['mode'],minimum_tip_delta_km=absolute_delta,terminal_tip_gain_km=float(g[-1]-g[0]),
                                passive_delta_km=base_delta,relative_delta_km=relative,lowering_ahead_thrust=lowering))

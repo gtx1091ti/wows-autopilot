@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from math import degrees, hypot, isfinite
 from .map_scale import MapScaleEstimator
+from .sampled_speed import trace_rows
 
 
 def number(value):
@@ -70,6 +71,7 @@ class Battlefield:
     map_calibration: dict | None = None
     jammed_axes: frozenset = frozenset()
     collision_warning_level: int | None = None
+    native_position_samples: tuple = ()
 
 
 class SettledMapAnchor:
@@ -384,4 +386,5 @@ class WorldBuilder:
                            map_width,map_height,map_calibration,
                            frozenset(('telegraph','rudder')[r['type']] for r in component_rows(frame,'cruise')
                                      if type(r.get('type')) is int and r['type'] in (0,1) and r.get('jammed') is True),
-                           warning_level(collision_danger_snapshot(frame)))
+                           warning_level(collision_danger_snapshot(frame)),
+                           trace_rows(frame.get('own_motion_samples')))

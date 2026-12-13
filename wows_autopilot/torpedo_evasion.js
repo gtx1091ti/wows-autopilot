@@ -10,7 +10,7 @@
 //      changes, when the rudder is released), ranked by the smallest hull-capsule gap to any torpedo;
 //   2. once chosen, the program is executed to the end: the strategy layer cannot change rudder or telegraph
 //      until every torpedo of the wave is past the hull. Only a new threatening torpedo, or the committed program
-//      now predicting contact, replans;
+//      now predicting contact or an invalid terrain path, replans;
 //   3. when no program is clean the least-bad one is chosen; holding the last order is never a default.
 // Geometry: the WP14 Schlieffen capsule (shared with navigation_validation.HULL_*), torpedo as a point moving
 // at its observed velocity; robust gap = capsule gap - track uncertainty - 10 m/s growth (validator rule).
@@ -135,10 +135,10 @@ function planEvasion(model,ctx,wish,{terrainCheck=null,tracks=null,wave=null}={}
   scored.forEach(c=>c.rank=rank(c,wish,ctx.current));
   scored.sort((a,b)=>precedes(a.rank,b.rank)?-1:precedes(b.rank,a.rank)?1:0);
   for(const c of scored){
-    if(terrainCheck&&!terrainCheck(c.points)){rejected++;continue;}
+    if(terrainCheck&&!terrainCheck(c.points,c.phases)){rejected++;continue;}
     best=c;break;
   }
-  if(!best)best=scored[0];
+  // No navigable programme: defer to the normal navigation guard.
   return {best,evaluated,rejected,horizon,start};
 }
 function summary(c){
@@ -169,7 +169,8 @@ class TorpedoEvasion {
       const keep=project(model,start,ctx.current,phases,Math.max(MIN_HORIZON_S,a.horizon-elapsed));
       const g=pathGaps(keep,tracks,ctx.age);
       const fresh=tracks.filter(t=>!a.wave.has(JSON.stringify(t.id))&&g.byId[JSON.stringify(t.id)].raw<WAVE_KM);
-      if(fresh.length)replan='new_threatening_torpedo';
+      if(terrainCheck&&!terrainCheck(keep,phases))replan='committed_path_no_longer_navigable';
+      else if(fresh.length)replan='new_threatening_torpedo';
       else if(g.raw<CONTACT_KM)replan='committed_program_predicts_contact';
       if(!replan){
         a.checks++;a.latest={rawGapKm:g.raw,robustGapKm:g.robust};
@@ -177,6 +178,7 @@ class TorpedoEvasion {
       }
       for(const t of fresh)a.wave.add(JSON.stringify(t.id));
       const plan=planEvasion(model,ctx,wish,{terrainCheck,tracks,wave:a.wave});
+      if(!plan.best)return this.finish('no_navigable_program',clock);
       if(replan==='committed_program_predicts_contact'&&plan.best.robust<g.robust+REPLAN_GAIN_KM){
         a.checks++;a.latest={rawGapKm:g.raw,robustGapKm:g.robust,replanDeclined:plan.best.robust};
         return this.order(now0,'committed',clock);
@@ -191,6 +193,8 @@ class TorpedoEvasion {
       return Math.min(hold.byId[id].raw,strategic.byId[id].raw)<WAVE_KM;}).map(t=>JSON.stringify(t.id)));
     if(!wave.size)return null;
     const plan=planEvasion(model,ctx,wish,{terrainCheck,tracks,wave});
+    if(!plan.best)return {order:null,report:{state:'deferred',reason:'no_navigable_program',
+      planned:{evaluated:plan.evaluated,terrainRejected:plan.rejected}}};
     for(const [id,g] of Object.entries(plan.best.byId))if(g.raw<WAVE_KM)wave.add(id);
     return this.commit(plan,clock,'strategic_order_within_torpedo_margin',wave,new Map(tracks.map(t=>[JSON.stringify(t.id),{...t,clock:now}])),now,
       {holdRobustGapKm:hold.robust,strategicRobustGapKm:strategic.robust});

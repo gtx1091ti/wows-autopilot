@@ -134,13 +134,29 @@ test('worker: the committed program replaces the strategic steering proposal unt
   const r=worker.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,safety,clock);
   assert.equal(r.report.state,'planned');
   assert.notDeepEqual(r.order,{telegraph:4,rudder:2});
-  // A terrain hazard on every program falls back to the best-ranked program, it never returns the latched order.
+  // If every path fails, the normal platform guard must retain authority.
   const blocked={...safety,width:ctx.initial.x+.45};   // already inside the 0.5 km boundary margin on every path
   const fresh=Object.create(DirectorFoundation.prototype);fresh.model={sharedMotion:fixture.bundle};
   const b=fresh.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,blocked,clock);
   assert.equal(b.report.planned.terrainRejected,b.report.planned.evaluated);
-  assert.ok(b.order);
+  assert.equal(b.order,null);
+  assert.equal(b.report.reason,'no_navigable_program');
   // Jammed helm axes: no program can be executed, the platform guard keeps authority.
   const jammed=Object.create(DirectorFoundation.prototype);jammed.model={sharedMotion:fixture.bundle};
   assert.equal(jammed.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,{...safety,jammed_axes:['rudder']},clock),null);
+});
+
+test('Greece: an accepted route is rechecked when a coast enters the horizon',()=>{
+  const {ctx,clock,wish}=context(327),ev=new E.TorpedoEvasion();
+  const initial=ev.update(model,ctx,wish,clock,{terrainCheck:()=>true});
+  assert(initial.order);
+  let count=0;
+  const next=ev.update(model,ctx,wish,clock+.5,{terrainCheck:()=>++count!==1});
+  assert(count>=2);
+  assert.equal(next.report.state,'replanned');
+  assert.equal(next.report.reason,'committed_path_no_longer_navigable');
+  const blocked=ev.update(model,ctx,wish,clock+1,{terrainCheck:()=>false});
+  assert.equal(blocked.order,null);
+  assert.equal(blocked.report.reason,'no_navigable_program');
+  assert.equal(ev.active,null);
 });

@@ -572,7 +572,14 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 relief_active=motion.obstructed or confirmed_contact
                 evidence=[dict(x=s.x,north=s.north,heading_degrees=s.heading_deg) for _,s in passive] if relief_active else None
                 if relief_active and terrain_binding.occupied is None:raise ValueError('no verified local shoreline identity')
-                assess_field_branches(result,arena,terrain_binding,passive=evidence,lowering=relief_active and lowering)
+                # Re-evaluate one notch at a time only for a stationary,
+                # confirmed, occupied shore contact. Keep all other hazards.
+                pinned_braking=bool(relief_active and lowering and confirmed_contact and
+                    motion.obstructed and getattr(world,'collision_warning_level',None)==4 and
+                    abs(world.speed_knots)<=1 and abs(initial.speed_knots)<=1 and
+                    after==Controls(current.telegraph-1,current.rudder) and not parallel_helm)
+                assess_field_branches(result,arena,terrain_binding,passive=evidence,
+                                      lowering=relief_active and lowering,pinned_braking=pinned_braking)
         result['allowed'] = not result['hazards']
         result['status'] = 'no_forecast_hazard_in_declared_envelope' if result['allowed'] else 'navigation_recheck_hold'
         result['replan_required'] = not result['allowed']
