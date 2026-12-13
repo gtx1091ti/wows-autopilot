@@ -59,6 +59,23 @@ class SecondaryTrainingExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'one-use'):f.io.click(f.action['point'],ctrl=True)
         self.assertEqual(f.backend.events,before);self.assertEqual(f.scope.budget['reserved']['secondary_locks'],1)
 
+    def test_cursor_evidence_is_one_prepress_sample_not_an_ack_or_extra_wait(self):
+        for match in (True,False,None):
+            f=self.fixture()
+            samples=[]
+            def sample(position):
+                samples.append((tuple(position),f.backend.events[-1][0]))
+                return match
+            f.backend.cursor_at_client_point=sample
+            self.authorize(f)
+            f.io.click(f.action['point'],ctrl=True)
+            self.assertEqual(samples,[((2000,950),'move_absolute')])
+            receipt=f.gate.input_events[-1]
+            self.assertIs(receipt['cursor_at_point'],match)
+            self.assertTrue(receipt['input_inserted'])
+            self.assertNotIn('confirmed',receipt)
+            self.assertAlmostEqual(receipt['screen_age_ms'],75)
+
     def test_secondary_order_cannot_silently_switch_target_or_camera_owner(self):
         for mutation in ('target','order','side','view'):
             with self.subTest(mutation=mutation):

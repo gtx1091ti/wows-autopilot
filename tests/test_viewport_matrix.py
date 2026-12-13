@@ -34,6 +34,29 @@ def synthetic_pose(w,h,*,angle,vertical):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_reported_angles_after_live_window_changes(self):
+        # Client 13699633. Unanimated HUD observations in a single session.
+        # This checks the reported FOV encoding, not mouse sensitivity.
+        observed=((1440,900,1.1170107054264946,.12428617662617825),
+                  (1280,960,.9308422683927091,.10357181539848881),
+                  (1600,900,1.2411229967823516,.1380957507779712))
+        ref=json.loads((ROOT/'output/scope-camera-response-reference.json').read_bytes())
+        wide=json.loads((ROOT/'output/wide-camera-response-calibration.json').read_bytes())
+        native=wide_mouse_counts((120.,-80.),(1920,1080),1.2411229967823516,wide)
+        for w,h,a,b in observed:
+            with self.subTest(display=(w,h)):
+                for value,expected in ((a,1.2411229967823516),(b,.1380957507779712)):
+                    self.assertAlmostEqual(value*h/w*16/9/expected,1.,delta=1e-7)
+                delta=wide_mouse_counts((120*h/1080,-80*h/1080),(w,h),a,wide)
+                self.assertLess(math.dist(delta,native),.0001)
+                gains=scope_pixels_per_count((w,h),b,ref)
+                if w*9==h*16:
+                    native_gain=scope_pixels_per_count((1920,1080),b,ref)
+                else:
+                    native_gain=ref['pixels_per_count']
+                for g,baseline in zip(gains,native_gain):
+                    self.assertAlmostEqual(g,baseline*h/1080,places=10)
+
     def test_marker_positions_preserve_original_rounding_including_edges(self):
         for width,height in SIZES:
             rect=ClientRect(0,0,width,height)

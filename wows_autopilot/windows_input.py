@@ -338,20 +338,27 @@ class Win32Backend:
         if restored and self.user.GetForegroundWindow()!=b.hwnd:self.user.SetForegroundWindow(b.hwnd)
         return dict(attempted=True,minimized=minimized,restored=restored,before=before,after=self.keyboard_focus())
 
-    def menu_cursor_matches(self, position):
-        """Check a physical menu point against the current window, including occlusion."""
+    def cursor_at_client_point(self, position, *, require_owner=False):
+        """Sample once in physical coordinates. Never record desktop coordinates."""
         hwnd=self.binding.hwnd
         with self._coordinate_context():
             expected=POINT(*position)
             actual=POINT()
             if not self.user.ClientToScreen(hwnd,C.byref(expected)) or not self.user.GetCursorPos(C.byref(actual)):
-                raise RuntimeError('cannot verify menu cursor')
+                return None
             if abs(actual.x-expected.x)>1 or abs(actual.y-expected.y)>1:
                 return False
+            if not require_owner:return True
             child=self.user.WindowFromPoint(actual)
             if not child or self.user.GetAncestor(child,2)!=hwnd:
                 raise InputFocusUnavailable('menu point covered by another window')
             return True
+
+    def menu_cursor_matches(self, position):
+        """For menus an unavailable cursor or covered button must prevent the press."""
+        matched=self.cursor_at_client_point(position,require_owner=True)
+        if matched is None:raise RuntimeError('cannot verify menu cursor')
+        return matched
 
     def send(self, event, *values):
         packet = INPUT()

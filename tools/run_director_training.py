@@ -679,6 +679,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_state.pop('motion_seed',None)
             display_state['loadout_status'] = getattr(getattr(runtime, 'controller', None), 'loadout_status', None)
             display_state['decision_totals']={'accepted':getattr(runtime,'accepted_decisions',0),
+                                              'viewport_discarded':getattr(runtime,'viewport_discarded_jobs',0),
                                               'expired':getattr(runtime,'discarded_decisions',0)}
             display_state['input_handoff']=getattr(runtime,'input_handoff',None)
             display_state['operator_control']=operator_control.receipt() if operator_control is not None else None
@@ -1224,6 +1225,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         'scope_budget': scope.budget if scope else None, 'scope_input_reservations': gate.receipts if gate else [],
         'accepted_decisions': runtime.accepted_decisions if runtime else 0,
         'expired_decisions': runtime.discarded_decisions if runtime else 0,
+        'viewport_discarded_jobs':getattr(runtime,'viewport_discarded_jobs',0),
         'projection_replies': runtime.projections if runtime else 0,
         'main_mouse_packets': actor.packets if actor else 0,
         'camera_mouse_packets_all_owners': sum(e['kind']=='camera_mouse' for e in gate.input_events) if gate else 0,

@@ -659,9 +659,14 @@ class ScopedTrainingInput:
         def check_press():
             validate()
             if before_press is not None:before_press()
+            # Observation only. No extra motion or polling, and no change
+            # to the hover duration. Cursor arrival does not prove a UI ACK.
+            sample=getattr(self.raw.backend,'cursor_at_client_point',None)
+            matched=sample(position) if sample is not None else None
             validate()
             times=self.gate.times()
             receipt['prepress_checks'].append(dict(times,screen_age_seconds=times['now_game']-self.gate.world.game_clock,
+                                                   cursor_at_point=matched if type(matched) is bool else None,
                                                    source_sequence=self.gate.world.sequence))
         try:
             self.raw.click(position,ctrl=True,duration=duration,before_press=check_press)
@@ -670,7 +675,10 @@ class ScopedTrainingInput:
                            input_outcome_unverified=bool(receipt['prepress_checks']) and not isinstance(error,InputPreconditionRejected))
             raise
         receipt['input_confirmed']=True
-        self.gate.recorded_input('secondary_lock',secondary_target_id=permit['action']['target_id'],point=list(position))
+        sample=receipt['prepress_checks'][-1]
+        self.gate.recorded_input('secondary_lock',secondary_target_id=permit['action']['target_id'],point=list(position),
+                                 cursor_at_point=sample['cursor_at_point'],
+                                 screen_age_ms=round(1000*sample['screen_age_seconds'],2))
         return receipt
 
     def click(self, position=None, ctrl=False, duration=.04, *, before_press=None):

@@ -126,6 +126,7 @@ class CombatRuntime:
         self.world=self.frame=self.decision=None;self.identity=None;self.submitted_identity=None
         self.anchor_game=self.anchor_mono=None;self.context=None;self.target_context=None;self.mode=None
         self.lock=None;self.events=[];self.accepted_decisions=0;self.discarded_decisions=0;self.projections=0
+        self.viewport_discarded_jobs=0
         self.reload_view=reload_view_cycle if reload_view_cycle is not None else getattr(acquisition,'reload_cycle',None)
         self.reload_unit_validation=reload_unit_validation
         self.controller.reload_unit_validation=reload_unit_validation
@@ -1029,7 +1030,9 @@ class CombatRuntime:
         try:self.worker.poll()
         except Exception as error:
             self.events.append(dict(kind='viewport_discarded_job',reason=str(error)[:160]))
-        self.discarded_decisions+=1
+        # The old geometry was intentionally revoked. This job did not
+        # necessarily miss a planning deadline.
+        self.viewport_discarded_jobs+=1
         return True
 
     def accept_viewport(self,binding,sequence):
