@@ -20,6 +20,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wows_autopilot.vision import character_mean_score
+from wows_autopilot.post_battle_survey import SurveyDismissal
 
 NEXT = re.compile(r'下一场|继续战斗|进入战斗|再来一局|开始新战斗')
 LEAVE = re.compile(r'返回港口|回到港口|离开战斗|退出战斗')
@@ -43,7 +44,7 @@ def main():
     engine = RapidOCR(use_angle_cls=False)
     steps = []
 
-    def observe(name):
+    def read_screen(name):
         io.check()
         point = POINT(0, 0)
         bound = backend.binding
@@ -66,6 +67,10 @@ def main():
         # Automatic task stopped (an operator interaction outside the battle, user 2026-12-13).
         if os.environ.get('WOWS_AUTO_TASK') == '1' and (ROOT / 'output/auto-task-stop.json').exists():
             raise RuntimeError('auto task stop requested')
+
+    survey=SurveyDismissal()
+    def observe(name):
+        return survey.observe(read_screen,name,io.click,guard)
 
     def pick(lines, pattern):
         hits = [(t, p) for t, p in lines if pattern.search(t)]

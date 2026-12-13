@@ -12,11 +12,11 @@ class PortHoverTests(unittest.TestCase):
             return ([[x,38]]*4,text,.99)
         top=[response('加入战斗'),response('非对称战斗',720)]
         im=Image.new('RGB',(1920,1080))
-        engine=Mock(side_effect=[(top,None),([response('银币')],None),([],None)])
+        engine=Mock(side_effect=[(top,None),([response('银币')],None),([],None),([],None)])
         self.assertEqual(classify(im,engine),('clear_hover',(960,464)))
-        engine=Mock(side_effect=[(top,None),([response('X施里芬')],None)])
+        engine=Mock(side_effect=[(top,None),([response('X施里芬')],None),([],None)])
         self.assertEqual(classify(im,engine)[0],'queue')
-        engine=Mock(side_effect=[([top[0]],None),([response('X施里芬')],None),([],None)])
+        engine=Mock(side_effect=[([top[0]],None),([response('X施里芬')],None),([],None),([],None)])
         self.assertEqual(classify(im,engine),('unknown',None))
 
     def test_only_one_move_then_two_fresh_complete_identifications(self):
@@ -39,7 +39,7 @@ class PortHoverTests(unittest.TestCase):
         port=item('回到港口',768,900)
         other=item('再次战斗',1010,900)
         def classify_panel(title,buttons):
-            engine=Mock(side_effect=[([],None),([],None),([],None),(title,None),(buttons,None)])
+            engine=Mock(side_effect=[([],None),([],None),([],None),(buttons,None),(title,None)])
             return classify(im,engine)
         self.assertEqual(classify_panel(report,[other,port]),('return',(960,945)))
         self.assertEqual(classify_panel([],[port]),('unknown',None))
@@ -67,3 +67,53 @@ class PortHoverTests(unittest.TestCase):
             self.assertFalse(receipt.exists())
             backend.send.assert_called_once()
 
+
+    def test_post_battle_survey_only_dismisses_the_unambiguous_dialog(self):
+        im=Image.new('RGB',(1920,1080))
+        def row(t,y):return ([[768,y]]*4,t,.99)
+        q=row('您对刚刚进行的这场战斗满意度如何？',140)
+        close=row('关闭',600)
+        for lines,expected in (([q,close],'dismiss_survey'),([close],'unknown'),
+                               ([q,close,close],'unknown'),([q,row('提交',600)],'unknown')):
+            engine=Mock(side_effect=[([],None)]*3+[(lines,None),([],None)])
+            self.assertEqual(classify(im,engine)[0],expected)
+        with patch('tools.queue_asymmetric_port.time.sleep'):
+            io,check=Mock(),Mock()
+            observed=Mock(side_effect=[('dismiss_survey',(100,200))]*4+[('return',(10,20))]*2+[('queue',(1,2))]*2)
+            process_port(None,None,io,Mock(),check,observed,return_only=True)
+            self.assertEqual([a.args[0] for a in io.click.call_args_list],[(100,200),(10,20)])
+
+    def test_survey_overrides_port_bar_then_rechecks_mode_ship_and_queue(self):
+        def row(t,x,y=38):return ([[x,y]]*4,t,.99)
+        bar=[row('加入战斗',486),row('非对称战斗',720)]
+        ship=[row('X施里芬',100)]
+        panel=[row('您对刚刚进行的这场战斗满意度如何?',768,168),row('关闭',768,620)]
+        im=Image.new('RGB',(1920,1080))
+        for value in (panel,[]):
+            engine=Mock(side_effect=[(bar,None),(ship,None),(value,None)])
+            result=classify(im,engine)
+            self.assertEqual(result[0],'dismiss_survey' if value else 'queue')
+        with tempfile.TemporaryDirectory() as d, patch('tools.queue_asymmetric_port.time.sleep'):
+            path=Path(d)/'attempt.json'
+            observer=Mock(side_effect=[('dismiss_survey',(960,735))]*2+[('queue',(960,30))]*2)
+            io,check=Mock(),Mock()
+            process_port('id',path,io,Mock(),check,observer)
+            self.assertEqual([c.args[0] for c in io.click.call_args_list],[(960,735),(960,30)])
+            self.assertTrue(path.is_file())
+
+    def test_results_survey_never_uses_a_rating_or_a_stale_button(self):
+        from wows_autopilot.post_battle_survey import SurveyDismissal
+        q=('您对刚刚进行的这场战斗满意度如何？',(300,90))
+        first=[q,('非常满意',(200,200)),('关闭',(300,400))]
+        behind=[('继续战斗！',(600,500))]
+        click,guard=Mock(),Mock()
+        with patch('wows_autopilot.post_battle_survey.time.sleep'):
+            handler=SurveyDismissal()
+            self.assertEqual(handler.observe(Mock(side_effect=[first,first,behind]),'screen',click,guard),behind)
+            click.assert_called_once_with((300,400),before_press=guard)
+            with self.assertRaises(RuntimeError):
+                handler.observe(Mock(return_value=first),'menu',click,guard)
+            for changed in ([q,('关闭',(340,400))],behind,[q,('提交',(300,400))]):
+                with self.assertRaises(RuntimeError):
+                    SurveyDismissal().observe(Mock(side_effect=[first,changed]),'menu',click,guard)
+            self.assertEqual(click.call_count,1)
