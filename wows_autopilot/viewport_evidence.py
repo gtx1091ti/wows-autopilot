@@ -107,7 +107,10 @@ class ViewportEvidence:
             if max(w-cw,h-ch)<16:cw,ch=w,h
             candidate=ClientRect((w-cw)//2,(h-ch)//2,cw,ch)
             result=compare_views(projection,(w,h),candidate)
+            ref=projection['target_reference']
             return dict(kind='viewport_projection_review',source_frame=frame,
+                        reported_angle=ref['camera']['frustumAngle'],
+                        logical_size=[ref['stage']['width'],ref['stage']['height']],
                         client_size=[w,h],hypothesis_16_9=candidate.box,**result)
         except (KeyError,IndexError,TypeError,ValueError,ArithmeticError,np.linalg.LinAlgError):
             # This cannot interrupt the normal projection consumer.

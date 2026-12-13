@@ -42,7 +42,9 @@ def scan_results(grab,engine,snapshot,binding):
     fit=min(w/1920,h/1080)
     scales={s for s in (fit,m['ui_to_client_scale']) if 1/3<=s<=min(6,w/480,h/260)}
     if not scales:return []
-    depth=min(h//3,round(136*max(scales)))
+    # On build 13699633 the button size stays fixed in UI units, while
+    # its row moves with the results panel. Measure the component separately.
+    depth=min(h//3,max(round(136*max(scales)),round(.15*h)))
     strip=ClientRect(w//2,h-depth,w-w//2,depth)
     tile=grab(strip)
     if tile.size!=(strip.width,strip.height):return []
@@ -52,9 +54,11 @@ def scan_results(grab,engine,snapshot,binding):
         if bw<44 or bh<9 or area<.60*bw*bh:continue
         cx,cy=strip.left+x+bw/2,strip.top+y+bh/2
         for s in sorted(scales,key=lambda s:abs(bw/s-146)):
-            if not (138<=bw/s<=154 and 27<=bh/s<=35 and abs((h-cy)/s-80)<=6):continue
-            anchors=(w/2+622*s,w-338*s)
-            if min(abs(cx-a) for a in anchors)>6*s or cx-w/2<240*s:continue
+            if not (138<=bw/s<=154 and 27<=bh/s<=35):continue
+            fixed=abs((h-cy)/s-80)<=6 and min(abs(cx-a) for a in (w/2+622*s,w-338*s))<=6*s
+            panel=(s==m['ui_to_client_scale'] and
+                   abs(cx-.767*w-108*s)<=6*s and abs(cy-.85*h-82*s)<=6*s)
+            if not (fixed or panel) or cx-w/2<240*s:continue
             matches.append((cx,cy,s))
             break
     if len(matches)!=1:return []
@@ -66,18 +70,27 @@ def scan_results(grab,engine,snapshot,binding):
     for center,rect in zip((cx,w/2),reference):
         left,top=round(center-rect.width*s/2),round(cy-56*s)
         width,height=round(rect.width*s),round(rect.height*s)
-        if left<0 or top<0 or left+width>w or top+height>h:return []
-        physical.append(ClientRect(left,top,width,height))
+        # At 720p the last 13 pixels of context are below the desktop.
+        # Never capture outside the client or accept a cropped control.
+        if left<0 or top<0 or left+width>w or cy+18*s>h:return []
+        physical.append((ClientRect(left,top,width,min(height,h-top)),height))
     def normalized(rect):
-        region=physical[reference.index(rect)]
+        region,full_height=physical[reference.index(rect)]
         crop=grab(region)
         if crop.size!=(region.width,region.height):return None
+        if full_height>region.height:
+            from PIL import ImageOps
+            crop=ImageOps.expand(crop,border=(0,0,0,full_height-region.height))
+        if crop.size==(rect.width,rect.height):return crop
         return crop.resize((rect.width,rect.height),Image.Resampling.LANCZOS)
     checked=scan_buttons(normalized,engine,reference)
     if not checked:return []
     label,(u,v)=checked[0]
     origin=reference[0]
-    point=physical[0].client_point((u-origin.left,v-origin.top),(origin.width,origin.height))
+    region,full_height=physical[0]
+    point=(region.left+round((u-origin.left)*region.width/origin.width),
+           region.top+round((v-origin.top)*full_height/origin.height))
+    if not (0<=point[0]<w and 0<=point[1]<h):return []
     return [(label,point)]
 
 

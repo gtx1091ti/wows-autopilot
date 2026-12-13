@@ -41,6 +41,33 @@ class ResultButtonTests(TestCase):
         self.assertIsNone(button_regions(self.sample,self.binding))
 
     @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_windows_results_panel_recorded_offsets_and_partial_bottom_context(self):
+        # Client 13699633. Component positions measured in physical client
+        # pixels. Width and height do not follow the screen's aspect ratio.
+        measured=[(1280,720,1018,679),(1366,768,1084,720),(1280,960,1018,883),
+                  (1440,900,1140,832),(1680,720,1325,679),(1600,900,1263,832),
+                  (1536,864,1214,802),(1760,768,1386,720),(1320,880,1048,815)]
+        for w,h,x,y in measured:
+            with self.subTest(client=(w,h)):
+                self.binding.width,self.binding.height=w,h
+                self.sample['changes'][-1]['fields']['stage']['rows'][0].update(
+                    width=w,height=h,widthNotScaled=w,heightNotScaled=h,scale=1)
+                def grab(r):
+                    self.assertTrue(0<=r.left<r.box[2]<=w and 0<=r.top<r.box[3]<=h)
+                    tile=Image.new('RGB',(r.width,r.height))
+                    tile.paste((180,60,0),(x-r.left,y-r.top,x+146-r.left,y+31-r.top))
+                    return tile
+                def engine(img):
+                    self.assertEqual(img.shape[0],94)
+                    if img.shape[1]==236:
+                        self.assertTrue(img[56,114].any())
+                        return [([[114,56]]*4,'继续战斗!',.85)],None
+                    return [([[120,56]]*4,'回到港口',.85)],None
+                found=scan_results(grab,engine,self.sample,self.binding)
+                self.assertEqual(found[0][1][0],x+69)
+                self.assertLessEqual(abs(found[0][1][1]-(y+15)),1)
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
     def test_adaptive_result_crops_use_measured_component_and_return_label(self):
         from tests.test_viewport_matrix import SIZES,SCALES
         for w,h in SIZES:
