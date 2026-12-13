@@ -81,6 +81,19 @@ class DistributionTests(unittest.TestCase):
                 path.return_value = str(Path(folder)/'other.exe')
                 self.assertFalse(portable_service.ready())
 
+    @unittest.skipUnless(__import__('sys').platform == 'win32','Windows installer')
+    def test_windows_service_handle_can_outlive_lock(self):
+        import portable_service
+        from unittest.mock import Mock
+        busy = PermissionError('in use')
+        busy.winerror = 32
+        target = Mock()
+        target.rename.side_effect = [busy, busy, None]
+        with patch('portable_service.time.sleep') as wait:
+            portable_service.move_idle_install(target, Path('backup'))
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(target.rename.call_count, 3)
+
     def test_permanent_replay_survives_reinstall_and_is_visible_to_board(self):
         from tools.serve_battle_status import replay_path,archive_for
         with tempfile.TemporaryDirectory() as temp, patch.dict('os.environ', WOWS_GAME_ROOT=temp):

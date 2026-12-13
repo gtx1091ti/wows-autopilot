@@ -156,6 +156,20 @@ def stop_for_update(target):
     raise RuntimeError('The current service is still running')
 
 
+def move_idle_install(target, previous):
+    # The service lock is released before the Windows interpreter and its
+    # launcher have both finished closing handles inside this directory.
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            target.rename(previous)
+            return
+        except PermissionError as error:
+            if error.winerror not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise
+            time.sleep(.25)
+
+
 def install(game):
     target = game/'WoWSAutopilot'
     print('Installing WoWS Autopilot in', target, flush=True)
@@ -177,7 +191,7 @@ def install(game):
         if target.exists():
             stop_for_update(target)
             previous = game/('WoWSAutopilot-backup-'+str(time.time_ns()))
-            target.rename(previous)
+            move_idle_install(target, previous)
         try:
             stage.rename(target)
             subprocess.run([target/PYTHON.relative_to(ROOT),'-B','portable_service.py','enable'],

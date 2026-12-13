@@ -48,7 +48,7 @@ def build(destination):
     destination.mkdir(parents=True, exist_ok=False)
     root = destination/'WoWSAutopilot'
     deploy.stage(root)
-    (root/'version.txt').write_text('1.0.2',encoding='ascii')
+    (root/'version.txt').write_text('1.0.3',encoding='ascii')
     shutil.copyfile(deploy.ROOT/'portable_service.py',root/'portable_service.py')
     (destination/'Install.cmd').write_text(
         '@echo off\ncd /d "%~dp0WoWSAutopilot" || exit /b 1\n'
