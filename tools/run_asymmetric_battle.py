@@ -79,6 +79,8 @@ def main(argv=None):
     from wows_autopilot.replay_retention import compact, snapshots
     packing = os.environ.get('WOWS_REPLAY_ONLY','1') == '1'
     previous = snapshots(ROOT) if packing else set()
+    if packing and (ROOT/'evidence/telemetry/trials'/plan['capture_id']/'battle-sandbox.jsonl.gz').exists():
+        raise ValueError('replay already exists, cannot reuse capture')
     report = host.main(call,battle_mode='asymmetric',plan_path=Path(args.plan))
     if packing and isinstance(report,dict) and report.get('capture_id')==plan.get('capture_id'):
         count=compact(ROOT,host.SOURCE,report['capture_id'],previous)

@@ -27,6 +27,14 @@ REGIONS = {
 }
 
 
+def hud_box(box, size, anchor):
+    # Reference UI layout. Keep shapes square and anchor each panel separately.
+    w,h=size
+    scale=h/1440
+    shift=(w-2560*scale)*anchor
+    return tuple(round(v*scale+(shift if i%2==0 else 0)) for i,v in enumerate(box))
+
+
 def normalize(text):
     return re.sub(r'\s+', '', text)
 
@@ -105,7 +113,8 @@ class PortReader:
         width, height = frame.size
         regions = {}
         for name, box in REGIONS.items():
-            scaled = tuple(round(v * (width / 2560 if i % 2 == 0 else height / 1440)) for i, v in enumerate(box))
+            anchor={'mode':.5,'ship':1}.get(name,0)
+            scaled=hud_box(box,frame.size,anchor)
             crop = frame.crop(scaled)
             # Match this version's PIL-based LoadImage path: RGB, not BGR.
             numeric = name in ('daily_amount', 'next_box_remaining') or name.startswith('threshold_')
@@ -116,7 +125,7 @@ class PortReader:
                 values.append({'text': text, 'confidence': float(confidence) if numeric else character_mean_score(text, confidence),
                                'raw_model_score': float(confidence),
                                'score_kind': 'minimum_digit_score' if numeric else 'mean_character_score',
-                               'center': [center[0] * 2560 / width, center[1] * 1440 / height]})
+                               'center': [(center[0]-width*anchor)*1440/height+2560*anchor, center[1]*1440/height]})
             regions[name] = values
         return {'source': 'local_ocr_actual_frame', 'frame_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
                 'frame_size': [width, height], 'processing_ms': (time.perf_counter() - start) * 1000,

@@ -27,7 +27,8 @@ def compact(root, probe, capture, existing_packed):
         raise ValueError('invalid capture identity')
     trials = (root/'evidence/telemetry/trials').resolve()
     folder = (trials/capture).resolve()
-    if folder.parent != trials or folder.name != capture:
+    if (folder.parent != trials or folder.name != capture or
+            not trials.is_relative_to(root.resolve()) or (trials/capture).is_junction()):
         raise ValueError('invalid capture directory')
     replay = folder/REPLAY
     if replay.is_symlink() or not replay.is_file():
@@ -55,6 +56,11 @@ def compact(root, probe, capture, existing_packed):
     if any(path.is_symlink() or path.is_junction() or not path.resolve().is_relative_to(folder)
            for path in paths):
         raise ValueError('capture contains external paths')
+    extras = [path for path in paths if path.is_file() and
+              path.relative_to(folder).as_posix() not in manifest['files'] and
+              path.name not in ('battle-archive-manifest.json','storage-compression.json')]
+    if extras:
+        raise ValueError('unrecognized file added after archive seal')
     status = probe/f'journal-{capture}-status.json'
     journals = [probe/f'journal-{capture}-{suffix}' for suffix in ('full.jsonl','projection.jsonl')]
     journals.append(probe/f'terminal-journal-{capture}.jsonl')

@@ -7,7 +7,7 @@ import re
 import time
 from pathlib import Path
 
-from .vision import PortReader, character_mean_score
+from .vision import PortReader, character_mean_score, hud_box
 
 
 class BattleHudReader:
@@ -19,9 +19,13 @@ class BattleHudReader:
         from PIL import Image, ImageOps
         start = time.perf_counter()
         image = Image.open(path).convert('RGB')
-        image = image.resize((2560,1440),Image.Resampling.LANCZOS)
+        def crop_panel(box):
+            centre=(box[0]+box[2])/2
+            anchor=0 if centre<640 else 1 if centre>1920 else .5
+            panel=image.crop(hud_box(box,image.size,anchor))
+            return panel.resize((box[2]-box[0],box[3]-box[1]),Image.Resampling.LANCZOS)
         def region(box, numeric=True, channel=None, invert=False):
-            crop = image.crop(box)
+            crop = crop_panel(box)
             if channel is not None:
                 crop = Image.fromarray(np.asarray(crop)[:, :, channel]).convert('RGB')
             if invert:
@@ -38,7 +42,7 @@ class BattleHudReader:
         }
         # Speed text moves vertically as the ship accelerates. Locate the line,
         # then recognize with padding; tight detector crops were clipping glyphs.
-        speed_crop = image.crop((388, 1185, 480, 1344))
+        speed_crop = crop_panel((388, 1185, 480, 1344))
         rows, _ = self.ocr.engine(np.asarray(speed_crop))
         for bounds, text, score in rows or []:
             if not re.search(r'kts', text, re.I):
@@ -77,7 +81,7 @@ class BattleHudReader:
             if row['text'].isdigit() and row['score'] >= .9 and int(row['text']) <= 9:
                 parsed['hydro_charges'] = int(row['text'])
         def green_fraction(box):
-            a = np.asarray(image.crop(box)).astype('int16')
+            a = np.asarray(crop_panel(box)).astype('int16')
             return float(((a[:, :, 1] > 100) & (a[:, :, 1] > a[:, :, 0] * 1.35) &
                           (a[:, :, 1] > a[:, :, 2] * 1.1)).mean())
         raw['hydro_green_fraction'] = green_fraction((1543, 1324, 1618, 1400))

@@ -73,11 +73,13 @@ def indicator_state(visible, since, now):
     return {'alpha': min(max(1-e, 0), 1), 'scale': 1+e, 'hotkey_alpha': min(max(1-e, 0), 1), 'settled': t >= 1}
 
 
-def layout(client_height):
+def layout(client_height,client_width=None):
     """Client-pixel rectangles of the icon slot and its hotkey (to the left of the P indicator)."""
     k = client_height/REFERENCE_HEIGHT
     icon_right = PANEL_LEFT-ATBA_WIDTH-GROUP_MARGIN-GROUP_MARGIN
-    return {'scale': k, 'icon_right': icon_right*k, 'slot_top': (SLOT_BOTTOM-SLOT_SIZE)*k,
+    # The toolbar is anchored to the horizontal centre, not to the left edge.
+    offset=0 if client_width is None else (client_width-1920*k)/2
+    return {'scale': k, 'icon_right': max(50*k,icon_right*k+offset), 'slot_top': (SLOT_BOTTOM-SLOT_SIZE)*k,
             'slot_bottom': SLOT_BOTTOM*k}
 
 
@@ -374,9 +376,9 @@ class OperatorControl:
                     rect, origin = W.RECT(), W.POINT(0, 0)
                     self.user.GetClientRect(self.game_hwnd, C.byref(rect))
                     self.user.ClientToScreen(self.game_hwnd, C.byref(origin))
-                    geometry = layout(rect.bottom-rect.top)
+                    geometry = layout(rect.bottom-rect.top, rect.right-rect.left)
                     key = (round(state['alpha'], 3), round(state['scale'], 3), round(state['hotkey_alpha'], 3),
-                           origin.x, origin.y, rect.bottom)
+                           origin.x, origin.y, rect.right, rect.bottom)
                     if key != last:
                         frame = art.frame(state)
                         k = geometry['scale']

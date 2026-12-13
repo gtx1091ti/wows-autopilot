@@ -150,8 +150,7 @@ def ensure_port():
         if 0<=time.time()-mod.get('at',0)<=10:
             if mod.get('in_battle') is True:raise RuntimeError('active battle')
             window=game_window()
-            if (mod.get('in_battle') is False and status.get('game_window')==user.GetForegroundWindow()
-                    and window and window[0]==status.get('game_window')
+            if (mod.get('in_battle') is False and window and window[0]==user.GetForegroundWindow()
                     and probe.get('state')=='paused' and (PROBE/'pause.json').exists()):
                 subprocess.run([str(runtime),'tools/bind_foreground_game.py'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
                 subprocess.run([str(runtime),'tools/vm_runtime.py','verify','--client'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
