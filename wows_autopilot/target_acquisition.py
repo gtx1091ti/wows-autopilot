@@ -237,9 +237,18 @@ class TargetAcquisition:
             # choose it; after confirmed lock, the next owner moves to preaim.
             # Never repeatedly center the body while waiting for lock ACK.
             error=(xy[0]-stage['width']/2,xy[1]-stage['height']/2)
-            if not self.scope_body_captured and max(abs(v) for v in error)>8*stage['height']/1080:
+            # Keep the native 16:9 branch exact. On other aspects a change
+            # of height alone need not change the apparent scale of a point.
+            threshold=8*stage['height']/1080
+            gain=None
+            if not self.scope_body_captured and stage['width']*9!=stage['height']*16:
                 gain=scope_pixels_per_count((stage['width'],stage['height']),camera['frustumAngle'],
-                                             self.scope_camera_reference)
+                                            self.scope_camera_reference)
+                threshold=8*gain[0]/self.scope_camera_reference['pixels_per_count'][0]
+            if not self.scope_body_captured and max(abs(v) for v in error)>threshold:
+                if gain is None:
+                    gain=scope_pixels_per_count((stage['width'],stage['height']),camera['frustumAngle'],
+                                                self.scope_camera_reference)
                 counts=tuple(error[i]/gain[i] for i in (0,1))
                 self.route='scope_body_capture';self.generation+=1
                 self.trajectory.observe((self.context,'scope_body',self.generation),reply['projection_tick'],
