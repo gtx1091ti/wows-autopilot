@@ -33,6 +33,33 @@ def download(url, path):
     return path
 
 
+def configure_vision(root, env):
+    """Only the build machine imports ORT, to read the original character metadata."""
+    scripts = root/'.venv/Scripts'
+    package = scripts/'packages/rapidocr_onnxruntime'
+    source = package/'utils.py'
+    verify(source,'79771fff1c3155b907f2b15c62d02af7b4e0ed0d9681a4ec816a46ade06ab873')
+    model = package/'models/ch_PP-OCRv3_rec_infer.onnx'
+    subprocess.run([scripts/'python.exe','-B','-c',
+        'import sys, onnxruntime as ort; from pathlib import Path; p=Path(sys.argv[1]); '
+        'chars=ort.InferenceSession(str(p)).get_modelmeta().custom_metadata_map["character"]; '
+        'assert len(chars.splitlines())>6000; p.with_suffix(".characters").write_bytes(chars.encode("utf8"))',
+        model],cwd=root,env=env,check=True)
+    text=source.read_text(encoding='utf8')
+    text=text[:text.index('from onnxruntime import')] + text[text.index('from PIL import'):]
+    text=(text[:text.index('class OrtInferSession(')] +
+          '# Modified for WoWS Autopilot: use the OpenCV CPU backend.\n'
+          'from wows_autopilot.opencv_ocr import OpenCVSession as OrtInferSession\n\n' +
+          text[text.index('class ONNXRuntimeError('):])
+    source.write_text(text,encoding='utf8',newline='\n')
+    subprocess.run([scripts/'python.exe','-B','-c',
+        'import sys, numpy as np; sys.modules["onnxruntime"]=None; '
+        'from rapidocr_onnxruntime import RapidOCR; ocr=RapidOCR(use_angle_cls=False); '
+        'ocr(np.zeros((360,640,3),dtype=np.uint8)); '
+        'ocr.text_recognizer([np.zeros((48,320,3),dtype=np.uint8)])'],
+        cwd=root,env=env,check=True)
+
+
 def build(destination):
     if sys.version_info[:2] != (3, 13) or sys.platform != 'win32':
         raise RuntimeError('Build with Windows CPython 3.13 x64')
@@ -48,7 +75,7 @@ def build(destination):
     destination.mkdir(parents=True, exist_ok=False)
     root = destination/'WoWSAutopilot'
     deploy.stage(root)
-    (root/'version.txt').write_text('1.0.5',encoding='ascii')
+    (root/'version.txt').write_text('1.0.6',encoding='ascii')
     subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
                     deploy.ROOT/'installer/Build.ps1','-UpdaterOnly','-Output',root/'updater.bin'],check=True)
     (root/'Update.cmd').write_text(
@@ -83,9 +110,7 @@ def build(destination):
                         '--no-compile','--only-binary=:all:','--no-deps','-r',root/f'requirements-{name}.txt',
                         '--target',scripts/'packages'], check=True)
     env = dict(os.environ, PATH=os.environ['SystemRoot']+r'\System32')
-    subprocess.run([root/'.venv/Scripts/python.exe','-B','-c',
-                    'from rapidocr_onnxruntime import RapidOCR; RapidOCR(use_angle_cls=False)'],
-                   cwd=root, env=env, check=True)
+    configure_vision(root, env)
     subprocess.run([root/'.venv-runtime/Scripts/python.exe','-B','-c','import solver, portable_service'],
                    cwd=root, env=env, check=True)
     subprocess.run([root/'.venv-runtime/Scripts/python.exe','-B','solver.py','verify'],

@@ -175,7 +175,11 @@ def main():
             if child:
                 time.sleep(.8)
                 if child.poll() is not None:raise RuntimeError('dashboard failed to start, check port')
-            run([RUNTIME,'-u','tools/auto_task_daemon.py'])
+            try:
+                run([RUNTIME,'-X','faulthandler','-X','utf8','-u','tools/auto_task_daemon.py'])
+            except subprocess.CalledProcessError as error:
+                print(f'daemon exit: {error.returncode} (0x{error.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
+                raise
         finally:
             if child and child.poll() is None:
                 child.terminate()

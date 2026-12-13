@@ -1,3 +1,8 @@
+The Windows distribution modifies rapidocr-onnxruntime 1.2.3 utils.py at
+build time to load the supplied models with OpenCV DNN. Recognition labels
+come from the original recognition model metadata. The package's original
+license and attribution are retained in the distribution.
+
 # Format references
 
 The terrain decoder follows the TRB/RLE format documented in
