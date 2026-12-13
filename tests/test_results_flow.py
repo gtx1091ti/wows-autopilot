@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.leave_dead_battle import request_again
-from wows_autopilot.continuation import Continuation, request_record, review_results, review_terminal
+from tools.leave_dead_battle import request_again, open_spectator_menu
+from wows_autopilot.continuation import Continuation, request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.port_observation import inspect_continuation, inspect_port
 
 
@@ -128,6 +128,35 @@ class ResultsFlowTests(unittest.TestCase):
         row['webBrowserGlobalState']=dict(state='empty',count=0)
         row['surveyData']=dict(state='observed',count=1,rows=[dict(answered=False)])
         self.assertFalse(check())
+
+    def test_spectator_screen_can_only_open_and_modal_can_only_be_reviewed(self):
+        s=deepcopy(self.first)
+        s['in_battle']=True
+        row=s['changes'][-1]['fields']
+        row.update(battle=True,ended=False,own=dict(alive=False,respawn=0))
+        window=row['windowManager']['rows'][0]['windows']
+        def review():
+            return tuple(fn(self.state(s),serial=1,now=s['at'],build='13699633')
+                         for fn in (review_open_exit,review_terminal))
+        window['top']='Battle'
+        self.assertEqual(review(),(True,False))
+        row['own']['respawn']=10
+        self.assertEqual(review(),(False,False))
+        row['own']['respawn']=0
+        window['top']='ConfirmExitGameModalWindow'
+        self.assertEqual(review(),(False,False))
+        window['top']='ConfirmExitBattleModalWindow'
+        self.assertEqual(review(),(False,True))
+        row['continuousBattleEnter']['rows'][0]['warningReasons']=4
+        self.assertEqual(review(),(False,False))
+
+    def test_only_one_escape_on_two_consistent_spectator_heartbeats(self):
+        press=Mock()
+        for after in (None,self.first,dict(self.second,battle_serial=2),dict(self.second,session=77)):
+            self.assertFalse(open_spectator_menu(Mock(side_effect=[self.first,after]),press,pause=lambda _:None))
+        press.assert_not_called()
+        self.assertTrue(open_spectator_menu(Mock(side_effect=[self.first,self.second]),press,pause=lambda _:None))
+        press.assert_called_once_with('escape')
 
     def test_wrong_serial_does_not_downgrade_to_single_source(self):
         c=Continuation.from_log(request_record(self.first,self.now),('client',2),100)

@@ -43,12 +43,24 @@ def review_terminal(current, *, serial, now, build):
     snapshot, view=current
     if view.get('phase')=='results':
         return review_results(current,serial=serial,now=now,build=build)
+    return _review_exit(current,serial,now,build,False)
+
+
+def review_open_exit(current, *, serial, now, build):
+    """Allow opening the observed spectator menu, never a click or a queue."""
+    return bool(current) and _review_exit(current,serial,now,build,True)
+
+
+def _review_exit(current,serial,now,build,opening):
+    snapshot,view=current
     if (type(serial) is not int or serial<1 or snapshot.get('battle_serial')!=serial or
             snapshot.get('in_battle') is not True):
         return False
     row=inspect_continuation(snapshot,session=snapshot.get('session'),now=now,build=build)
-    if (row['phase'] not in ('sunk','battle_ended') or row.get('warning_mask')!=0
-            or row.get('top')!='ConfirmExitBattleModalWindow'):
+    allowed=('sunk',) if opening else ('sunk','battle_ended')
+    expected='Battle' if opening else 'ConfirmExitBattleModalWindow'
+    if (row['phase'] not in allowed or row.get('warning_mask')!=0 or row.get('top')!=expected
+            or view.get('phase')!=row['phase'] or view.get('top')!=expected):
         return False
     fields=snapshot['changes'][-1]['fields']
     survey=fields.get('surveyData')

@@ -2,8 +2,8 @@
 from .viewport_contract import ClientRect, validate_stage_client_mapping
 
 
-def _layout(snapshot,binding):
-    if not snapshot or snapshot.get('in_battle') is not False or not snapshot.get('changes'):
+def _layout(snapshot,binding,*,in_battle=False):
+    if not snapshot or snapshot.get('in_battle') is not in_battle or not snapshot.get('changes'):
         return None
     fields=snapshot['changes'][-1]['fields']
     stage=fields.get('stage') or {}
@@ -14,6 +14,55 @@ def _layout(snapshot,binding):
         return validate_stage_client_mapping({'components':{'global':{'stage':[{'data':raw}]}}},binding)
     except ValueError:
         return None
+
+
+def scan_exit_again(grab,engine,snapshot,binding):
+    """Inspect the spectator modal's accent button, never its Yes/No pair."""
+    if not snapshot or snapshot.get('in_battle') is not True or not snapshot.get('changes'):
+        return []
+    fields=snapshot['changes'][-1].get('fields') or {}
+    manager=fields.get('windowManager') or {}
+    rows=manager.get('rows') or []
+    if (manager.get('state')!='observed' or manager.get('count')!=1 or len(rows)!=1
+            or (rows[0].get('windows') or {}).get('top')!='ConfirmExitBattleModalWindow'):
+        return []
+    w,h=binding.width,binding.height
+    layout=_layout(snapshot,binding,in_battle=True)
+    if layout:
+        sx,sy=layout['scale_x'],layout['scale_y']
+    elif ('stage' not in fields and (w,h)==(1920,1080)
+          and binding.coordinate_space=='physical_client_pixels' and binding.dpi==96):
+        # The original 13699633 probe omitted stage from spectator snapshots.
+        sx=sy=1.
+    else:
+        return []
+    left,top=round(w/2+40*sx),round(h/2-180*sy)
+    width,height=round(240*sx),round(360*sy)
+    if min(left,top)<0 or min(width,height)<1 or left+width>w or top+height>h:return []
+    rect=ClientRect(left,top,width,height)
+    tile=grab(rect)
+    if tile is None or tile.size!=(width,height):return []
+    import cv2
+    import numpy as np
+    from PIL import Image
+    from .vision import character_mean_score
+    if tile.size!=(240,360):tile=tile.resize((240,360),Image.Resampling.LANCZOS)
+    img=np.asarray(tile.convert('RGB'))[:,:,::-1].copy()
+    mask=cv2.inRange(img,(0,35,140),(50,115,245))
+    candidates=[box for box in cv2.connectedComponentsWithStats(mask)[2][1:].tolist() if box[4]>200]
+    if len(candidates)!=1:return []
+    x,y,bw,bh,area=candidates[0]
+    cx,cy=x+bw/2,y+bh/2
+    if not (124<=bw<=134 and 27<=bh<=35 and .60*bw*bh<=area<=bw*bh
+            and abs(cx-112.5)<=6 and abs(cy-183.5)<=10):return []
+    labels=[]
+    for quad,text,score in engine(img)[0] or ():
+        if ''.join(text.split()).rstrip('!！') not in ('继续战斗','再次战斗'):continue
+        if character_mean_score(text,score)<.90:return []
+        u,v=(sum(point[i] for point in quad)/4 for i in (0,1))
+        if not (abs(u-cx)<=bw*.2 and abs(v-cy)<=bh*.25):return []
+        labels.append(('继续战斗',rect.client_point((u,v),tile.size)))
+    return labels if len(labels)==1 else []
 
 
 def button_regions(snapshot,binding):

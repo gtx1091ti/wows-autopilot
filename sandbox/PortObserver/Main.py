@@ -93,7 +93,7 @@ def sample(hub, cc, terminal=False):
             ('webBrowserGlobalState', ('browserHasControl',)),
             ('surveyData', ('type', 'answered')), ('battleResultsStructured', ('shipId',)),
             ('continuousBattleEnter', ('warningReasons',)), ('stage', ('width', 'height', 'scale', 'widthNotScaled', 'heightNotScaled'))):
-        if terminal and name not in ('windowManager', 'battleResultsStructured', 'continuousBattleEnter',
+        if terminal and name not in ('windowManager', 'battleResultsStructured', 'continuousBattleEnter','stage',
                                      'surveyData', 'gamefaceGlobalState', 'webBrowserGlobalState'):
             continue
         entry = {}

@@ -1,11 +1,9 @@
-"""Leave a finished battle (own ship sunk, or the match ended) through "继续战斗！".
+"""Request another battle from a verified results screen or spectator dialog.
 
-Port "自动任务" (feedback.md 40): both the post-battle screen and the Escape menu of a sunk ship
-offer "回到港口" and "继续战斗！"; the latter goes straight into the next battle. The helper first
-reads the current screen; only when no exit button is visible does it press Escape once and read
-again. It clicks, in priority order, a next-battle button, else a return-to-port button, then any
-confirmation. The verified results layout records only a button check. Exit 0 when a button was clicked
-(the JSON result names it), 2 when nothing recognizable was shown.
+The observer path uses distinct UI heartbeats and small visual checks. It never
+presses a generic confirmation. The legacy full-screen path is available only
+without PortObserver and outside results-only mode. Exit 0 records a submitted
+action. The calling daemon verifies a new battle independently.
 """
 import argparse
 import ctypes as C
@@ -23,9 +21,9 @@ from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import SurveyDismissal
 from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
-from wows_autopilot.continuation import request_record, review_results, review_terminal
+from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.runtime_paths import probe_directory
-from wows_autopilot.results_view import scan_results
+from wows_autopilot.results_view import scan_results, scan_exit_again
 
 NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
 LEAVE = re.compile(r'^(?:返回港口|回到港口|离开战斗|退出战斗)$')
@@ -35,6 +33,22 @@ CONFIRM = re.compile(r'^(确定|确认|是|离开|返回港口|退出)$')
 def unique_label(lines, pattern):
     hits=[(t,p) for t,p in lines if pattern.fullmatch(t)]
     return hits[0] if len(hits)==1 else None
+
+
+def open_spectator_menu(check,press,*,pause=time.sleep):
+    """Two distinct heartbeats on the same spectator screen before one Escape."""
+    prior=check()
+    if not prior:return False
+    pause(.55)
+    current=check()
+    if (not current or current['session']!=prior['session']
+            or current['battle_serial']!=prior['battle_serial']
+            or current['changes'][-1]['seq']!=prior['changes'][-1]['seq']
+            or current['seq']<=prior['seq'] or current['at']<=prior['at']):
+        return False
+    press('escape')
+    pause(1.1)
+    return True
 
 
 def request_again(read, check, click, *, pause=time.sleep, clock=time.time, output=None):
@@ -106,7 +120,7 @@ def main():
         io.check()
         point = POINT(0, 0)
         bound = backend.binding
-        if args.results_only is not None:
+        if args.results_only is not None or (flow is not None and name in ('results','results-confirm')):
             def grab(rect):
                 io.check()
                 with physical_client_coordinates(backend.user):
@@ -117,8 +131,11 @@ def main():
                                         all_screens=True)
                     io.check()
                     return tile
-            lines=scan_results(grab,engine,latest,bound)
-            steps.append(dict(step=name,button_pair=bool(lines),observation=observe_phase()))
+            modal=latest is not None and latest.get('in_battle') is True
+            scan=scan_exit_again if modal else scan_results
+            lines=scan(grab,engine,latest,bound)
+            steps.append(dict(step=name,button_pair=bool(lines) if not modal else None,
+                              spectator_button=bool(lines) if modal else None,observation=observe_phase()))
             return lines
         with physical_client_coordinates(backend.user):
             if not backend.user.ClientToScreen(bound.hwnd, C.byref(point)):
@@ -178,6 +195,20 @@ def main():
             result['state']=request_again(read_screen,check_screen,click_again)
             result['next_battle']=result['state']=='requested'
             return 0 if result['next_battle'] else 2
+        if flow is not None:
+            def spectator():
+                current=guard()
+                if review_open_exit(current,serial=initial_battle,now=time.time(),build=flow.build):
+                    return current[0]
+                return None
+            if not check_screen():
+                result['escape_pressed']=open_spectator_menu(spectator,io.key_pulse)
+            result['state']=request_again(read_screen,check_screen,click_again)
+            result['next_battle']=result['state']=='requested'
+            if (not result['next_battle'] and result['escape_pressed'] and
+                    check_screen() and latest.get('in_battle') is True):
+                io.key_pulse('escape')
+            return 0 if result['next_battle'] else 2
         lines = observe('screen')
         choice = unique_label(lines, NEXT) or unique_label(lines, LEAVE)
         if choice is None:
@@ -193,10 +224,6 @@ def main():
                 io.key_pulse('escape')  # close the menu again; nothing recognizable
             result['state'] = 'no_exit_button'
             return 2
-        if flow is not None and NEXT.fullmatch(choice[0]):
-            result['state']=request_again(read_screen,check_screen,click_again)
-            result['next_battle']=result['state']=='requested'
-            return 0 if result['next_battle'] else 2
         guard()
         if NEXT.search(choice[0]):
             print(request_record(latest,time.time()),flush=True)

@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 from PIL import Image
 
-from wows_autopilot.results_view import button_regions, check_pair, scan_buttons, scan_results
+from wows_autopilot.results_view import button_regions, check_pair, scan_buttons, scan_results, scan_exit_again
 
 
 class ResultButtonTests(TestCase):
@@ -39,6 +39,42 @@ class ResultButtonTests(TestCase):
         stage=self.sample['changes'][-1]['fields']['stage']['rows'][0]
         stage.update(width=1536,height=864,scale=1.25)
         self.assertIsNone(button_regions(self.sample,self.binding))
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_recorded_exit_battle_button_separate_from_the_results_pair(self):
+        self.sample['in_battle']=True
+        fields=self.sample['changes'][-1]['fields']
+        manager=fields['windowManager']['rows'][0]['windows']
+        manager['top']='ConfirmExitBattleModalWindow'
+        stage=fields.pop('stage')
+        # Measured in the guest twice at sequences 2354 and 2355.
+        tile=Image.new('RGB',(240,360))
+        tile.paste((190,60,0),(48,168,177,199))
+        grab=Mock(return_value=tile)
+        hit=([[108,183]]*4,'继续战斗!',.969*5/6)
+        engine=Mock(return_value=([hit],None))
+        def scan():return scan_exit_again(grab,engine,self.sample,self.binding)
+        self.assertEqual(scan(),[('继续战斗',(1108,543))])
+        self.assertEqual(grab.call_args.args[0].box,(1000,360,1240,720))
+        self.binding.width=1600
+        self.assertFalse(scan())
+        self.binding.width=1920
+        fields['stage']=stage
+        self.assertEqual(scan(),[('继续战斗',(1108,543))])
+        for lines in ([hit,hit],[([[108,183]]*4,'确认',.99)],[([[108,183]]*4,'继续战斗!',.3)],
+                      [([[200,183]]*4,'继续战斗!',.98)]):
+            engine.return_value=(lines,None)
+            self.assertFalse(scan())
+        engine.return_value=([hit],None)
+        manager['top']='ConfirmExitGameModalWindow'
+        self.assertFalse(scan())
+        manager['top']='ConfirmExitBattleModalWindow'
+        tile.paste((190,60,0),(15,60,144,91))
+        self.assertFalse(scan())
+        stage['rows'][0]['width']=1921
+        grab.reset_mock()
+        self.assertFalse(scan())
+        grab.assert_not_called()
 
     @skipUnless(find_spec('cv2'),'packaged vision environment')
     def test_windows_results_panel_recorded_offsets_and_partial_bottom_context(self):
