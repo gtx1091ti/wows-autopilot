@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+"""Temporary ModsAPI port capability survey. No commands, screenshots or account data."""
+API_VERSION = 'API_v1.0'
+MOD_NAME = 'PortObserver'
+import datetime
+
+
+def stamp():
+    return (utils.timeNowUTC() - datetime.datetime(1970, 1, 1)).total_seconds()
+
+
+def scalar(value):
+    if value is None or isinstance(value, (bool, int, long)):
+        return value
+    if isinstance(value, float) and -1000000000000.0 < value < 1000000000000.0:
+        return value
+    if isinstance(value, (str, unicode)) and len(value) <= 80:
+        return value
+    return {'unsupported': type(value).__name__}
+
+
+def extract(component, keys):
+    result = {}
+    for key in keys:
+        try:
+            result[key] = scalar(getattr(component, key))
+        except Exception:
+            result[key] = {'unreadable': True}
+    return result
+
+
+def summary(component, key, top=False):
+    try:
+        seq = getattr(component, key)
+        if seq is None:
+            return {'absent': True}
+        row = {'count': len(seq)}
+        if top and len(seq):
+            row['top'] = scalar(seq[len(seq)-1])
+        return row
+    except Exception:
+        return {'unreadable': True}
+
+
+def port_api():
+    """Record public method names only. Never invoke a discovered method."""
+    methods = {}
+    for name, lookup in (('dock', lambda: dock), ('ui', lambda: ui), ('events', lambda: events),
+                         ('flash', lambda: flash), ('dataHub', lambda: dataHub), ('battle', lambda: battle)):
+        try:
+            module = lookup()
+            names = [k for k in dir(module) if not k.startswith('_') and len(k) < 96]
+            methods[name] = sorted(k for k in names if callable(getattr(module, k, None)))[:128]
+        except Exception:
+            methods[name] = None
+    return methods
+
+
+def sample(hub, cc):
+    out = {}
+    for name, keys in (
+            ('loginProgress', ('isConnected', 'doneLoading')),
+            ('shipSelection', ('currentShipId', 'isFitForBattleType')),
+            ('battleType', ('selected', 'type', 'battleTypeGameParamId', 'status')),
+            ('windowManager', ()), ('gamefaceGlobalState', ('gamefaceHasControl',)),
+            ('webBrowserGlobalState', ('browserHasControl',)),
+            ('surveyData', ('type', 'answered')), ('battleResultsStructured', ('shipId',)),
+            ('continuousBattleEnter', ()), ('stage', ('width', 'height', 'scale', 'widthNotScaled', 'heightNotScaled'))):
+        entry = {}
+        out[name] = entry
+        try:
+            key = getattr(cc, name)
+        except Exception:
+            entry['state'] = 'component_unavailable'
+            continue
+        try:
+            entities = hub.getEntityCollections(name)
+            if entities is None:
+                entry['state'] = 'no_collection'
+                continue
+            count = len(entities)
+            entry['count'] = count
+            if not count:
+                entry['state'] = 'empty'
+                continue
+            if count > (96 if name == 'battleType' else 8):
+                entry['state'] = 'overflow'
+                continue
+            rows = []
+            for entity in entities:
+                part = entity[key]
+                if name == 'battleType' and part.selected is False:
+                    continue
+                row = extract(part, keys)
+                if name == 'windowManager':
+                    row['windows'] = summary(part, 'windowQueue', True)
+                if name == 'battleType':
+                    row['denials'] = summary(part, 'fightButtonReasons')
+                if name == 'continuousBattleEnter':
+                    row['warnings'] = summary(part, 'warningReasons')
+                rows.append(row)
+            entry.update(state='observed', rows=rows)
+        except Exception as error:
+            entry['state'] = 'read_failed'
+            entry['error_type'] = type(error).__name__
+    return out
+
+
+class Observer(object):
+    def __init__(self):
+        self.session = stamp()
+        self.path = utils.getModDir().replace('\\', '/').rstrip('/') + '/port-observation.json'
+        self.seq = 0
+        self.battle = False
+        self.next_at = 0.
+        self.last = None
+        self.history = []
+        self.ui_events = []
+        self.event_count = 0
+        self.sfm = False
+        self.methods = {}
+        self.alive = True
+        try:
+            self.methods = port_api()
+        except Exception:
+            pass
+        try:
+            events.onSFMEvent(self.on_ui_event)
+            self.sfm = True
+        except Exception:
+            pass
+        self.handle = callbacks.perTick(self.tick)
+        events.onBattleShown(self.enter)
+        events.onBattleQuit(self.leave)
+
+    def on_ui_event(self, name, *args):
+        # Do not inspect event payloads, controls, chat, or key presses.
+        if not self.alive or self.battle or not isinstance(name, (str, unicode)):
+            return
+        self.event_count += 1
+        if len(name) > 64 or not name.replace('_', '').isalnum():
+            return
+        low = name.lower()
+        if not any(word in low for word in ('port', 'survey', 'window', 'dock', 'battle',
+                                           'balancer', 'queue', 'login', 'matchmaking')):
+            return
+        self.ui_events = (self.ui_events + [dict(name=name, at=stamp())])[-16:]
+
+    def enter(self, *args):
+        self.last = None
+        self.history = []
+        self.battle = True
+        self.next_at = 0.
+
+    def leave(self, *args):
+        self.battle = False
+        self.next_at = 0.
+
+    def tick(self, *args):
+        if not self.alive:
+            return
+        now = utils.getTimeFromGameStart()
+        if now < self.next_at:
+            return
+        self.next_at = now + (2. if self.battle else .5)
+        try:
+            snapshot = {'battle': True} if self.battle else sample(dataHub, constants.UiComponents)
+            if not self.battle:
+                try:
+                    snapshot['active_ship'] = scalar(dock.getActiveShipId())
+                except Exception:
+                    snapshot['active_ship'] = {'unreadable': True}
+            at = stamp()
+            self.seq += 1
+            if snapshot != self.last:
+                self.history = (self.history + [dict(at=at, seq=self.seq, fields=snapshot)])[-8:]
+                self.last = snapshot
+            payload = dict(schema=1, session=self.session, at=at, seq=self.seq, in_battle=self.battle,
+                           changes=self.history, read_only=True, public_methods=self.methods,
+                           sfm_subscribed=self.sfm, sfm_count=self.event_count, ui_events=self.ui_events)
+            encoded = utils.jsonEncode(payload)
+            handle = open(self.path, 'w')
+            try:
+                handle.write(encoded)
+            finally:
+                handle.close()
+        except Exception:
+            self.next_at = now + 5.
+
+
+instance = Observer()
+
+
+def onDel(_instance=instance):
+    _instance.alive = False
+    callbacks.cancel(_instance.handle)
