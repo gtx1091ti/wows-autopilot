@@ -45,7 +45,8 @@ def main(argv=None):
                 vision_python=ROOT/'.venv/Scripts/python.exe'
                 try:
                     subprocess.run([str(vision_python),'-X','utf8','-X','faulthandler','-u',
-                                    str(ROOT/'tools/queue_asymmetric_port.py'),staged_id,'--source',str(host.SOURCE)],check=True)
+                                    str(ROOT/'tools/queue_asymmetric_port.py'),staged_id,'--source',str(host.SOURCE)],
+                                   check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
                 except subprocess.CalledProcessError as exc:
                     print(f'port worker exit: {exc.returncode} (0x{exc.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
                     raise

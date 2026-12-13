@@ -172,14 +172,16 @@ def main():
             run([RUNTIME,'tools/bind_foreground_game.py'])
             run([RUNTIME,'tools/vm_runtime.py','verify','--client'])
             return run([RUNTIME,'tools/run_asymmetric_battle.py','--execute','--next-battle','--auto-queue','--queue-wait-seconds','600'])
-        run([RUNTIME,'tools/vm_runtime.py','verify'])
-        child=subprocess.Popen(board) if args.mode=='start' else None
+        background=getattr(subprocess,'CREATE_NO_WINDOW',0)
+        run([RUNTIME,'tools/vm_runtime.py','verify'],creationflags=background)
+        child=subprocess.Popen(board,creationflags=background) if args.mode=='start' else None
         try:
             if child:
                 time.sleep(.8)
                 if child.poll() is not None:raise RuntimeError('dashboard failed to start, check port')
             try:
-                run([RUNTIME,'-X','faulthandler','-X','utf8','-u','tools/auto_task_daemon.py'])
+                run([RUNTIME,'-X','faulthandler','-X','utf8','-u','tools/auto_task_daemon.py'],
+                    creationflags=background)
             except subprocess.CalledProcessError as error:
                 print(f'daemon exit: {error.returncode} (0x{error.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
                 raise

@@ -77,7 +77,8 @@ def verify(client):
     load_main_pipeline(ROOT,max_shots=1,max_engagement_range_km=16,require_fast_weapon=True)
     load_default_static_maps()
     from wows_autopilot.alpha_capsule import AlphaCapsule  # exercise Numba import
-    subprocess.run(['node','-e',"require('./tools/director_training_worker.cjs').loadSecondaryBundle();require('./wows_autopilot/surface_ship_catalog.js').loadSurfaceShipCatalog()"],cwd=ROOT,check=True)
+    subprocess.run(['node','-e',"require('./tools/director_training_worker.cjs').loadSecondaryBundle();require('./wows_autopilot/surface_ship_catalog.js').loadSurfaceShipCatalog()"],
+                   cwd=ROOT,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if client:
         probe=probe_directory()
         if not game_executable().is_file() or not (probe.parents[1]/'PnFModsLoader.py').is_file():raise ValueError('game executable or loader missing')

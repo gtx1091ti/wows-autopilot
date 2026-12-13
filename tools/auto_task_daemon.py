@@ -80,7 +80,6 @@ user.IsWindow.argtypes = user.IsWindowVisible.argtypes = user.IsIconic.argtypes 
 user.ShowWindow.argtypes = [W.HWND, C.c_int]
 user.SetForegroundWindow.argtypes = user.BringWindowToTop.argtypes = user.SetFocus.argtypes = [W.HWND]
 user.AttachThreadInput.argtypes = [W.DWORD, W.DWORD, W.BOOL]
-user.SystemParametersInfoW.argtypes = [W.UINT, W.UINT, C.c_void_p, W.UINT]
 user.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 user.GetAsyncKeyState.argtypes = [C.c_int]
 user.GetAsyncKeyState.restype = C.c_short
@@ -161,8 +160,6 @@ def bring_to_front(hwnd, expected_pid=None):
         return False
     if user.IsIconic(hwnd):
         user.ShowWindow(hwnd, 9)  # SW_RESTORE
-    if console_session():
-        user.SystemParametersInfoW(0x2001, 0, None, 0)  # legacy console guard only
     foreground = user.GetForegroundWindow()
     mine = kernel.GetCurrentThreadId()
     other = user.GetWindowThreadProcessId(foreground, None) if foreground else 0
@@ -272,6 +269,7 @@ class Daemon:
         self.closing = None
         self.events = []
         self.focus_restores = 0
+        self.focus_attempts = 0
         self.last_status = None
         self.card_written = 0.0
         self.last_card = None
@@ -377,14 +375,19 @@ class Daemon:
         hwnd, pid = window
         # Sample client size and DPI before each run even when the window
         # handle survives a change of resolution in port.
-        if user.GetForegroundWindow() != hwnd:
+        if user.GetForegroundWindow() != hwnd or not bound_game_window(window):
             return False
         result = subprocess.run([str(PYTHON), str(ROOT / 'tools/bind_foreground_game.py')], cwd=ROOT,
-                                capture_output=True, text=True, encoding='utf-8', errors='replace')
-        self.note('rebind', ok=result.returncode == 0)
+                                capture_output=True, text=True, encoding='utf-8', errors='replace',
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        # A new helper must not inherit geometry if the desktop changed owners.
+        same = user.GetForegroundWindow() == hwnd and bound_game_window(window)
+        binding = read_json(BINDING) if same and result.returncode == 0 else None
+        ok = isinstance(binding,dict) and binding.get('hwnd') == hwnd and binding.get('pid') == pid
+        self.note('rebind', ok=ok, same_foreground=same)
         if result.returncode:
             record(ROOT,'rebind',result.stdout+'\n'+result.stderr,code=result.returncode)
-        return result.returncode == 0
+        return ok
 
     def launch(self, kind):
         STOP.unlink(missing_ok=True)
@@ -564,7 +567,9 @@ class Daemon:
             return state, window
         self.task['guard'] = state.get('guard') is not False
         if self.task['guard'] and bring_to_front(*window):
-            self.focus_restores += 1
+            self.focus_attempts += 1
+            if user.GetForegroundWindow() == window[0] and bound_game_window(window):
+                self.focus_restores += 1
         if self.continuation is not None:
             try:
                 outcome = self.continuation.poll(state, self.continuation_flow,
@@ -644,7 +649,7 @@ class Daemon:
         status = dict(daemon_pid=os.getpid(), card=text, task=self.task, result=self.result, mod_state=state,
                       game_window=int(window[0]) if window else None, run=self.child_kind,
                       run_pid=self.child.pid if self.child else None, consecutive_failures=self.failures,
-                      focus_restores=self.focus_restores, events=self.events)
+                      focus_restores=self.focus_restores, focus_attempts=self.focus_attempts, events=self.events)
         if status != self.last_status:
             # A reader can briefly deny replacement on Windows. The next
             # loop publishes its newest state; never repeat a task step here.
