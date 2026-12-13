@@ -37,12 +37,14 @@ import stat
 import subprocess
 import sys
 import threading
+import traceback
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wows_autopilot.runtime_paths import build_directory, game_executable
 from wows_autopilot.operator_presence import OperatorInput
+from wows_autopilot.error_log import record
 from wows_autopilot.windows_session import console_session, local_process
 
 STATE = build_directory() / 'res_mods/PnFMods/AutoTask/auto-task.json'
@@ -270,6 +272,7 @@ class Daemon:
         self.card_written = 0.0
         self.last_card = None
         self.escape = threading.Event()
+        self.escape_source = None
         self.inject_until = 0.0
         self.outside_since = None
         self.task_started_at = 0.0
@@ -277,6 +280,7 @@ class Daemon:
         try:
             self.operator = OperatorInput().start()
         except Exception as error:  # Escape stays the intervention key
+            record(ROOT, 'operator_init', traceback.format_exc())
             self.operator = None
             self.operator_error = repr(error)
         else:
@@ -293,7 +297,9 @@ class Daemon:
         while True:
             if (self.task is not None and time.monotonic() > self.inject_until
                     and user.GetAsyncKeyState(0x1B) & 0x8000):
-                self.escape.set()
+                if not self.escape.is_set():
+                    self.escape_source = 'GetAsyncKeyState(VK_ESCAPE)'
+                    self.escape.set()
             time.sleep(.03)
 
     def outside_intervention(self, state):
@@ -325,6 +331,7 @@ class Daemon:
         self.task = dict(origin=origin, started=now_iso(), count=int(state.get('count') or 0), completed=0,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
         self.escape.clear()
+        self.escape_source = None
         self.task_started_at, self.outside_since = time.monotonic(), None
         self.failures, self.next_launch, self.dead_exit, self.settle_until = 0, 0.0, None, 0.0
         self.takeovers, self.counted = 0, set()
@@ -369,6 +376,8 @@ class Daemon:
         result = subprocess.run([str(PYTHON), str(ROOT / 'tools/bind_foreground_game.py')], cwd=ROOT,
                                 capture_output=True, text=True, encoding='utf-8', errors='replace')
         self.note('rebind', ok=result.returncode == 0)
+        if result.returncode:
+            record(ROOT,'rebind',result.stdout+'\n'+result.stderr,code=result.returncode)
         return result.returncode == 0
 
     def launch(self, kind):
@@ -384,6 +393,7 @@ class Daemon:
                          ['--execute', '--next-battle', '--auto-queue', '--queue-wait-seconds', '600'])
             command = [str(PYTHON), '-u', str(ROOT / 'tools/run_asymmetric_battle.py'), *arguments]
         environment = dict(os.environ, WOWS_AUTO_TASK='1', PYTHONUTF8='1')
+        command[1:1] = ['-X','utf8','-X','faulthandler']
         with self.child_log.open('wb') as handle:
             self.child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT,
                                           creationflags=subprocess.CREATE_NO_WINDOW)
@@ -398,6 +408,7 @@ class Daemon:
         try:
             text = self.child_log.read_text(encoding='utf-8', errors='replace')
         except OSError:
+            record(ROOT,'child_log_read',traceback.format_exc(),run=kind,code=code)
             text = ''
         completion = None
         for line in reversed(text.splitlines()):
@@ -409,6 +420,9 @@ class Daemon:
                 break
         captures = sorted(set(CAPTURE.findall(text)))
         tail = text[-600:]
+        if code != 0:
+            record(ROOT,'run_exit',text,run=kind,code=code,graceful_stop=graceful,
+                   pid=self.child.pid,attempt=self.failures+1)
         self.note('run_exit', run=kind, code=code, completion=completion, graceful_stop=graceful,
                   captures=captures, tail=None if code == 0 else tail[-300:])
         self.child = self.child_kind = None
@@ -421,11 +435,13 @@ class Daemon:
             try:
                 self.note('clean', **clean_capture(capture))
             except Exception as error:
+                record(ROOT,'clean_failed',traceback.format_exc(),capture=capture)
                 self.note('clean_failed', capture=capture, error=repr(error))
         if captures and legacy_cleanup:
             try:
                 self.note('prune_sources', removed=prune_source_objects())
             except Exception as error:
+                record(ROOT,'prune_failed',traceback.format_exc())
                 self.note('prune_failed', error=repr(error))
         if kind == 'dead_exit':
             shutil.rmtree(WORK / (self.child_log.stem.rsplit('-', 1)[0] + '-menu'), ignore_errors=True)
@@ -439,6 +455,8 @@ class Daemon:
             self.end_task('F12 硬急停：任务已停止')
             return
         if 'Escape' in tail and kind != 'dead_exit':
+            if not self.escape.is_set():
+                self.escape_source = 'child_output_contains_Escape'
             self.escape.set()
             return
         if kind == 'dead_exit':
@@ -518,10 +536,15 @@ class Daemon:
             self.end_task('游戏已退出，任务结束')
             return state, window
         if self.escape.is_set():
+            source = self.escape_source or 'unknown'
+            self.note('escape_stop', source=source)
+            record(ROOT,'escape_stop',source=source,prior_failures=self.failures)
             self.end_task('已人工干预（Esc），任务已停止，请重新开始')
             return state, window
         intervention = self.outside_intervention(state)
         if intervention:
+            if self.failures:
+                record(ROOT,'operator_after_failure',input=intervention['input'],prior_failures=self.failures)
             self.note('operator_intervention', **intervention)
             self.end_task(INTERVENTION_RESULT, intervention=intervention)
             return state, window
@@ -602,6 +625,7 @@ class Daemon:
                         return
                 self.publish(*self.step())
             except Exception as error:  # the daemon itself never exits on a step failure
+                record(ROOT,'daemon_step_error',traceback.format_exc(),run=self.child_kind)
                 self.note('daemon_step_error', error=repr(error))
             time.sleep(0.5)
 

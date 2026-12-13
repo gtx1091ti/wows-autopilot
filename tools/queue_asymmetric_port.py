@@ -93,13 +93,19 @@ def diagnose():
 
 
 def run(capture,source):
+    def stage(name):
+        print('[port]',name,flush=True,file=sys.stderr)
+    stage('import RapidOCR')
     from rapidocr_onnxruntime import RapidOCR
+    stage('load window binding')
     from wows_autopilot.windows_input import BoundedInput,Win32Backend,WindowBinding
     plan=json.loads((ROOT/'output/asymmetric-battle-staged-plan.json').read_bytes())
     if plan['capture_id']!=capture or plan.get('deployed') is not True or plan.get('status')=='cancelled_before_start':
         raise ValueError('a matching deployed asymmetric stage is required')
     backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),stop_on_escape=True).after_client_reload()
-    io=BoundedInput(backend);engine=RapidOCR(use_angle_cls=False)
+    io=BoundedInput(backend)
+    stage('initialize RapidOCR')
+    engine=RapidOCR(use_angle_cls=False)
     folder=ROOT/'evidence/telemetry/trials'/capture;receipt=folder/'port-queue-attempt.json'
     def check():
         io.check()
@@ -120,10 +126,14 @@ def run(capture,source):
         if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
             raise ValueError('stage changed, paused, or already entered battle')
     def observe():
+        stage('validate window and capture')
         check()
+        stage('grab client')
         im=read_client(backend)
         check()
+        stage('classify port image %sx%s' % im.size)
         result=classify(im,engine);check()
+        stage('classified '+result[0])
         return result
     return process_port(capture,receipt,io,backend,check,observe)
 

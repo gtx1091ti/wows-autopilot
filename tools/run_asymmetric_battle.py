@@ -43,7 +43,12 @@ def main(argv=None):
         try:
             if args.auto_queue:
                 vision_python=ROOT/'.venv/Scripts/python.exe'
-                subprocess.run([str(vision_python),str(ROOT/'tools/queue_asymmetric_port.py'),staged_id,'--source',str(host.SOURCE)],check=True)
+                try:
+                    subprocess.run([str(vision_python),'-X','utf8','-X','faulthandler','-u',
+                                    str(ROOT/'tools/queue_asymmetric_port.py'),staged_id,'--source',str(host.SOURCE)],check=True)
+                except subprocess.CalledProcessError as exc:
+                    print(f'port worker exit: {exc.returncode} (0x{exc.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
+                    raise
             bound=await_binding(staged_path,args.queue_wait_seconds)
         except (TimeoutError,OSError,subprocess.CalledProcessError):
             from tools.cancel_unstarted_asymmetric import cancel

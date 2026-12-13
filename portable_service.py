@@ -28,10 +28,20 @@ def enabled(key):
 
 
 def start():
+    import traceback
+    from wows_autopilot.error_log import record
     (ROOT/'output').mkdir(exist_ok=True)
-    with (ROOT/'output/portable-service.log').open('wb') as log:
-        return subprocess.call([PYTHON, '-B', 'solver.py', 'start'], cwd=ROOT, stdout=log,
-                               stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+    path = ROOT/'output/portable-service.log'
+    try:
+        with path.open('wb') as log:
+            code = subprocess.call([PYTHON, '-B', '-X', 'utf8', 'solver.py', 'start'], cwd=ROOT, stdout=log,
+                                   stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+    except Exception:
+        record(ROOT,'service_start',traceback.format_exc())
+        raise
+    if code:
+        record(ROOT,'service_exit',source=path,code=code)
+    return code
 
 
 def repair():
