@@ -68,6 +68,33 @@ def sent_helm_forecast(model,validation,steps,anchor):
                 motion_identity={k:identity.get(k) for k in ('ship_parameter_id','build','candidate_sha256','profile_sha256')})
 
 
+def describe_loadout(loadout, profile):
+    """Configuration differences are telemetry only. Motion uses the reference profile."""
+    observed = loadout if isinstance(loadout, dict) else {}
+    equipment = profile.get('resolved_equipment', [])
+    reference = {
+        'modernizations': [v['source'] for v in equipment if v['kind'] == 'modernization'],
+        'signals': [v['id'] for v in equipment if v['kind'] == 'signal'],
+        'commander_skills': profile.get('learned_skills', []),
+    }
+    result = {'motion_source': 'reference_profile'}
+    for name, expected in reference.items():
+        rows = observed.get(name)
+        if not isinstance(rows, list):
+            result[name] = 'unknown'
+            continue
+        try:
+            if name == 'commander_skills':
+                values = [skill['name'] for row in rows for skill in row if skill['isLearned']]
+            else:
+                field = 'id' if name == 'signals' else 'iconPath'
+                values = [item[field] for item in rows if item is not None]
+            result[name] = 'same' if sorted(values) == sorted(expected) else 'different'
+        except (KeyError, TypeError):
+            result[name] = 'unknown'
+    return result
+
+
 class CombatLoop:
     def __init__(self,profile,arena,catalog,binding,blocked,verify_loadout=True,weapon_coordinator=None,main_executor=None,focus_selector=None,decision_provider=None,ammunition_feedback=None,training_gate=None,navigation_validator=None,allowed_auxiliary_kinds=None,use_live_weapon_ranges=False,navigation_map_validator=None,motion_model=None,require_motion_model=False,independent_controls=False):
         if require_motion_model and motion_model is None:
@@ -76,6 +103,7 @@ class CombatLoop:
         declared_arena=dict(arena,source=arena.get('source','caller_supplied_arena_dimensions'))
         self.verify_loadout=verify_loadout;self.builder=WorldBuilder(map_dimensions=declared_arena,
             static_maps=load_default_static_maps());self.context=None
+        self.loadout_status = None
         self.dynamics=motion_model
         self.params=motion_model.parameters if motion_model is not None else MotionParameters(**profile['parameters'])
         self.motion=MotionObserver(self.params,arena['width_km'],arena['height_km'],allow_moving_start=use_live_weapon_ranges,dynamics=motion_model)
@@ -163,11 +191,11 @@ class CombatLoop:
         if (frame['game_version'].split(',')[-1]!=self.arena['build'] or self.profile['build']!=self.arena['build'] or
             info['mapName']!=self.arena['map'] or info['scenario']!=self.arena['scenario']):raise ValueError('arena/model context mismatch')
         if self.verify_loadout:
-            own=frame['own_ship'];loadout=own['loadout']
-            if own['parameter_binding']['parameter_id']!=self.profile['ship_parameter_id']:raise ValueError('wrong ship')
-            if sorted(v['iconPath'] for v in loadout['modernizations'])!=sorted(v['source'] for v in self.profile['resolved_equipment'] if v['kind']=='modernization'):raise ValueError('upgrades changed')
-            if sorted(v['id'] for v in loadout['signals'] if v)!=sorted(v['id'] for v in self.profile['resolved_equipment'] if v['kind']=='signal'):raise ValueError('signals changed')
-            if sorted(s['name'] for row in loadout['commander_skills'] for s in row if s['isLearned'])!=sorted(self.profile['learned_skills']):raise ValueError('skills changed')
+            own = frame['own_ship']
+            binding = own.get('parameter_binding') or {}
+            if binding.get('parameter_id') != self.profile['ship_parameter_id']:
+                raise ValueError('wrong ship')
+            self.loadout_status = describe_loadout(own.get('loadout'), self.profile)
         key=(world.source_session,world.battle_serial)
         if self.context is not None and key!=self.context:raise ValueError('battle changed while controller active')
         self.context=key

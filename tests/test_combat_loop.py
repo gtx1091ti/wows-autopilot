@@ -31,6 +31,48 @@ class CombatLoopTests(unittest.TestCase):
         self.c=CombatLoop(json.loads((ROOT/'output/live-motion-profile.json').read_text()),arena,
             ROOT/'assets/parameters/13699633',SimpleNamespace(width=2560,height=1440),lambda x,n:False,verify_loadout=False)
 
+    def test_schlieffen_accepts_loadout_variants_and_missing_metadata(self):
+        self.c.verify_loadout = True
+        own = self.f['own_ship']
+        profile = self.c.profile
+        own['parameter_binding'] = {'parameter_id': profile['ship_parameter_id']}
+        equipment = profile['resolved_equipment']
+        reference = {
+            'modernizations': [{'iconPath': item['source']} for item in reversed(equipment)
+                               if item['kind'] == 'modernization'],
+            'signals': [{'id': item['id']} for item in reversed(equipment) if item['kind'] == 'signal'],
+            'commander_skills': [[{'name': name, 'isLearned': True} for name in profile['learned_skills']]],
+        }
+        cases = [
+            (reference, ('same', 'same', 'same')),
+            (dict(reference, signals=[None, {'id': 123}]), ('same', 'different', 'same')),
+            (dict(reference, modernizations=[None, {'iconPath': 'new'}]), ('different', 'same', 'same')),
+            (dict(reference, commander_skills=[[{'name':'other','isLearned':True}]]), ('same', 'same', 'different')),
+            (dict.fromkeys(reference, []), ('different',)*3),
+            ({'signals':[{}], 'commander_skills':[None]}, ('unknown',)*3),
+            (None, ('unknown',)*3),
+        ]
+        for i, (loadout, expected) in enumerate(cases):
+            with self.subTest(case=i):
+                if loadout is None:
+                    own.pop('loadout', None)
+                else:
+                    own['loadout'] = loadout
+                self.f['sequence'] += 1
+                self.f['game_clock'] += .5
+                decision = self.c.prepare(self.f, i*.5, self.now)
+                self.assertIn('navigation', decision)
+                self.assertEqual(tuple(self.c.loadout_status[k] for k in reference), expected)
+
+    def test_wrong_or_unidentified_ship_is_still_rejected(self):
+        self.c.verify_loadout = True
+        for binding in ({'parameter_id': 123}, {}):
+            self.f['own_ship']['parameter_binding'] = binding
+            self.f['sequence'] += 1
+            self.f['game_clock'] += .5
+            with self.assertRaisesRegex(ValueError, 'wrong ship'):
+                self.c.prepare(self.f, 0, self.now)
+
     def test_visible_target_lock_consumes_frame_and_requires_ack(self):
         d=self.c.prepare(self.f,0,self.now);self.assertEqual(d['auxiliary']['kind'],'secondary_lock')
         io=FakeInput();self.c.execute(d,io,0)

@@ -77,7 +77,7 @@ Set-Location D:\WoWS-Runner
 
 - 在港口选择德国 X 级施里芬，战斗模式选「非对称战斗」。确认本期活动可用。关闭公告、奖励、好友、设置、聊天输入和浮窗。把鼠标移开资源提示，能同时看清「施里芬」「非对称战斗」「加入战斗」。
 - 保持中文界面及已验证的默认键位。不要改动鼠标灵敏度、反向视角、默认开镜倍率或快捷键。当前观测按 R、T、Y 对应损管、维修和水听。检查库存与自动补给选择，求解器不会代为购买、重置技能或更换配装。
-- 配置校验按 **ID 集合精确匹配**。以下为本次观测资料中的顺序，游戏内译名可能不同。以运行目录 `output/live-motion-profile.json` 中的 `resolved_equipment` 和 `learned_skills` 为准。
+- **施里芬可使用自选配装。** 升级品、信号旗和舰长技能可以更换、增减或留空。下表仅列出运动模型的参考配置。更换推进、转舵或航速相关配置后，航迹预测可能偏离实际。
 
 | 槽 | 此版本记录的升级品 |
 |---|---|
@@ -88,9 +88,9 @@ Set-Location D:\WoWS-Runner
 | 5 | 隐蔽系统修改型 1 · `PCM027_ConcealmentMeasures_Mod_I` |
 | 6 | 辅助武器修改型 1 · `PCM074_AuxiliaryArmament_Mod_I` |
 
-信号旗按游戏内部资源标识核对，包含 `PCEF007_ID_SignalFlag`（4287459248）、`PCEF014_NF_SignalFlag`（4280119216）、`PCEF012_MY6_SignalFlag`（4282216368）。额外挂旗也会改变匹配结果。
+参考信号旗为 `PCEF007_ID_SignalFlag`、`PCEF014_NF_SignalFlag`、`PCEF012_MY6_SignalFlag`。
 
-舰长已学技能为 `he_fire_probability`、`he_penetration`、`atba_range`、`armament_reload_aa_damage`、`atba_accuracy`、`consumables_crashcrew_regencrew_upgrade`、`defence_fire_probability`。遇到 `skills changed`、`signals changed` 或 `upgrades changed` 请对照当前客户端与档案，不能把校验错误当成已通过。舰长、信号和升级品不同的配置需要重新验证运动档案。
+参考舰长技能为 `he_fire_probability`、`he_penetration`、`atba_range`、`armament_reload_aa_damage`、`atba_accuracy`、`consumables_crashcrew_regencrew_upgrade`、`defence_fire_probability`。沙盘回放数据中的 `loadout_status` 按类别记录与参考配置一致、不同或未知。
 
 ### 显示与控制
 

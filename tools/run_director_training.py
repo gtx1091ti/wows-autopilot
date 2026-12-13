@@ -654,6 +654,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     profile_sha256=(motion_bundle.get('identity') or {}).get('candidate_sha256'))
             else:
                 display_state.pop('motion_seed',None)
+            display_state['loadout_status'] = getattr(getattr(runtime, 'controller', None), 'loadout_status', None)
             display_state['decision_totals']={'accepted':getattr(runtime,'accepted_decisions',0),
                                               'expired':getattr(runtime,'discarded_decisions',0)}
             display_state['input_handoff']=getattr(runtime,'input_handoff',None)
