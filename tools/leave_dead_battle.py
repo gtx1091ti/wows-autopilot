@@ -23,6 +23,7 @@ from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import SurveyDismissal
 from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.continuation import request_record
 from wows_autopilot.runtime_paths import probe_directory
 
 NEXT = re.compile(r'下一场|继续战斗|进入战斗|再来一局|开始新战斗')
@@ -48,15 +49,18 @@ def main():
     steps = []
     flow = PortFlow.installed(probe_directory())
     initial_battle = None
+    latest = None
 
     def observe_phase():
-        nonlocal initial_battle
+        nonlocal initial_battle, latest
+        latest = None
         if flow is None:
             return None
         current = flow.read(terminal=True)
         if current is None:
             return None
         sample,row = current
+        latest = sample
         serial = sample.get('battle_serial')
         if type(serial) is int and serial>0:
             if initial_battle is not None and initial_battle != serial:
@@ -122,6 +126,8 @@ def main():
             result['state'] = 'no_exit_button'
             return 2
         guard()
+        if NEXT.search(choice[0]):
+            print(request_record(latest,time.time()),flush=True)
         io.click(choice[1])
         result['clicked'] = choice[0]
         result['next_battle'] = bool(NEXT.search(choice[0]))

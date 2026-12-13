@@ -45,6 +45,8 @@ sys.path.insert(0, str(ROOT))
 from wows_autopilot.runtime_paths import build_directory, game_executable
 from wows_autopilot.operator_presence import OperatorInput
 from wows_autopilot.error_log import record
+from wows_autopilot.continuation import Continuation
+from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.windows_session import console_session, local_process
 
 STATE = build_directory() / 'res_mods/PnFMods/AutoTask/auto-task.json'
@@ -259,6 +261,8 @@ class Daemon:
         self.session = None
         self.pending_start = None
         self.battle_key = None
+        self.continuation = self.continuation_flow = None
+        self.exit_origin = None
         self.takeovers = 0
         self.counted = set()
         self.failures = 0
@@ -335,6 +339,8 @@ class Daemon:
         self.task_started_at, self.outside_since = time.monotonic(), None
         self.failures, self.next_launch, self.dead_exit, self.settle_until = 0, 0.0, None, 0.0
         self.takeovers, self.counted = 0, set()
+        self.continuation = self.continuation_flow = None
+        self.exit_origin = None
         self.result = '运行中'
         self.note('task_start', **self.task)
 
@@ -398,6 +404,7 @@ class Daemon:
             self.child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT,
                                           creationflags=subprocess.CREATE_NO_WINDOW)
         self.child_kind, self.stop_sent = kind, None
+        self.exit_origin = self.battle_key if kind == 'dead_exit' else None
         self.note('launch', run=kind, pid=self.child.pid)
 
     def reap(self, state):
@@ -461,11 +468,14 @@ class Daemon:
             return
         if kind == 'dead_exit':
             self.dead_exit = None
-            continued = code == 0 and '"next_battle": true' in text
-            # "继续战斗！" queues the next battle by itself: wait for it instead of queueing from port.
-            wait = CONTINUE_WAIT_SECONDS if continued else (DEAD_EXIT_SETTLE_SECONDS if code == 0 else 0)
-            self.settle_until = time.monotonic() + wait
-            self.next_launch = time.monotonic() + (1 if code == 0 else 10)
+            now = time.monotonic()
+            self.continuation = Continuation.from_log(text, self.exit_origin, now + CONTINUE_WAIT_SECONDS)
+            self.continuation_flow = None
+            if self.continuation:
+                self.continuation_flow = PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
+                self.note('continue_requested', battle_seq=self.exit_origin[1], child_code=code)
+            self.settle_until = now + (DEAD_EXIT_SETTLE_SECONDS if code == 0 else 0)
+            self.next_launch = now + (1 if code == 0 else 10)
             return
         if completion in BATTLE_DONE:
             key = self.battle_key or ('run', captures[0] if captures else now_iso())
@@ -551,6 +561,20 @@ class Daemon:
         self.task['guard'] = state.get('guard') is not False
         if self.task['guard'] and bring_to_front(*window):
             self.focus_restores += 1
+        if self.continuation is not None:
+            try:
+                outcome = self.continuation.poll(state, self.continuation_flow,
+                                                 now=time.time(), monotonic=time.monotonic())
+            except RuntimeError:
+                outcome = 'session_changed'
+            if outcome == 'waiting':
+                return state, window
+            self.note('continue_receipt', result=outcome, battle_seq=state.get('battle_seq'))
+            self.continuation = self.continuation_flow = None
+            if outcome not in ('shown_by_both','shown_by_task','shown_without_terminal_proof'):
+                self.end_task('下一局未确认，已停止重复排队，请检查游戏状态')
+                return state, window
+            self.settle_until = self.next_launch = 0.
         in_battle = bool(state.get('in_battle'))
         if in_battle:
             key = (state.get('session'), state.get('battle_seq'))
@@ -580,8 +604,10 @@ class Daemon:
         done = self.task['completed']
         total = '%d/%d' % (done, self.task['count']) if self.task['count'] else '%d/不限' % done
         guard = ' · 前台守护' if self.task['guard'] else ''
-        if self.child_kind == 'dead_exit':
-            phase = '已阵亡，进入下一局'
+        if self.continuation is not None:
+            phase = '已请求继续，等待新对局确认'
+        elif self.child_kind == 'dead_exit':
+            phase = '正在处理战后页面'
         elif self.child_kind == 'take_over':
             phase = '接管当前战斗'
         elif self.child_kind == 'next_battle':

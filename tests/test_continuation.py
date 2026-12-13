@@ -1,0 +1,86 @@
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from wows_autopilot.continuation import Continuation, request_record
+
+
+def sample(at, seq, serial, phase):
+    return dict(at=at,seq=seq,session=90,schema=1,in_battle=True,read_only=True,
+                battle_serial=serial,transitions=[dict(kind='shown',serial=serial,at=at-.2)],
+                changes=[dict(at=at,seq=seq,fields=dict(battle=True,ended=phase=='battle_ended',
+                        own=dict(alive=phase=='alive',respawn=0)))])
+
+
+class ContinuationTests(unittest.TestCase):
+    def setUp(self):
+        self.key=('task-A',4)
+        self.state=dict(session='task-A',battle_seq=5,in_battle=True,at=105.)
+        self.flow=Mock(build='13699633')
+        self.after=sample(105.,60,5,'alive')
+        self.flow.read.return_value=(self.after,{})
+
+    def receipt(self,phase='sunk'):
+        return Continuation.from_log(request_record(sample(100.,50,4,phase),100.1),self.key,610)
+
+    def poll(self, receipt, **update):
+        return receipt.poll(dict(self.state,**update),self.flow,now=105.1,monotonic=15)
+
+    def test_shown_requires_new_serial_and_matching_session_and_event(self):
+        for phase in ('sunk','battle_ended'):
+            wait=self.receipt(phase)
+            self.assertEqual(self.poll(wait),'shown_by_both')
+            for fields in (dict(in_battle=False),dict(battle_seq=4),dict(at=98),dict(at=106)):
+                self.assertEqual(self.poll(wait,**fields),'waiting')
+            self.assertEqual(self.poll(wait,session='other'),'session_changed')
+            self.assertEqual(self.poll(wait,battle_seq=6),'serial_changed')
+        self.after['transitions']=[dict(kind='quit',serial=4,at=104.9)]
+        self.assertEqual(self.poll(self.receipt()),'waiting')
+        self.after['transitions']=[dict(kind='shown',serial=5,at=99)]
+        self.assertEqual(self.poll(self.receipt()),'waiting')
+
+    def test_unconfirmed_cannot_be_inferred_from_text(self):
+        self.assertIsNone(Continuation.from_log('{"next_battle": true}',self.key,610))
+        self.assertIsNone(Continuation.from_log('port-continuation {',self.key,610))
+        wait=Continuation.from_log(request_record(None,100),self.key,610)
+        self.assertEqual(self.poll(wait,in_battle=False),'waiting')
+        self.assertEqual(self.poll(wait),'shown_by_task')
+        self.assertEqual(wait.poll(dict(self.state,in_battle=False),None,now=715,monotonic=610),'unconfirmed')
+
+    @unittest.skipUnless(os.name=='nt','Windows service')
+    def test_late_helper_failure_does_not_requeue_or_rebind_until_new_battle(self):
+        from tools import auto_task_daemon as daemon
+        with (TemporaryDirectory() as folder, patch.object(daemon,'game_window',return_value=(22,42)),
+                patch.object(daemon,'WORK',Path(folder)),patch.object(daemon,'STOP',Path(folder)/'stop'),
+                patch.object(daemon,'record'), patch.object(daemon.time,'time',return_value=105.1),
+                patch.object(daemon.time,'monotonic',return_value=15),
+                patch.object(daemon.threading,'Thread'),patch.object(daemon,'OperatorInput'),
+                patch.object(daemon.PortFlow,'installed',return_value=self.flow)):
+            d=daemon.Daemon()
+            d.note=Mock()
+            d.launch=Mock()
+            d.rebind=Mock(return_value=True)
+            d.session='task-A'
+            d.halt_seen=d.run_seen=0
+            d.start_task(dict(count=2),'window')
+            d.battle_key=d.exit_origin=d.dead_exit=self.key
+            d.state=Mock(return_value=dict(self.state,guard=False,battle_seq=4))
+            d.outside_intervention=Mock(return_value=None)
+            d.child_kind='dead_exit'
+            d.child=Mock(pid=233)
+            d.child.poll.return_value=1
+            d.child_log=Path(folder)/'trial-exit.log'
+            d.child_log.write_text(request_record(sample(100.,50,4,'sunk'),100.1),encoding='utf8')
+            d.step()
+            self.assertIsNotNone(d.continuation)
+            d.state.return_value.update(in_battle=False)
+            d.step()
+            d.launch.assert_not_called()
+            d.rebind.assert_not_called()
+            d.state.return_value.update(in_battle=True,battle_seq=5)
+            d.step()
+            d.launch.assert_called_once_with('take_over')
+            self.assertIsNone(d.continuation)
+            d.note.assert_any_call('continue_receipt',result='shown_by_both',battle_seq=5)

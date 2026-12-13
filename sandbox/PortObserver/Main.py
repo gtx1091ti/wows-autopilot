@@ -209,7 +209,9 @@ class Observer(object):
                     snapshot.update(sample(dataHub, constants.UiComponents, True))
                 else:
                     self.next_at = now + 1.
-                    if snapshot == self.last:
+                    # Keep the shown event fresh while the host is returning
+                    # from the previous menu. No frame-by-frame battle scan.
+                    if snapshot == self.last and self.transitions and stamp()-self.transitions[-1]['at']>30.:
                         return
             else:
                 snapshot = sample(dataHub, constants.UiComponents)
