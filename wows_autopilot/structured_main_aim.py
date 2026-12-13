@@ -427,6 +427,12 @@ class StructuredMainAim:
                 origin = (eye['x']*unit,eye['z']*unit)
             endpoint = tuple(preparation['position_native'][i]*unit for i in (0,2))
             visibility = self.visibility.review(world,origin,endpoint)
+            # Compact display provenance. A later camera sample can belong to
+            # another target or another frame even while this is the latest check.
+            if visibility.get('source')=='shell_arc_terrain_boxes':
+                visibility=dict(visibility,source_frame=world.sequence,target=str(preparation['target_id']),
+                    origin_game_km=list(origin),endpoint_game_km=list(endpoint),
+                    view_seconds=flight_time)
             # An unbound map leaves the strategy's explicitly degraded check in force.
             if visibility['clear'] is not None:
                 conditions['game_curve_clear'] = visibility['clear']

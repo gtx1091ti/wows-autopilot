@@ -18,7 +18,7 @@ class GameVisibilityTests(unittest.TestCase):
         calls = []
         def review(world, origin, point):
             calls.append((origin, point))
-            return {'clear':len(calls)<=3}
+            return {'source':'shell_arc_terrain_boxes','clear':len(calls)<=3}
         f.core.visibility = SimpleNamespace(review=review)
         prep['weapon_observation']['hoop']['gunPos'] = dict(x=12.,z=50.)
         g = f.frame['components']['global']
@@ -31,12 +31,17 @@ class GameVisibilityTests(unittest.TestCase):
                 trajectory_complete=True,settled_seconds=.2,final_started_at=f.now-.1,ready_gun_ids=[0])
             self.assertEqual(result['conditions']['game_curve_clear'],len(calls)<=3)
             self.assertEqual(calls[-1],((.36,1.5),tuple(prep['position_native'][i]*.03 for i in (0,2))))
+            evidence=result['game_visibility']
+            self.assertEqual(evidence['source_frame'],f.world.sequence)
+            self.assertEqual(evidence['target'],str(prep['target_id']))
+            self.assertEqual(evidence['origin_game_km'],list(calls[-1][0]))
+            self.assertEqual(evidence['endpoint_game_km'],list(calls[-1][1]))
         self.assertEqual(len(calls),4)
 
     def test_two_runtime_readers_agree(self):
         cases={}
         rng=random.Random(1337)
-        for name in ('38_CANADA','54_FAROE','22_TIERRA_DEL_FUEGO','19_OC_PREY','00_CO_OCEAN'):
+        for name in ('14_ATLANTIC','38_CANADA','54_FAROE','22_TIERRA_DEL_FUEGO','19_OC_PREY','00_CO_OCEAN'):
             cases[name]=[]
             for i in range(420):
                 x,n = rng.uniform(-10,10),rng.uniform(-10,10)

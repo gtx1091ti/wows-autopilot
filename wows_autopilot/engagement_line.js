@@ -9,6 +9,41 @@ const valid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.n);
 function unit(x,n){const length=Math.hypot(x,n);return length>1e-6?{x:x/length,n:n/length}:null;}
 function nearest(point,items){return items.reduce((a,b)=>km(point,a)<=km(point,b)?a:b);}
 
+// Compare distant alternatives only during the first half of a long reload.
+// Four compact replays: 25-30 s projections had a 196 m median cross-track
+// error. Probe that scale and narrower offsets using only this frame's map.
+function stableDistantView(choice,obs,reload){
+  const a=choice.current,b=choice.top;
+  if(!choice.switch||!['higher_threat_priority','faster_removal_priority'].includes(choice.reason)||
+     !obs.lineOfFire?.arc||!(obs.secondaryRangeKm>0)||!(reload>0))return null;
+  const rows=[];
+  for(const rank of [a,b]){
+    if(!rank?.shootable||rank.kind!=='Battleship'||!(rank.salvosToKill>1)||
+       !(rank.rangeKm>obs.secondaryRangeKm)||rank.tier!==a.tier)return null;
+    const row=obs.lineReview?.get(rank.id);
+    if(row?.blocked!==false||!row.projected||row.requiredCourse||row.courseUncertain||
+       !(row.readySeconds>=reload/2)||!(row.seconds>=25)||!valid(row.origin)||!valid(row.point))return null;
+    rows.push(row);
+  }
+  function sensitivity(row){
+    const {origin:o,point:p}=row,dx=p.x-o.x,dn=p.n-o.n,d=Math.hypot(dx,dn);
+    if(!(d>0))return null;
+    let blocked=0;
+    for(const shift of [-.2,-.1,-.05,-.025,.025,.05,.1,.2]){
+      const result=obs.lineOfFire.arc(o,{x:p.x+shift*dn/d,n:p.n-shift*dx/d});
+      if(typeof result?.clear!=='boolean')return null;
+      if(!result.clear)blocked++;
+    }
+    return blocked;
+  }
+  const challenger=sensitivity(rows[1]);
+  if(!challenger)return null;
+  const held=sensitivity(rows[0]);
+  if(held===null||held>challenger||held===challenger&&
+      !((rows[0].clearanceM??Infinity)>(rows[1].clearanceM??Infinity)))return null;
+  return {held,challenger,probes:8};
+}
+
 class EngagementLine{
   constructor(layout,map){
     const {spawn,teamOrigin,objectives}=layout;
@@ -319,7 +354,8 @@ class EngagementLine{
         yields,secondaryRangeKm:obs.secondaryRangeKm,
         productive:prior?.score>0&&prior.rangeKm<=obs.secondaryRangeKm,
         currentYield:prior?.score,challengerYield:yields.find(y=>y.id===ranking[0]?.id)?.score});
-    let selected=choice.focus??previous?.id;
+    const stability=!defense&&!finishing&&previous&&stableDistantView(choice,obs,reload);
+    let selected=stability?previous.id:choice.focus??previous?.id;
     if(finishing)selected=this.finishing.id;
     const relation=this.crossfireFocus(obs,reachable,previous,estimates);
     if(relation&&!defenders.length&&ranking.some(r=>r.id===relation.id)&&ranking.some(r=>r.id===selected&&r.kind==='Battleship')){
@@ -334,8 +370,9 @@ class EngagementLine{
     if(selected!==this.lastSubject)this.subjectSince=obs.now;
     this.lastSubject=selected;
     this.priorityReview={selected,reason:relation&&selected===relation.id?relation.reason:
-      finishing?'finishing_current_target':choice.reason,ratio:choice.ratio??null,
-      ranking:ranking.slice(0,6)};
+      finishing?'finishing_current_target':stability?'steadier_distant_view_during_reload':choice.reason,
+      ratio:choice.ratio??null,ranking:ranking.slice(0,6)};
+    if(stability&&selected===previous.id)this.priorityReview.viewSensitivity=stability;
     const subject=reachable.find(e=>e.id===selected)||(brieflyLost?obs.enemies.find(e=>e.id===selected&&e.active):null)||
       (reachable.length?nearest(obs.own,reachable):null);
     const search=lastSeen.length?nearest(obs.own,lastSeen):null;
@@ -365,4 +402,4 @@ class EngagementLine{
       destination:{point:!returning&&objective.recovery?.point||{x:destination.x,n:destination.n},goal,sourceTarget:destination.id??null}};
   }
 }
-module.exports={EngagementLine};
+module.exports={EngagementLine,stableDistantView};

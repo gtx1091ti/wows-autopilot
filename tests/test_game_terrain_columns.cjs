@@ -18,6 +18,9 @@ test('Prey 600: an early camera view can be obstructed during a clear future win
   assert.equal(row.blocked,false);
   review.cameraPreview(0,own,enemy,line,19.8,predict);
   assert.equal(row.cameraNow.blocked,true);
+  assert.deepEqual(row.cameraNow.origin,own);
+  assert.notDeepEqual(row.cameraNow.point,row.point);
+  assert.equal(line.arc(row.cameraNow.origin,row.cameraNow.point).clear,false);
   assert(row.cameraNow.seconds<row.seconds);
   assert.equal(row.readySeconds,16.5);
   assert.equal(review.blocked(enemy.id),false);

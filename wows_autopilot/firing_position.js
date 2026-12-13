@@ -72,7 +72,8 @@ class FiringLineReview{
     immediate.update(now,own,[enemy],line,mainRange,predict);
     const row=immediate.current.get(enemy.id);
     if(row?.source==='shell_arc_terrain_boxes')
-      planned.cameraNow={blocked:row.blocked,seconds:row.seconds,clearanceM:row.clearanceM};
+      planned.cameraNow={blocked:row.blocked,seconds:row.seconds,clearanceM:row.clearanceM,
+        origin:row.origin,point:row.point};
   }
   blocked(id){return this.current.get(id)?.blocked===true;}
 }
