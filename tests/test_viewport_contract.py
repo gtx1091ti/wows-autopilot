@@ -4,12 +4,18 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-from wows_autopilot.viewport_contract import ClientRect, image_content_rect, validate_stage_client_mapping
+from wows_autopilot.viewport_contract import ClientRect, image_content_rect, validate_stage_client_mapping, hud_marker_point
 from wows_autopilot.windows_input import (
     WindowBinding,Win32Backend,BoundedInput,physical_client_coordinates,absolute_coordinates)
 
 
 class ViewportContractTests(unittest.TestCase):
+    def test_marker_does_not_clamp_rounded_outside_coordinate(self):
+        rect=ClientRect(11,22,1920,1080)
+        stage=dict(width=1920,height=1080)
+        self.assertEqual(hud_marker_point((1919.49,505),stage,rect),(1930,502))
+        with self.assertRaises(ValueError):hud_marker_point((1919.51,505),stage,rect)
+
     def test_nearest_integer_stage_must_have_both_unscaled_dimensions(self):
         frame=self.frame(1093,614,1.25)
         binding=self.binding(1366,768)

@@ -1151,6 +1151,15 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 pause_written = True
             if scope is not None:
                 scope.revoke('bounded director training finished')
+            evidence=getattr(runtime,'viewport_evidence',None)
+            if evidence is not None and evidence.pending:
+                try:
+                    reviews=list(evidence.drain())
+                    for review in reviews:emit(review)
+                    if reviews and display_state:
+                        sandbox_log.write_frame(dict(display_state,operations=reviews))
+                except Exception as error:
+                    emit(dict(kind='viewport_review_failed',reason=str(error)[:160]))
             emit({'kind': 'director_training_finished', 'completion': completion, 'failure': failure,
                 'scope_budget': scope.budget if scope else None, 'scope_input_reservations': gate.receipts if gate else [],
                 'probe_pause_requested': pause_written})

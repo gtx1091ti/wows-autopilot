@@ -7,7 +7,7 @@ import unittest
 from tests import test_projection_geometry as geometry
 from wows_autopilot.camera_response import wide_mouse_counts, scope_pixels_per_count
 from wows_autopilot.projection_geometry import calibrate_camera
-from wows_autopilot.viewport_contract import ClientRect, ViewportRefresh
+from wows_autopilot.viewport_contract import ClientRect, ViewportRefresh, hud_marker_point
 from wows_autopilot.windows_input import WindowBinding
 
 
@@ -34,6 +34,20 @@ def synthetic_pose(w,h,*,angle,vertical):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_marker_positions_preserve_original_rounding_including_edges(self):
+        for width,height in SIZES:
+            rect=ClientRect(0,0,width,height)
+            for scale in SCALES:
+                w,h=round(width/scale),round(height/scale)
+                for x in (0,.5,w*.01,w*.25,w*.5,w*.93,w-.51,w-.01):
+                    for y in (25,25.5,h*.5,h*.97,h-.01):
+                        stage=dict(width=w,height=h)
+                        expected=(round(x*width/w),round((y-25)*height/h))
+                        if expected[0]>=width or expected[1]>=height:
+                            with self.assertRaises(ValueError):hud_marker_point((x,y),stage,rect)
+                        else:
+                            self.assertEqual(hud_marker_point((x,y),stage,rect),expected)
+
     def test_pose_and_relative_motion_across_aspects(self):
         wide=json.loads((ROOT/'output/wide-camera-response-calibration.json').read_bytes())
         scope=json.loads((ROOT/'output/scope-camera-response-reference.json').read_bytes())
@@ -80,6 +94,8 @@ class MatrixTests(unittest.TestCase):
                             components={'global':{'stage':[{'data':stage}]}})
                         self.assertEqual(tracker.observe(frame,current,changed=True,age=.1),expected)
                     tracker.commit()
+                    self.assertEqual(tracker.observe(frame,current,changed=False,age=.1),'current')
+                    # Replay the same observation via the steady-state path.
                     self.assertEqual(tracker.observe(frame,current,changed=False,age=.1),'current')
                     self.assertEqual(ClientRect(0,0,w,h).client_point((sw/2,sh/2),(sw,sh)),(w//2,h//2))
         self.assertEqual(tracker.generation,len(SIZES)*len(SCALES)*len(DPIS))

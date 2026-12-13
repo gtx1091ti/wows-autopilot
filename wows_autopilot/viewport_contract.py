@@ -50,7 +50,11 @@ def hud_marker_ui(point,stage):
 
 
 def hud_marker_point(point,stage,rect):
-    return rect.client_point(hud_marker_ui(point,stage),(stage['width'],stage['height']))
+    x,y=hud_marker_ui(point,stage)
+    px,py=round(x*rect.width/stage['width']),round(y*rect.height/stage['height'])
+    if px>=rect.width or py>=rect.height:
+        raise ValueError('rounded marker outside HUD')
+    return rect.left+px,rect.top+py
 
 
 def image_content_rect(image):
@@ -136,18 +140,45 @@ def viewport_signature(mapping):
                                           'client_width_px','client_height_px','dpi','hud_rect_px'))
 
 
+def same_full_viewport(frame,binding,mapping):
+    """Reuse only a verified full-client mapping with unchanged raw dimensions."""
+    if (mapping is None or type(binding.width) is not int or type(binding.height) is not int
+            or type(binding.dpi) is not int or binding.width!=mapping['client_width_px'] or
+            binding.height!=mapping['client_height_px'] or binding.dpi!=mapping['dpi'] or
+            binding.coordinate_space!=mapping['coordinate_space']):
+        return False
+    rows=(frame.get('components') or {}).get('global',{}).get('stage')
+    if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
+        return False
+    stage=rows[0].get('data')
+    if not isinstance(stage,dict):return False
+    # Exact matches only. The slow path handles rounding and optional fields.
+    w,h,k=stage.get('width'),stage.get('height'),stage.get('scale')
+    if (type(w) not in (int,float) or type(h) not in (int,float) or type(k) not in (int,float)
+            or w!=mapping['stage_width_ui'] or h!=mapping['stage_height_ui'] or k!=mapping['ui_to_client_scale']):
+        return False
+    if 'widthNotScaled' not in stage and 'heightNotScaled' not in stage:
+        return not mapping['logical_size_rounded']
+    a,b=stage.get('widthNotScaled'),stage.get('heightNotScaled')
+    return (type(a) in (int,float) and type(b) in (int,float) and a==binding.width and b==binding.height)
+
+
 def projection_stage_matches(stage, mapping):
     """Check the short projection samples against the already validated HUD."""
     if not isinstance(stage,dict) or not isinstance(mapping,dict):
         return False
-    expected={'width':mapping['stage_width_ui'],'height':mapping['stage_height_ui'],
-              'scale':mapping['ui_to_client_scale']}
+    w,h,k=stage.get('width'),stage.get('height'),stage.get('scale')
+    if not (_positive(w) and _positive(h) and _positive(k)):return False
+    if (not isclose(w,mapping['stage_width_ui'],rel_tol=0.,abs_tol=1e-6)
+            or not isclose(h,mapping['stage_height_ui'],rel_tol=0.,abs_tol=1e-6)
+            or not isclose(k,mapping['ui_to_client_scale'],rel_tol=0.,abs_tol=1e-6)):
+        return False
+    if 'widthNotScaled' not in stage and 'heightNotScaled' not in stage:return True
     left,top,right,bottom=mapping['hud_rect_px']
     for name,pixels in (('widthNotScaled',right-left),('heightNotScaled',bottom-top)):
-        if name in stage:
-            expected[name]=pixels
-    return all(_positive(stage.get(name)) and isclose(stage[name],value,rel_tol=0.,abs_tol=1e-6)
-               for name,value in expected.items())
+        if name in stage and (not _positive(stage[name]) or not isclose(stage[name],pixels,rel_tol=0.,abs_tol=1e-6)):
+            return False
+    return True
 
 
 class ViewportRefresh:
@@ -161,6 +192,7 @@ class ViewportRefresh:
         self.capture=capture
         self.context=None
         self.active=None
+        self._verified=None
         self.pending=False
         self.generation=0
         self.last_sequence=-1
@@ -188,14 +220,19 @@ class ViewportRefresh:
             self.reset_candidate()
             return 'hold'
         self.highest_seen=seq
+        if not changed and not self.pending and same_full_viewport(frame,binding,self._verified):
+            self.last_sequence=seq
+            return 'current'
         try:
-            key=viewport_signature(validate_stage_client_mapping(frame,binding))
+            mapping=validate_stage_client_mapping(frame,binding)
+            key=viewport_signature(mapping)
         except ValueError:
             key=None
         if changed or key is None or self.active is not None and key!=self.active:
             self.pending=True
         if not self.pending:
             self.active=key
+            self._verified=mapping
             if type(seq) is int:self.last_sequence=max(self.last_sequence,seq)
             return 'current'
         if (key is None or type(seq) is not int or seq<=self.last_sequence or
@@ -213,6 +250,7 @@ class ViewportRefresh:
         if not self.pending or not self.ready:
             raise RuntimeError('viewport lacks stable observations')
         self.active=self.candidate
+        self._verified=None
         self.last_sequence=self.sequence
         self.generation+=1
         self.pending=False

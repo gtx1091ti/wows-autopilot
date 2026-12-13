@@ -18,9 +18,22 @@ from .weapon_ui import decode_main_ui
 from .main_reload_observation import decode_main_reload
 from .map_projection_calibration import MapProjectionCalibrator
 from .static_map_dimensions import load_default_static_maps
-from .viewport_contract import hud_marker_ui, validate_stage_client_mapping, viewport_signature, projection_stage_matches
+from .viewport_contract import (hud_marker_ui, validate_stage_client_mapping, viewport_signature,
+                                projection_stage_matches, same_full_viewport)
 from .viewport_evidence import ViewportEvidence
 from .camera_response import scope_pixels_per_count
+
+
+def _scope_reference_key(reference):
+    """Snapshot only the two calibration pairs and scalars used by the gain."""
+    if not isinstance(reference,dict):return None
+    size=reference.get('reference_stage_ui')
+    gains=reference.get('pixels_per_count')
+    if (not isinstance(size,(tuple,list)) or len(size)!=2 or
+            not isinstance(gains,(tuple,list)) or len(gains)!=2):
+        return None
+    return (reference.get('schema'),reference.get('mode'),reference.get('reference_fov'),
+            size[0],size[1],gains[0],gains[1])
 
 
 SECONDARY_YIELD_AFTER_SECONDS=.5  # user rule 12-09: a ready priority lock waits at most ~0.5 s for main aim
@@ -952,9 +965,14 @@ class CombatRuntime:
             # The projection callback reports width/height/scale but not
             # the unscaled dimensions. It may corroborate a full HUD mapping,
             # never replace it or initiate a new viewport generation.
-            mapping=validate_stage_client_mapping(self.frame,self.controller.binding)
-            if viewport_signature(mapping)!=self._viewport_signature:
+            mapping=self.viewport_mapping
+            if (mapping is None or self.frame.get('sequence')!=mapping['source_frame']
+                    or self.frame.get('session')!=mapping['source_session']
+                    or self.frame.get('battle_serial')!=mapping['battle_serial']):
                 return None
+            if not same_full_viewport(self.frame,self.controller.binding,mapping):
+                current=validate_stage_client_mapping(self.frame,self.controller.binding)
+                if viewport_signature(current)!=self._viewport_signature:return None
             ref=(reply.get('projection') or {}).get('target_reference') or {}
             if ref.get('state')=='observed' and not projection_stage_matches(ref.get('stage'),mapping):
                 self.events.append(dict(kind='projection_viewport_mismatch',part='reference',
@@ -967,9 +985,10 @@ class CombatRuntime:
                     self.events.append(dict(kind='projection_viewport_mismatch',part='callback',
                                             source_frame=reply.get('source_frame')))
                     return None
-                self._observe_camera_response(dict(self.frame,components=components),mapping)
-            evidence=self.viewport_evidence.observe(reply,mapping)
-            if evidence:self.events.append(evidence)
+                self._observe_camera_response({'sequence':mapping['source_frame'],'components':components},mapping)
+            # At native 16:9, full client and fitted 16:9 are identical.
+            if mapping['client_width_px']*9!=mapping['client_height_px']*16:
+                self.viewport_evidence.observe(reply,mapping,defer=True)
         if reply is not None and self.map_calibrator is not None:
             proof=self.map_calibrator.observe(packet,self.world,self.frame,now_game=now_game,expected_request=pending['request'])
             if proof.get('invalidates_previous_verification'):
@@ -999,7 +1018,8 @@ class CombatRuntime:
         self._lock_retry_after=0.
         self.viewport_mapping=None
         self._viewport_signature=self._scope_response_signature=None
-        self.viewport_evidence=ViewportEvidence()
+        self._verified_scope_reference=None
+        self.viewport_evidence.reset_viewport()
 
     def drain_viewport_worker(self):
         """No old computation may race an update of the controller binding."""
@@ -1029,6 +1049,15 @@ class CombatRuntime:
         self.submitted_identity=None
 
     def _observe_viewport(self,frame):
+        previous=self.viewport_mapping
+        if same_full_viewport(frame,self.controller.binding,previous):
+            mapping=previous.copy()
+            mapping['source_frame']=frame.get('sequence')
+            mapping['source_session']=frame.get('session')
+            mapping['battle_serial']=frame.get('battle_serial')
+            self.viewport_mapping=mapping
+            self._observe_camera_response(frame,mapping)
+            return
         mapping=validate_stage_client_mapping(frame,self.controller.binding)
         signature=viewport_signature(mapping)
         if self._viewport_signature is not None and signature!=self._viewport_signature:
@@ -1045,10 +1074,14 @@ class CombatRuntime:
         camera=camera[0]
         if camera.get('isBinocular') is True and not camera.get('isAnimating'):
             stage=(mapping['stage_width_ui'],mapping['stage_height_ui'])
-            scale=scope_pixels_per_count(stage,camera.get('frustumAngle'),
-                getattr(self.actor,'scope_camera_reference',None))
-            response=(stage,camera['frustumAngle'],scale)
             previous=self._scope_response_signature
+            angle=camera.get('frustumAngle')
+            reference=getattr(self.actor,'scope_camera_reference',None)
+            if (previous is not None and stage==previous[0] and type(angle) in (int,float)
+                    and angle==previous[1] and _scope_reference_key(reference)==self._verified_scope_reference):
+                return
+            scale=scope_pixels_per_count(stage,angle,reference)
+            response=(stage,angle,scale)
             if previous is not None and (stage!=previous[0] or
                     not isclose(response[1],previous[1],rel_tol=5e-5,abs_tol=1e-9) or
                     any(not isclose(a,b,rel_tol=5e-5,abs_tol=1e-9) for a,b in zip(scale,previous[2]))):
@@ -1060,6 +1093,7 @@ class CombatRuntime:
                 self.actor.cadence.tolerance=4.*gain_ratio
                 if hasattr(self.actor,'core'):self.actor.core.ui_tolerance=self.actor.cadence.tolerance
                 self._scope_response_signature=response
+                self._verified_scope_reference=_scope_reference_key(reference)
                 self.events.append({'kind':'scope_response_reference_applied','source_frame':frame.get('sequence'),
                     'stage_ui':stage,'frustum_angle':camera['frustumAngle'],'pixels_per_count':scale,
                     'physical_client_size_used_as_gain':False,'new_window_response_live_verified':False})

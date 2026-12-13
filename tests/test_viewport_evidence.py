@@ -50,6 +50,22 @@ class ViewEvidenceTests(unittest.TestCase):
         p['target_reference']['camera']['isAnimating']=True
         with self.assertRaises(ValueError):compare_views(p,(1920,1080),rect)
 
+    def test_deferred_projection_work_is_bounded_and_drained_once(self):
+        from unittest.mock import patch
+        reader=ViewportEvidence()
+        context=dict(client_width_px=3840,client_height_px=1080)
+        p,_=self.embedded((3840,1080),wide=True)
+        with patch('wows_autopilot.viewport_evidence.compare_views',side_effect=AssertionError):
+            for i in range(6):
+                reader.reset_viewport()
+                for n in range(5):
+                    self.assertIsNone(reader.observe(dict(projection=p,source_frame=i*5+n),context,defer=True))
+        reviews=list(reader.drain())
+        self.assertEqual(len(reviews),12)
+        self.assertTrue(all(r['state']=='content' for r in reviews))
+        self.assertEqual(list(reader.drain()),[])
+        self.assertNotIn('world_position',str(reviews))
+
     def test_sampling_is_limited_per_mode_and_never_emits_raw_points(self):
         reader=ViewportEvidence()
         context=dict(client_width_px=1920,client_height_px=1200)

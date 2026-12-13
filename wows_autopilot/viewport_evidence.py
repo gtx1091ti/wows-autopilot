@@ -1,5 +1,6 @@
 """Passive comparison of projected UI landmarks. No input or calibration updates."""
 from math import isfinite
+from collections import deque
 
 import numpy as np
 
@@ -63,11 +64,15 @@ def compare_views(projection, client_size, content_rect):
 
 
 class ViewportEvidence:
-    """Bounded, passive replay metadata. No screenshot or landmark coordinates are retained."""
+    """Review up to two viewports' worth of samples in memory. Log only summaries."""
     def __init__(self):
+        self.pending=deque(maxlen=12)
+        self.reset_viewport()
+
+    def reset_viewport(self):
         self.seen={False:set(), True:set()}
 
-    def observe(self,reply,mapping):
+    def observe(self,reply,mapping,*,defer=False):
         try:
             projection=reply['projection']
             ref=projection['target_reference']
@@ -76,11 +81,28 @@ class ViewportEvidence:
             frame=reply['source_frame']
             if (type(mode) is not bool or type(frame) is not int or ref.get('state')!='observed'
                     or camera.get('isAnimating') is not False or camera.get('observing')
-                    or camera.get('isTactical') or len(projection['points'])!=6
-                    or frame in self.seen[mode] or len(self.seen[mode])>=3):
+                    or camera.get('isTactical') or len(self.seen[mode])>=3
+                    or frame in self.seen[mode] or len(projection['points'])!=6):
                 return None
             self.seen[mode].add(frame)
             w,h=mapping['client_width_px'],mapping['client_height_px']
+            if defer:
+                # Projection observations are immutable after publication. Do not
+                # hold the callback packet or run a geometry fit on the UI thread.
+                self.pending.append((dict(target_reference=ref,points=projection['points']),frame,w,h))
+                return None
+            return self._review(projection,frame,w,h)
+        except (KeyError,IndexError,TypeError,ValueError):
+            return None
+
+    def drain(self):
+        while self.pending:
+            result=self._review(*self.pending.popleft())
+            if result is not None:yield result
+
+    @staticmethod
+    def _review(projection,frame,w,h):
+        try:
             cw,ch=min(w,round(h*16/9)),min(h,round(w*9/16))
             if max(w-cw,h-ch)<16:cw,ch=w,h
             candidate=ClientRect((w-cw)//2,(h-ch)//2,cw,ch)

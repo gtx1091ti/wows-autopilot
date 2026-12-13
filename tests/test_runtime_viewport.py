@@ -31,6 +31,35 @@ class RuntimeViewportTests(unittest.TestCase):
         self.assertEqual(runtime.events[0]['client_width_px'],1920)
         self.assertFalse(runtime.events[1]['new_window_response_live_verified'])
 
+    def test_native_stable_viewport_never_refits_or_recalibrates(self):
+        runtime,frame,reference=self.fixture()
+        runtime.frame=frame
+        runtime.require_viewport_binding=True
+        runtime.map_calibrator=None
+        runtime._observe_viewport(frame)
+        old=runtime.viewport_mapping
+        reply={'own_weapon':{'components':frame['components']}}
+        runtime.exchange=NS(pending=True,accept=Mock(return_value=reply))
+        with patch('wows_autopilot.combat_runtime.validate_stage_client_mapping',side_effect=AssertionError), \
+                patch('wows_autopilot.combat_runtime.scope_pixels_per_count',side_effect=AssertionError), \
+                patch.object(runtime.viewport_evidence,'observe',side_effect=AssertionError):
+            for n in range(2,20):
+                frame['sequence']=n
+                self.assertIsNone(runtime._accept_projection({},0))
+                runtime._observe_viewport(frame)
+                self.assertIs(runtime._accept_projection({},0),reply)
+                self.assertEqual(runtime.viewport_mapping['source_frame'],n)
+        self.assertEqual(old['source_frame'],1)
+        reference['pixels_per_count'][0]*=2
+        with self.assertRaisesRegex(ValueError,'response geometry'):runtime._observe_viewport(frame)
+
+    def test_same_frame_cannot_hide_stage_change(self):
+        runtime,frame,_=self.fixture()
+        runtime._observe_viewport(frame)
+        stage=frame['components']['global']['stage'][0]['data']
+        for change in ({'scale':True},{'heightNotScaled':999},{'width':float('nan')}):
+            with patch.dict(stage,change),self.assertRaises(ValueError):runtime._observe_viewport(frame)
+
     def test_short_projection_uses_same_verified_rounded_stage(self):
         runtime,frame,_=self.fixture(client=(1366,768),stage=(1093,614,1.25))
         callback=copy.deepcopy(frame['components'])
@@ -42,6 +71,9 @@ class RuntimeViewportTests(unittest.TestCase):
         runtime._observe_viewport(frame)
         mapping=runtime.viewport_mapping
         self.assertTrue(mapping['logical_size_rounded'])
+        with patch.dict(full,{},clear=True):
+            full.update(width=1093,height=614,scale=1.25)
+            with self.assertRaises(ValueError):runtime._observe_viewport(frame)
         short=callback['global']['stage'][0]['data']
         reply={'source_frame':1,'own_weapon':{'components':callback},
                'projection':{'target_reference':{'state':'observed','stage':dict(short)}}}

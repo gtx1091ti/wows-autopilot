@@ -242,16 +242,19 @@ class Win32Backend:
         rect = RECT()
         if not self.user.GetClientRect(b.hwnd, C.byref(rect)):
             raise RuntimeError('cannot read game dimensions')
-        dpi = self.user.GetDpiForWindow(b.hwnd) if b.coordinate_space == 'physical_client_pixels' else None
-        if getattr(self,'watch_viewport',False) and b.coordinate_space == 'physical_client_pixels' and (
-                self.viewport_dirty or (rect.right,rect.bottom,dpi)!=(b.width,b.height,b.dpi)):
+        physical = b.coordinate_space == 'physical_client_pixels'
+        dpi = self.user.GetDpiForWindow(b.hwnd) if physical else None
+        resized = rect.right != b.width or rect.bottom != b.height
+        if physical and getattr(self,'watch_viewport',False):
+            if not resized and dpi == b.dpi and not self.viewport_dirty:
+                return
             self.viewport_dirty = True
             if min(rect.right,rect.bottom,dpi)<=0:
                 raise InputFocusUnavailable('physical viewport temporarily unavailable')
             raise ViewportChanged(WindowBinding(b.hwnd,b.pid,b.executable,rect.right,rect.bottom,dpi,b.coordinate_space))
-        if (rect.right, rect.bottom) != (b.width, b.height):
+        if resized:
             raise RuntimeError('game dimensions changed; observation mapping expired')
-        if b.coordinate_space == 'physical_client_pixels' and dpi != b.dpi:
+        if physical and dpi != b.dpi:
             raise RuntimeError('game window DPI changed; observation mapping expired')
 
     def keyboard_focus(self):

@@ -59,6 +59,16 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(self.backend.binding,new)
         self.assertEqual(self.tracker.generation,1)
 
+    def test_cache_never_overrides_repeated_sequence_with_inconsistent_geometry(self):
+        self.assertEqual(self.observe(11),'current')
+        self.assertEqual(self.observe(11,k=1.25),'hold')
+        self.assertEqual(self.observe(11),'hold')
+        self.assertEqual(self.observe(12),'hold')
+        self.assertEqual(self.observe(13),'ready')
+        self.tracker.commit()
+        self.assertEqual(self.observe(14),'current')
+        self.assertEqual(self.observe(13),'hold')
+
     def test_ui_scale_only_discards_stale_or_repeated_frames(self):
         for n,age,clock in [(11,0,1),(12,.8,2),(13,0,3),(14,0,3),(15,-.2,4),(16,0,5)]:
             self.assertEqual(self.observe(n,k=1.5,age=age,clock=clock),'hold')
