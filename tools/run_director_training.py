@@ -649,7 +649,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_state['motion_seed']=dict(sequence=sample.sequence,clock=sample.game_clock,
                     initial=vars(sample.state).copy(),controls=vars(sample.controls).copy(),
                     marker_step_deg=sample.marker_step_deg,sampled_speed_delta=sample.sampled_speed_delta,
-                    sampled_power_delta=sample.sampled_power_delta,
+                    sampled_power_delta=sample.sampled_power_delta,residual_power_delta=sample.residual_power_delta,
+                    jammed_axes=sorted(getattr(world,'jammed_axes',None) or []),
                     profile_sha256=(motion_bundle.get('identity') or {}).get('candidate_sha256'))
             else:
                 display_state.pop('motion_seed',None)

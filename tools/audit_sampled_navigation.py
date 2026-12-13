@@ -1,6 +1,6 @@
 """Offline motion predictions from compact sandbox samples or original telemetry."""
 import argparse
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 from dataclasses import replace
 import json
 from math import hypot
@@ -12,6 +12,12 @@ from tools.audit_motion_timing import ROOT, advance, intervals, load_shared_moti
 from wows_autopilot.control_rollout import MotionState, Controls
 from wows_autopilot.sampled_speed import estimate, trace_rows, blend_speed, spool_adjustment
 from wows_autopilot.sandbox_replay_codec import iter_frames
+
+
+CompactMotion = namedtuple('CompactMotion', (
+    'clock sequence raw controls position packet unit hud blended spool_delta '
+    'residual_delta warning marker_step jammed_axes'
+))
 
 
 def from_compact(path, model):
@@ -43,12 +49,13 @@ def from_compact(path, model):
         unit = ref['native_unit_km']
         pos = tuple(v*unit for v in ref['native_xz'])
         actual = MotionState(**seed['initial'])
-        base = replace(actual, engine_power=actual.engine_power-seed.get('sampled_power_delta',0))
+        base = replace(actual, engine_power=actual.engine_power-seed.get('sampled_power_delta',0)-seed.get('residual_power_delta',0))
         start = replace(base, speed_knots=actual.speed_knots-seed.get('sampled_speed_delta',0))
-        data[n] = (t, n, start, Controls(**seed['controls']), pos,
+        data[n] = CompactMotion(t, n, start, Controls(**seed['controls']), pos,
                    frame.get('own_motion_samples'), unit, frame['observed']['speed_knots'],
                    base if 'sampled_speed_delta' in seed else None,
-                   seed.get('sampled_power_delta'))
+                   seed.get('sampled_power_delta'), seed.get('residual_power_delta'),
+                   frame.get('collision_warning_level'), seed.get('marker_step_deg'), seed.get('jammed_axes'))
     if not data:
         raise ValueError('no bound motion seeds')
     return [data[k] for k in sorted(data)],keys
@@ -96,6 +103,9 @@ def windows(records, keys, model):
                 correction=spool_adjustment(variants[1],c,sample,model.parameters,t-records[i-1][0])
             variants.append(replace(variants[1],engine_power=variants[1].engine_power+correction)
                             if correction else variants[1])
+        residual=(actual[2] or 0.) if len(actual)>2 else 0.
+        if residual:
+            variants[-1]=replace(variants[-1],engine_power=variants[-1].engine_power+residual)
         changes=0
         for j in range(i+1,min(i+13,len(records))):
             start,k,_,before,*_ = records[j-1]
@@ -111,7 +121,7 @@ def windows(records, keys, model):
                 continue
             dx,dz=xy[0]-pos[0],xy[1]-pos[1]
             errors=[1000*hypot(v.x-s.x-dx,v.north-s.north-dz) for v in variants]
-            yield dict(seq=seq,h=h,spool_delta=correction,spool_live=len(actual)>1 and actual[1] is not None,deployed=deployed,changes=changes,kn=s.speed_knots,hud=hud,gear=c.telegraph,
+            yield dict(seq=seq,h=h,residual_delta=residual,spool_delta=correction,spool_live=len(actual)>1 and actual[1] is not None,deployed=deployed,changes=changes,kn=s.speed_knots,hud=hud,gear=c.telegraph,
                        rudder=c.rudder,turn=s.rudder_fraction,fast=sample[0] if sample else None,
                        noise=sample[1] if sample else None,errors=errors,
                        heading=[abs((v.heading_deg-observed.heading_deg+180)%360-180) for v in variants])

@@ -25,7 +25,12 @@ def intervals(start,end,controls,expected,inputs):
         if axis in touched:return None
         touched.add(axis)
         pieces.append((stamp-start,controls))
-        controls=replace(controls,**{axis:getattr(controls,axis)+step})
+        try:
+            controls=replace(controls,**{axis:getattr(controls,axis)+step})
+        except ValueError:
+            # An input at the end of the telegraph/rudder scale cannot prove
+            # a one-step transition. Discard this window, not the entire replay.
+            return None
         start=stamp
     if controls!=expected:return None
     return pieces+[(end-start,controls)]
