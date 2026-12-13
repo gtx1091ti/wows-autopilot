@@ -6,16 +6,44 @@ sys.path.insert(0,str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import survey_action
 
-def classify(image,engine,*,observations=None):
+def port_letterbox(image):
+    """Accept only paired full-width black bands enclosing a 16:9 viewport."""
+    import numpy as np
+    w,h=image.size
+    expected=(h-w*9/16)/2
+    if not 8<=expected<=.12*h:
+        return 0,0
+    depth=int(expected)+5
+    def edge(y,step):
+        rgb=np.asarray(image.crop((0,y,w,y+depth)).convert('RGB'))[::step]
+        lit=np.flatnonzero(rgb.max(axis=(1,2))>8)
+        if not len(lit):return None
+        n=int(lit[0])
+        if abs(n-expected)>2 or np.mean(rgb[n:n+3].max(axis=2)>16)<.5:
+            return None
+        return n
+    top,bottom=edge(0,1),edge(h-depth,-1)
+    if top is None or bottom is None or abs(top-bottom)>1:return 0,0
+    return top,bottom
+
+def classify(image,engine,*,observations=None,review=None):
     import numpy as np
     from PIL import Image
     original_width,original_height=image.size
+    if review is not None:
+        review.clear()
+        review.update(size=image.size,threshold=.90,regions=[])
     if min(original_width,original_height)<=0:return 'unknown',None
+    top_pad,bottom_pad=port_letterbox(image)
+    if review is not None:review.update(top_pad=top_pad,bottom_pad=bottom_pad)
+    if top_pad:
+        image=image.crop((0,top_pad,original_width,original_height-bottom_pad))
+        original_height=image.height
     height=1440
     width=max(1,round(original_width*height/original_height))
     image=image.resize((width,height),Image.Resampling.LANCZOS)
     def client(point):
-        return round(point[0]*original_width/width),round(point[1]*original_height/height)
+        return round(point[0]*original_width/width),top_pad+round(point[1]*original_height/height)
     def labels(box):
         x,y,r,b=box
         # Keep text proportions; the queue button is centred, ship panel right anchored.
@@ -27,10 +55,23 @@ def classify(image,engine,*,observations=None):
         area=(left,int(y*height),right,int(b*height))
         crop=np.asarray(image.crop(area).convert('RGB'))[:,:,::-1].copy()
         data,_=engine(crop)
+        if review is not None:
+            # Fixed categories only. Do not write account names or raw OCR output.
+            region=dict(box=box,lines=len(data or ()),scores={})
+            review['regions'].append(region)
         result=[]
         for quad,raw,score in data or ():
             text=re.sub(r'\s+','',raw)
             confidence=character_mean_score(raw,score)
+            if review is not None:
+                category={'加入战斗':'button','非对称战斗':'mode','更改战斗模式':'mode_selector',
+                          '随机战斗':'other_mode','人机战斗':'other_mode','训练战斗':'other_mode',
+                          '排位战':'other_mode','关闭':'close','返回港口':'return','回到港口':'return',
+                          '登录':'login','重新连接':'reconnect'}.get(text)
+                if ship_label(text):category='ship'
+                if category:
+                    scores=region['scores']
+                    scores[category]=max(scores.get(category,0),round(confidence,4))
             if observations is not None and re.search(
                     r'战斗|港口|登录|连接|返回|继续|关闭|奖励|确认|领取|活动|结算|对称|施里|导航仪|跳过|重新|战绩|取消|退出|服务器|胜利|失败|战败|平局',text):
                 observations.append(dict(text=text[:32],score=round(confidence,3),area=box))
@@ -48,6 +89,9 @@ def classify(image,engine,*,observations=None):
     # A survey can cover the results or leave the port buttons visible behind it.
     panel=labels((.2,.25,.8,.98))
     survey=survey_action(panel)
+    if review is not None:
+        review.update(local_buttons=len(buttons),local_mode=any(t=='非对称战斗' for t,_ in bar),
+                      local_ship=any(ship_label(t) for t,_ in ships),survey=survey[0] if survey else None)
     if survey is not None:
         return (survey[0],client(survey[1])) if survey[1] is not None else survey
     port_bar=len(buttons)==1 and any(t=='非对称战斗' for t,_ in bar)
@@ -65,8 +109,11 @@ def classify(image,engine,*,observations=None):
     # The regular port includes a left sidebar shortcut with this same title.
     conflict=conflict or any(t=='版本导航仪' and x>.20*width or t=='关闭' and x>.80*width
                              for t,(x,_) in top)
-    if len(buttons)>1 or len(wide)>1 or (buttons and wide and
-            max(abs(a-b) for a,b in zip(buttons[0],wide[0]))>12):
+    disagreement=bool(buttons and wide and max(abs(a-b) for a,b in zip(buttons[0],wide[0]))>12)
+    if review is not None:
+        review.update(header_buttons=len(wide),header_modes=len(modes),header_ships=len(names),
+                      conflicting_screen=conflict,button_mismatch=disagreement)
+    if len(buttons)>1 or len(wide)>1 or disagreement:
         return 'unknown',None
     if not conflict and len(wide)==len(modes)==len(names)==1:
         return 'queue',client(buttons[0] if buttons else wide[0])
@@ -153,7 +200,10 @@ def run(capture,source):
         im=read_client(backend)
         check()
         stage('classify port image %sx%s' % im.size)
-        result=classify(im,engine);check()
+        review={}
+        result=classify(im,engine,review=review);check()
+        if result[0] in ('unknown','clear_hover'):
+            stage('review '+json.dumps(review,separators=(',',':')))
         stage('classified '+result[0])
         return result
     return process_port(capture,receipt,io,backend,check,observe)

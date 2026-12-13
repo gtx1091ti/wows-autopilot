@@ -7,6 +7,41 @@ from tools.queue_asymmetric_port import classify,process_port
 
 
 class PortHoverTests(unittest.TestCase):
+    def test_paired_black_bands_only_and_physical_button_offset(self):
+        from tools.queue_asymmetric_port import port_letterbox
+        frame=Image.new('RGB',(2880,1800))
+        self.assertEqual(port_letterbox(frame),(0,0))
+        frame.paste('gray',(0,90,2880,1710))
+        self.assertEqual(port_letterbox(frame),(90,90))
+        def row(text,x,y):return ([[x,y]]*4,text,.99)
+        bar=[row('加入战斗',487,40),row('非对称战斗',734,28)]
+        engine=Mock(side_effect=[(bar,None),([row('X施里芬',274,66)],None),([],None)])
+        self.assertEqual(classify(frame,engine),('queue',(1440,135)))
+        frame.paste('gray',(0,1710,2880,1800))
+        self.assertEqual(port_letterbox(frame),(0,0))
+        frame.paste('black',(0,1710,2880,1800))
+        frame.paste('white',(0,0,30,30))
+        self.assertEqual(port_letterbox(frame),(0,0))
+        self.assertEqual(port_letterbox(Image.new('RGB',(2880,1800),'gray')),(0,0))
+
+    def test_unknown_records_missing_and_rejected_fields_without_ocr_text(self):
+        def item(t,x,y,score=.98):
+            return ([[x,y]]*4,t,score*len(t)/(len(t)+1))
+        bar=[item('加入战斗',487,40),item('非对称战斗',730,28,.893)]
+        ships=[item('X施里芬',274,66),item('private-player-123',120,22)]
+        header=[item('加入战斗',100,40),item('非对称战斗',1450,28)]
+        engine=Mock(side_effect=[(r,None) for r in (bar,ships,[],header)])
+        review={'old':True}
+        result=classify(Image.new('RGB',(2880,1800)),engine,review=review)
+        self.assertEqual(result,('unknown',None))
+        self.assertEqual(review['regions'][0]['scores']['mode'],.893)
+        self.assertEqual(review['regions'][-1]['scores']['button'],.98)
+        self.assertEqual(review['header_buttons'],0)
+        self.assertTrue(review['local_ship'])
+        self.assertFalse(review['local_mode'])
+        self.assertNotIn('old',review)
+        self.assertNotIn('private-player',str(review))
+
     def test_hidden_ship_prompts_hover_clear_only(self):
         def response(text,x=486):
             return ([[x,38]]*4,text,.99)
