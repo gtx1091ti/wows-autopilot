@@ -63,6 +63,17 @@ class FiringLineReview{
         source:arc?.source??measured?.source??'unknown'});
     }
   }
+  cameraPreview(now,own,enemy,line,mainRange,predict){
+    // A partial reload may reopen the camera much earlier than the planned
+    // group window. Review only the selected view and never mutate its rank.
+    const planned=this.current.get(enemy?.id);
+    if(!line?.arc||planned?.blocked!==false||!(planned.readySeconds>0))return;
+    const immediate=new FiringLineReview();
+    immediate.update(now,own,[enemy],line,mainRange,predict);
+    const row=immediate.current.get(enemy.id);
+    if(row?.source==='shell_arc_terrain_boxes')
+      planned.cameraNow={blocked:row.blocked,seconds:row.seconds,clearanceM:row.clearanceM};
+  }
   blocked(id){return this.current.get(id)?.blocked===true;}
 }
 function firingPosition(own,target,router,line,range){

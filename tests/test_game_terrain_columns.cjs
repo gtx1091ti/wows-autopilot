@@ -7,6 +7,24 @@ const {createLineOfFire}=require('../wows_autopilot/line_of_fire.js');
 const {FiringLineReview}=require('../wows_autopilot/firing_position.js');
 const {EngagementLine}=require('../wows_autopilot/engagement_line.js');
 const root=join(__dirname,'..','assets');
+test('Prey 600: an early camera view can be obstructed during a clear future window',()=>{
+  const line=loadBallisticLine('19_OC_PREY',root),review=new FiringLineReview();
+  const own={x:-9.18855,n:-9.01913},enemy={id:'43937',x:-1.86907,n:-4.90347,active:true};
+  const forecast={wait:16.5,origin:{x:-8.45228,n:-8.13827}};
+  // Approximate the compact replay between the two recorded endpoints.
+  const predict=e=>({positionAt:t=>({x:e.x-.68449*t/19.80766,n:e.n+.68621*t/19.80766})});
+  review.update(0,own,[enemy],line,19.8,predict,()=>forecast);
+  const row=review.current.get(enemy.id);
+  assert.equal(row.blocked,false);
+  review.cameraPreview(0,own,enemy,line,19.8,predict);
+  assert.equal(row.cameraNow.blocked,true);
+  assert(row.cameraNow.seconds<row.seconds);
+  assert.equal(row.readySeconds,16.5);
+  assert.equal(review.blocked(enemy.id),false);
+  review.update(1,own,[enemy],line,19.8,predict,()=>forecast);
+  assert.equal(review.current.get(enemy.id).cameraNow,undefined);
+  review.cameraPreview(1,own,undefined,line,19.8,predict);
+});
 const dims=require('../assets/maps/13699633/static-map-dimensions.json').maps;
 const table=require('../assets/ballistics/13699633/main-ap-arcs.json');
 test('all maps have build-bound columns and monotonic game time including short ranges',()=>{

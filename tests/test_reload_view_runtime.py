@@ -25,6 +25,28 @@ class CoarseAcquisition:
 
 
 class ReloadViewRuntimeTests(unittest.TestCase):
+    def test_partial_reload_camera_only_uses_fresh_same_target_preview(self):
+        from wows_autopilot.combat_runtime import camera_view_status
+        status=dict(phase='scope_preaim',wide_reload=False,reason='available_unfired_guns',
+                    remaining_seconds=14.46,preaim_seconds=7.)
+        row=dict(target='43937',cameraNow={'blocked':True})
+        proposal=dict(issuedAt=10.,expiresAt=12.,strategy=dict(currentLineReview=[row]))
+        check=lambda target,now,s=status:camera_view_status(s,proposal,target,now)
+        result=check(43937,10.3)
+        self.assertTrue(result['wide_reload'])
+        self.assertEqual(result['reason'],'early_view_behind_terrain')
+        self.assertFalse(status['wide_reload'])
+        for target,now in ((43938,10.3),(43937,9.9),(43937,11.51)):
+            self.assertIs(check(target,now),status)
+        for fields in (dict(reason='actual_shot_guns_ready'),dict(remaining_seconds=7.),
+                       dict(remaining_seconds=None)):
+            s=dict(status,**fields)
+            self.assertIs(check(43937,10.4,s),s)
+        row['cameraNow']['blocked']=False
+        self.assertIs(check(43937,10.5),status)
+        del row['cameraNow']
+        self.assertIs(check(43937,10.6),status)
+
     def test_missing_zoom_ack_keeps_helm_dispatch_and_preaim_recovers(self):
         from wows_autopilot.target_acquisition import TargetAcquisition
         f=self.fixture();f.runtime.allow_navigation=True

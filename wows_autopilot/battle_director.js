@@ -1387,6 +1387,8 @@ class BattleDirector{
     if(torpedoes.salvoInFlight.length)decision.strategy.torpedoSalvoInFlight=torpedoes.salvoInFlight;
     if(torpedoes.reviewed.length)decision.strategy.torpedoTerrainReview=torpedoes.reviewed;
     this.attachIntent(obs,decision);
+    this.firingLineReview.cameraPreview(obs.now,obs.own,visible.find(e=>e.id===decision.combo?.target),
+      lineOfFire,obs.mainRangeKm,predict);
     return decision;
   }
   // User rule 2026-12-13: the target keeps moving (turning, accelerating) while the hull swings into

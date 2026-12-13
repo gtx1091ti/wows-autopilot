@@ -27,6 +27,25 @@ SECONDARY_WANT_GRACE_SECONDS=2.  # one-frame dropouts of the wanted lock do not 
 SECONDARY_DECLINED_REASONS=frozenset(('retain_confirmed_secondary_priority','attempts_pending_or_suppressed',
     'already_confirmed','secondary_lock_not_allowed','target_not_current_enemy','target_outside_window','stage_dimensions_unavailable'))
 
+def camera_view_status(status,proposal,target_id,now):
+    # Keep a future opportunity in the plan, but do not zoom into an island
+    # solely because the UI reopened early. Never extend the decision lease.
+    if not status or status.get('reason')!='available_unfired_guns':
+        return status
+    left=status.get('remaining_seconds')
+    if type(left) not in (int,float) or not left>status.get('preaim_seconds',5.):
+        return status
+    issued,expires=proposal.get('issuedAt'),proposal.get('expiresAt')
+    if not (all(type(t) in (int,float) and isfinite(t) for t in (issued,expires))
+            and issued<=now<=min(expires,issued+1.5)):
+        return status
+    rows=(proposal.get('strategy') or {}).get('currentLineReview') or []
+    row=next((r for r in rows if r.get('target')==str(target_id)),None)
+    if row and (row.get('cameraNow') or {}).get('blocked') is True:
+        return dict(status,phase='wide_reload',wide_reload=True,reason='early_view_behind_terrain')
+    return status
+
+
 def can_start_tracking(world,frame,target,reload_status,ui,countdown,*,require_ui=True):
     """Admit observation only. Never infer permission to fire from a turret angle."""
     status=reload_status or {}
@@ -516,6 +535,7 @@ class CombatRuntime:
         # Canada, Duncan 598-637 s: reopening a 3 s mark window every 8 s
         # discarded the uninterrupted observation history. Mark
         # retries belong to BattleSupport. They never request a zoom change.
+        self.reload_status=camera_view_status(self.reload_status,proposal,target_id,now_game)
         retry_wide=now_game<self._lock_retry_after
         motion_state=getattr(getattr(self,'_motion_sample',None),'state',None)
         speed_warming=getattr(motion_state,'speed_source',None) in ('hud_provisional','short_fit')
