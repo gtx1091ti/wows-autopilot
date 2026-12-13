@@ -37,22 +37,43 @@ def classify(image,engine,*,observations=None):
             if confidence<.90:continue
             result.append((text,(area[0]+round(sum(p[0] for p in quad)/4),area[1]+round(sum(p[1] for p in quad)/4))))
         return result
+    def ship_label(t):
+        return re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t)
+    def queue_buttons(rows):
+        return [p for t,p in rows if t=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
     bar=labels((.31,0,.67,.10));ships=labels((.76,.06,.96,.21))
-    if not any(re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t) for t,_ in ships):
+    if not any(ship_label(t) for t,_ in ships):
         ships=labels((.82,.05,1,.16))
-    buttons=[p for text,p in bar if text=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
+    buttons=queue_buttons(bar)
     # A survey can cover the results or leave the port buttons visible behind it.
     panel=labels((.2,.25,.8,.98))
     survey=survey_action(panel)
     if survey is not None:
         return (survey[0],client(survey[1])) if survey[1] is not None else survey
-    if len(buttons)==1 and any(t=='非对称战斗' for t,_ in bar):
-        if any(re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t) for t,_ in ships):
-            return 'queue',client(buttons[0])
+    port_bar=len(buttons)==1 and any(t=='非对称战斗' for t,_ in bar)
+    if port_bar and any(ship_label(t) for t,_ in ships):
+        return 'queue',client(buttons[0])
+    # At 900p the tight crop can reduce the mode score below .90. Reuse
+    # the same frame's full header. Require a complete independent match.
+    top=labels((0,0,1,.25))
+    wide=queue_buttons(top)
+    span=min(width,2560)
+    modes=[t for t,(x,y) in top if width/2<x<width/2+.17*span and y<.10*height and t=='非对称战斗']
+    names=[t for t,(x,y) in top if x>=width-.24*span and .05*height<=y<.21*height and ship_label(t)]
+    conflict=any(t in ('随机战斗','人机战斗','训练战斗','排位战','对决','返回港口','回到港口',
+                       '个人成绩','团队成绩','详细报告') for t,_ in bar+top)
+    # The regular port includes a left sidebar shortcut with this same title.
+    conflict=conflict or any(t=='版本导航仪' and x>.20*width or t=='关闭' and x>.80*width
+                             for t,(x,_) in top)
+    if len(buttons)>1 or len(wide)>1 or (buttons and wide and
+            max(abs(a-b) for a,b in zip(buttons[0],wide[0]))>12):
+        return 'unknown',None
+    if not conflict and len(wide)==len(modes)==len(names)==1:
+        return 'queue',client(buttons[0] if buttons else wide[0])
+    if port_bar and not conflict:
         # VM: hovering over the credits counter hid the ship name for 30 s.
         # Hover only. Never treat the mode/button pair as proof of the ship.
         return 'clear_hover',client((width*.5,height*.43))
-    top=labels((0,0,1,.25))
     back=[p for t,p in top if t in ('返回港口','回到港口')]
     if len(back)==1:return 'return',client(back[0])
     # The personal results screen places its return button below the report.

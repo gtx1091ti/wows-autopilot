@@ -12,12 +12,37 @@ class PortHoverTests(unittest.TestCase):
             return ([[x,38]]*4,text,.99)
         top=[response('加入战斗'),response('非对称战斗',720)]
         im=Image.new('RGB',(1920,1080))
-        engine=Mock(side_effect=[(top,None),([response('银币')],None),([],None),([],None)])
+        engine=Mock(side_effect=[(top,None),([response('银币')],None),([],None),([],None),([],None)])
         self.assertEqual(classify(im,engine),('clear_hover',(960,464)))
         engine=Mock(side_effect=[(top,None),([response('X施里芬')],None),([],None)])
         self.assertEqual(classify(im,engine)[0],'queue')
         engine=Mock(side_effect=[([top[0]],None),([response('X施里芬')],None),([],None),([],None)])
         self.assertEqual(classify(im,engine),('unknown',None))
+
+    def test_900p_full_header_rechecks_without_lowering_score_floor(self):
+        def row(t,x,y,score=.99):
+            return ([[x,y]]*4,t,score*len(t)/(len(t)+1))
+        im=Image.new('RGB',(1600,900))
+        narrow=[row('加入战斗',487,40),row('非对称战斗',734,28,.893)]
+        ship=row('X施里芬',274,66)
+        button=row('加入战斗',1280,40,.93)
+        mode=row('非对称战斗',1528,28,.96)
+        name=row('X施里芬',2219,152)
+        complete=[button,mode,name]
+        def check(top,bar=narrow):
+            engine=Mock(side_effect=[(bar,None),([ship],None),([],None),(top,None)])
+            return classify(im,engine)
+        self.assertEqual(check(complete),('queue',(800,25)))
+        self.assertEqual(check(complete+[row('版本导航仪',71,154)]),('queue',(800,25)))
+        self.assertEqual(check(complete,[]),('queue',(800,25)))
+        for invalid in ([button,mode],[name,mode],[button,name],
+                        [button,name,row('非对称战斗',1528,28,.893)],
+                        [button,name,row('非对称战斗',1528,250)],
+                        [mode,name,row('加入战斗',1330,40)],
+                        complete+[button],complete+[row('个人成绩',300,230)],
+                        complete+[row('版本导航仪',1250,154)],complete+[row('关闭',2440,58)]):
+            self.assertEqual(check(invalid),('unknown',None))
+        self.assertEqual(check(complete,narrow+[row('随机战斗',734,28)]),('unknown',None))
 
     def test_only_one_move_then_two_fresh_complete_identifications(self):
         with tempfile.TemporaryDirectory() as d,patch('tools.queue_asymmetric_port.time.sleep'):
