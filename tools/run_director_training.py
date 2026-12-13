@@ -669,9 +669,12 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         def emit(event):
             events.write(json.dumps(event, ensure_ascii=False)+'\n')
             events.flush()
-            if event.get('kind') in ('viewport_suspended','viewport_rebound','viewport_mapping_verified'):
+            if event.get('kind')=='viewport_projection_review':
+                display_operations.append(dict(event))
+            if event.get('kind') in ('viewport_suspended','viewport_rebound','viewport_mapping_verified',
+                                     'projection_viewport_mismatch'):
                 display_operations.append({k:v for k,v in event.items() if k in (
-                    'kind','source_frame','generation','width','height','dpi','stage_width_ui',
+                    'kind','part','source_frame','generation','width','height','dpi','stage_width_ui',
                     'stage_height_ui','client_width_px','client_height_px','logical_size_rounded')})
             if event.get('kind') in ('tactical_result_expired','tactical_worker_timeout'):
                 display_operations.append(dict(kind=event['kind'],source_frame=event.get('source_frame')))

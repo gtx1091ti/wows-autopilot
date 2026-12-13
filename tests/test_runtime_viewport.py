@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import Mock, patch
 from wows_autopilot.combat_runtime import CombatRuntime
+from wows_autopilot.viewport_evidence import ViewportEvidence
 from wows_autopilot.windows_input import WindowBinding
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -17,6 +19,7 @@ class RuntimeViewportTests(unittest.TestCase):
         runtime.actor=NS(scope_camera_reference=reference,cadence=NS(trajectory=NS(scale=None)))
         runtime._viewport_signature=runtime._scope_response_signature=None
         runtime.viewport_mapping=None;runtime.events=[]
+        runtime.viewport_evidence=ViewportEvidence()
         frame={'sequence':1,'components':{'global':{'stage':[{'data':dict(width=stage[0],height=stage[1],scale=stage[2])}],
             'camera':[{'data':dict(isBinocular=True,isAnimating=False,frustumAngle=reference['reference_fov'])}]}}}
         return runtime,frame,reference
@@ -27,6 +30,33 @@ class RuntimeViewportTests(unittest.TestCase):
         self.assertEqual(runtime.actor.cadence.trajectory.scale,tuple(reference['pixels_per_count']))
         self.assertEqual(runtime.events[0]['client_width_px'],1920)
         self.assertFalse(runtime.events[1]['new_window_response_live_verified'])
+
+    def test_short_projection_uses_same_verified_rounded_stage(self):
+        runtime,frame,_=self.fixture(client=(1366,768),stage=(1093,614,1.25))
+        callback=copy.deepcopy(frame['components'])
+        full=frame['components']['global']['stage'][0]['data']
+        full.update(widthNotScaled=1366,heightNotScaled=768)
+        runtime.frame=frame
+        runtime.require_viewport_binding=True
+        runtime.map_calibrator=None
+        runtime._observe_viewport(frame)
+        mapping=runtime.viewport_mapping
+        self.assertTrue(mapping['logical_size_rounded'])
+        short=callback['global']['stage'][0]['data']
+        reply={'source_frame':1,'own_weapon':{'components':callback},
+               'projection':{'target_reference':{'state':'observed','stage':dict(short)}}}
+        runtime.exchange=NS(pending={'request':{}},accept=Mock(return_value=reply))
+        self.assertIs(runtime._accept_projection({},1),reply)
+        self.assertIs(runtime.viewport_mapping,mapping)
+        for key in ('width','height','scale','widthNotScaled','heightNotScaled'):
+            with self.subTest(key=key):
+                with patch.dict(short,{key:999}):
+                    self.assertIsNone(runtime._accept_projection({},2))
+                    self.assertEqual(runtime.events[-1]['part'],'callback')
+        reply['projection']['target_reference']['stage']['height']=600
+        self.assertIsNone(runtime._accept_projection({},3))
+        self.assertEqual(runtime.events[-1]['part'],'reference')
+        self.assertIs(runtime.viewport_mapping,mapping)
 
     def test_only_logical_width_changes_gain_and_changed_active_mapping_is_rejected(self):
         runtime,frame,reference=self.fixture(stage=(1280,720,1.5))

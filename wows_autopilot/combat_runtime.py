@@ -18,7 +18,8 @@ from .weapon_ui import decode_main_ui
 from .main_reload_observation import decode_main_reload
 from .map_projection_calibration import MapProjectionCalibrator
 from .static_map_dimensions import load_default_static_maps
-from .viewport_contract import hud_marker_ui, validate_stage_client_mapping, viewport_signature
+from .viewport_contract import hud_marker_ui, validate_stage_client_mapping, viewport_signature, projection_stage_matches
+from .viewport_evidence import ViewportEvidence
 from .camera_response import scope_pixels_per_count
 
 
@@ -120,6 +121,7 @@ class CombatRuntime:
         self.map_calibration=None;self._pending_map_proof=None
         self.require_viewport_binding=require_viewport_binding
         self.viewport_mapping=None;self._viewport_signature=None;self._scope_response_signature=None
+        self.viewport_evidence=ViewportEvidence()
         self._waiting_for_new_lease=False
         self._discard_through_sequence=-1
         self._error_streak=0;self._last_error_at=-1e9;self.recovered_errors=0
@@ -947,9 +949,27 @@ class CombatRuntime:
         pending=self.exchange.pending
         reply=self.exchange.accept(packet or {},now_game) if pending else None
         if reply is not None and self.require_viewport_binding:
+            # The projection callback reports width/height/scale but not
+            # the unscaled dimensions. It may corroborate a full HUD mapping,
+            # never replace it or initiate a new viewport generation.
+            mapping=validate_stage_client_mapping(self.frame,self.controller.binding)
+            if viewport_signature(mapping)!=self._viewport_signature:
+                return None
+            ref=(reply.get('projection') or {}).get('target_reference') or {}
+            if ref.get('state')=='observed' and not projection_stage_matches(ref.get('stage'),mapping):
+                self.events.append(dict(kind='projection_viewport_mismatch',part='reference',
+                                        source_frame=reply.get('source_frame')))
+                return None
             components=(reply.get('own_weapon') or {}).get('components')
             if isinstance(components,dict):
-                self._observe_viewport(dict(self.frame,components=components))
+                stages=component_rows({'components':components},'stage')
+                if len(stages)!=1 or not projection_stage_matches(stages[0],mapping):
+                    self.events.append(dict(kind='projection_viewport_mismatch',part='callback',
+                                            source_frame=reply.get('source_frame')))
+                    return None
+                self._observe_camera_response(dict(self.frame,components=components),mapping)
+            evidence=self.viewport_evidence.observe(reply,mapping)
+            if evidence:self.events.append(evidence)
         if reply is not None and self.map_calibrator is not None:
             proof=self.map_calibrator.observe(packet,self.world,self.frame,now_game=now_game,expected_request=pending['request'])
             if proof.get('invalidates_previous_verification'):
@@ -979,6 +999,7 @@ class CombatRuntime:
         self._lock_retry_after=0.
         self.viewport_mapping=None
         self._viewport_signature=self._scope_response_signature=None
+        self.viewport_evidence=ViewportEvidence()
 
     def drain_viewport_worker(self):
         """No old computation may race an update of the controller binding."""
@@ -1016,6 +1037,9 @@ class CombatRuntime:
             self._viewport_signature=signature
             self.events.append({'kind':'viewport_mapping_verified',**mapping})
         self.viewport_mapping=mapping
+        self._observe_camera_response(frame,mapping)
+
+    def _observe_camera_response(self,frame,mapping):
         camera=component_rows(frame,'camera')
         if len(camera)!=1:raise ValueError('unique camera required for viewport binding')
         camera=camera[0]

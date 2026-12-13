@@ -136,6 +136,20 @@ def viewport_signature(mapping):
                                           'client_width_px','client_height_px','dpi','hud_rect_px'))
 
 
+def projection_stage_matches(stage, mapping):
+    """Check the short projection samples against the already validated HUD."""
+    if not isinstance(stage,dict) or not isinstance(mapping,dict):
+        return False
+    expected={'width':mapping['stage_width_ui'],'height':mapping['stage_height_ui'],
+              'scale':mapping['ui_to_client_scale']}
+    left,top,right,bottom=mapping['hud_rect_px']
+    for name,pixels in (('widthNotScaled',right-left),('heightNotScaled',bottom-top)):
+        if name in stage:
+            expected[name]=pixels
+    return all(_positive(stage.get(name)) and isclose(stage[name],value,rel_tol=0.,abs_tol=1e-6)
+               for name,value in expected.items())
+
+
 class ViewportRefresh:
     """At one UI owner, join Windows geometry and two independent HUD frames.
 
