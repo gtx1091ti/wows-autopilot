@@ -64,6 +64,11 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual({p.name for p in root.rglob('*') if p.is_file()},{REPLAY,'previous.json'})
             with self.assertRaises(ValueError):compact(root,probe,'../'+key,set())
 
+    def test_setup_warms_both_terrain_views(self):
+        from wows_autopilot.alpha_capsule import _gap
+        solver.warm_cache()
+        self.assertEqual({signature[10].mutable for signature in _gap.signatures},{False,True})
+
     def test_viewports(self):
         reference=dict(schema=1,mode='binocular',reference_stage_ui=[1920,1080],
                        reference_fov=.138,pixels_per_count=[1.2,.5])

@@ -100,8 +100,13 @@ def warm_cache():
     from types import SimpleNamespace as NS
     import numpy as np
     from wows_autopilot.alpha_capsule import AlphaCapsule
-    AlphaCapsule(NS(width=42.,height=42.),NS(edges=np.empty((0,2,2))),np.zeros((8,8),bool),
-                 dict(x=0.,y=0.,width=1.,height=1.))
+    # Numba specializes writable and read-only NumPy views separately.
+    # Packed terrain masks are read-only. Compile both before the first match.
+    for writable in (True,False):
+        mask=np.zeros((8,8),bool)
+        mask.flags.writeable=writable
+        AlphaCapsule(NS(width=42.,height=42.),NS(edges=np.empty((0,2,2))),mask,
+                     dict(x=0.,y=0.,width=1.,height=1.))
 
 def initialize_state():
     for path in ('evidence/telemetry/trials','output/auto-task','output/map-distance-fields/packed'):
