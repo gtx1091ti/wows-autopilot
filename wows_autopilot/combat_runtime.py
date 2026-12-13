@@ -965,6 +965,10 @@ class CombatRuntime:
                 raise ValueError('scope response geometry changed during active input')
             if previous is None:
                 self.actor.cadence.trajectory.scale=scale;self.actor.cadence.reference_scale=tuple(scale)
+                reference=self.actor.scope_camera_reference
+                gain_ratio=scale[0]/reference['pixels_per_count'][0]
+                self.actor.cadence.tolerance=4.*gain_ratio
+                if hasattr(self.actor,'core'):self.actor.core.ui_tolerance=self.actor.cadence.tolerance
                 self._scope_response_signature=response
                 self.events.append({'kind':'scope_response_reference_applied','source_frame':frame.get('sequence'),
                     'stage_ui':stage,'frustum_angle':camera['frustumAngle'],'pixels_per_count':scale,

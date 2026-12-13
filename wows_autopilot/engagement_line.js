@@ -242,6 +242,16 @@ class EngagementLine{
     const blocked=e=>fireBlocked(obs,e,estimates.get(e.id));
     const reachable=[],obscured=[];
     for(const e of inRange)(blocked(e)?obscured:reachable).push(e);
+    // A momentary opening on a different course is a weak reason to
+    // abandon an existing unobstructed contact. Never suppress the only option.
+    const held=reachable.find(e=>e.id===obs.commitment?.target);
+    if(held&&!obs.lineReview?.get(held.id)?.courseUncertain){
+      for(let j=reachable.length-1;j>=0;j--){
+        const e=reachable[j];
+        if(e!==held&&obs.lineReview?.get(e.id)?.courseUncertain&&
+            (e.kind||e.profile?.binding?.kind)==='Battleship'&&km(obs.own,e)>7)reachable.splice(j,1);
+      }
+    }
     const anchor=this.lanes[this.current];
     const owner=inRange.find(e=>e.id===this.crossfireOwner);
     const ownerBearing=estimates.get(owner?.id)?.ownRelativeBearingDeg;

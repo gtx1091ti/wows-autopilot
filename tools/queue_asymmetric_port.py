@@ -9,14 +9,21 @@ def classify(image,engine,*,observations=None):
     import numpy as np
     from PIL import Image
     original_width,original_height=image.size
-    if abs(original_width/original_height-16/9)>.02:return 'unknown',None
-    width,height=2560,1440
+    if min(original_width,original_height)<=0:return 'unknown',None
+    height=1440
+    width=max(1,round(original_width*height/original_height))
     image=image.resize((width,height),Image.Resampling.LANCZOS)
     def client(point):
         return round(point[0]*original_width/width),round(point[1]*original_height/height)
     def labels(box):
         x,y,r,b=box
-        area=(int(x*width),int(y*height),int(r*width),int(b*height))
+        # Keep text proportions; the queue button is centred, ship panel right anchored.
+        anchor=1 if x>=.75 else .5
+        span=min(width,2560)
+        left=max(0,int(width*anchor+(x-anchor)*span))
+        right=min(width,int(width*anchor+(r-anchor)*span))
+        if x==0 and r==1:left,right=0,width
+        area=(left,int(y*height),right,int(b*height))
         crop=np.asarray(image.crop(area).convert('RGB'))[:,:,::-1].copy()
         data,_=engine(crop)
         result=[]

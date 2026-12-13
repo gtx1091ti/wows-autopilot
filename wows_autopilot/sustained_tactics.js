@@ -137,6 +137,12 @@ function beamWeight(d){return globalThis.__WP14_FLAT_BEAM_COST?1:clamp((BEAM_NON
 // Schlieffen's general close-manoeuvre risk. Observed torpedoes and multi-ship
 // exposure are assessed independently and can require action at longer range.
 const CLOSE_MANOEUVRE_KM=5;
+// Stale tracks still participate in collision and close approach checks.
+// Decay only their hypothetical contribution to aggregate pressure.
+function trackConfidence(e){
+  if(e.visible!==false)return 1;
+  return Math.max(.05,1-clamp(((e.lastSeenAge||0)-12)/48,0,1));
+}
 function pressure(own,enemies){
   let total=0;const threats=[];
   for(const e of enemies.filter(e=>e.active)){
@@ -185,7 +191,9 @@ function pressure(own,enemies){
     const closingKnots=(own.speed||0)*Math.cos(rad(own.h-b))-(e.speed||0)*Math.cos(rad(e.h-b));
     const closeThreatEligible=smallTorpedo?(!maintainedRelation&&!departing&&!pursued&&(e.processingThreatFactor??1)>=1):
       (d<=4||closingKnots>=0);
-    total+=main+close;threats.push({id:e.id,distance:d,bearing:b,angle:a,pressure:main+close,weight:p.main*range,
+    const confidence=trackConfidence(e);
+    const contribution=confidence*(main+close);
+    total+=contribution;threats.push({id:e.id,distance:d,bearing:b,angle:a,pressure:contribution,weight:p.main*range*confidence,
       closeDangerRange,closeThreatEligible});
   }
   for(let i=0;i<threats.length;i++)for(let j=0;j<i;j++){
@@ -1673,6 +1681,12 @@ class SustainedPlanner{
         const closing=Math.max(0,start-8)-Math.max(0,end-8);
         const healthUrgency=1+clamp((.5-(obs.healthFraction??1))/.5,0,1);
         v.score+=1.2*healthUrgency*clamp(closing,-5,5);
+        const radius=obs.secondaryRangeKm;
+        if(radius>0&&obs.secondaryRangeKnown!==false&&start<=radius&&end>radius&&
+           !v.collision&&!v.torpedoHits&&v.firstDanger===null){
+          v.edgeLoss=clamp((end-radius)/Math.max(.5,radius*.1),0,1);
+          v.score-=v.edgeLoss;
+        }
       }
       if(obs.engagementLine&&obs.healthFraction<.65)for(const v of variants){
         const healthPressure=clamp((.65-obs.healthFraction)/.45,0,1);
@@ -1970,7 +1984,11 @@ class SustainedPlanner{
         v.risk<=chosen.risk&&v.targetSecondarySeconds>chosen.targetSecondarySeconds&&v.opportunity>=chosen.opportunity);
       if(angled){chosen=angled;reason='oblique_end_on_posture_retains_secondary_fire';}
     }
-    if(current&&current.collision===0){
+    const avoidExit=current?.edgeLoss>0&&!chosen.edgeLoss&&chosen.combo.target===current.combo.target&&
+      chosen.collision===0&&chosen.torpedoHits===0&&chosen.firstDanger===null&&
+      chosen.geometryCost<=current.geometryCost+.01&&chosen.targetSecondarySeconds>current.targetSecondarySeconds;
+    if(avoidExit)reason='maintain_productive_range';
+    if(current&&current.collision===0&&!avoidExit){
       const critical=!['sustain_duel','hold_engagement_relation','reassess_contacts','sustain_priority_target'].includes(strategy.mode);
       const threshold=obs.now<this.holdUntil?.35:.12;
       // Live 2026-12-09 (battle 3, 4834-4846 s): critical modes re-chose the best combination every tick.
@@ -2177,4 +2195,4 @@ class SustainedPlanner{
       predictionUsesFutureScenarioSchedule:false,execute:false};
   }
 }
-module.exports={compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};
+module.exports={beamWeight,trackConfidence,compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};

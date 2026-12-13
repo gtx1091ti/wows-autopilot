@@ -6,7 +6,31 @@ const {MAIN_LINE_MIN_P}=require('./line_of_fire.js');
 // clear ships the target ranking decides. Without a ballistic terrain model (map not covered) the land-length
 // model of line_of_fire.js applies.
 class FiringLineReview{
-  constructor(){this.current=new Map();}
+  constructor(){this.current=new Map();this.motion=new Map();}
+  motionInputs(now,enemies){
+    // Smooth noisy motion estimates only; map decisions are never retained.
+    const result=new Map(),next=new Map();
+    for(const e of enemies){
+      const m=e.motionEstimate;
+      if(!e.active||e.visible===false||!m?.speedIsMeasured||m.stationaryConfirmed||
+         ![m.eastKmPerSecond,m.northKmPerSecond].every(Number.isFinite))continue;
+      const last=this.motion.get(e.id),dt=now-last?.now;
+      const continuous=dt>0&&dt<=1&&last.parameterId===e.parameterId&&
+        Math.abs(((e.h-last.h+540)%360)-180)<8&&Math.hypot(e.x-last.x,e.n-last.n)<.25;
+      const filtered={...m};
+      if(continuous){
+        const w=1-Math.exp(-dt/1.4);
+        for(const k of ['eastKmPerSecond','northKmPerSecond','accelerationKmS2']){
+          if(Number.isFinite(m[k])&&Number.isFinite(last.m[k]))
+            filtered[k]=last.m[k]+w*(m[k]-last.m[k]);
+        }
+      }
+      next.set(e.id,{now,parameterId:e.parameterId,h:e.h,x:e.x,n:e.n,m:filtered});
+      result.set(e.id,{...e,motionEstimate:filtered});
+    }
+    this.motion=next;
+    return result;
+  }
   update(now,own,enemies,line,mainRange=16,predict=null,readiness=null){
     this.current.clear();
     const flightOf=km=>{const r=Math.min(mainRange,km);return line?.flightSeconds?line.flightSeconds(r):r*.75;};

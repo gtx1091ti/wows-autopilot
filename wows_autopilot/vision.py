@@ -103,8 +103,6 @@ class PortReader:
         start = time.perf_counter()
         frame = Image.open(path).convert('RGB')
         width, height = frame.size
-        if abs(width / height - 16 / 9) > .01:
-            raise ValueError('uncalibrated aspect ratio; requires new layout profile')
         regions = {}
         for name, box in REGIONS.items():
             scaled = tuple(round(v * (width / 2560 if i % 2 == 0 else height / 1440)) for i, v in enumerate(box))

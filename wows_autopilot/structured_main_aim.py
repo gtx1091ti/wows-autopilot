@@ -41,6 +41,7 @@ class StructuredMainAim:
         self.models = dict(models)
         self.build, self.ammo_id = build, ammo_id
         self.visibility = visibility
+        self.ui_tolerance = 4.
         if max_engagement_range_km is not None and (not isfinite(max_engagement_range_km) or max_engagement_range_km<=0):
             raise ValueError('positive engagement range required')
         self.max_engagement_range_km=max_engagement_range_km
@@ -408,7 +409,7 @@ class StructuredMainAim:
         ray_error = hypot(*(hoop_xy[i]-preparation['screen_ui_pixels'][i] for i in (0, 1)))
         error = hypot(*preparation['error_ui_pixels'])
         conditions = {'final_motion_history':True,'final_plan': lead['final'] is True,
-            'complete_trajectory': trajectory_complete, 'aim_error': error <= 4, 'hoop_ray': ray_error <= 4,
+            'complete_trajectory': trajectory_complete, 'aim_error': error <= self.ui_tolerance, 'hoop_ray': ray_error <= self.ui_tolerance,
             'fresh_weapon_frame': 0 <= now-(weapon['observed_at'] if weapon is not None else world.game_clock) <= .15,
             # feedback.md 33: fire the first frame the crosshair reaches the latest final point. The observation
             # only has to be read after the last mouse input (one game frame), not after a fixed settle wait.

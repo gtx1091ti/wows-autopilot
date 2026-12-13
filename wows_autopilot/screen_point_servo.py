@@ -18,7 +18,12 @@ def acquisition_view_action(binocular,behind_camera,screen_xy,stage_size,*,acqui
     if not 0<=screen_xy[0]<=width or not -height<=screen_xy[1]<=2*height:
         return 'turn_wide'
     if (isinstance(wide_frustum_angle,(int,float)) and isinstance(binocular_frustum_angle,(int,float)) and
-        0<binocular_frustum_angle<wide_frustum_angle<pi):
+        0<binocular_frustum_angle<wide_frustum_angle):
+        aspect=width/height
+        if not wide_frustum_angle<pi or abs(wide_frustum_angle/aspect-40*pi/180)<.002:
+            wide_frustum_angle/=aspect
+            binocular_frustum_angle/=aspect
+        if not 0<wide_frustum_angle<pi:return 'turn_wide'
         ratio=tan(binocular_frustum_angle/2)/tan(wide_frustum_angle/2)
         # Coarse capture needs only to keep the target inside the next FOV.
         # Reserve 30% of its half-width/height for the zoom transition rather

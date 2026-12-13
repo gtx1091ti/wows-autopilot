@@ -32,7 +32,7 @@ class CameraCalibrationRejected(ValueError):
 def calibrate_camera(points,stage,frustum_angle,*,tolerance_pixels=.25,wide=False):
     names=('p0','p1','p2','p3','v0','v1');rows={p['name']:p for p in points}
     if set(rows)!=set(names) or len(points)!=6:raise ValueError('four plane and two independent validation points required')
-    if not 0<frustum_angle<np.pi or min(stage['width'],stage['height'])<=0:raise ValueError('invalid camera intrinsics')
+    if not 0<frustum_angle or not np.isfinite(frustum_angle) or min(stage['width'],stage['height'])<=0:raise ValueError('invalid camera intrinsics')
     xyz=[];uv=[]
     for name in names:
         p=rows[name];screen=p['screen']
@@ -40,7 +40,12 @@ def calibrate_camera(points,stage,frustum_angle,*,tolerance_pixels=.25,wide=Fals
         xyz.append([p['world_position_native'][a] for a in ('x','y','z')]);uv.append([screen['position'][a] for a in ('x','y')])
     xyz=np.array(xyz,float);uv=np.array(uv,float)
     if not np.isfinite(xyz).all() or not np.isfinite(uv).all() or np.ptp(xyz[:4,1])>1e-8:raise ValueError('invalid horizontal calibration plane')
-    nominal_focal=stage['width']/(2*np.tan(frustum_angle/2));principal=np.array([stage['width']/2,stage['height']/2])
+    vertical=frustum_angle*stage['height']/stage['width']
+    if frustum_angle>=np.pi and not (wide and 0<vertical<np.pi):
+        raise ValueError('invalid camera intrinsics')
+    nominal_focal=(stage['width']/(2*np.tan(frustum_angle/2)) if frustum_angle<np.pi
+                   else stage['height']/(2*np.tan(vertical/2)))
+    principal=np.array([stage['width']/2,stage['height']/2])
     # The exposed frustum angle is an approximate intrinsic in the live client.
     # Recover square-pixel focal length from the two orthogonal, equal-length
     # rotation columns of the plane homography. Elevated points remain held out.

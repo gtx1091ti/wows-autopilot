@@ -1,0 +1,84 @@
+"""Bounded post-run cleanup; never scan old matches for deletion."""
+import json
+import re
+import stat
+from pathlib import Path
+from .battle_archive import digest
+from .sandbox_replay_codec import iter_frames
+
+CAPTURE = re.compile(r'asymmetric-battle-\d{8}T\d{6,}Z')
+REPLAY = 'battle-sandbox.jsonl.gz'
+
+
+def forget(path):
+    try:
+        path.unlink()
+    except PermissionError:
+        path.chmod(stat.S_IWRITE)
+        path.unlink()
+
+
+def snapshots(root):
+    return {p.name for p in (root/'output/map-distance-fields/packed').glob('*.bin')}
+
+
+def compact(root, probe, capture, existing_packed):
+    if not CAPTURE.fullmatch(capture):
+        raise ValueError('invalid capture identity')
+    trials = (root/'evidence/telemetry/trials').resolve()
+    folder = (trials/capture).resolve()
+    if folder.parent != trials or folder.name != capture:
+        raise ValueError('invalid capture directory')
+    replay = folder/REPLAY
+    if replay.is_symlink() or not replay.is_file():
+        raise ValueError('missing regular replay')
+    # Require the sealed hash as well as a complete decode to EOF.
+    manifest = json.loads((folder/'battle-archive-manifest.json').read_bytes())
+    if manifest['capture_id'] != capture or manifest['files'][REPLAY]['sha256'] != digest(replay):
+        raise ValueError('replay does not match sealed capture')
+    count = 0
+    for f in iter_frames(replay,with_tracks=False):
+        if f.get('capture_id') != capture:
+            raise ValueError('mixed replay identities')
+        count += 1
+    if not count:
+        raise ValueError('empty replay')
+    # Only remove source objects created for this run, never prune the whole store.
+    objects = root/'evidence/source-objects'
+    refs = set()
+    for name,meta in manifest['files'].items():
+        if name.startswith(('source-snapshot/','installed-probe/')):
+            h = meta['sha256']
+            if re.fullmatch('[0-9a-f]{64}',h):
+                refs.add(objects/h[:2]/h)
+    paths = list(folder.rglob('*'))
+    if any(path.is_symlink() or path.is_junction() or not path.resolve().is_relative_to(folder)
+           for path in paths):
+        raise ValueError('capture contains external paths')
+    status = probe/f'journal-{capture}-status.json'
+    journals = [probe/f'journal-{capture}-{suffix}' for suffix in ('full.jsonl','projection.jsonl')]
+    journals.append(probe/f'terminal-journal-{capture}.jsonl')
+    if status.exists():
+        doc = json.loads(status.read_bytes())
+        if doc.get('state') != 'closed' or doc.get('binding',{}).get('initial_capture_limits',{}).get('id')!=capture:
+            raise ValueError('capture journal not closed or not owned')
+        for path in [*journals,status]:
+            if path.is_file() and not path.is_symlink():
+                forget(path)
+    elif any(path.exists() for path in journals):
+        raise ValueError('journal has no proof of closure')
+    for path in sorted(paths,key=lambda p:len(p.parts),reverse=True):
+        if path != replay:
+            if path.is_dir():path.rmdir()
+            else:forget(path)
+    for path in refs:
+        if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(objects.resolve()):
+            if path.stat().st_nlink==1:
+                forget(path)
+                if not any(path.parent.iterdir()):path.parent.rmdir()
+    packed = root/'output/map-distance-fields/packed'
+    for name in snapshots(root)-existing_packed:
+        path=packed/name
+        if re.fullmatch(r'[0-9a-f]{64}\.bin',name) and not path.is_symlink() and digest(path)==path.stem:
+            path.unlink()
+    return count

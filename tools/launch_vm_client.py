@@ -2,8 +2,8 @@
 import argparse,ctypes as C,sys,json,os,time,subprocess
 from ctypes import wintypes as W
 from pathlib import Path,PureWindowsPath
-ROOT=Path('C:/wows')
-GAME=Path('C:/Games/World_of_Warships')
+ROOT=Path(__file__).resolve().parents[1]
+GAME=Path(os.environ.get('WOWS_GAME_ROOT','C:/Games/World_of_Warships'))
 PROBE=GAME/'bin/13699633/res_mods/PnFMods/TelemetryProbe'
 
 
@@ -11,9 +11,9 @@ def configure_guest():
     global user,process_path,game_window,physical_client_coordinates,character_mean_score
     global RapidOCR,ImageGrab,np,INPUT
     if Path.cwd().resolve()!=ROOT.resolve():
-        raise RuntimeError('requires guest runtime directory')
+        raise RuntimeError('requires the installed runtime directory')
     sys.path.insert(0,str(ROOT))
-    os.environ['WOWS_GAME_ROOT']='C:/Games/World_of_Warships'
+    os.environ['WOWS_GAME_ROOT']=str(GAME)
     from tools.auto_task_daemon import user,process_path,game_window
     from wows_autopilot.windows_input import configure_thread_dpi_api,physical_client_coordinates,INPUT
     from wows_autopilot.vision import character_mean_score
@@ -63,7 +63,7 @@ def start_point(labels,w,h):
 
 
 def idle():
-    if Path.cwd().resolve()!=ROOT.resolve():raise RuntimeError('requires guest runtime directory')
+    if Path.cwd().resolve()!=ROOT.resolve():raise RuntimeError('requires the installed runtime directory')
     status=json.loads((ROOT/'output/auto-task-status.json').read_bytes())
     if (status.get('task') or status.get('run_pid') or (ROOT/'output/auto-task-stop.json').exists()
             or user.GetAsyncKeyState(0x7b)&0x8000 or user.GetAsyncKeyState(0x1b)&0x8000):

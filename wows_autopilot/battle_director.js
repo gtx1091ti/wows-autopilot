@@ -3,7 +3,7 @@ const {FiringLineReview,firingPosition}=require('./firing_position.js');
 const {evaluateEntry}=require('./route_entry.js');
 /* Public-map navigation and sustained engagement lifecycle. No game IO and no
    access to hidden environment positions, command schedules or damage truth. */
-const {SustainedPlanner,torpedoCrossings,CLOSE_MANOEUVRE_KM,escapeFrom,bearing,distance,signed,wrap,clone,axis,K,inCommittedSector}=require('./sustained_tactics.js');
+const {beamWeight,trackConfidence,SustainedPlanner,torpedoCrossings,CLOSE_MANOEUVRE_KM,escapeFrom,bearing,distance,signed,wrap,clone,axis,K,inCommittedSector}=require('./sustained_tactics.js');
 const {EngagementLine}=require('./engagement_line.js');
 const {createLineOfFire,torpedoWaterPath,torpedoSpreadTerrain}=require('./line_of_fire.js');
 const {loadBallisticLine}=require('./ballistic_line.js');
@@ -460,7 +460,7 @@ class BattleDirector{
            (obs.lineOfFire?obs.lineOfFire.mainClear(p,own):segmentClear(p,own,this.map,0)))closeBeamShips++;
         if(range<14)bbExposure+=broadside;
         const reach=enemy.profile?.range;
-        if(reach>0&&range<reach)rangedExposure+=broadside*(1-range/reach);
+        if(reach>0&&range<reach)rangedExposure+=broadside*(1-range/reach)*beamWeight(range)*trackConfidence(enemy);
       }
       if(closeBeamShips===1&&obs.lastSeenBattleships?.length&&possibleBeam(own,obs.lastSeenBattleships,t,obs.lineOfFire))closeBeamShips++;
       dualRun=closeBeamShips>=2?dualRun+.5:0;maxDualRun=Math.max(maxDualRun,dualRun);
@@ -1070,7 +1070,14 @@ class BattleDirector{
     const lineField=fieldRoutes.get(this.map)?.field||null;
     const lineOfFire=globalThis.__WP14_CIRCLE_LINE_OF_FIRE||(!lineField&&!this.ballistic)?null:  // switch: SIM A/B only
       createLineOfFire(lineField,this.map.obstacles||[],this.ballistic);
-    const routeSamples=[obs.own];
+    const routeSamples=[obs.own],routeControls={...obs.applied};
+    // Continue the committed manoeuvre, not the instantaneous rudder pulse.
+    const plan=obs.commitment;
+    const routePlan=plan&&['track','heading','escape'].includes(plan.mode)&&
+      (plan.mode==='track'?obs.enemies.some(e=>e.id===plan.target&&e.visible!==false&&e.active):Number.isFinite(plan.heading))?
+      plan:{mode:'heading',heading:obs.own.h,gear:obs.applied?.gear??0};
+    const projected=this.firingLineReview.motionInputs(obs.now,obs.enemies);
+    const predict=(e,seconds)=>targetPredictor(projected.get(e.id)||e,seconds);
     const readiness=e=>{
       if(!lineOfFire||!this.planner.mainAccess||!obs.bank?.length)return null;
       const eta=this.planner.mainAccess(obs,e).mainFirstReadySeconds;
@@ -1079,11 +1086,12 @@ class BattleDirector{
       const ticks=Math.ceil(wait*2);
       while(routeSamples.length<=ticks){
         const last=routeSamples.at(-1);
-        routeSamples.push(last.obstructed?last:this.planner.motion.step(last,obs.applied.gear,obs.applied.rudder,.5));
+        routeSamples.push(last.obstructed?last:this.planner.advance(last,routeControls,obs.enemies,routePlan,
+          .5,this.planner.motion,obs.now+(routeSamples.length-1)*.5));
       }
       return {wait:ticks/2,origin:routeSamples[ticks]};
     };
-    this.firingLineReview.update(obs.now,obs.own,obs.enemies,lineOfFire,obs.mainRangeKm,targetPredictor,readiness);
+    this.firingLineReview.update(obs.now,obs.own,obs.enemies,lineOfFire,obs.mainRangeKm,predict,readiness);
     const lineReview=this.firingLineReview.current;
     // Do not use the current engine order to reject a different route.
     // Only reconsider predicted occlusions during a close split approach.
@@ -1101,11 +1109,29 @@ class BattleDirector{
       for(let t=0;t<row.readySeconds;t+=.5)
         stopped=this.planner.advance(stopped,applied,obs.enemies,combo,.5,this.planner.motion,obs.now+t);
       const alternative=new FiringLineReview();
-      alternative.update(obs.now,obs.own,[enemy],lineOfFire,obs.mainRangeKm,targetPredictor,
+      alternative.update(obs.now,obs.own,[enemy],lineOfFire,obs.mainRangeKm,predict,
         ()=>({wait:row.readySeconds,origin:stopped}));
       const candidate=alternative.current.get(enemy.id);
       if(candidate?.pClear>=.8&&!candidate.blocked){
         lineReview.set(enemy.id,{...candidate,requiredCourse:combo,originalClear:row.pClear});
+      }
+    }
+    // While still far from the next decision point a full rudder pulse is
+    // not a durable course. Compare against a neutralised continuation.
+    // Keep the evidence local to this frame: no remembered blocked status.
+    if(lineOfFire?.arc){
+      const neutral=[obs.own],controls={...obs.applied};
+      const coast={mode:'heading',heading:obs.own.h,gear:obs.applied.gear};
+      for(const row of lineReview.values()){
+        if(row.blocked||row.requiredCourse||!(row.readySeconds>=6))continue;
+        const ticks=Math.ceil(row.readySeconds*2);
+        while(neutral.length<=ticks){
+          const last=neutral.at(-1);
+          neutral.push(last.obstructed?last:this.planner.advance(last,controls,obs.enemies,coast,
+            .5,this.planner.motion,obs.now+(neutral.length-1)*.5));
+        }
+        const alt=lineOfFire.arc(neutral[ticks],row.point);
+        row.courseUncertain=alt?.clear===false;
       }
     }
     const blockedFireIds=new Set([...lineReview.values()].filter(row=>row.blocked).map(row=>row.target));

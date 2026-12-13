@@ -1,5 +1,5 @@
 """Read-only binding of the already selected foreground game window."""
-import ctypes as C,json
+import ctypes as C,json,os
 from pathlib import Path,PureWindowsPath
 import sys
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
@@ -35,7 +35,8 @@ def main():
                 dpi=dpi,coordinate_space='physical_client_pixels')
         Win32Backend(binding).assert_target()
         path=ROOT/'evidence/live-window.json';backup=ROOT/'output/window-binding-before-20261205-resume.json'
-        if path.exists() and not backup.exists():backup.write_bytes(path.read_bytes())
+        if os.environ.get('WOWS_REPLAY_ONLY')!='1' and path.exists() and not backup.exists():backup.write_bytes(path.read_bytes())
+        path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(asdict(binding),indent=2),encoding='utf-8')
         print(json.dumps({'binding':asdict(binding),'input_sent':False}))
     finally:kernel.CloseHandle(handle)

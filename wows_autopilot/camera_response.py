@@ -1,11 +1,31 @@
 """Mode-specific screen error to mouse displacement; no input or feedback loop."""
 from math import atan,tan,isfinite,isclose,pi
 
+REFERENCE_ASPECT=16/9
+
+def frustum_for_stage(stage_size, reference_angle):
+    width,height=stage_size
+    if min(width,height)<=0 or not all(isfinite(n) for n in (width,height,reference_angle)):
+        raise ValueError('positive finite viewport required')
+    return reference_angle*(width/height)/REFERENCE_ASPECT
+
+
+def wide_focal(stage_size,angle):
+    width,height=stage_size
+    # The observed client encodes its default vertical 40 degree FoV
+    # multiplied by the stage aspect. Preserve the calibrated reference gain.
+    vertical=angle*height/width
+    if isclose(vertical,40*pi/180,rel_tol=.002):
+        return height*REFERENCE_ASPECT/(2*tan(vertical*REFERENCE_ASPECT/2))
+    if not 0<angle<pi:raise ValueError('unrecognized wide view')
+    return width/(2*tan(angle/2))
+
+
 def wide_mouse_counts(error_pixels,stage_size,frustum_angle,calibration):
-    if not all(isfinite(v) for v in (*error_pixels,*stage_size,frustum_angle)) or min(stage_size)<=0 or not 0<frustum_angle<pi:
+    if not all(isfinite(v) for v in (*error_pixels,*stage_size,frustum_angle)) or min(stage_size)<=0 or not 0<frustum_angle:
         raise ValueError('invalid camera geometry')
     if calibration.get('mode')!='wide':raise ValueError('wide response calibration required')
-    focal=stage_size[0]/2/tan(frustum_angle/2)
+    focal=wide_focal(stage_size,frustum_angle)
     result=[]
     for axis,error in zip(('x','y'),error_pixels):
         response=calibration['axes'][axis]['radians_per_count']
@@ -35,7 +55,13 @@ def scope_pixels_per_count(stage_size,frustum_angle,reference):
     # Recorded 1080p scope differs from the original by 1.247e-5 relative.
     # Allow only 50 ppm numeric/projection variation, far below a zoom step.
     if not isclose(frustum_angle,fov,rel_tol=5e-5,abs_tol=1e-9):
-        raise ValueError('scope FOV differs from reviewed magnification; native zoom sensitivity unknown')
+        ratio=stage_size[0]*original[1]/(stage_size[1]*original[0])
+        scaled=frustum_angle/ratio
+        horizontal=2*atan(tan(fov/2)*ratio)
+        if isclose(scaled,fov,rel_tol=5e-5,abs_tol=1e-9):
+            return tuple(g*stage_size[1]/original[1] for g in gains)
+        if not isclose(frustum_angle,horizontal,rel_tol=5e-5,abs_tol=1e-9):
+            raise ValueError('scope FOV differs from reviewed magnification; native zoom sensitivity unknown')
     current_focal=stage_size[0]/(2*tan(frustum_angle/2))
     reference_focal=original[0]/(2*tan(fov/2))
     ratio=current_focal/reference_focal

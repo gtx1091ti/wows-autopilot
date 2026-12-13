@@ -19,8 +19,7 @@ class BattleHudReader:
         from PIL import Image, ImageOps
         start = time.perf_counter()
         image = Image.open(path).convert('RGB')
-        if image.size != (2560, 1440):
-            raise ValueError('battle layout currently requires 2560x1440')
+        image = image.resize((2560,1440),Image.Resampling.LANCZOS)
         def region(box, numeric=True, channel=None, invert=False):
             crop = image.crop(box)
             if channel is not None:

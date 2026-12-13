@@ -2,7 +2,7 @@
 from math import atan2,pi,radians,isfinite
 from .world_state import component_rows
 from .camera_trajectory import CameraTrajectory
-from .camera_response import wide_mouse_counts,scope_pixels_per_count
+from .camera_response import wide_mouse_counts,scope_pixels_per_count,frustum_for_stage
 from .screen_point_servo import acquisition_view_action
 from .coarse_aim_points import world_anchors
 
@@ -179,7 +179,7 @@ class TargetAcquisition:
             # window; otherwise a wide-view hold can leave all the centering
             # work until after the preaim window opens.
             if acquisition_view_action(False,False,xy,(stage['width'],stage['height']),
-                    wide_frustum_angle=camera['frustumAngle'],binocular_frustum_angle=self.scope_angle)=='zoom_in':
+                    wide_frustum_angle=camera['frustumAngle'],binocular_frustum_angle=frustum_for_stage((stage['width'],stage['height']),self.scope_angle))=='zoom_in':
                 self.wide_body_observed_at=reply['projected_at_game_clock']
                 return False
             counts=wide_mouse_counts(error,(stage['width'],stage['height']),camera['frustumAngle'],self.wide)
@@ -230,14 +230,14 @@ class TargetAcquisition:
                                     now_monotonic,calibrate=False)
             return False
         route=acquisition_view_action(camera.get('isBinocular') is True,screen.get('behindCamera') is True,
-            xy,(stage['width'],stage['height']),wide_frustum_angle=camera.get('frustumAngle'),binocular_frustum_angle=self.scope_angle)
+            xy,(stage['width'],stage['height']),wide_frustum_angle=camera.get('frustumAngle'),binocular_frustum_angle=frustum_for_stage((stage['width'],stage['height']),self.scope_angle))
         if route=='track_zoom':
             # Being somewhere inside the scope does not mean this NEW target
             # is near the reticle. One body capture lets automatic targeting
             # choose it; after confirmed lock, the next owner moves to preaim.
             # Never repeatedly center the body while waiting for lock ACK.
             error=(xy[0]-stage['width']/2,xy[1]-stage['height']/2)
-            if not self.scope_body_captured and max(abs(v) for v in error)>8:
+            if not self.scope_body_captured and max(abs(v) for v in error)>8*stage['height']/1080:
                 gain=scope_pixels_per_count((stage['width'],stage['height']),camera['frustumAngle'],
                                              self.scope_camera_reference)
                 counts=tuple(error[i]/gain[i] for i in (0,1))

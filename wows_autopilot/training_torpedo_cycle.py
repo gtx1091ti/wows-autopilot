@@ -462,7 +462,10 @@ class TrainingTorpedoCycle:
             entities=frame['components']['visible_entities']
             screen=entities.get(self.target,{}).get('screenPosition') or {}
             point=screen.get('position') or {}
-            if screen.get('behindCamera') is not False or not 0 < point.get('x',-1) < 1920:
+            stages=component_rows(frame,'stage')
+            width=stages[0].get('width') if len(stages)==1 else None
+            if (type(width) not in (int,float) or not isfinite(width) or
+                    screen.get('behindCamera') is not False or not 0 < point.get('x',-1) < width):
                 return self.finish('target_out_of_view')
             if self.lock_attempted:
                 return self.finish('lost_lock')

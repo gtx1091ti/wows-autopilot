@@ -655,6 +655,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 receipt=event.get('receipt') or {}
                 if receipt.get('kind')!='camera_mouse':
                     display_operations.append(dict(receipt))
+            elif event.get('kind')=='release_check' and event.get('game_visibility'):
+                display_state['latest_visibility_check']={'at':event.get('at'),'geometry':event['game_visibility'],
+                    'holds':[k for k,v in event.get('conditions',{}).items() if not v]}
             elif event.get('kind') in ('shot_input','shot_outcome','camera_phase','reload_view_cycle_started','reload_view_preaim_window'):
                 display_operations.append({k:event.get(k) for k in ('kind','number','target_id','phase','game_clock',
                     'input_game_clock','minimum_ready_guns','input_inserted','observed_hp_loss','pure_main_damage_established',

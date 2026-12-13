@@ -344,9 +344,8 @@ class Daemon:
     # ---- controller runs ---------------------------------------------------------------------
     def rebind(self, window):
         hwnd, pid = window
-        binding = read_json(BINDING) or {}
-        if binding.get('hwnd') == int(hwnd) and binding.get('pid') == pid:
-            return True
+        # Sample client size and DPI before each run even when the window
+        # handle survives a change of resolution in port.
         if user.GetForegroundWindow() != hwnd:
             return False
         result = subprocess.run([str(PYTHON), str(ROOT / 'tools/bind_foreground_game.py')], cwd=ROOT,
@@ -397,12 +396,15 @@ class Daemon:
         self.child = self.child_kind = None
         STOP.unlink(missing_ok=True)
         # Clean pipeline: only the verified structured replay survives a run.
-        for capture in captures:
+        # The runner verifies and compacts the matching capture. Do not
+        # erase evidence after a failed or incomplete verification.
+        legacy_cleanup=os.environ.get('WOWS_REPLAY_ONLY','1')=='legacy'
+        for capture in captures if legacy_cleanup else ():
             try:
                 self.note('clean', **clean_capture(capture))
             except Exception as error:
                 self.note('clean_failed', capture=capture, error=repr(error))
-        if captures:
+        if captures and legacy_cleanup:
             try:
                 self.note('prune_sources', removed=prune_source_objects())
             except Exception as error:

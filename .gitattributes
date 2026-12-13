@@ -1,0 +1,5 @@
+# Calibration hash and the installed probe fingerprint cover exact bytes.
+* -text
+*.pak binary
+*.swf binary
+*.cmd text eol=crlf

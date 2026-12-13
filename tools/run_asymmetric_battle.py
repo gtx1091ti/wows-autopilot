@@ -76,7 +76,14 @@ def main(argv=None):
     torpedoes=automatic if args.torpedoes is None else args.torpedoes
     if torpedoes:call.append('--torpedo-cycle-trial')
     print('Asymmetric run: torpedo mode', 'enabled' if torpedoes else 'disabled',flush=True)
-    return host.main(call,battle_mode='asymmetric',plan_path=Path(args.plan))
+    from wows_autopilot.replay_retention import compact, snapshots
+    packing = os.environ.get('WOWS_REPLAY_ONLY','1') == '1'
+    previous = snapshots(ROOT) if packing else set()
+    report = host.main(call,battle_mode='asymmetric',plan_path=Path(args.plan))
+    if packing and isinstance(report,dict) and report.get('capture_id')==plan.get('capture_id'):
+        count=compact(ROOT,host.SOURCE,report['capture_id'],previous)
+        print(json.dumps({'verified_replay_frames':count}),flush=True)
+    return report
 
 
 def operator_intervention():
