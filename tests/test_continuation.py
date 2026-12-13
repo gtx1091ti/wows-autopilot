@@ -50,6 +50,29 @@ class ContinuationTests(unittest.TestCase):
         self.assertEqual(wait.poll(dict(self.state,in_battle=False),None,now=715,monotonic=610),'unconfirmed')
 
     @unittest.skipUnless(os.name=='nt','Windows service')
+    def test_status_busy_coalesces_newest_state_without_stopping_owner(self):
+        from tools import auto_task_daemon as daemon
+        with (patch.object(daemon.threading,'Thread'), patch.object(daemon,'OperatorInput'),
+              patch.object(daemon,'write_json') as write,patch.object(daemon.time,'monotonic',return_value=55)):
+            d=daemon.Daemon()
+            d.note=Mock()
+            d.child=Mock(pid=233)
+            d.child_kind='next_battle'
+            d.task=dict(completed=0,count=2,guard=True)
+            d.last_card=d.card_status({'in_battle':True})
+            d.card_written=55
+            write.side_effect=[PermissionError(5,'busy'), PermissionError(5,'busy'),None]
+            for n in (17,18):
+                d.publish(dict(in_battle=True,seq=n),(22,42))
+                self.assertIsNone(d.last_status)
+                self.assertIsNone(d.stop_sent)
+            d.note.assert_called_once()
+            d.publish(dict(in_battle=True,seq=19),(22,42))
+            self.assertEqual(d.last_status['mod_state']['seq'],19)
+            self.assertEqual(d.last_status['run_pid'],233)
+            self.assertEqual(write.call_count,3)
+
+    @unittest.skipUnless(os.name=='nt','Windows service')
     def test_late_helper_failure_does_not_requeue_or_rebind_until_new_battle(self):
         from tools import auto_task_daemon as daemon
         with (TemporaryDirectory() as folder, patch.object(daemon,'game_window',return_value=(22,42)),

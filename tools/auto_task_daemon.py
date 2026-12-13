@@ -635,7 +635,16 @@ class Daemon:
                       run_pid=self.child.pid if self.child else None, consecutive_failures=self.failures,
                       focus_restores=self.focus_restores, events=self.events)
         if status != self.last_status:
-            write_json(STATUS, dict(status, updated=now_iso()))
+            # A reader can briefly deny replacement on Windows. The next
+            # loop publishes its newest state; never repeat a task step here.
+            try:
+                write_json(STATUS, dict(status, updated=now_iso()))
+            except PermissionError as error:
+                now = time.monotonic()
+                if now >= getattr(self, 'next_status_warning', 0.):
+                    self.next_status_warning = now + 30.
+                    self.note('status_busy', winerror=getattr(error, 'winerror', None))
+                return
             self.last_status = status
 
     def run(self):
