@@ -205,16 +205,30 @@ def next_battle_observed(before, after, *, requested_at, now, build):
                _number(t.get('at')) and requested_at<t['at']<=after['at'] for t in history)
 
 
+def verified_routes(snapshot, *, port):
+    """Require explicit, current route flags for a nonvisual port transition."""
+    routes=snapshot['changes'][-1]['fields'].get('port_routes') or {}
+    if not isinstance(routes,dict) or routes.get('state')!='observed':return False
+    flags=routes.get('flags')
+    return (isinstance(flags,dict) and flags.get('port') is port and
+            all(flags.get(k) is False for k in ('balancer','research','ship_preview',
+                                                'default_ship_preview','collection_preview')))
+
+
 class PortReturnReceipt:
-    """Observe a single daily-rewards dismissal, never request or repeat a key.
+    """Observe one dismissal, never request or repeat a key.
 
     Bind to the last pre-action snapshot and require a fresh post-action
     change, then a second distinct heartbeat for the same port state.
     """
-    def __init__(self, snapshot, *, session, issued_at, build):
+    def __init__(self, snapshot, *, session, issued_at, build, origin='daily_rewards'):
         before=inspect_port(snapshot, session=session, now=issued_at, build=build)
-        if before['phase']!='daily_rewards' or 'active_ship' not in before:
-            raise ValueError('confirmed daily rewards and two matching ship sources required')
+        if origin not in ('daily_rewards','results') or before['phase']!=origin or 'active_ship' not in before:
+            raise ValueError('confirmed port screen and two matching ship sources required')
+        if origin=='results' and not verified_routes(snapshot,port=False):
+            raise ValueError('result routes unavailable')
+        self.origin=origin
+        self.serial=snapshot.get('battle_serial')
         self.session=session
         self.build=build
         self.issued_at=issued_at
@@ -240,10 +254,15 @@ class PortReturnReceipt:
             return 'pending'
         self.last_seq=row['seq']
         self.last_at=snapshot['at']
+        if self.origin=='results' and (snapshot.get('battle_serial')!=self.serial
+                                         or row['reason']=='matchmaking_route'):
+            self.result='context_changed'
+            return self.result
         if row['phase'] in ('offline','battle','other_selection') or row['reason']=='selection_sources_disagree':
             self.result='context_changed'
             return self.result
         if (row['phase']!='port_candidate' or 'active_ship' not in row
+                or (self.origin=='results' and not verified_routes(snapshot,port=True))
                 or row['change_seq']<=self.before['seq']
                 or snapshot['changes'][-1]['at']<self.issued_at):
             self.first=None

@@ -263,6 +263,56 @@ class FlowTests(unittest.TestCase):
                              (solver.ROOT/'sandbox/PortObserver/Main.py').read_bytes())
             self.assertEqual(self.flow.path.read_bytes(),before)
 
+    def publish_result(self,n,*,screen=323,port=False,balancer=False,warning=0,serial=1):
+        d=json.loads((Path(__file__).parent/'fixtures/port-results-13699633.json').read_bytes())
+        change=next(c for c in d['changes'] if c['seq']==screen)
+        self.now=change['at']+(n-screen)*.5
+        flags=dict(balancer=balancer,port=port,ship_preview=False,default_ship_preview=False,
+                   collection_preview=False,research=False)
+        change['fields']['port_routes']=dict(state='observed',flags=flags)
+        change['fields']['continuousBattleEnter']['rows'][0]['warningReasons']=warning
+        self.flow.path.write_text(json.dumps(dict(d,battle_serial=serial,seq=n,at=self.now,changes=[change])))
+        self.flow.task.write_text(json.dumps(dict(schema=3,at=self.now,in_battle=False,
+            battle_seq=serial,session='1970-01-01 00:00:00')))
+
+    def test_idle_result_close_is_once_and_needs_two_real_port_heartbeats(self):
+        self.publish_result(323)
+        actions=[]
+        def close(check):
+            check()
+            actions.append('escape')
+        sequence=iter([324,325,326,335,340,341,342])
+        def advance(delay):
+            n=next(sequence)
+            if n<335:self.publish_result(n)
+            else:self.publish_result(n,screen=335 if n==335 else 340,port=n>=340)
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port(None,None,self.io,Mock(),Mock(),self.visual,flow=self.flow,
+                         return_only=True,close_results=close)
+        self.assertEqual(actions,['escape'])
+        self.assertIsNone(self.flow.pending)
+        self.visual.assert_not_called()
+        self.io.click.assert_not_called()
+
+    def test_port_return_does_not_accept_matchmaking_as_success(self):
+        for n in (323,324):
+            self.publish_result(n)
+            action=self.flow.observe(self.visual,return_only=True,idle_close=True)
+        self.assertEqual(action,('close_results',None))
+        self.flow.guard(action)
+        self.publish_result(325,balancer=True)
+        with self.assertRaisesRegex(RuntimeError,'context_changed'):
+            self.flow.observe(self.visual,return_only=True,idle_close=True)
+        self.visual.assert_not_called()
+
+    def test_no_idle_shortcut_during_queue_or_when_routes_not_verified(self):
+        self.visual.return_value=('return',(960,1000))
+        for index,(idle,flags) in enumerate(((False,{}),(True,dict(port=True)),(True,dict(warning=4)))):
+            for n in (323+2*index,324+2*index):
+                self.publish_result(n,**flags)
+                action=self.flow.observe(self.visual,return_only=idle,idle_close=True)
+            self.assertEqual(action,('return',(960,1000)))
+
     def test_live_results_to_port_does_not_require_result_deletion(self):
         data=json.loads((Path(__file__).parent/'fixtures/port-results-13699633.json').read_bytes())
         history=data['changes']

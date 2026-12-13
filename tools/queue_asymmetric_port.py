@@ -310,20 +310,29 @@ def return_only(source,*,timeout=30):
             raise ValueError('port requires an idle client and paused capture')
     def stage(name):
         print('[port]',name,flush=True,file=sys.stderr)
+    def close_results(before_press):
+        # Only this idle, non-queue helper owns a menu shortcut. The task
+        # controller keeps Escape reserved for the operator.
+        if os.environ.get('WOWS_AUTO_TASK')=='1':
+            raise RuntimeError('cannot request idle close during automatic task')
+        from wows_autopilot.windows_input import BoundedInput
+        check()
+        menu=BoundedInput(Win32Backend(backend.binding,stop_on_escape=False))
+        menu.key_pulse('escape',duration=.06,before_press=before_press)
     flow=PortFlow.installed(source,report=stage)
     process_port(None,None,io,backend,check,port_reader(backend,check,stage),
-                 return_only=True,timeout=timeout,flow=flow)
+                 return_only=True,timeout=timeout,flow=flow,close_results=close_results)
     print(json.dumps(dict(verified_port=True,queue_clicks=0)))
 
 
-def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None):
+def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None,close_results=None):
     if not 0<timeout<=90:raise ValueError('bounded port wait required')
     previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
             if flow is not None:
                 check()
-                action=flow.observe(observe,return_only=return_only)
+                action=flow.observe(observe,return_only=return_only,idle_close=close_results is not None)
                 if action is None:
                     time.sleep(.1)
                     continue
@@ -343,7 +352,12 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     def before_press():
                         check()
                         flow.recheck(action)
-                if kind=='clear_hover':
+                if kind=='close_results':
+                    if not return_only or flow is None or close_results is None or returned or capture is not None:
+                        raise RuntimeError('result dismissal requires idle port return')
+                    close_results(before_press)
+                    returned=True;previous=None;time.sleep(.5);continue
+                elif kind=='clear_hover':
                     if not hover_cleared:
                         check()
                         backend.send('move_absolute',*point)

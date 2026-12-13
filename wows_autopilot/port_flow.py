@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import json
 import time
 
-from .port_observation import inspect_port, inspect_continuation, PortReturnReceipt
+from .port_observation import inspect_port, inspect_continuation, PortReturnReceipt, verified_routes
 
 
 WAIT = ('unknown', None)
@@ -95,7 +95,7 @@ class PortFlow:
     def signature(row):
         return tuple(row.get(k) for k in ('phase','reason','change_seq','ship_id','active_ship','mode_id','top'))
 
-    def observe(self, visual, *, return_only=False):
+    def observe(self, visual, *, return_only=False, idle_close=False):
         self.accepted = None
         current = self.read()
         if self.pending:
@@ -104,7 +104,7 @@ class PortFlow:
             if status == 'pending':
                 return WAIT
             if status != 'port_observed':
-                raise RuntimeError('daily return '+status)
+                raise RuntimeError('port return '+status)
             self.pending = None
             self.previous = None
         if current is None:
@@ -127,7 +127,10 @@ class PortFlow:
             return WAIT
         if previous[1]==sample['seq']:
             return None  # Repeated read of the same heartbeat. Not another observation.
-        if phase=='port_candidate' and return_only and 'active_ship' in row:
+        if (return_only and idle_close and phase=='results' and verified_routes(sample,port=False)
+                and self._closable_result(sample)):
+            action=('close_results',None)
+        elif phase=='port_candidate' and return_only and 'active_ship' in row:
             # The return-only owner cannot queue. Two independent matching
             # heartbeats suffice to end observation without instantiating OCR.
             action = ('port_verified',None)
@@ -146,18 +149,26 @@ class PortFlow:
         self.accepted = signature,action
         return action
 
+    def _closable_result(self,sample):
+        view=inspect_continuation(sample,session=self.session,now=self.clock(),build=self.build)
+        return view.get('phase')=='results' and view.get('warning_mask')==0
+
     def recheck(self, action):
         current = self.read()
         if current is None or self.accepted != (self.signature(current[1]),action):
             raise RuntimeError('port state changed before action')
+        if action[0]=='close_results' and (not verified_routes(current[0],port=False)
+                or not self._closable_result(current[0])):
+            raise RuntimeError('result state changed before close')
         return current
 
     def guard(self, action):
         current=self.recheck(action)
-        if action[0]=='daily_return':
+        if action[0] in ('daily_return','close_results'):
             if self.returned:
-                raise RuntimeError('already requested daily return')
+                raise RuntimeError('already requested port return')
             self.pending = PortReturnReceipt(current[0],session=self.session,
-                                              issued_at=self.clock(),build=self.build)
+                                              issued_at=self.clock(),build=self.build,
+                                              origin='results' if action[0]=='close_results' else 'daily_rewards')
             self.returned = True
             self.previous = None
