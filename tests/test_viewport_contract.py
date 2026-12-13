@@ -2,6 +2,7 @@ import copy
 from dataclasses import asdict
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import patch
 
 from wows_autopilot.viewport_contract import ClientRect, image_content_rect, validate_stage_client_mapping
 from wows_autopilot.windows_input import (
@@ -148,6 +149,32 @@ class PhysicalWindowCoordinateTests(unittest.TestCase):
             self.assertTrue(raw.cancel.is_set());self.assertEqual(state.context,1);self.assertEqual(state.events,[])
             state.size=(1920,1080);state.dpi=144
             with self.assertRaisesRegex(RuntimeError,'input stopped'):raw.check()
+
+    def test_menu_rechecks_size_and_dpi_with_the_same_handle(self):
+        backend,state=self.backend()
+        self.assertIs(backend.after_client_reload(),backend)
+        state.size=(1600,900)
+        state.dpi=120
+        with patch('wows_autopilot.windows_input.Win32Backend',autospec=True) as factory:
+            updated=backend.after_client_reload()
+            binding=factory.call_args.args[0]
+            self.assertEqual((binding.hwnd,binding.pid),(123,456))
+            self.assertEqual((binding.width,binding.height,binding.dpi),(1600,900,120))
+            self.assertTrue(factory.call_args.kwargs['stop_on_escape'])
+            updated.assert_target.assert_called_once()
+        self.assertEqual(backend.binding.width,1920)
+        self.assertEqual(state.context,1)
+        self.assertFalse(state.events)
+
+    def test_visible_nonforeground_game_cannot_follow_a_foreign_window(self):
+        backend,state=self.backend()
+        state.focus=999
+        with patch('wows_autopilot.windows_input.Win32Backend') as factory:
+            with self.assertRaisesRegex(RuntimeError,'lost focus'):
+                backend.after_client_reload()
+            factory.assert_not_called()
+        self.assertEqual(state.focus,999)
+        self.assertFalse(state.events)
 
     def test_focus_guard_waits_without_input_and_restores_thread_context(self):
         backend,state=self.backend();state.focus=999;raw=BoundedInput(backend)

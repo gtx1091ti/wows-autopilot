@@ -116,6 +116,18 @@ def physical_client_coordinates(user):
             raise RuntimeError('previous thread DPI context could not be restored')
 
 
+def physical_client_metrics(user, hwnd):
+    """Resample size and DPI together. Caller must verify ownership before use."""
+    with physical_client_coordinates(user):
+        rect=RECT()
+        if not user.GetClientRect(hwnd,C.byref(rect)):
+            raise RuntimeError('game client rectangle unavailable')
+        dpi=user.GetDpiForWindow(hwnd)
+        if not dpi or min(rect.right,rect.bottom)<=0:
+            raise RuntimeError('physical game client dimensions or DPI unavailable')
+        return rect.right,rect.bottom,dpi
+
+
 def absolute_coordinates(x, y, desktop):
     left, top, width, height = desktop
     if width <= 1 or height <= 1 or not left <= x < left + width or not top <= y < top + height:
@@ -170,19 +182,25 @@ class Win32Backend:
         if binding.coordinate_space == 'physical_client_pixels':configure_thread_dpi_api(self.user)
 
     def after_client_reload(self):
-        """Before a new battle only, follow a replaced client after verifying its executable."""
+        """Before a new menu owner starts, recheck even a retained HWND."""
         prior=self.binding
         pid=DWORD()
+        same=False
         if self.user.IsWindow(prior.hwnd):
             self.user.GetWindowThreadProcessId(prior.hwnd,C.byref(pid))
-            if pid.value==prior.pid:return self
+            same=pid.value==prior.pid
         hwnd=self.user.GetForegroundWindow()
         if not hwnd:raise RuntimeError('no foreground game window after client reload')
+        if same and hwnd!=prior.hwnd:
+            raise InputFocusUnavailable('game lost focus; waiting for foreground')
         self.user.GetWindowThreadProcessId(hwnd,C.byref(pid))
-        rect=RECT()
-        with physical_client_coordinates(self.user):
-            if not self.user.GetClientRect(hwnd,C.byref(rect)):raise RuntimeError('cannot read foreground client size')
-            candidate=WindowBinding(hwnd,pid.value,prior.executable,rect.right,rect.bottom,self.user.GetDpiForWindow(hwnd),'physical_client_pixels')
+        if same and pid.value!=prior.pid:
+            raise RuntimeError('window process identity changed')
+        w,h,dpi=physical_client_metrics(self.user,hwnd)
+        candidate=WindowBinding(hwnd,pid.value,prior.executable,w,h,dpi,'physical_client_pixels')
+        if candidate==prior:
+            self.assert_target()
+            return self
         backend=Win32Backend(candidate,stop_on_escape=self.stop_on_escape)
         backend.assert_target()
         return backend

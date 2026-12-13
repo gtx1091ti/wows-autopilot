@@ -4,7 +4,7 @@ from pathlib import Path,PureWindowsPath
 import sys
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from wows_autopilot.windows_input import (DWORD,RECT,WindowBinding,Win32Backend,
-    configure_thread_dpi_api,physical_client_coordinates)
+    configure_thread_dpi_api,physical_client_metrics)
 from dataclasses import asdict
 from wows_autopilot.runtime_paths import game_executable
 
@@ -26,13 +26,9 @@ def main():
         size=DWORD(32768);buf=C.create_unicode_buffer(size.value)
         if not kernel.QueryFullProcessImageNameW(handle,0,buf,C.byref(size)):raise RuntimeError('foreground path unavailable')
         if PureWindowsPath(buf.value)!=expected:raise RuntimeError('foreground window is not the selected game client')
-        with physical_client_coordinates(user):
-            rect=RECT()
-            if not user.GetClientRect(hwnd,C.byref(rect)):raise RuntimeError('game client rectangle unavailable')
-            dpi=user.GetDpiForWindow(hwnd)
-            if not dpi:raise RuntimeError('game window DPI unavailable')
-            binding=WindowBinding(int(hwnd),pid.value,str(expected),rect.right,rect.bottom,
-                dpi=dpi,coordinate_space='physical_client_pixels')
+        w,h,dpi=physical_client_metrics(user,hwnd)
+        binding=WindowBinding(int(hwnd),pid.value,str(expected),w,h,
+            dpi=dpi,coordinate_space='physical_client_pixels')
         Win32Backend(binding).assert_target()
         path=ROOT/'evidence/live-window.json';backup=ROOT/'output/window-binding-before-20261205-resume.json'
         if os.environ.get('WOWS_REPLAY_ONLY')!='1' and path.exists() and not backup.exists():backup.write_bytes(path.read_bytes())

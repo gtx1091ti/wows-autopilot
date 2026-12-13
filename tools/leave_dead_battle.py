@@ -4,7 +4,7 @@ Port "自动任务" (feedback.md 40): both the post-battle screen and the Escape
 offer "回到港口" and "继续战斗！"; the latter goes straight into the next battle. The helper first
 reads the current screen; only when no exit button is visible does it press Escape once and read
 again. It clicks, in priority order, a next-battle button, else a return-to-port button, then any
-confirmation. Every step is saved (screenshot + OCR lines). Exit 0 when a button was clicked
+confirmation. The verified results layout records only a button check. Exit 0 when a button was clicked
 (the JSON result names it), 2 when nothing recognizable was shown.
 """
 import argparse
@@ -25,6 +25,7 @@ from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal
 from wows_autopilot.runtime_paths import probe_directory
+from wows_autopilot.results_view import button_regions, scan_buttons
 
 NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
 LEAVE = re.compile(r'^(?:返回港口|回到港口|离开战斗|退出战斗)$')
@@ -105,6 +106,21 @@ def main():
         io.check()
         point = POINT(0, 0)
         bound = backend.binding
+        regions=button_regions(latest,bound) if args.results_only is not None else None
+        if regions:
+            def grab(rect):
+                io.check()
+                with physical_client_coordinates(backend.user):
+                    origin=POINT(rect.left,rect.top)
+                    if not backend.user.ClientToScreen(bound.hwnd,C.byref(origin)):
+                        raise RuntimeError('button origin unavailable')
+                    tile=ImageGrab.grab(bbox=(origin.x,origin.y,origin.x+rect.width,origin.y+rect.height),
+                                        all_screens=True)
+                    io.check()
+                    return tile
+            lines=scan_buttons(grab,engine,regions)
+            steps.append(dict(step=name,button_pair=bool(lines),observation=observe_phase()))
+            return lines
         with physical_client_coordinates(backend.user):
             if not backend.user.ClientToScreen(bound.hwnd, C.byref(point)):
                 raise RuntimeError('window origin unavailable')
