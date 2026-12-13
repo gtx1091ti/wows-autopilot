@@ -4,6 +4,7 @@ import argparse,ctypes as C,json,os,re,sys,time
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from wows_autopilot.vision import character_mean_score
+from wows_autopilot.post_battle_survey import survey_action
 
 def classify(image,engine,*,observations=None):
     import numpy as np
@@ -40,6 +41,11 @@ def classify(image,engine,*,observations=None):
     if not any(re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t) for t,_ in ships):
         ships=labels((.82,.05,1,.16))
     buttons=[p for text,p in bar if text=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
+    # A survey can cover the results or leave the port buttons visible behind it.
+    panel=labels((.2,.25,.8,.98))
+    survey=survey_action(panel)
+    if survey is not None:
+        return (survey[0],client(survey[1])) if survey[1] is not None else survey
     if len(buttons)==1 and any(t=='非对称战斗' for t,_ in bar):
         if any(re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t) for t,_ in ships):
             return 'queue',client(buttons[0])
@@ -53,7 +59,6 @@ def classify(image,engine,*,observations=None):
     # Do not confuse it with the adjacent button for starting another battle.
     results_tabs={t for t,_ in top} & {'个人成绩','团队成绩','详细报告','银币与经验'}
     if not buttons and (any(t.startswith('战斗开始时间') for t,_ in top) or len(results_tabs)>=2):
-        panel=labels((.2,.25,.8,.98))
         bottom=[p for t,p in panel if t in ('回到港口','返回港口') and p[1]>=height*.6]
         if not bottom and len(results_tabs)>=2:
             bottom=[p for t,p in labels((.40,.86,.60,.98)) if t in ('回到港口','返回港口')]
@@ -62,8 +67,6 @@ def classify(image,engine,*,observations=None):
     if (len(close)==1 and any(t=='版本导航仪' for t,_ in top) and not buttons
             and not any(t in ('更改战斗模式','加入战斗','非对称战斗') for t,_ in bar)):
         return 'return',client(close[0])
-    if observations is not None:
-        labels((.2,.25,.8,.98))
     return 'unknown',None
 
 
@@ -153,7 +156,7 @@ def return_only(source,*,timeout=30):
 
 def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30):
     if not 0<timeout<=90:raise ValueError('bounded port wait required')
-    previous=None;returned=False;hover_cleared=False;deadline=time.monotonic()+timeout
+    previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
             action=observe()
@@ -167,6 +170,10 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                         previous=None
                         time.sleep(.5)
                         continue
+                elif kind=='dismiss_survey' and not survey_closed:
+                    # Never select a rating or submit an opinion for the user.
+                    io.click(point,before_press=check)
+                    survey_closed=True;previous=None;time.sleep(.5);continue
                 elif kind=='queue':
                     if return_only:
                         check()
