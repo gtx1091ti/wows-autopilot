@@ -1,5 +1,7 @@
 """One-time, per-user enable/disable for the Windows standalone edition."""
 import json
+import hashlib
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -42,6 +44,25 @@ def start():
     if code:
         record(ROOT,'service_exit',source=path,code=code)
     return code
+
+
+def update():
+    # Launch outside the tree that the installer must be able to rename.
+    cache = Path(os.environ['LOCALAPPDATA'])/'WoWSAutopilot'/'Updater'
+    cache.mkdir(parents=True,exist_ok=True)
+    binary = (ROOT/'updater.bin').read_bytes()
+    expected = json.loads((ROOT/'vm-runtime-manifest.json').read_bytes())['files']['updater.bin']
+    if hashlib.sha256(binary).hexdigest()!=expected:
+        raise ValueError('Updater damaged. Download the standalone updater.')
+    target = cache/'WoWS-Autopilot-Update.exe'
+    if not target.is_file() or target.read_bytes()!=binary:
+        with tempfile.NamedTemporaryFile(dir=cache,delete=False) as handle:
+            handle.write(binary)
+        try:
+            Path(handle.name).replace(target)
+        finally:
+            Path(handle.name).unlink(missing_ok=True)
+    subprocess.Popen([target,ROOT.parent],cwd=cache)
 
 
 def repair():
@@ -219,6 +240,8 @@ if __name__ == '__main__':
     mode = sys.argv[1]
     if mode == 'install':
         install(locate_game(sys.argv[2:]))
+    elif mode == 'update':
+        update()
     elif mode == 'start':
         sys.exit(start())
     elif mode == 'repair':

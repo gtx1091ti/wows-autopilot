@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Remote,
     [Parameter(Mandatory=$true)][string]$Package,
     [Parameter(Mandatory=$true)][version]$Version,
-    [Parameter(Mandatory=$true)][int]$Build
+    [Parameter(Mandatory=$true)][int]$Build,
+    [string[]]$BasePackages = @()
 )
 $ErrorActionPreference='Stop'
 if($Remote -notmatch '^[\w-]+:WoWS-Mod-Releases/Autopilot$'){throw 'Use the dedicated Autopilot channel.'}
@@ -32,7 +33,31 @@ try {
     $path = "$Remote/packages/$hash.zip"
     Invoke-Cloud @('copyto',$Package,$path) | Out-Null
     $entry = @{channel='wows-autopilot';schema=1;version=$Version.ToString();build=$Build;sha256=$hash;bytes=(Get-Item $Package).Length;url=(Get-Share $path)}
-    $bytes = [Text.Encoding]::UTF8.GetBytes(($entry | ConvertTo-Json -Compress))
+    if($BasePackages.Count) {
+        $folder = Split-Path $Package -Parent
+        $deltas = @()
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        foreach($basePackage in $BasePackages) {
+            $zip=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $basePackage).Path)
+            try {
+                $reader=[IO.StreamReader]::new($zip.GetEntry('WoWSAutopilot/version.txt').Open())
+                try { $old=[version]$reader.ReadToEnd() } finally { $reader.Dispose() }
+            } finally { $zip.Dispose() }
+            if($old -ge $Version){throw 'Invalid base version'}
+            $file=Join-Path $folder "delta-$old-to-$Version.zip"
+            if(Test-Path -LiteralPath $file){throw 'Use a clean output directory for publication'}
+            & python -B (Join-Path $PSScriptRoot 'make_delta.py') $Package $basePackage
+            if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $file)){throw 'Delta generation failed'}
+            $length=(Get-Item -LiteralPath $file).Length
+            if($length -ge $entry.bytes){continue}
+            $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            $cloud="$Remote/packages/$digest.zip"
+            Invoke-Cloud @('copyto',$file,$cloud) | Out-Null
+            $deltas+=@{from=$old.ToString();version=$Version.ToString();sha256=$digest;bytes=$length;url=(Get-Share $cloud)}
+        }
+        $entry.deltas=$deltas
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($entry | ConvertTo-Json -Depth 5 -Compress))
     $signature=$rsa.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
     $envelope=@{payload=[Convert]::ToBase64String($bytes);signature=[Convert]::ToBase64String($signature)}
     $catalog=Join-Path (Split-Path $Package -Parent) 'latest.json'

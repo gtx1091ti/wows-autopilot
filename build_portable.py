@@ -48,7 +48,13 @@ def build(destination):
     destination.mkdir(parents=True, exist_ok=False)
     root = destination/'WoWSAutopilot'
     deploy.stage(root)
-    (root/'version.txt').write_text('1.0.4',encoding='ascii')
+    (root/'version.txt').write_text('1.0.5',encoding='ascii')
+    subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
+                    deploy.ROOT/'installer/Build.ps1','-UpdaterOnly','-Output',root/'updater.bin'],check=True)
+    (root/'Update.cmd').write_text(
+        '@echo off\ncd /d "%~dp0" || exit /b 1\n'
+        '".venv-runtime\\Scripts\\python.exe" -B portable_service.py update\n'
+        'if errorlevel 1 (pause & exit /b 1)\n',encoding='ascii')
     shutil.copyfile(deploy.ROOT/'portable_service.py',root/'portable_service.py')
     (destination/'Install.cmd').write_text(
         '@echo off\ncd /d "%~dp0WoWSAutopilot" || exit /b 1\n'
@@ -62,6 +68,8 @@ def build(destination):
     manifest = root/'vm-runtime-manifest.json'
     data = json.loads(manifest.read_bytes())
     data['files']['node.exe'] = NODE_SHA
+    for name in ('Update.cmd','updater.bin'):
+        data['files'][name] = hashlib.sha256((root/name).read_bytes()).hexdigest()
     data['files']['version.txt'] = hashlib.sha256((root/'version.txt').read_bytes()).hexdigest()
     data['files']['portable_service.py'] = hashlib.sha256((root/'portable_service.py').read_bytes()).hexdigest()
     manifest.write_text(json.dumps(data, indent=2), encoding='utf8')

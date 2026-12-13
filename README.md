@@ -18,10 +18,14 @@
 - 求解器和内置运行时位于游戏根目录的 `WoWSAutopilot\`。安装器将港口组件和采集接口注册到已验证版本的 `bin\13699633\res_mods\`，合并已有界面设置，备份位于 `WoWSAutopilot\install-backups\`。
 - 首次安装会为当前 Windows 用户登记登录启动项 `WoWS Autopilot` 并立即启动值守。之后日常只需打开游戏。要取消自动启动，双击游戏目录中的 `WoWSAutopilot\Disable.cmd`，注销后当前值守退出。
 - 合成回放永久保存在游戏根目录的 **`replays\WoWSAutopilot\<对局编号>.jsonl.gz`**。升级求解器和更换客户端版本目录均保留这里的回放。游戏自带的回放仍由游戏管理。
-- **检查更新** 从 OneDrive 获取签名版本清单。新版本通过 SHA-256 校验后安装。更新前请退出游戏。旧本体作为带时间戳的备份保留在游戏目录中。
-- **修复或迁移** 检测最新客户端的版本目录并重新注册必要组件。相同版本复用已安装本体。若新客户端仍待适配，安装器会提示支持的版本。首次安装可离线使用内置包。
+- **检查更新** 请先退出游戏。1.0.5 起双击游戏目录下的 `WoWSAutopilot\Update.cmd`，或打开新版安装器，点击「检查更新」。安装目录中的更新器也会随包升级。
+- **从 1.0.4 升级** 可下载[小型更新器](https://github.com/gtx1091ti/wows-autopilot/releases/latest/download/WoWS-Autopilot-Update.exe)，选中游戏目录后点「检查更新」。旧版 EXE 只认识完整包，仍可用它做一次全量迁移。
+- **增量与回退** 更新器先验证 OneDrive 版本清单签名。如果有从当前版本直达新版的增量包，只下载变化文件和目标文件清单，复用本机未变化文件，逐项核对 SHA-256。没有对应增量包或本地复用文件损坏时，自动下载完整包。网络中断、签名或下载校验失败会在替换前停止。更新仍需临时空间，旧本体以带时间戳的备份保存在游戏目录。
+- **修复或迁移** 使用完整包重新安装并注册组件。若新客户端仍待适配，安装器会提示支持的版本。首次安装可离线使用内置包，小型更新器需联网。
 - **回放文件夹** 可直接打开专属目录。启动失败可查看游戏目录下的 `WoWSAutopilot/output/portable-service.log`。
 - 备用 ZIP 解压后双击 `Install.cmd`。开发者可用 Windows x64 Python 3.13、Node.js 24.14.1 执行 `python -B build_portable.py output/WoWS-Autopilot-Win64`，再执行 `installer/Build.ps1` 构建 EXE。下文的源码部署步骤供独立开发使用。
+
+发布者使用 `installer/Publish.ps1` 时以 `-BasePackages` 指定一个或多个已发布的旧版 ZIP 路径。发布脚本对每个基准版本生成直达增量包，将链接、版本、长度和哈希一起签名。省略该参数只发布完整包。单独构建差异包可执行 `python installer/make_delta.py 新版.zip 旧版.zip`，需使用没有同名差异包的输出目录。
 
 ## 异常排查
 

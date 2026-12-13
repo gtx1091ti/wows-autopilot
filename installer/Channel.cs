@@ -8,10 +8,12 @@ using System.Web.Script.Serialization;
 
 internal static class Channel {
     internal const int Build = 13699633;
-    internal const string VersionText = "1.0.4";
+    internal const string VersionText = "1.0.5";
     internal class Pin { public string key, url; }
     internal class Envelope { public string signature, payload; }
     internal class Entry {
+        public string from;
+        public Entry[] deltas;
         public string version, url, sha256, channel;
         public int build, schema;
         public long bytes;

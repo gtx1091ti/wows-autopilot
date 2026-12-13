@@ -61,7 +61,8 @@ internal class MainWindow : Form {
         Caption(this,"更新来源    Microsoft OneDrive",439,398,222,37,9,Color.SlateGray);
         Shown+=async (s,e)=>{
             try {
-                string path=await Task.Run(()=>Setup.Detect());
+                string[] args=Environment.GetCommandLineArgs();
+                string path=args.Length==2 && Setup.Client(args[1])>0 ? args[1] : await Task.Run(()=>Setup.Detect());
                 if(location.Text=="") location.Text=path;
                 RefreshInfo();
             } catch(Exception) {detail.Text="请手动选择游戏目录";}

@@ -86,19 +86,20 @@ internal static class Setup {
         string version=Channel.VersionText;
         Channel.Entry cloud=null;
         bool repair=mode=="repair";
-        if(mode=="update" || build>Channel.Build) {
+        bool onlineOnly=Array.IndexOf(typeof(Channel).Assembly.GetManifestResourceNames(),"bundle")<0;
+        if(mode=="update" || build>Channel.Build || onlineOnly) {
             report("正在读取 OneDrive 签名清单",5);
             cloud=Channel.Latest();
             version=cloud.version;
             if(cloud.build!=build) throw new IOException("客户端 "+build+" 仍待适配。当前发布支持 "+cloud.build+"。");
             if(mode=="update" && current!="" && new Version(current)>=new Version(version))
                 return "已是最新版本  "+current;
-            if(version==Channel.VersionText && mode!="update") cloud=null;
+            if(!onlineOnly && version==Channel.VersionText && mode!="update") cloud=null;
         } else if(build!=Channel.Build) throw new IOException("此客户端版本暂未适配。");
         if(Process.GetProcessesByName("WorldOfWarships64").Length>0)
             throw new IOException("请先退出游戏，再继续安装或迁移。");
         if(current!="" && new Version(current)>new Version(version)) throw new IOException("已安装更新版本，请使用检查更新。");
-        if(current==version && File.Exists(Path.Combine(root,"portable_service.py"))) {
+        if(!repair && current==version && File.Exists(Path.Combine(root,"portable_service.py"))) {
             report("正在校验本体并合并港口组件",65);
             Run(root,"repair");
         } else {
@@ -106,11 +107,25 @@ internal static class Setup {
             Directory.CreateDirectory(tmp);
             try {
                 string path=Path.Combine(tmp,"release.zip");
-                if(cloud!=null) Channel.Download(cloud,path,p=>report("正在从 OneDrive 下载  "+p+"%",5+p/2));
-                using(Stream input=cloud==null?Channel.Resource("bundle"):File.OpenRead(path))
-                    Unpack(input,tmp,p=>report("正在展开安装文件  "+p+"%",55+p/4));
+                var delta=mode=="update"?Delta.Select(cloud,current):null;
+                string stage=Path.Combine(tmp,"stage");
+                bool restored=false;
+                if(delta!=null) {
+                    string patch=Path.Combine(tmp,"delta.zip");
+                    string size=(delta.bytes/1048576.0).ToString("0.00")+" MiB";
+                    Channel.Download(delta,patch,p=>report("正在下载增量包  "+size+"  "+p+"%",5+p/3));
+                    restored=Delta.Restore(patch,game,stage,version,p=>report("正在复用并校验本地文件  "+p+"%",40+p*4/10));
+                }
+                if(!restored) {
+                    stage=Path.Combine(tmp,"full");
+                    string label=delta==null?"正在下载完整包  ":"本地文件缺失或已变更，正在下载完整包  ";
+                    if(cloud!=null) Channel.Download(cloud,path,p=>report(label+p+"%",5+p/2));
+                    using(Stream input=cloud==null?Channel.Resource("bundle"):File.OpenRead(path))
+                        Unpack(input,stage,p=>report("正在展开安装文件  "+p+"%",55+p/4));
+                    if(Installed(stage)!=version) throw new IOException("完整包版本不一致");
+                }
                 report("正在注册模组、启动沙盘和自动任务",83);
-                Run(Path.Combine(tmp,"WoWSAutopilot"),"install \""+game+"\"");
+                Run(Path.Combine(stage,"WoWSAutopilot"),"install \""+game+"\"");
             } finally {
                 try {Directory.Delete(tmp,true);} catch(IOException) { }
             }
