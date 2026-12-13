@@ -32,6 +32,18 @@ class Clock:
 
 
 class NativeInputTests(unittest.TestCase):
+    def test_known_lower_integrity_stops_before_input(self):
+        backend=FakeBackend()
+        backend.input_levels=(8192,12288)
+        for cls in (BoundedInput,MenuInput):
+            with self.assertRaisesRegex(RuntimeError,'integrity below game'):
+                cls(backend)
+        self.assertFalse(backend.events)
+        for levels in ((8192,8192),(12288,8192),(None,8192)):
+            backend.input_levels=levels
+            BoundedInput(backend).check()
+        self.assertFalse(backend.events)
+
     def test_only_menu_waits_for_verified_position_and_separate_hover(self):
         clock=Clock()
         backend=FakeBackend()

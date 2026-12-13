@@ -135,6 +135,41 @@ def absolute_coordinates(x, y, desktop):
     return round((x - left) * 65535 / (width - 1)), round((y - top) * 65535 / (height - 1))
 
 
+def process_integrity(pid):
+    """Read the mandatory integrity RID with query-only handles. No account data."""
+    kernel=C.WinDLL('kernel32',use_last_error=True)
+    security=C.WinDLL('advapi32',use_last_error=True)
+    handle=C.c_void_p
+    kernel.OpenProcess.argtypes=[DWORD,C.c_int,DWORD]
+    kernel.OpenProcess.restype=handle
+    kernel.CloseHandle.argtypes=[handle]
+    security.OpenProcessToken.argtypes=[handle,DWORD,C.POINTER(handle)]
+    security.GetTokenInformation.argtypes=[handle,C.c_int,handle,DWORD,C.POINTER(DWORD)]
+    security.GetSidSubAuthorityCount.argtypes=[handle]
+    security.GetSidSubAuthorityCount.restype=C.POINTER(C.c_ubyte)
+    security.GetSidSubAuthority.argtypes=[handle,DWORD]
+    security.GetSidSubAuthority.restype=C.POINTER(DWORD)
+    process=kernel.OpenProcess(0x1000,False,pid)
+    if not process:return None
+    token=handle()
+    try:
+        if not security.OpenProcessToken(process,0x8,C.byref(token)):return None
+        size=DWORD()
+        security.GetTokenInformation(token,25,None,0,C.byref(size))  # TokenIntegrityLevel
+        if not 0<size.value<=4096:return None
+        label=C.create_string_buffer(size.value)
+        if not security.GetTokenInformation(token,25,label,size,C.byref(size)):return None
+        sid=handle.from_buffer(label).value
+        if not sid:return None
+        count=security.GetSidSubAuthorityCount(sid)
+        if not count or not count[0]:return None
+        rid=security.GetSidSubAuthority(sid,count[0]-1)
+        return rid[0] if rid else None
+    finally:
+        if token.value:kernel.CloseHandle(token)
+        kernel.CloseHandle(process)
+
+
 class Win32Backend:
     """Construct only for explicitly selected current game window."""
     def __init__(self, binding: WindowBinding, *, stop_on_escape=False):
@@ -148,6 +183,7 @@ class Win32Backend:
         if not local_process(binding.pid):
             raise RuntimeError('game must belong to this Windows session')
         self.binding = binding
+        self.input_levels=(process_integrity(os.getpid()),process_integrity(binding.pid))
         self.watch_viewport = False
         self.viewport_dirty = False
         # Supervised menu helpers may intentionally press Escape. Autonomous
@@ -360,6 +396,12 @@ Native event insertion still has an unavoidable focus-change race; release event
 are always attempted even after focus loss to avoid leaving a modifier held.
 """
     def __init__(self, backend, clock=time.monotonic, sleep=time.sleep, *, independent_pulses=False):
+        levels=getattr(backend,'input_levels',None)
+        if isinstance(levels,tuple):
+            caller,client=levels
+            if caller is not None and client is not None and caller<client:
+                raise RuntimeError('Game input unavailable: controller integrity below game. '
+                                   '请以普通权限重新启动游戏启动器与客户端。')
         self.backend, self.clock, self.sleep = backend, clock, sleep
         self.cancel = threading.Event()
         self.lock = threading.Lock()
