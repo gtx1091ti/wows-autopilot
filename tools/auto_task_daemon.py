@@ -43,6 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wows_autopilot.runtime_paths import build_directory, game_executable
 from wows_autopilot.operator_presence import OperatorInput
+from wows_autopilot.windows_session import console_session, local_process
 
 STATE = build_directory() / 'res_mods/PnFMods/AutoTask/auto-task.json'
 CARD = STATE.with_name('auto-task-daemon.json')
@@ -128,19 +129,36 @@ def game_window():
             pid = W.DWORD()
             user.GetWindowThreadProcessId(hwnd, C.byref(pid))
             path = process_path(pid.value)
-            if path and PureWindowsPath(path) == expected:
+            if path and PureWindowsPath(path) == expected and local_process(pid.value):
                 found.append((hwnd, pid.value))
         return True
     user.EnumWindows(EnumProc(visit), 0)
     return found[0] if found else None
 
 
-def bring_to_front(hwnd):
+def bound_game_window(window):
+    hwnd, expected_pid = window
+    pid = W.DWORD()
+    if not user.GetWindowThreadProcessId(hwnd, C.byref(pid)) or pid.value != expected_pid:
+        return False
+    if not local_process(expected_pid):
+        return False
+    path = process_path(expected_pid)
+    return bool(path and PureWindowsPath(path) == PureWindowsPath(game_executable()))
+
+
+def bring_to_front(hwnd, expected_pid=None):
+    pid = W.DWORD()
+    if not user.GetWindowThreadProcessId(hwnd, C.byref(pid)) or not local_process(pid.value):
+        return False
+    if expected_pid is not None and pid.value != expected_pid:
+        return False
     if user.GetForegroundWindow() == hwnd:
         return False
     if user.IsIconic(hwnd):
         user.ShowWindow(hwnd, 9)  # SW_RESTORE
-    user.SystemParametersInfoW(0x2001, 0, None, 0)  # SPI_SETFOREGROUNDLOCKTIMEOUT = 0
+    if console_session():
+        user.SystemParametersInfoW(0x2001, 0, None, 0)  # legacy console guard only
     foreground = user.GetForegroundWindow()
     mine = kernel.GetCurrentThreadId()
     other = user.GetWindowThreadProcessId(foreground, None) if foreground else 0
@@ -321,7 +339,7 @@ class Daemon:
         self.result = result
         self.task = None
         self.pending_start = None
-        if exit_game and window is not None:
+        if exit_game and window is not None and bound_game_window(window):
             self.closing = (window, time.monotonic())
             user.PostMessageW(window[0], 0x0010, 0, 0)  # WM_CLOSE
             self.note('close_game', pid=window[1])
@@ -330,7 +348,7 @@ class Daemon:
         if self.closing is None:
             return
         (hwnd, pid), since = self.closing
-        if not user.IsWindow(hwnd):
+        if not user.IsWindow(hwnd) or not bound_game_window((hwnd, pid)):
             self.closing = None
             return
         elapsed = time.monotonic() - since
@@ -508,7 +526,7 @@ class Daemon:
             self.end_task(INTERVENTION_RESULT, intervention=intervention)
             return state, window
         self.task['guard'] = state.get('guard') is not False
-        if self.task['guard'] and bring_to_front(window[0]):
+        if self.task['guard'] and bring_to_front(*window):
             self.focus_restores += 1
         in_battle = bool(state.get('in_battle'))
         if in_battle:

@@ -71,7 +71,10 @@ def idle():
 
 
 def running():
-    return b'worldofwarships64.exe' in subprocess.check_output(['tasklist','/fo','csv'],creationflags=subprocess.CREATE_NO_WINDOW).lower()
+    from wows_autopilot.windows_session import local_game_running
+    listing = subprocess.check_output(['tasklist', '/fo', 'csv', '/nh'],
+                                      creationflags=subprocess.CREATE_NO_WINDOW)
+    return local_game_running(listing.decode('mbcs', errors='replace'))
 
 
 def run():

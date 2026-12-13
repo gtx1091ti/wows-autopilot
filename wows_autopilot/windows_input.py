@@ -125,6 +125,9 @@ class Win32Backend:
             raise RuntimeError('Windows only')
         if PureWindowsPath(binding.executable).name.lower() != 'worldofwarships64.exe':
             raise ValueError('only a WorldOfWarships64 window may be targeted')
+        from .windows_session import local_process
+        if not local_process(binding.pid):
+            raise RuntimeError('game must belong to this Windows session')
         self.binding = binding
         # Supervised menu helpers may intentionally press Escape. Autonomous
         # runners opt in, so Escape is checked throughout a native sequence.
