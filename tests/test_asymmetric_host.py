@@ -235,7 +235,23 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
         runtime=NS(world=NS(telegraph=1,rudder_command=1,speed_knots=12.,sequence=1),frame=frame,
             accepted_decisions=0,discarded_decisions=0,projections=0,decision=None,drain_events=lambda:[])
         runtime.halt_inputs=lambda io:order.append('halt_inputs');runtime.close=lambda io:order.append('runtime_close')
+        if reason=='resize':
+            f.backend.binding=host.WindowBinding(123,456,f.plan['battle_identity']['executable'],
+                3840,2160,144,'physical_client_pixels')
+            candidate=host.WindowBinding(123,456,f.backend.binding.executable,1600,900,96,'physical_client_pixels')
+            def verify_window():
+                if f.clock.now>=50.5 and f.backend.binding!=candidate:
+                    raise host.ViewportChanged(candidate)
+            f.backend.assert_target=verify_window
+            runtime.invalidate_viewport=lambda io:order.append('discard_view')
+            runtime.drain_viewport_worker=lambda:True
+            runtime.accept_viewport=lambda b,n:order.append(('accept_view',b.width,b.height,b.dpi,n))
         def step(*args):
+            if reason=='resize':
+                if f.clock.now<50.5:
+                    f.clock.now=50.5
+                    return
+                order.append(('resumed',args[0]['sequence']))
             if reason=='failure':raise ValueError('fixture guard failure')
             if reason=='terminal':(source/'pause.json').write_text('original terminal receipt');return
             f.clock.now+=20
@@ -255,6 +271,9 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
                     session=f.context[0],battle_serial=f.context[1],hwnd=123,secondary_off_observed=True)
                 if name=='snapshot.json':
                     current=copy.deepcopy(frame);index=int((f.clock.now-50.)/.5+1e-8)
+                    if reason=='resize' and index>=2:
+                        current['components']['global']['stage'][0]['data'].update(width=1600,height=900,
+                            scale=1,widthNotScaled=1600,heightNotScaled=900)
                     current.update(sequence=index+1,game_clock=100.+index*.5,
                         utc=(f.utc_base+timedelta(seconds=index*.5)).replace(tzinfo=None).isoformat(sep=' '))
                     current['probe_sampling'].update(capture_elapsed_wall_seconds=index*.5,capture_samples_before_frame=index)
@@ -297,6 +316,13 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
             for name in ('director-frames.jsonl','director-training.jsonl','director-projections.jsonl','battle-sandbox.jsonl.gz','director-training-summary.json','director-public-map.json'):
                 self.assertTrue((trial/name).exists(),name)
             return report,order
+
+    def test_resize_skips_old_geometry_and_waits_for_two_fresh_frames(self):
+        report,order=self.run_case('resize')
+        self.assertIsNone(report['failure'])
+        self.assertEqual(order.count('discard_view'),1)
+        self.assertIn(('accept_view',1600,900,96,4),order)
+        self.assertEqual([o for o in order if isinstance(o,tuple) and o[0]=='resumed'],[('resumed',4)])
 
     def test_formal_timeout_is_unfinished_without_stop_or_secondary_toggle(self):
         report,_=self.run_case('timeout')

@@ -28,7 +28,8 @@ from wows_autopilot.training_profile import SHORT,FULL,ASYMMETRIC,training_profi
 from wows_autopilot.main_factory import load_main_pipeline
 from wows_autopilot.training_execution import TrainingExecutionGate
 from wows_autopilot.training_scope import BoundedTrainingScope
-from wows_autopilot.windows_input import BoundedInput, Win32Backend, WindowBinding,InputFocusUnavailable
+from wows_autopilot.windows_input import BoundedInput, Win32Backend, WindowBinding,InputFocusUnavailable,ViewportChanged
+from wows_autopilot.viewport_contract import ViewportRefresh
 from wows_autopilot.world_state import component_rows, WorldBuilder
 from wows_autopilot.control_rollout import MotionParameters
 from wows_autopilot.navigation_validation import validate_navigation
@@ -569,6 +570,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     if formal and any(getattr(binding,key)!=plan['battle_identity'].get(key) for key in ('hwnd','pid','executable')):
         raise ValueError('formal bound game window changed')
     raw_io = BoundedInput(Win32Backend(binding, stop_on_escape=True), independent_pulses=formal or args.torpedo_slot_trial or args.helm_only)
+    viewport=ViewportRefresh(binding,capture) if formal else None
+    raw_io.backend.watch_viewport=bool(viewport)
     motion_bundle = None
     runtime = provider = scope = gate = actor = io = None
     context = None
@@ -666,6 +669,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         def emit(event):
             events.write(json.dumps(event, ensure_ascii=False)+'\n')
             events.flush()
+            if event.get('kind') in ('viewport_suspended','viewport_rebound','viewport_mapping_verified'):
+                display_operations.append({k:v for k,v in event.items() if k in (
+                    'kind','source_frame','generation','width','height','dpi','stage_width_ui',
+                    'stage_height_ui','client_width_px','client_height_px','logical_size_rounded')})
             if event.get('kind') in ('tactical_result_expired','tactical_worker_timeout'):
                 display_operations.append(dict(kind=event['kind'],source_frame=event.get('source_frame')))
             if event.get('kind')=='map_projection_calibration_verified':
@@ -748,8 +755,15 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 now = time.monotonic()
                 if active_start is None and now-begin > args.wait_seconds:
                     raise TimeoutError('bounded wait for matching observed HUD expired')
+                observed_binding=binding
+                resized=False
                 try:raw_io.check()
+                except ViewportChanged as change:
+                    if viewport is None:raise
+                    observed_binding=change.candidate
+                    resized=True
                 except InputFocusUnavailable:
+                    if viewport is not None:viewport.reset_candidate()
                     if not focus_wait:
                         if runtime is not None:runtime.suspend_inputs(io,'waiting for game focus')
                         emit({'kind':'input_focus_wait'})
@@ -799,7 +813,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     stale_observation=False
                 automatic_hud=None
                 if active_start is None and plan.get('automatic_hud_start') is True:
-                    automatic_hud=classify_hud_readiness(plan,frame,binding,datetime.now(timezone.utc))
+                    automatic_hud=classify_hud_readiness(plan,frame,observed_binding,datetime.now(timezone.utc))
                     if not automatic_hud['ready']:
                         wait_key=(frame.get('sequence'),tuple(automatic_hud.get('reasons',[])))
                         if wait_key!=last_hud_wait:
@@ -829,6 +843,30 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     emit({'kind':'own_ship_destroyed','source_frame':frame['sequence'],
                           'game_clock':frame['game_clock'],'own_entity_id':frame['own_ship']['uiId']})
                     break
+                if viewport is not None:
+                    was_pending=viewport.pending
+                    status=viewport.observe(frame,observed_binding,changed=resized,age=age)
+                    if not was_pending and viewport.pending:
+                        if runtime is not None:runtime.invalidate_viewport(io)
+                        else:raw_io.release_all()
+                        emit(dict(kind='viewport_suspended',source_frame=frame['sequence']))
+                    if status=='ready':
+                        if runtime is not None and not runtime.drain_viewport_worker():
+                            time.sleep(.01);continue
+                        try:
+                            rebound=raw_io.confirm_viewport(observed_binding)
+                        except InputFocusUnavailable:
+                            rebound=False
+                        if not rebound:
+                            viewport.reset_candidate()
+                            time.sleep(.02);continue
+                        binding=observed_binding
+                        if runtime is not None:runtime.accept_viewport(binding,frame['sequence'])
+                        viewport.commit()
+                        emit(dict(kind='viewport_rebound',source_frame=frame['sequence'],
+                                  generation=viewport.generation,width=binding.width,height=binding.height,dpi=binding.dpi))
+                    elif status=='hold':
+                        time.sleep(.02);continue
                 if active_start is None:
                     marker=(automatic_hud['marker'] if automatic_hud is not None else
                         read(ROOT/('output/asymmetric-hud-ready.json' if formal else 'output/director-hud-ready.json')) or {})

@@ -18,7 +18,7 @@ from .weapon_ui import decode_main_ui
 from .main_reload_observation import decode_main_reload
 from .map_projection_calibration import MapProjectionCalibrator
 from .static_map_dimensions import load_default_static_maps
-from .viewport_contract import hud_marker_ui, validate_stage_client_mapping
+from .viewport_contract import hud_marker_ui, validate_stage_client_mapping, viewport_signature
 from .camera_response import scope_pixels_per_count
 
 
@@ -963,10 +963,53 @@ class CombatRuntime:
                 self.events.append({'kind':'map_projection_calibration_verified','calibration':proof})
         return reply
 
+    def invalidate_viewport(self,io):
+        """Drop all screen-bound work. Preserve the input owner and action history."""
+        self.suspend_inputs(io,'viewport changed')
+        if self.training_gate is not None:
+            self.training_gate.discard_decision()
+        if self.torpedo_cycle is not None:
+            self.torpedo_cycle.camera.halt()
+        self.decision=self.target_context=self.lock=None
+        self._waiting_for_new_lease=True
+        self._secondary_want=self._secondary_blockers_reported=None
+        self._reload_ui=self._reload_observation=self.reload_status=None
+        self._pending_map_proof=None
+        self._next_reload_projection=0.
+        self._lock_retry_after=0.
+        self.viewport_mapping=None
+        self._viewport_signature=self._scope_response_signature=None
+
+    def drain_viewport_worker(self):
+        """No old computation may race an update of the controller binding."""
+        self._own_input()
+        if self.worker.future is None:return True
+        if not self.worker.future.done():return False
+        try:self.worker.poll()
+        except Exception as error:
+            self.events.append(dict(kind='viewport_discarded_job',reason=str(error)[:160]))
+        self.discarded_decisions+=1
+        return True
+
+    def accept_viewport(self,binding,sequence):
+        self._own_input()
+        if self.worker.future is not None or self.closed:
+            raise RuntimeError('viewport owner not ready')
+        old=self.controller.binding
+        if (old.hwnd,old.pid,old.executable)!=(binding.hwnd,binding.pid,binding.executable):
+            raise ValueError('viewport owner changed')
+        self.controller.binding=binding
+        if self.training_gate is not None:
+            self.training_gate.discard_decision()
+            self.training_gate.secondary_binding=None
+        provider=getattr(self.controller,'decision_provider',None)
+        if provider is not None:provider.cached=None
+        self._discard_through_sequence=max(self._discard_through_sequence,sequence-1)
+        self.submitted_identity=None
+
     def _observe_viewport(self,frame):
         mapping=validate_stage_client_mapping(frame,self.controller.binding)
-        signature=tuple(mapping[k] for k in ('stage_width_ui','stage_height_ui','ui_to_client_scale',
-            'client_width_px','client_height_px','dpi'))
+        signature=viewport_signature(mapping)
         if self._viewport_signature is not None and signature!=self._viewport_signature:
             raise ValueError('HUD viewport changed during active input; rebind required')
         if self._viewport_signature is None:

@@ -129,3 +129,77 @@ def validate_stage_client_mapping(frame,binding,*,require_physical=True,hud_rect
         'logical_size_rounded':rounded,'render_rect_verified':False,
         'mapping':'client=HUD origin + logical point * per-axis scale, desktop via current ClientToScreen',
         'window_position_is_not_frozen':True,'camera_gain_verified':False}
+
+
+def viewport_signature(mapping):
+    return tuple(mapping[key] for key in ('stage_width_ui','stage_height_ui','ui_to_client_scale',
+                                          'client_width_px','client_height_px','dpi','hud_rect_px'))
+
+
+class ViewportRefresh:
+    """At one UI owner, join Windows geometry and two independent HUD frames.
+
+    Only the host may call commit() after rechecking the live client. No
+    geometry from a screenshot or late projection is evidence of a new HUD.
+    """
+    def __init__(self, binding, capture):
+        self.identity=(binding.hwnd,binding.pid,binding.executable,binding.coordinate_space)
+        self.capture=capture
+        self.context=None
+        self.active=None
+        self.pending=False
+        self.generation=0
+        self.last_sequence=-1
+        self.highest_seen=-1
+        self.reset_candidate()
+
+    def reset_candidate(self):
+        self.candidate=None
+        self.sequence=None
+        self.clock=None
+        self.ready=False
+
+    def observe(self, frame, binding, *, changed, age):
+        if (binding.hwnd,binding.pid,binding.executable,binding.coordinate_space)!=self.identity:
+            raise ValueError('viewport owner changed')
+        context=(frame.get('session'),frame.get('battle_serial'))
+        capture=(frame.get('probe_sampling',{}).get('capture_limits') or {}).get('id')
+        if (capture!=self.capture or not context[0] or type(context[1]) is not int or context[1]<=0
+                or self.context is not None and context!=self.context):
+            raise ValueError('viewport capture or battle changed')
+        self.context=context
+        seq,clock=frame.get('sequence'),frame.get('game_clock')
+        if type(seq) is not int or seq<self.highest_seen:
+            self.pending=True
+            self.reset_candidate()
+            return 'hold'
+        self.highest_seen=seq
+        try:
+            key=viewport_signature(validate_stage_client_mapping(frame,binding))
+        except ValueError:
+            key=None
+        if changed or key is None or self.active is not None and key!=self.active:
+            self.pending=True
+        if not self.pending:
+            self.active=key
+            if type(seq) is int:self.last_sequence=max(self.last_sequence,seq)
+            return 'current'
+        if (key is None or type(seq) is not int or seq<=self.last_sequence or
+                type(age) not in (int,float) or not 0<=age<=.75 or
+                type(clock) not in (int,float) or not isfinite(clock)):
+            self.reset_candidate()
+            return 'hold'
+        if key==self.candidate and seq==self.sequence and clock==self.clock:
+            return 'ready' if self.ready else 'hold'
+        self.ready=(key==self.candidate and seq==self.sequence+1 and clock>self.clock)
+        self.candidate,self.sequence,self.clock=key,seq,clock
+        return 'ready' if self.ready else 'hold'
+
+    def commit(self):
+        if not self.pending or not self.ready:
+            raise RuntimeError('viewport lacks stable observations')
+        self.active=self.candidate
+        self.last_sequence=self.sequence
+        self.generation+=1
+        self.pending=False
+        self.reset_candidate()

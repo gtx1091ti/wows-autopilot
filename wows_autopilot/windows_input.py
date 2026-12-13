@@ -64,6 +64,13 @@ class InputFocusUnavailable(RuntimeError):
     """The window exists but is not the foreground input recipient."""
 
 
+class ViewportChanged(InputFocusUnavailable):
+    """Transient input hold. The caller must verify new HUD observations."""
+    def __init__(self, candidate):
+        super().__init__('window geometry changed; awaiting HUD confirmation')
+        self.candidate = candidate
+
+
 class InputPreconditionRejected(ValueError):
     """Explicit pure-validation veto before the next native input down.
 
@@ -129,6 +136,8 @@ class Win32Backend:
         if not local_process(binding.pid):
             raise RuntimeError('game must belong to this Windows session')
         self.binding = binding
+        self.watch_viewport = False
+        self.viewport_dirty = False
         # Supervised menu helpers may intentionally press Escape. Autonomous
         # runners opt in, so Escape is checked throughout a native sequence.
         self.stop_on_escape = stop_on_escape
@@ -215,9 +224,16 @@ class Win32Backend:
         rect = RECT()
         if not self.user.GetClientRect(b.hwnd, C.byref(rect)):
             raise RuntimeError('cannot read game dimensions')
+        dpi = self.user.GetDpiForWindow(b.hwnd) if b.coordinate_space == 'physical_client_pixels' else None
+        if getattr(self,'watch_viewport',False) and b.coordinate_space == 'physical_client_pixels' and (
+                self.viewport_dirty or (rect.right,rect.bottom,dpi)!=(b.width,b.height,b.dpi)):
+            self.viewport_dirty = True
+            if min(rect.right,rect.bottom,dpi)<=0:
+                raise InputFocusUnavailable('physical viewport temporarily unavailable')
+            raise ViewportChanged(WindowBinding(b.hwnd,b.pid,b.executable,rect.right,rect.bottom,dpi,b.coordinate_space))
         if (rect.right, rect.bottom) != (b.width, b.height):
             raise RuntimeError('game dimensions changed; observation mapping expired')
-        if b.coordinate_space == 'physical_client_pixels' and self.user.GetDpiForWindow(b.hwnd) != b.dpi:
+        if b.coordinate_space == 'physical_client_pixels' and dpi != b.dpi:
             raise RuntimeError('game window DPI changed; observation mapping expired')
 
     def keyboard_focus(self):
@@ -420,6 +436,27 @@ are always attempted even after focus loss to avoid leaving a modifier held.
             self.cancel.set()
             self._drain_pulses()
             raise
+
+    def confirm_viewport(self, candidate):
+        """Commit a HUD-confirmed resize only after the physical checks still agree."""
+        if not self.backend.watch_viewport or not self.lock.acquire(blocking=False):
+            raise RuntimeError('no idle viewport owner')
+        try:
+            with self._pulse_condition:
+                if self.held or self._pulse_deadlines or self._pulse_error or self.cancel.is_set():
+                    raise RuntimeError('viewport change requires released active owner')
+                current=self.backend.binding
+                try:
+                    self.backend.assert_target()
+                except ViewportChanged as error:
+                    current=error.candidate
+                if candidate!=current:
+                    return False
+                self.backend.binding=current
+                self.backend.viewport_dirty=False
+                return True
+        finally:
+            self.lock.release()
 
     def _down(self, kind, value, before_send=None):
         self.check()
