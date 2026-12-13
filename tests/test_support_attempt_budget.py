@@ -96,37 +96,6 @@ class SupportAttemptBudgetTests(unittest.TestCase):
         action=support.propose(world,frame,{'enemies':[]},binding,1,3,resource='secondary_lock')
         self.assertEqual((action['kind'],action['target_id']),('secondary_lock',3))
 
-    def test_only_a_fresh_explicit_negative_can_reallocate_hover_time(self):
-        support,world,frame,binding=self.secondary_fixture()
-        frame.update(game_clock=10.,own_motion_samples=dict(clock='game_seconds',ticks=32,errors=0,missed=0,
-            rows=[[10.-i/60.,0.,0.] for i in reversed(range(30))]))
-        def proposal(now):
-            return support.propose(world,frame,{'enemies':[]},binding,now,3,resource='secondary_lock')
-        first=proposal(1.)
-        self.assertNotIn('longer_hover',first)
-        support.submitted(first,world,1.)
-        world.sequence+=1
-        self.assertFalse(support.update(world,frame,1.5))
-        self.assertIsNone(proposal(1.6))
-        world.sequence+=1
-        self.assertTrue(support.update(world,frame,2.)[0]['early_retry'])
-        self.assertIsNone(proposal(2.1))
-        self.assertTrue(proposal(2.5)['longer_hover'])
-        self.assertNotIn('longer_hover',proposal(4.6))
-        batch=frame['own_motion_samples']
-        for name,value in [('ticks',24),('missed',3),('errors',1),('rows',[]),('clock','other')]:
-            original=batch[name]
-            batch[name]=value
-            self.assertNotIn('longer_hover',proposal(2.6))
-            batch[name]=original
-        retry=proposal(2.7)
-        support.submitted(retry,world,2.7)
-        self.assertIsNone(support.last_marker_miss)
-        world.sequence+=1
-        world.ships[2].secondary_priority=None
-        self.assertFalse(support.update(world,frame,6.)[0]['early_retry'])
-        self.assertIsNone(support.last_marker_miss)
-
     def test_confirmed_secondary_priority_is_not_ping_ponged(self):
         # Live battle 8: requests alternated 44795/44786 and each click moved the priority.
         support,world,frame,binding=self.secondary_fixture()

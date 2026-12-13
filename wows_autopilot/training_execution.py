@@ -14,7 +14,7 @@ from .control_feedback import navigation_interval
 from .observation_expiry import ObservationExpired
 from .training_scope import BoundedTrainingScope
 from .weapon_ui import observed_weapon_mode
-from .windows_input import InputPreconditionRejected, WindowBinding
+from .windows_input import CTRL_HOVER_MS, InputPreconditionRejected, WindowBinding
 from .world_state import component_rows, number, vector
 from .consumable_observation import CONSUMABLE_BINDINGS, VALID_STATE, decode_consumable_observation, acknowledge_consumable
 
@@ -650,7 +650,6 @@ class ScopedTrainingInput:
         binding=getattr(self.raw.backend,'binding',None)
         self.gate.require('secondary_lock',io=self)
         permit,receipt=self.gate.consume_secondary(position,binding)
-        longer_hover=permit['action'].get('longer_hover') is True
         receipt['prepress_checks']=[]
         def validate():
             try:self.gate.check_secondary_press(permit,getattr(self.raw.backend,'binding',None))
@@ -670,8 +669,7 @@ class ScopedTrainingInput:
                                                    cursor_at_point=matched if type(matched) is bool else None,
                                                    source_sequence=self.gate.world.sequence))
         try:
-            self.raw.click(position,ctrl=True,duration=duration,before_press=check_press,
-                           longer_hover=longer_hover)
+            self.raw.click(position,ctrl=True,duration=duration,before_press=check_press)
         except Exception as error:
             receipt.update(input_confirmed=False,input_error=str(error),retry_same_permit_allowed=False,
                            input_outcome_unverified=bool(receipt['prepress_checks']) and not isinstance(error,InputPreconditionRejected))
@@ -680,7 +678,7 @@ class ScopedTrainingInput:
         sample=receipt['prepress_checks'][-1]
         self.gate.recorded_input('secondary_lock',secondary_target_id=permit['action']['target_id'],point=list(position),
                                  cursor_at_point=sample['cursor_at_point'],
-                                 hover_ms=55 if longer_hover else 35,
+                                 hover_ms=CTRL_HOVER_MS,
                                  screen_age_ms=round(1000*sample['screen_age_seconds'],2))
         return receipt
 

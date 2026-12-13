@@ -88,6 +88,8 @@ class NativeInputTests(unittest.TestCase):
         io,_,_=self.make(backend,clock)
         io.click((4,5),ctrl=True)
         self.assertGreaterEqual(times['mouse_down']-times['move_absolute'],.034)
+        self.assertAlmostEqual(times['move_absolute']-times['key_down'],.040)
+        self.assertAlmostEqual(times['mouse_down']-times['move_absolute'],.035)
         self.assertGreaterEqual(times['key_up']-times['mouse_up'],.024)
         self.assertLess(times['mouse_down'],.15)
         self.assertEqual(io.held,[])
