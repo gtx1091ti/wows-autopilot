@@ -101,6 +101,19 @@ class PortObserverTests(unittest.TestCase):
         self.instance.tick()
         return json.loads(self.file.read_bytes())
 
+    def test_routes_are_bounded_and_only_whitelisted_flags_survive(self):
+        self.cc.route=27
+        self.groups['route']=[{27:NS(name=name,isActive=flag)} for name,flag in
+                              [('main',True),('balancer',False),('port',True),('private',True)]]
+        data=self.read()['changes'][-1]['fields']['port_routes']
+        self.assertEqual(data,{'state':'observed','flags':{'balancer':False,'port':True}})
+        self.groups['route'].append({27:NS(name='balancer',isActive=True)})
+        self.clock+=1.
+        self.assertEqual(self.read()['changes'][-1]['fields']['port_routes']['state'],'ambiguous')
+        self.groups['route']=[None]*513
+        self.clock+=1.
+        self.assertEqual(self.read()['changes'][-1]['fields']['port_routes']['state'],'overflow')
+
     def test_subscription_keeps_no_input_details_and_reads_the_documented_getter(self):
         callback=self.env['events'].onSFMEvent.call_args.args[0]
         callback('KeyDown',{'key':'private'})

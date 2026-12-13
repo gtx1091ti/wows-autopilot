@@ -57,6 +57,22 @@ def inspect_port(snapshot, *, session, now, build):
     if top in ('WaitingWindow','LoadingBattle','Battle'):
         info.update(top=top,change_seq=last['seq'])
         return outcome('transition','awaiting_window_change' if top=='WaitingWindow' else 'battle_loading')
+    # A verified active route can veto a port action. A missing route or
+    # inactive flag never establishes button eligibility or a battle receipt.
+    routes=fields.get('port_routes')
+    if isinstance(routes,dict):
+        status=routes.get('state')
+        if status in ('ambiguous','overflow'):
+            return outcome('transition','route_uncertain')
+        if status=='observed':
+            flags=routes.get('flags')
+            if not isinstance(flags,dict) or any(type(v) is not bool for v in flags.values()):
+                return outcome('transition','route_uncertain')
+            if flags.get('balancer') is True:
+                return outcome('transition','matchmaking_route')
+            if any(flags.get(k) is True for k in ('ship_preview','default_ship_preview',
+                                                   'collection_preview','research')):
+                return outcome('overlay','preview_route')
     ship = _one(fields, 'shipSelection')
     mode = _one(fields, 'battleType', selected=True)
     denials = mode.get('denials')

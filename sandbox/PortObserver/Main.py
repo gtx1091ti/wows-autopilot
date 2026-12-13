@@ -56,8 +56,35 @@ def port_api():
     return methods
 
 
+def port_routes(hub, cc):
+    """Only retain known screen flags, never the full navigation tree."""
+    try:
+        key = cc.route
+        entities = hub.getEntityCollections('route')
+        if entities is None:
+            return {'state': 'unavailable'}
+        if len(entities) > 512:
+            return {'state': 'overflow'}
+        flags = {}
+        for entity in entities:
+            route = entity[key]
+            name = route.name
+            if name not in ('balancer', 'port', 'ship_preview', 'default_ship_preview',
+                            'collection_preview', 'research'):
+                continue
+            if name in flags:
+                return {'state': 'ambiguous'}
+            value = route.isActive
+            flags[name] = value if type(value) is bool else None
+        return {'state': 'observed' if flags else 'empty', 'flags': flags}
+    except Exception:
+        return {'state': 'unavailable'}
+
+
 def sample(hub, cc, terminal=False):
     out = {}
+    if not terminal:
+        out['port_routes'] = port_routes(hub, cc)
     for name, keys in (
             ('loginProgress', ('isConnected', 'doneLoading')),
             ('shipSelection', ('currentShipId', 'isFitForBattleType')),

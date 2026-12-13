@@ -43,11 +43,34 @@ class FlowTests(unittest.TestCase):
         self.publish('hidden')
         with self.assertRaisesRegex(RuntimeError,'port state changed'):self.flow.recheck(action)
 
-    def publish(self,phase='port', *,session=0,age=0,change=None):
+    def test_active_matchmaker_and_preview_routes_veto_visual_actions(self):
+        for name in ('balancer','ship_preview','default_ship_preview','collection_preview','research'):
+            for _ in range(2):
+                self.publish(routes=dict(state='observed',flags={name:True}))
+                self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.visual.assert_not_called()
+        for _ in range(2):
+            self.publish(routes=dict(state='observed',flags={'balancer':False,'port':True}))
+            result=self.flow.observe(self.visual)
+        self.assertEqual(result,('queue',(960,30)))
+        self.visual.assert_called_once()
+        self.publish(routes=dict(state='observed',flags={'balancer':True}))
+        with self.assertRaises(RuntimeError):self.flow.recheck(result)
+
+    def test_uncertain_route_flags_do_not_issue_commands(self):
+        for route in (dict(state='ambiguous'),dict(state='overflow'),
+                      dict(state='observed',flags={'balancer':1}),dict(state='observed',flags=None)):
+            for _ in range(2):
+                self.publish(routes=route)
+                self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.visual.assert_not_called()
+
+    def publish(self,phase='port', *,session=0,age=0,change=None,routes=None):
         self.seq+=1
         rows=deepcopy(self.sample['changes'][:1 if phase=='daily' else 2])
         if change is not None:rows[-1].update(change)
         fields=rows[-1]['fields']
+        if routes is not None:fields['port_routes']=routes
         if phase=='loading':fields['loginProgress']['rows'][0]['doneLoading']=False
         if phase=='wrong':fields['shipSelection']['rows'][0]['currentShipId']=123
         if phase=='denied':fields['battleType']['rows'][0]['denials']['count']=1
