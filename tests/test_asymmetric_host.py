@@ -24,6 +24,19 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 class ReplayReceiptTests(unittest.TestCase):
+    def test_partial_input_receipt_keeps_the_original_status_and_sequence(self):
+        for kind in ('shot_input_deferred','shot_input_deferred_for_focus','shot_input_failed'):
+            event=dict(kind=kind,number=4,input_inserted=False,input_error='private path',
+                       input_progress={'mouse_down_attempts':0})
+            self.assertIsNone(host.compact_ui_receipt(event))
+            event.update(input_inserted=True,input_progress=dict(mouse_down_attempts=1,
+                         completed_clicks=1,sequence_complete=False))
+            result=host.compact_ui_receipt(event)
+            self.assertEqual((result['kind'],result['number']),(kind,4))
+            self.assertTrue(result['input_inserted'])
+            self.assertFalse(result['sequence_complete'])
+            self.assertNotIn('input_error',result)
+
     def test_menu_and_slot_confirmations_are_independent_of_button_insertion(self):
         record=host.compact_ui_receipt
         self.assertIsNone(record(dict(kind='scoped_input',input_inserted=True)))

@@ -87,6 +87,18 @@ SOURCES = (
 def compact_ui_receipt(event):
     """Retain UI acknowledgments separately from successful input insertion."""
     kind=event.get('kind')
+    if kind in ('shot_input_deferred','shot_input_deferred_for_focus','shot_input_failed'):
+        # An interrupted sequence may already have inserted a press. Keep
+        # its original status; never convert it into a successful sequence.
+        progress=event.get('input_progress')
+        if not isinstance(progress,dict):progress={}
+        if not (event.get('input_inserted') or progress.get('mouse_down_attempts')
+                or progress.get('transport_outcome_unverified')):
+            return None
+        return dict(kind=kind,number=event.get('number'),input_game_clock=event.get('input_game_clock'),
+                    input_inserted=event.get('input_inserted'),completed_clicks=progress.get('completed_clicks'),
+                    sequence_complete=progress.get('sequence_complete'),
+                    transport_outcome_unverified=progress.get('transport_outcome_unverified'))
     if kind=='support_acknowledgment':
         action=event.get('action')
         if not isinstance(action,dict) or action.get('kind')!='secondary_lock':return None
@@ -702,7 +714,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_operations.append(dict(kind=event['kind'],source_frame=event.get('source_frame')))
             if event.get('kind')=='map_projection_calibration_verified':
                 display_builder.accept_map_projection_calibration(event['calibration'])
-            if event.get('kind') in ('support_acknowledgment','torpedo_slot_trial','torpedo_cycle'):
+            if event.get('kind') in ('support_acknowledgment','torpedo_slot_trial','torpedo_cycle',
+                                     'shot_input_deferred','shot_input_deferred_for_focus','shot_input_failed'):
                 # Do not trigger a new publication or serialize per-frame solutions.
                 summary=compact_ui_receipt(event)
                 if summary is not None:
