@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
@@ -33,7 +34,31 @@ def download(url, path):
     return path
 
 
-def configure_vision(root, env):
+VISION_BUILD_ONLY = frozenset(('onnxruntime','flatbuffers','protobuf','packaging'))
+
+
+def vision_dependencies(lock):
+    runtime, build_only = [], []
+    for line in lock.read_text(encoding='utf8').splitlines():
+        spec = line.partition('#')[0].strip()
+        if not spec:
+            continue
+        package, sep, version = spec.partition('==')
+        if not sep or not version or not package.replace('-','').replace('_','').isalnum():
+            raise ValueError('expected a pinned OCR dependency')
+        (build_only if package.lower() in VISION_BUILD_ONLY else runtime).append(spec)
+    if {s.split('==')[0].lower() for s in build_only} != VISION_BUILD_ONLY:
+        raise ValueError('incomplete OCR build dependencies')
+    return runtime, build_only
+
+
+def install_pins(destination, specs):
+    subprocess.run([sys.executable,'-m','pip','install','--quiet','--disable-pip-version-check',
+                    '--no-compile','--only-binary=:all:','--no-deps','--target',destination,*specs],
+                   check=True)
+
+
+def configure_vision(root, env, metadata_tools):
     """Only the build machine imports ORT, to read the original character metadata."""
     scripts = root/'.venv/Scripts'
     package = scripts/'packages/rapidocr_onnxruntime'
@@ -41,10 +66,11 @@ def configure_vision(root, env):
     verify(source,'79771fff1c3155b907f2b15c62d02af7b4e0ed0d9681a4ec816a46ade06ab873')
     model = package/'models/ch_PP-OCRv3_rec_infer.onnx'
     subprocess.run([scripts/'python.exe','-B','-c',
-        'import sys, onnxruntime as ort; from pathlib import Path; p=Path(sys.argv[1]); '
+        'import sys; sys.path.insert(0,sys.argv[2]); import onnxruntime as ort; '
+        'from pathlib import Path; p=Path(sys.argv[1]); '
         'chars=ort.InferenceSession(str(p)).get_modelmeta().custom_metadata_map["character"]; '
         'assert len(chars.splitlines())>6000; p.with_suffix(".characters").write_bytes(chars.encode("utf8"))',
-        model],cwd=root,env=env,check=True)
+        model,metadata_tools],cwd=root,env=env,check=True)
     text=source.read_text(encoding='utf8')
     text=text[:text.index('from onnxruntime import')] + text[text.index('from PIL import'):]
     text=(text[:text.index('class OrtInferSession(')] +
@@ -53,7 +79,7 @@ def configure_vision(root, env):
           text[text.index('class ONNXRuntimeError('):])
     source.write_text(text,encoding='utf8',newline='\n')
     subprocess.run([scripts/'python.exe','-B','-c',
-        'import sys, numpy as np; sys.modules["onnxruntime"]=None; '
+        'import importlib.util, numpy as np; assert importlib.util.find_spec("onnxruntime") is None; '
         'from rapidocr_onnxruntime import RapidOCR; ocr=RapidOCR(use_angle_cls=False); '
         'ocr(np.zeros((360,640,3),dtype=np.uint8)); '
         'ocr.text_recognizer([np.zeros((48,320,3),dtype=np.uint8)])'],
@@ -106,11 +132,16 @@ def build(destination):
             archive.extractall(scripts)
         (scripts/'python313._pth').write_text(
             'python313.zip\n.\npackages\n..\\..\n..\\..\\tools\nimport site\n',encoding='ascii')
-        subprocess.run([sys.executable,'-m','pip','install','--quiet','--disable-pip-version-check',
-                        '--no-compile','--only-binary=:all:','--no-deps','-r',root/f'requirements-{name}.txt',
-                        '--target',scripts/'packages'], check=True)
+        lock=root/f'requirements-{name}.txt'
+        if name=='vision-lock':
+            runtime, build_only = vision_dependencies(lock)
+            install_pins(scripts/'packages',runtime)
+        else:
+            install_pins(scripts/'packages',['-r',lock])
     env = dict(os.environ, PATH=os.environ['SystemRoot']+r'\System32')
-    configure_vision(root, env)
+    with tempfile.TemporaryDirectory(prefix='ocr-metadata-',dir=cache) as temporary:
+        install_pins(Path(temporary),build_only)
+        configure_vision(root,env,temporary)
     subprocess.run([root/'.venv-runtime/Scripts/python.exe','-B','-c','import solver, portable_service'],
                    cwd=root, env=env, check=True)
     subprocess.run([root/'.venv-runtime/Scripts/python.exe','-B','solver.py','verify'],

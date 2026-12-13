@@ -2,13 +2,14 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 from PIL import Image
 
-from tools.queue_asymmetric_port import classify, process_port
+from tools.queue_asymmetric_port import classify, locate_port_button, port_reader, process_port
 from wows_autopilot.port_flow import PortFlow, WAIT
 
 
@@ -140,6 +141,46 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.flow.read(terminal=True)[1]['phase'],'sunk')
         self.now+=2
         self.assertIsNone(self.flow.read(terminal=True))
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires the packaged OCR environment')
+    def test_port_button_checks_label_and_shape_independently(self):
+        image=Image.new('RGB',(1920,1080))
+        engine=Mock()
+        self.assertIsNone(locate_port_button(image,engine))
+        engine.assert_not_called()
+        image.paste((180,60,0),(886,7,1034,54))
+        def label(text,x=288,confidence=.99):
+            return ([[x,30]]*4,text,confidence*len(text)/(len(text)+1))
+        button=label('加入战斗')
+        for lines,expected in [
+                ([button],('queue',(960,30))),([label('加 入战斗')],('queue',(960,30))),
+                ([button,button],WAIT),
+                ([button,label('训练战斗')],WAIT),([label('加入战斗',185)],WAIT),
+                ([label('加入战斗',confidence=.88)],None),([label('提交')],None)]:
+            engine.return_value=lines,None
+            self.assertEqual(locate_port_button(image,engine),expected)
+
+    def test_fast_path_only_runs_after_port_confirmation(self):
+        marker=Mock()
+        backend=Mock()
+        with patch.dict('sys.modules',{'rapidocr_onnxruntime':Mock()}), \
+             patch('tools.queue_asymmetric_port.read_client',return_value=Image.new('RGB',(1920,1080))), \
+             patch('tools.queue_asymmetric_port.locate_port_button',return_value=('queue',(960,30))) as narrow, \
+             patch('tools.queue_asymmetric_port.classify',return_value=WAIT) as full:
+            reader=port_reader(backend,Mock(),marker)
+            for label in ('loading','daily','wrong','denied','survey','hidden','port'):
+                self.publish(label)
+                self.flow.observe(reader)
+                if label!='port':
+                    self.publish(label)
+                    self.flow.observe(reader)
+            narrow.assert_not_called()
+            self.assertTrue(full.called)
+            self.publish()
+            self.assertEqual(self.flow.observe(reader),('queue',(960,30)))
+            narrow.assert_called_once()
+            self.publish('survey')
+            with self.assertRaises(RuntimeError):self.flow.guard(('queue',(960,30)))
 
     def test_native_strip_only_after_confirmed_state_and_matching_names(self):
         image=Image.new('RGB',(2880,1620),'gray')

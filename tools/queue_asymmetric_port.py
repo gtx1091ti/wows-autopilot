@@ -15,6 +15,51 @@ def port_letterbox(image):
     return rect.top,image.height-rect.box[3]
 
 
+def locate_port_button(image,engine):
+    """Visual cross-check only after two verified port heartbeats.
+
+    A colored region cannot authorize a click. Require one centered, filled
+    button with the exact label inside it. Unknown layouts use full OCR.
+    """
+    import cv2
+    import numpy as np
+    from PIL import Image
+    rect=image_content_rect(image)
+    w,h=rect.width,rect.height
+    if w<600 or h<350:return None
+    span=min(w,h*16/9)
+    pad=(.12 if h>=1440 else .15)*span
+    left,right=int(w/2-pad),int(w/2+pad)
+    top=rect.top
+    crop=image.crop((rect.left+left,top,rect.left+right,top+int(h*.10))).convert('RGB')
+    if h>2160:
+        # Bound the input to the local OCR engine without resizing the full frame.
+        crop=crop.resize((round(crop.width*2160/h),216),Image.Resampling.LANCZOS)
+    rgb=np.asarray(crop)
+    mask=cv2.inRange(rgb,(140,35,0),(245,115,50))
+    _,_,stats,_=cv2.connectedComponentsWithStats(mask)
+    cw,ch=crop.size
+    boxes=[(x,y,bw,bh) for x,y,bw,bh,area in stats[1:].tolist()
+           if .30*ch<=bh<=.58*ch and 2.7<=bw/bh<=3.65 and area>=.55*bw*bh
+           and abs(x+bw/2-cw/2)<=.06*cw and 0<=y<.18*ch]
+    if len(boxes)!=1:return None
+    x,y,bw,bh=boxes[0]
+    data,_=engine(rgb[:,:,::-1].copy())
+    hits=[]
+    for quad,raw,score in data or ():
+        text=''.join(raw.split())
+        if character_mean_score(raw,score)<.90:continue
+        if text in ('随机战斗','人机战斗','训练战斗','排位战','对决','返回港口','回到港口'):
+            return 'unknown',None
+        if text=='加入战斗':
+            hits.append(tuple(sum(p[i] for p in quad)/4 for i in (0,1)))
+    if len(hits)>1:return 'unknown',None
+    if not hits:return None
+    u,v=hits[0]
+    if abs(u-x-bw/2)>.18*bw or abs(v-y-bh/2)>.25*bh:return 'unknown',None
+    return 'queue',rect.client_point((left+u*(right-left)/cw,v*int(h*.10)/ch),(w,h))
+
+
 def classify(image,engine,*,observations=None,review=None,phase=None):
     import numpy as np
     from PIL import Image
@@ -198,6 +243,12 @@ def port_reader(backend,check,stage):
         im=read_client(backend)
         check()
         stage('classify port image %sx%s' % im.size)
+        if phase=='port_candidate':
+            result=locate_port_button(im,engine)
+            if result is not None:
+                check()
+                stage('structured port header '+result[0])
+                return result
         review={}
         result=classify(im,engine,review=review,phase=phase)
         check()
