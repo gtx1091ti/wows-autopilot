@@ -1,0 +1,139 @@
+"""Reconcile fresh port heartbeats with UI evidence. This module sends no input."""
+from datetime import datetime, timezone
+import json
+import time
+
+from .port_observation import inspect_port, inspect_continuation, PortReturnReceipt
+
+
+WAIT = ('unknown', None)
+
+
+class PortFlow:
+    def __init__(self, source, *, clock=time.time, report=None):
+        self.path = source.parent/'PortObserver'/'port-observation.json'
+        self.task = source.parent/'AutoTask'/'auto-task.json'
+        self.clock = clock
+        self.report = report
+        self.build = source.parents[2].name
+        self.session = None
+        self.previous = None
+        self.accepted = None
+        self.last_seq = 0
+        self.pending = None
+        self.returned = False
+        self.last_report = None
+
+    @classmethod
+    def installed(cls, source, **options):
+        if (source.parent/'PortObserver'/'Main.py').is_file():
+            return cls(source, **options)
+        return None
+
+    def report_once(self, reason):
+        if self.last_report != reason and self.report:
+            self.report(reason)
+        self.last_report = reason
+
+    def read(self, *, terminal=False):
+        # The game publishes by replacing the contents in place. A torn read
+        # is an unavailable sample, never permission to fall back to a click.
+        try:
+            with self.path.open('rb') as f:
+                sample = json.loads(f.read(65536))
+            with self.task.open('rb') as f:
+                task = json.loads(f.read(8192))
+            if not isinstance(sample,dict) or not isinstance(task,dict):
+                return None
+            now = self.clock()
+            epoch = datetime.fromisoformat(task['session']).replace(tzinfo=timezone.utc).timestamp()
+            if (task.get('schema') != 3 or type(task.get('in_battle')) is not bool
+                    or task['in_battle'] is not sample.get('in_battle')
+                    or (task['in_battle'] and not terminal)
+                    or not 0 <= now-task['at'] <= 10
+                    or not abs(epoch-sample['session']) <= 5):
+                return None
+            if 'battle_serial' in sample and (type(sample['battle_serial']) is not int
+                    or type(task.get('battle_seq')) is not int
+                    or task['battle_seq'] != sample['battle_serial']):
+                return None
+            session = sample['session']
+            if self.session is not None and session != self.session:
+                raise RuntimeError('port observer session changed')
+            row = inspect_port(sample,session=session,now=now,build=self.build)
+            if row['phase']=='unknown' or sample['seq']<self.last_seq:
+                return None
+            self.session = session
+            self.last_seq = sample['seq']
+            if terminal:
+                return sample,inspect_continuation(sample,session=session,now=now,build=self.build)
+            return sample,row
+        except (OSError,ValueError,TypeError,KeyError,OverflowError):
+            return None
+
+    @staticmethod
+    def signature(row):
+        return tuple(row.get(k) for k in ('phase','reason','change_seq','ship_id','active_ship','mode_id','top'))
+
+    def observe(self, visual, *, return_only=False):
+        self.accepted = None
+        current = self.read()
+        if self.pending:
+            status = self.pending.observe(current[0] if current else None,now=self.clock())
+            self.report_once('return '+status)
+            if status == 'pending':
+                return WAIT
+            if status != 'port_observed':
+                raise RuntimeError('daily return '+status)
+            self.pending = None
+            self.previous = None
+        if current is None:
+            self.report_once('waiting for current port heartbeat')
+            self.previous = None
+            return WAIT
+        sample,row = current
+        phase = row['phase']
+        self.report_once(phase+' '+row['reason'])
+        if phase == 'battle':
+            raise RuntimeError('port task already in battle')
+        signature = self.signature(row)
+        previous = self.previous
+        self.previous = signature,sample['seq']
+        if phase in ('loading','transition','offline','overlay','other_selection'):
+            return WAIT
+        if phase in ('port_candidate','daily_rewards') and 'active_ship' not in row:
+            return WAIT
+        if previous is None or previous[0]!=signature:
+            return WAIT
+        if previous[1]==sample['seq']:
+            return None  # Repeated read of the same heartbeat. Not another observation.
+        if phase=='port_candidate' and return_only and 'active_ship' in row:
+            # The return-only owner cannot queue. Two independent matching
+            # heartbeats suffice to end observation without instantiating OCR.
+            action = ('port_verified',None)
+        else:
+            action = visual(phase)
+            if action[0] in ('queue','clear_hover') and phase!='port_candidate':
+                return WAIT
+            if action[0]=='daily_return' and (phase!='daily_rewards' or self.returned):
+                return WAIT
+            if phase=='daily_rewards' and action[0]!='daily_return':
+                return WAIT
+            if phase=='review' and action[0] not in ('return','dismiss_survey'):
+                return WAIT
+            if action==WAIT:
+                return WAIT
+        self.accepted = signature,action
+        return action
+
+    def guard(self, action):
+        current = self.read()
+        if current is None or self.accepted != (self.signature(current[1]),action):
+            raise RuntimeError('port state changed before action')
+        if action[0]=='daily_return':
+            if self.returned:
+                raise RuntimeError('already requested daily return')
+            self.pending = PortReturnReceipt(current[0],session=self.session,
+                                              issued_at=self.clock(),build=self.build)
+            self.returned = True
+            self.previous = None

@@ -26,6 +26,7 @@ def read(path):
 def files():
     paths={ROOT/n for n in ('VM_MIGRATION.md','THIRD_PARTY_NOTICES.md','requirements-runtime-vm.txt',
                               'requirements-vision.txt','requirements-vision-lock.txt')}
+    paths.add(ROOT/'sandbox/PortObserver/Main.py')
     for name in ('wows_autopilot','tools','assets','schemas','tests','sandbox/TelemetryProbe','sandbox/AutoTask'):
         paths.update(p for p in (ROOT/name).rglob('*') if p.is_file() and '__pycache__' not in p.parts
                      and not p.suffix.lower() in ('.pyc','.pyo','.nbc','.nbi'))

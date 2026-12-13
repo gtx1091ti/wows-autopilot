@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Temporary ModsAPI port capability survey. No commands, screenshots or account data."""
+"""Read-only ModsAPI port state. No commands, screenshots or account data."""
 API_VERSION = 'API_v1.0'
 MOD_NAME = 'PortObserver'
 import datetime
@@ -56,7 +56,7 @@ def port_api():
     return methods
 
 
-def sample(hub, cc):
+def sample(hub, cc, terminal=False):
     out = {}
     for name, keys in (
             ('loginProgress', ('isConnected', 'doneLoading')),
@@ -65,7 +65,10 @@ def sample(hub, cc):
             ('windowManager', ()), ('gamefaceGlobalState', ('gamefaceHasControl',)),
             ('webBrowserGlobalState', ('browserHasControl',)),
             ('surveyData', ('type', 'answered')), ('battleResultsStructured', ('shipId',)),
-            ('continuousBattleEnter', ()), ('stage', ('width', 'height', 'scale', 'widthNotScaled', 'heightNotScaled'))):
+            ('continuousBattleEnter', ('warningReasons',)), ('stage', ('width', 'height', 'scale', 'widthNotScaled', 'heightNotScaled'))):
+        if terminal and name not in ('windowManager', 'battleResultsStructured', 'continuousBattleEnter',
+                                     'surveyData', 'gamefaceGlobalState', 'webBrowserGlobalState'):
+            continue
         entry = {}
         out[name] = entry
         try:
@@ -96,8 +99,6 @@ def sample(hub, cc):
                     row['windows'] = summary(part, 'windowQueue', True)
                 if name == 'battleType':
                     row['denials'] = summary(part, 'fightButtonReasons')
-                if name == 'continuousBattleEnter':
-                    row['warnings'] = summary(part, 'warningReasons')
                 rows.append(row)
             entry.update(state='observed', rows=rows)
         except Exception as error:
@@ -106,12 +107,29 @@ def sample(hub, cc):
     return out
 
 
+def own_lifecycle(hub, cc):
+    # Only the current player. No visible entity list or position sampling.
+    try:
+        avatar = hub.getSingleEntity('playerAvatar')
+        alive = scalar(avatar[cc.health].isAlive)
+    except Exception:
+        return {'alive': None, 'respawn': None}
+    try:
+        respawn = scalar(avatar[cc.playerAvatar].timeToRespawn)
+    except Exception:
+        respawn = None
+    return {'alive': alive, 'respawn': respawn}
+
+
 class Observer(object):
     def __init__(self):
         self.session = stamp()
         self.path = utils.getModDir().replace('\\', '/').rstrip('/') + '/port-observation.json'
         self.seq = 0
         self.battle = False
+        self.serial = 0
+        self.ended = False
+        self.transitions = []
         self.next_at = 0.
         self.last = None
         self.history = []
@@ -120,18 +138,27 @@ class Observer(object):
         self.sfm = False
         self.methods = {}
         self.alive = True
-        try:
-            self.methods = port_api()
-        except Exception:
-            pass
-        try:
-            events.onSFMEvent(self.on_ui_event)
-            self.sfm = True
-        except Exception:
-            pass
+        if utils.isFile(utils.getModDir().replace('\\', '/').rstrip('/') + '/diagnostics.enabled'):
+            try:
+                self.methods = port_api()
+            except Exception:
+                pass
+            try:
+                events.onSFMEvent(self.on_ui_event)
+                self.sfm = True
+            except Exception:
+                pass
         self.handle = callbacks.perTick(self.tick)
         events.onBattleShown(self.enter)
         events.onBattleQuit(self.leave)
+        try:
+            events.onBattleEnd(self.finish)
+        except Exception:
+            pass
+
+    def transition(self, kind):
+        self.transitions = (self.transitions + [dict(kind=kind, serial=self.serial, at=stamp())])[-12:]
+        self.next_at = 0.
 
     def on_ui_event(self, name, *args):
         # Do not inspect event payloads, controls, chat, or key presses.
@@ -147,14 +174,25 @@ class Observer(object):
         self.ui_events = (self.ui_events + [dict(name=name, at=stamp())])[-16:]
 
     def enter(self, *args):
+        if not self.alive or (self.battle and not self.ended):
+            return
         self.last = None
         self.history = []
         self.battle = True
-        self.next_at = 0.
+        self.serial += 1
+        self.ended = False
+        self.transition('shown')
+
+    def finish(self, *args):
+        if self.alive and self.battle and not self.ended:
+            self.ended = True
+            self.transition('end')
 
     def leave(self, *args):
+        if not self.alive or not self.battle:
+            return
         self.battle = False
-        self.next_at = 0.
+        self.transition('quit')
 
     def tick(self, *args):
         if not self.alive:
@@ -162,10 +200,19 @@ class Observer(object):
         now = utils.getTimeFromGameStart()
         if now < self.next_at:
             return
-        self.next_at = now + (2. if self.battle else .5)
+        self.next_at = now + .5
         try:
-            snapshot = {'battle': True} if self.battle else sample(dataHub, constants.UiComponents)
-            if not self.battle:
+            if self.battle:
+                own = own_lifecycle(dataHub, constants.UiComponents)
+                snapshot = dict(battle=True, own=own, ended=self.ended)
+                if self.ended or own['alive'] is False:
+                    snapshot.update(sample(dataHub, constants.UiComponents, True))
+                else:
+                    self.next_at = now + 1.
+                    if snapshot == self.last:
+                        return
+            else:
+                snapshot = sample(dataHub, constants.UiComponents)
                 try:
                     snapshot['active_ship'] = scalar(dock.getActiveShipId())
                 except Exception:
@@ -176,6 +223,7 @@ class Observer(object):
                 self.history = (self.history + [dict(at=at, seq=self.seq, fields=snapshot)])[-8:]
                 self.last = snapshot
             payload = dict(schema=1, session=self.session, at=at, seq=self.seq, in_battle=self.battle,
+                           battle_serial=self.serial, transitions=self.transitions,
                            changes=self.history, read_only=True, public_methods=self.methods,
                            sfm_subscribed=self.sfm, sfm_count=self.event_count, ui_events=self.ui_events)
             encoded = utils.jsonEncode(payload)

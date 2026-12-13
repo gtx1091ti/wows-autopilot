@@ -22,6 +22,8 @@ sys.path.insert(0, str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import SurveyDismissal
 from wows_autopilot.viewport_contract import image_content_rect
+from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.runtime_paths import probe_directory
 
 NEXT = re.compile(r'下一场|继续战斗|进入战斗|再来一局|开始新战斗')
 LEAVE = re.compile(r'返回港口|回到港口|离开战斗|退出战斗')
@@ -44,6 +46,23 @@ def main():
     io = BoundedInput(backend)
     engine = RapidOCR(use_angle_cls=False)
     steps = []
+    flow = PortFlow.installed(probe_directory())
+    initial_battle = None
+
+    def observe_phase():
+        nonlocal initial_battle
+        if flow is None:
+            return None
+        current = flow.read(terminal=True)
+        if current is None:
+            return None
+        sample,row = current
+        serial = sample.get('battle_serial')
+        if type(serial) is int and serial>0:
+            if initial_battle is not None and initial_battle != serial:
+                raise RuntimeError('battle changed during exit observation')
+            initial_battle = serial
+        return row
 
     def read_screen(name):
         io.check()
@@ -66,13 +85,16 @@ def main():
             center = tuple(sum(p[i] for p in quad)/4 for i in (0,1))
             if 0 <= center[0] < image.width and 0 <= center[1] < image.height:
                 lines.append((text, rect.client_point(center, image.size)))
-        steps.append({'step': name, 'lines': [t for t, _ in lines]})
+        steps.append({'step': name, 'lines': [t for t, _ in lines], 'observation': observe_phase()})
         return lines
 
     def guard():
         # Automatic task stopped (an operator interaction outside the battle, user 2026-12-13).
         if os.environ.get('WOWS_AUTO_TASK') == '1' and (ROOT / 'output/auto-task-stop.json').exists():
             raise RuntimeError('auto task stop requested')
+        phase = observe_phase()
+        if phase and phase.get('phase') in ('alive','respawning','port_candidate','daily_rewards'):
+            raise RuntimeError('exit no longer applicable: '+phase['phase'])
 
     survey=SurveyDismissal()
     def observe(name):

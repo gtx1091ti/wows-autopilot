@@ -28,6 +28,9 @@ def install_mod_files(base, *, backup_existing=True):
     src=ROOT/'sandbox'
     files={'PnFMods/TelemetryProbe/Main.py':(src/'TelemetryProbe/Main.py').read_bytes(),
            'PnFMods/AutoTask/Main.py':(src/'AutoTask/Main.py').read_bytes()}
+    observer=src/'PortObserver/Main.py'
+    if observer.is_file():
+        files['PnFMods/PortObserver/Main.py']=observer.read_bytes()
     for p in (src/'AutoTask/gui').rglob('*'):
         if p.is_file():files[p.relative_to(src/'AutoTask').as_posix()]=p.read_bytes()
     files['gui/uss_settings.xml']=merged_settings(settings)

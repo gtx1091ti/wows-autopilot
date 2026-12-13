@@ -1,0 +1,174 @@
+"""Real UI heartbeat fixtures, deterministic clocks, no desktop input."""
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+from PIL import Image
+
+from tools.queue_asymmetric_port import classify, process_port
+from wows_autopilot.port_flow import PortFlow, WAIT
+
+
+class FlowTests(unittest.TestCase):
+    def setUp(self):
+        tmp=TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source=Path(tmp.name)/'bin/13699633/res_mods/PnFMods/TelemetryProbe'
+        self.source.mkdir(parents=True)
+        self.assertIsNone(PortFlow.installed(self.source))
+        self.root=self.source.parent
+        for mod in ('AutoTask','PortObserver'):
+            (self.root/mod).mkdir()
+        (self.root/'PortObserver/Main.py').touch()
+        self.sample=json.loads((Path(__file__).parent/'fixtures/port-observer-13699633.json').read_bytes())
+        self.now=150.
+        self.seq=300
+        self.flow=PortFlow.installed(self.source,clock=lambda:self.now)
+        self.io=Mock()
+        self.receipt=self.root/'attempt.json'
+        self.visual=Mock(return_value=('queue',(960,30)))
+
+    def publish(self,phase='port', *,session=0,age=0,change=None):
+        self.seq+=1
+        rows=deepcopy(self.sample['changes'][:1 if phase=='daily' else 2])
+        if change is not None:rows[-1].update(change)
+        fields=rows[-1]['fields']
+        if phase=='loading':fields['loginProgress']['rows'][0]['doneLoading']=False
+        if phase=='wrong':fields['shipSelection']['rows'][0]['currentShipId']=123
+        if phase=='denied':fields['battleType']['rows'][0]['denials']['count']=1
+        if phase=='hidden':fields['windowManager']['rows'][0]['windows']['top']='OtherPanel'
+        if phase=='survey':fields['surveyData']=dict(state='observed',count=1,rows=[{}])
+        snapshot=dict(schema=1,session=session,at=self.now-age,seq=self.seq,in_battle=False,
+                      changes=rows,read_only=True)
+        self.flow.path.write_text(json.dumps(snapshot))
+        self.flow.task.write_text(json.dumps(dict(schema=3,at=self.now,in_battle=False,
+            session=str(datetime.fromtimestamp(session,timezone.utc).replace(tzinfo=None)))))
+
+    def test_idle_return_never_starts_ocr_or_queues(self):
+        self.publish()
+        def advance(_):
+            self.now+=.5
+            self.publish()
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port(None,None,self.io,Mock(),Mock(),self.visual,flow=self.flow,return_only=True)
+        self.visual.assert_not_called()
+        self.io.click.assert_not_called()
+
+    def test_auto_queue_requires_distinct_heartbeats_and_visual_confirmation(self):
+        self.publish('loading')
+        def advance(_):
+            self.now+=.5
+            if self.seq>306:raise AssertionError('poll loop')
+            self.publish()
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('test',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow)
+        self.assertEqual(self.visual.call_count,2)
+        self.assertEqual(self.io.click.call_count,1)
+        self.assertEqual(json.loads(self.receipt.read_bytes())['state'],'reserved')
+
+    def test_daily_to_port_requires_receipt_and_cannot_send_twice(self):
+        self.publish('daily')
+        def advance(_):
+            self.now+=.5
+            if self.seq>310:raise AssertionError('poll loop')
+            if self.io.click.called:
+                self.publish(change=dict(seq=304,at=151.5))
+            else:self.publish('daily')
+        self.visual.side_effect=lambda phase:('daily_return',(42,90)) if phase=='daily_rewards' else ('queue',(900,30))
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('test',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow)
+        self.assertEqual([c.args[0] for c in self.io.click.call_args_list],[(42,90),(900,30)])
+        self.assertTrue(self.flow.returned)
+        self.assertIsNone(self.flow.pending)
+
+    def test_persistent_daily_overlay_never_repeats(self):
+        self.publish('daily')
+        self.visual.return_value=('daily_return',(21,70))
+        def advance(_):
+            self.now+=1
+            self.publish('daily')
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            with self.assertRaisesRegex(RuntimeError,'expired'):
+                process_port('test',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow)
+        self.assertEqual(self.io.click.call_count,1)
+        self.assertFalse(self.receipt.exists())
+
+    def test_no_queue_from_unready_or_ambiguous_data(self):
+        for phase in ('loading','daily','wrong','denied','survey','hidden'):
+            for _ in range(3):
+                self.publish(phase)
+                self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.flow.path.write_text('{')
+        self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.publish(age=2)
+        self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.publish()
+        self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.assertIsNone(self.flow.observe(self.visual))
+        self.publish()
+        action=self.flow.observe(self.visual)
+        self.assertEqual(action[0],'queue')
+        self.publish('daily')
+        with self.assertRaises(RuntimeError):self.flow.guard(action)
+        self.publish(session=1)
+        with self.assertRaisesRegex(RuntimeError,'session changed'):self.flow.observe(self.visual)
+
+    def test_daily_arrow_artifact_is_limited_to_verified_overlay(self):
+        image=Image.new('RGB',(1920,1080))
+        def label(text,x,y):return ([[x,y]]*4,text,.99)
+        back=label('个返回港口',112,62)
+        title=label('每日奖励',1400,108)
+        for lines,expected in [([back,title],('daily_return',(84,46))),([back],WAIT),
+                               ([back,title,back],WAIT),([title,label('返回港口',1200,62)],WAIT)]:
+            self.assertEqual(classify(image,Mock(return_value=(lines,None)),phase='daily_rewards'),expected)
+
+    def test_terminal_observation_requires_matching_task_context(self):
+        self.publish()
+        s=json.loads(self.flow.path.read_bytes())
+        s.update(in_battle=True,battle_serial=1)
+        s['changes'][-1]['fields']=dict(battle=True,own=dict(alive=False,respawn=0),ended=False)
+        self.flow.path.write_text(json.dumps(s))
+        self.assertIsNone(self.flow.read(terminal=True))
+        auto=json.loads(self.flow.task.read_bytes())
+        self.flow.task.write_text(json.dumps(dict(auto,in_battle=True)))
+        self.assertIsNone(self.flow.read(terminal=True))
+        self.flow.task.write_text(json.dumps(dict(auto,in_battle=True,battle_seq=1)))
+        self.assertIsNone(self.flow.read())
+        self.assertEqual(self.flow.read(terminal=True)[1]['phase'],'sunk')
+        self.now+=2
+        self.assertIsNone(self.flow.read(terminal=True))
+
+    def test_native_strip_only_after_confirmed_state_and_matching_names(self):
+        image=Image.new('RGB',(2880,1620),'gray')
+        def item(text,x,y):return ([[x,y]]*4,text,.99)
+        local=[item('非对称战斗',734,28)]
+        ship=[item('X施里芬',274,66)]
+        header=[item('非对称战斗',1528,28),item('X施里芬',2219,152)]
+        native=[item('非对称战斗',826,31),item('加入战斗',548,45)]
+        def test(phase,top,strip):
+            read=Mock(side_effect=[(a,None) for a in [local,ship,[],top,strip]])
+            return classify(image,read,phase=phase)
+        self.assertEqual(test('port_candidate',header,native),('queue',(1440,45)))
+        self.assertEqual(test(None,header,native),WAIT)
+        self.assertEqual(test('port_candidate',header[:1],native),WAIT)
+        self.assertEqual(test('port_candidate',header,native+[native[1]]),WAIT)
+
+    def test_install_includes_observer_and_preserves_live_snapshot(self):
+        import solver
+        game=self.source.parents[4]
+        (self.source.parents[2]/'bin64').mkdir()
+        (self.source.parents[2]/'bin64/WorldOfWarships64.exe').touch()
+        self.publish()
+        before=self.flow.path.read_bytes()
+        with patch.object(solver,'ROOT',game/'pkg'):
+            import shutil
+            for mod in ('TelemetryProbe','PortObserver','AutoTask'):
+                shutil.copytree(Path(__file__).parents[1]/'sandbox'/mod,solver.ROOT/'sandbox'/mod)
+            solver.configure_mods(game)
+            solver.configure_mods(game)
+            self.assertEqual((self.flow.path.parent/'Main.py').read_bytes(),
+                             (solver.ROOT/'sandbox/PortObserver/Main.py').read_bytes())
+            self.assertEqual(self.flow.path.read_bytes(),before)

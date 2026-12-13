@@ -93,6 +93,71 @@ def inspect_port(snapshot, *, session, now, build):
     return outcome('port_candidate', 'matches_observed_port_requires_independent_confirmation')
 
 
+def inspect_continuation(snapshot, *, session, now, build):
+    """Observe end screens without assuming that a control is visible or enabled."""
+    row=inspect_port(snapshot,session=session,now=now,build=build)
+    view=dict(inputs_allowed=False, phase='unknown')
+    if row['phase']=='unknown' and row['reason']!='no_unique_selection':
+        return view
+    changes=snapshot.get('changes')
+    serial=snapshot.get('battle_serial')
+    if (type(serial) is not int or serial<1 or not isinstance(changes,list) or not changes
+            or not isinstance(changes[-1],dict)):
+        return view
+    current=changes[-1]
+    fields=current.get('fields')
+    if (not isinstance(fields,dict) or type(current.get('seq')) is not int or
+            not 0<current['seq']<=snapshot['seq'] or not _number(current.get('at')) or
+            not session<=current['at']<=snapshot['at']):
+        return view
+    windows=_one(fields,'windowManager').get('windows')
+    top=windows.get('top') if isinstance(windows,dict) else None
+    warnings=_one(fields,'continuousBattleEnter').get('warningReasons')
+    view.update(serial=serial, top=top, warning_mask=warnings if type(warnings) is int else None)
+    if snapshot['in_battle']:
+        if fields.get('battle') is not True:
+            return view
+        own=fields.get('own') or {}
+        if not isinstance(own,dict):
+            return view
+        if fields.get('ended') is True:
+            view['phase']='battle_ended'
+        elif own.get('alive') is False:
+            respawn=own.get('respawn')
+            if _number(respawn) and respawn>=0:
+                view['phase']='respawning' if respawn>0 else 'sunk'
+        elif own.get('alive') is True:
+            view['phase']='alive'
+    else:
+        view['phase']=row['phase']
+    if (_one(fields,'surveyData') or {}).get('answered') is False:
+        view['phase']='survey_present'
+    # A result entity can outlive its window. Keep it as independent evidence.
+    view['result_present']=bool(_one(fields,'battleResultsStructured'))
+    return view
+
+
+def next_battle_observed(before, after, *, requested_at, now, build):
+    """Only a later shown event confirms entry. A UI click or a quit is not enough."""
+    if not isinstance(before,dict) or not isinstance(after,dict) or not _number(requested_at):
+        return False
+    session=before.get('session')
+    serial=before.get('battle_serial')
+    if (not _number(session) or type(serial) is not int or serial<1 or not _number(now)
+            or now<requested_at or not _number(before.get('at')) or before['at']>requested_at
+            or after.get('battle_serial')!=serial+1):
+        return False
+    if inspect_continuation(before,session=session,now=requested_at,build=build)['phase'] not in ('sunk','battle_ended'):
+        return False
+    if inspect_port(after,session=session,now=now,build=build)['phase']!='battle':
+        return False
+    history=after.get('transitions')
+    if not isinstance(history,list) or len(history)>12 or after['seq']<=before['seq']:
+        return False
+    return any(isinstance(t,dict) and t.get('kind')=='shown' and t.get('serial')==serial+1 and
+               _number(t.get('at')) and requested_at<t['at']<=after['at'] for t in history)
+
+
 class PortReturnReceipt:
     """Observe a single daily-rewards dismissal, never request or repeat a key.
 

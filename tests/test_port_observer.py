@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock
-from wows_autopilot.port_observation import inspect_port, PortReturnReceipt
+from wows_autopilot.port_observation import inspect_port, inspect_continuation, next_battle_observed, PortReturnReceipt
 from tools.audit_port_bindings import inspect_markup
 
 
@@ -58,15 +58,15 @@ class PortObserverTests(unittest.TestCase):
         self.file = Path(tmp.name)/'port-observation.json'
         self.clock = 0
         self.groups = {}
-        self.hub = Mock(spec=['getEntityCollections'])
+        self.hub = Mock(spec=['getEntityCollections','getSingleEntity'])
         self.hub.getEntityCollections.side_effect=lambda n:self.groups.get(n,[])
         self.cc = NS(shipSelection=1,battleType=2,windowManager=3,surveyData=4,loginProgress=5)
         self.env = dict(long=int,unicode=str,dataHub=self.hub,constants=NS(UiComponents=self.cc),
-                        utils=NS(getModDir=lambda:tmp.name,jsonEncode=json.dumps,
+                        utils=NS(getModDir=lambda:tmp.name,jsonEncode=json.dumps,isFile=lambda p:True,
                                  timeNowUTC=lambda:datetime.datetime(2026,12,14)+datetime.timedelta(seconds=self.clock),
                                  getTimeFromGameStart=lambda:self.clock),
                         dock=NS(getActiveShipId=lambda:4074714928),
-                        callbacks=Mock(spec=['perTick','cancel']),events=Mock(spec=['onBattleShown','onBattleQuit','onSFMEvent']))
+                        callbacks=Mock(spec=['perTick','cancel']),events=Mock(spec=['onBattleShown','onBattleEnd','onBattleQuit','onSFMEvent']))
         self.mod = runpy.run_path(str(Path(__file__).parents[1]/'sandbox/PortObserver/Main.py'),
                                  init_globals=self.env)
         self.instance = self.mod['instance']
@@ -119,12 +119,54 @@ class PortObserverTests(unittest.TestCase):
             self.assertLessEqual(len(self.read()['changes']),8)
         self.instance.enter()
         self.hub.reset_mock()
-        self.assertEqual(self.read()['changes'][-1]['fields'],{'battle':True})
+        self.assertIs(self.read()['changes'][-1]['fields']['battle'],True)
         self.hub.getEntityCollections.assert_not_called()
         self.instance.leave()
         self.assertFalse(self.read()['in_battle'])
         self.mod['onDel']()
         self.assertFalse(self.instance.alive)
+
+    def test_sunk_end_and_next_shown_are_distinct(self):
+        self.cc.health=10
+        self.cc.playerAvatar=11
+        self.cc.continuousBattleEnter=12
+        self.groups['continuousBattleEnter']=[{12:NS(warningReasons=3)}]
+        self.hub.getSingleEntity.return_value={10:NS(isAlive=True),11:NS(timeToRespawn=0)}
+        def phase(record):
+            return inspect_continuation(record,session=self.instance.session,now=record['at'],build='13699633')
+        self.instance.enter()
+        self.instance.enter()
+        self.assertEqual(phase(self.read())['phase'],'alive')
+        self.assertEqual(self.instance.serial,1)
+        self.clock=2
+        self.hub.getSingleEntity.return_value={10:NS(isAlive=False),11:NS(timeToRespawn=10)}
+        self.assertEqual(phase(self.read())['phase'],'respawning')
+        self.clock=3
+        self.hub.getSingleEntity.return_value[11].timeToRespawn=0
+        sunk=self.read()
+        self.assertEqual(phase(sunk)['phase'],'sunk')
+        self.assertFalse(phase(sunk)['inputs_allowed'])
+        self.assertEqual(phase(sunk)['warning_mask'],3)
+        self.clock=4
+        self.instance.finish()
+        end=self.read()
+        self.assertEqual(phase(end)['phase'],'battle_ended')
+        self.clock=5
+        self.instance.leave()
+        left=self.read()
+        self.instance.finish()
+        self.clock=8
+        self.instance.enter()
+        shown=self.read()
+        for before in (sunk,end):
+            def verify(after):
+                return next_battle_observed(before,after,requested_at=before['at'],now=after['at'],build='13699633')
+            self.assertFalse(verify(left))
+            self.assertFalse(verify(end))
+            self.assertTrue(verify(shown))
+            self.assertFalse(verify(dict(shown,transitions=[])))
+            self.assertFalse(verify(dict(shown,session=232)))
+            self.assertFalse(verify(dict(shown,battle_serial=7)))
 
     def test_unreadable_and_ambiguous_are_not_false(self):
         self.groups.update(battleType=[{}],surveyData=None,shipSelection=[{1:NS()}],windowManager=[{}]*9)

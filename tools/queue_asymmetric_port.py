@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import survey_action
-
+from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.viewport_contract import image_content_rect
 
 
@@ -15,7 +15,7 @@ def port_letterbox(image):
     return rect.top,image.height-rect.box[3]
 
 
-def classify(image,engine,*,observations=None,review=None):
+def classify(image,engine,*,observations=None,review=None,phase=None):
     import numpy as np
     from PIL import Image
     original_width,original_height=image.size
@@ -29,13 +29,14 @@ def classify(image,engine,*,observations=None,review=None):
                       left_pad=rect.left,right_pad=image.width-rect.box[2])
     if (rect.width,rect.height)!=image.size:
         image=image.crop(rect.box)
+    native=image
     original_width,original_height=image.size
     height=1440
     width=max(1,round(original_width*height/original_height))
     image=image.resize((width,height),Image.Resampling.LANCZOS)
     def client(point):
         return rect.client_point(point,(width,height))
-    def labels(box):
+    def labels(box,*,original=False):
         x,y,r,b=box
         # Keep text proportions; the queue button is centred, ship panel right anchored.
         anchor=1 if x>=.75 else .5
@@ -44,11 +45,18 @@ def classify(image,engine,*,observations=None,review=None):
         right=min(width,int(width*anchor+(r-anchor)*span))
         if x==0 and r==1:left,right=0,width
         area=(left,int(y*height),right,int(b*height))
-        crop=np.asarray(image.crop(area).convert('RGB'))[:,:,::-1].copy()
+        if original:
+            actual=tuple(round(v*(original_width/width if i%2==0 else original_height/height))
+                         for i,v in enumerate(area))
+            tile=native.crop(actual)
+        else:
+            tile=image.crop(area)
+        crop=np.asarray(tile.convert('RGB'))[:,:,::-1].copy()
         data,_=engine(crop)
         if review is not None:
             # Fixed categories only. Do not write account names or raw OCR output.
             region=dict(box=box,lines=len(data or ()),scores={})
+            if original:region['original_pixels']=True
             review['regions'].append(region)
         result=[]
         for quad,raw,score in data or ():
@@ -67,12 +75,27 @@ def classify(image,engine,*,observations=None,review=None):
                     r'战斗|港口|登录|连接|返回|继续|关闭|奖励|确认|领取|活动|结算|对称|施里|导航仪|跳过|重新|战绩|取消|退出|服务器|胜利|失败|战败|平局',text):
                 observations.append(dict(text=text[:32],score=round(confidence,3),area=box))
             if confidence<.90:continue
-            result.append((text,(area[0]+round(sum(p[0] for p in quad)/4),area[1]+round(sum(p[1] for p in quad)/4))))
+            x,y=(sum(p[i] for p in quad)/4 for i in (0,1))
+            if original:
+                xy=(round((actual[0]+x)*width/original_width),round((actual[1]+y)*height/original_height))
+            else:
+                xy=(area[0]+round(x),area[1]+round(y))
+            result.append((text,xy))
         return result
     def ship_label(t):
         return re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t)
     def queue_buttons(rows):
         return [p for t,p in rows if t=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
+    if phase=='daily_rewards':
+        # The left-arrow glyph sometimes becomes a leading 个. Only accept
+        # this variant on the independently identified daily rewards screen.
+        header=labels((0,0,1,.25))
+        back=[p for t,p in header if t in ('返回港口','个返回港口') and
+              0<p[0]<width*.25 and 0<p[1]<height*.15]
+        if (len(back)==1 and any(t=='每日奖励' for t,_ in header)
+                and not any(t in ('加入战斗','关闭问卷') for t,_ in header)):
+            return 'daily_return',client(back[0])
+        return 'unknown',None
     bar=labels((.31,0,.67,.10));ships=labels((.76,.06,.96,.21))
     if not any(ship_label(t) for t,_ in ships):
         ships=labels((.82,.05,1,.16))
@@ -108,6 +131,15 @@ def classify(image,engine,*,observations=None,review=None):
         return 'unknown',None
     if not conflict and len(wide)==len(modes)==len(names)==1:
         return 'queue',client(buttons[0] if buttons else wide[0])
+    # A second resize can erase strokes. Retry just the central strip at its
+    # original scale only when both the HUD and the observer agree on identity.
+    if (phase=='port_candidate' and not conflict and not buttons and not wide
+            and len(modes)==len(names)==1 and original_height!=height):
+        strip=labels((.31,0,.67,.10),original=True)
+        retry=queue_buttons(strip)
+        if (len(retry)==1 and sum(t=='非对称战斗' for t,_ in strip)==1 and
+                not any(t in ('随机战斗','人机战斗','训练战斗','排位战','对决') for t,_ in strip)):
+            return 'queue',client(retry[0])
     if port_bar and not conflict:
         # VM: hovering over the credits counter hid the ship name for 30 s.
         # Hover only. Never treat the mode/button pair as proof of the ship.
@@ -151,11 +183,34 @@ def diagnose():
     print(json.dumps(dict(state=action,observations=evidence,dimensions=im.size,inputs=0)))
 
 
+def port_reader(backend,check,stage):
+    engine=None
+    def observe(phase=None):
+        nonlocal engine
+        check()
+        if engine is None:
+            stage('import RapidOCR')
+            from rapidocr_onnxruntime import RapidOCR
+            stage('initialize RapidOCR')
+            engine=RapidOCR(use_angle_cls=False)
+            check()
+        stage('grab client')
+        im=read_client(backend)
+        check()
+        stage('classify port image %sx%s' % im.size)
+        review={}
+        result=classify(im,engine,review=review,phase=phase)
+        check()
+        if result[0] in ('unknown','clear_hover'):
+            stage('review '+json.dumps(review,separators=(',',':')))
+        stage('classified '+result[0])
+        return result
+    return observe
+
+
 def run(capture,source):
     def stage(name):
         print('[port]',name,flush=True,file=sys.stderr)
-    stage('import RapidOCR')
-    from rapidocr_onnxruntime import RapidOCR
     stage('load window binding')
     from wows_autopilot.windows_input import BoundedInput,Win32Backend,WindowBinding
     plan=json.loads((ROOT/'output/asymmetric-battle-staged-plan.json').read_bytes())
@@ -163,8 +218,6 @@ def run(capture,source):
         raise ValueError('a matching deployed asymmetric stage is required')
     backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),stop_on_escape=True).after_client_reload()
     io=BoundedInput(backend)
-    stage('initialize RapidOCR')
-    engine=RapidOCR(use_angle_cls=False)
     folder=ROOT/'evidence/telemetry/trials'/capture;receipt=folder/'port-queue-attempt.json'
     def check():
         io.check()
@@ -184,27 +237,14 @@ def run(capture,source):
             used={}
         if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
             raise ValueError('stage changed, paused, or already entered battle')
-    def observe():
-        stage('validate window and capture')
-        check()
-        stage('grab client')
-        im=read_client(backend)
-        check()
-        stage('classify port image %sx%s' % im.size)
-        review={}
-        result=classify(im,engine,review=review);check()
-        if result[0] in ('unknown','clear_hover'):
-            stage('review '+json.dumps(review,separators=(',',':')))
-        stage('classified '+result[0])
-        return result
-    return process_port(capture,receipt,io,backend,check,observe)
+    flow=PortFlow.installed(source,report=stage)
+    return process_port(capture,receipt,io,backend,check,port_reader(backend,check,stage),flow=flow,
+                        timeout=90 if flow else 30)
 
 
 def return_only(source,*,timeout=30):
     """Leave a verified results screen and stop in port. Never arm a queue."""
-    from rapidocr_onnxruntime import RapidOCR
     from wows_autopilot.windows_input import BoundedInput,Win32Backend,WindowBinding
-    engine=RapidOCR(use_angle_cls=False)
     backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),
                          stop_on_escape=True).after_client_reload()
     io=BoundedInput(backend)
@@ -217,23 +257,37 @@ def return_only(source,*,timeout=30):
                 or status.get('task') or status.get('run_pid') or pause.get('state')!='paused'
                 or not (source/'pause.json').exists() or (ROOT/'output/auto-task-stop.json').exists()):
             raise ValueError('port requires an idle client and paused capture')
-    def observe():
-        check()
-        result=classify(read_client(backend),engine)
-        check()
-        return result
-    process_port(None,None,io,backend,check,observe,return_only=True,timeout=timeout)
+    def stage(name):
+        print('[port]',name,flush=True,file=sys.stderr)
+    flow=PortFlow.installed(source,report=stage)
+    process_port(None,None,io,backend,check,port_reader(backend,check,stage),
+                 return_only=True,timeout=timeout,flow=flow)
     print(json.dumps(dict(verified_port=True,queue_clicks=0)))
 
 
-def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30):
+def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None):
     if not 0<timeout<=90:raise ValueError('bounded port wait required')
     previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
-            action=observe()
+            if flow is not None:
+                check()
+                action=flow.observe(observe,return_only=return_only)
+                if action is None:
+                    time.sleep(.1)
+                    continue
+                if action[0]=='port_verified' and return_only:
+                    check()
+                    flow.guard(action)
+                    return
+            else:
+                action=observe()
+            if time.monotonic()>=deadline:break
             if action==previous and action[0]!='unknown':
                 kind,point=action
+                if flow is not None:
+                    check()
+                    flow.guard(action)
                 if kind=='clear_hover':
                     if not hover_cleared:
                         check()
@@ -246,6 +300,9 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     # Never select a rating or submit an opinion for the user.
                     io.click(point,before_press=check)
                     survey_closed=True;previous=None;time.sleep(.5);continue
+                elif kind=='daily_return' and flow is not None:
+                    io.click(point,before_press=check)
+                    previous=None;time.sleep(.5);continue
                 elif kind=='queue':
                     if return_only:
                         check()
