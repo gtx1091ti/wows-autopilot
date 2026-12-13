@@ -6,12 +6,47 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock
+from diagnostics.review_marker_receipts import review
 
 
 class Entity(dict):
     def __init__(self, ident, **data):
         super().__init__(data)
         self.id=ident
+
+
+class ReceiptJoinTests(unittest.TestCase):
+    def setUp(self):
+        self.clicked=dict(kind='secondary_lock',input_inserted=True,observed_sequence=10,
+                          secondary_target_id=5,now_game=19.,cursor_at_point=True)
+        self.ack=dict(kind='secondary_marker_receipt',confirmed=True,source_frame=11,target_id=5)
+        self.active=dict(t=18.92,active=True,ui={'selectedMouseHandler':[5],'nearest':[
+            dict(id=5,dx=1,dy=-25,centered=False,radius=45)]})
+        self.summary=dict(schema=1,clock='game_seconds',state='finished',read_only=True,
+                          rows=[self.active,dict(t=19.,active=False)])
+
+    def rows(self,*ops):
+        return review([dict(operations=ops)],self.summary)['attempts']
+
+    def test_one_match_keeps_ack_separate_from_hover(self):
+        row,=self.rows(self.clicked,self.clicked,dict(self.ack,confirmed=False))
+        self.assertFalse(row['acknowledged'])
+        self.assertEqual(row['selected_samples'],1)
+        self.assertEqual(row['first_selected_ms'],-80)
+        self.assertEqual(row['offsets'][0]['dy'],-25)
+        self.assertTrue(row['os_cursor'])
+
+    def test_one_episode_cannot_supply_two_clicks(self):
+        a,b=self.rows(self.clicked,dict(self.clicked,observed_sequence=11,now_game=19.1))
+        self.assertEqual((a['match'],b['match']),('ambiguous','ambiguous'))
+        self.assertNotIn('selected_samples',a)
+
+    def test_bad_clock_rejected_and_missing_data_not_counted_as_negative(self):
+        row,=self.rows(dict(self.clicked,now_game=50),dict(self.ack,source_frame=30))
+        self.assertEqual(row['match'],'missing')
+        self.assertIsNone(row['acknowledged'])
+        self.summary['rows'].reverse()
+        with self.assertRaises(ValueError):self.rows(self.clicked)
 
 
 class MarkerReviewTests(unittest.TestCase):
