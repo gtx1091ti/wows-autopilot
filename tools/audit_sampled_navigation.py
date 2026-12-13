@@ -43,10 +43,12 @@ def from_compact(path, model):
         unit = ref['native_unit_km']
         pos = tuple(v*unit for v in ref['native_xz'])
         actual = MotionState(**seed['initial'])
-        start = replace(actual, speed_knots=actual.speed_knots-seed.get('sampled_speed_delta',0))
+        base = replace(actual, engine_power=actual.engine_power-seed.get('sampled_power_delta',0))
+        start = replace(base, speed_knots=actual.speed_knots-seed.get('sampled_speed_delta',0))
         data[n] = (t, n, start, Controls(**seed['controls']), pos,
                    frame.get('own_motion_samples'), unit, frame['observed']['speed_knots'],
-                   actual if 'sampled_speed_delta' in seed else None)
+                   base if 'sampled_speed_delta' in seed else None,
+                   seed.get('sampled_power_delta'))
     if not data:
         raise ValueError('no bound motion seeds')
     return [data[k] for k in sorted(data)],keys
@@ -88,7 +90,9 @@ def windows(records, keys, model):
             variants.append(replace(s,speed_knots=blend_speed(s,c,sample,model.parameters)))
         correction=0.
         if len(variants)==2:
-            if i and seq==records[i-1][1]+1:
+            if len(actual)>1 and actual[1] is not None:
+                correction=actual[1]
+            elif i and seq==records[i-1][1]+1:
                 correction=spool_adjustment(variants[1],c,sample,model.parameters,t-records[i-1][0])
             variants.append(replace(variants[1],engine_power=variants[1].engine_power+correction)
                             if correction else variants[1])
@@ -107,7 +111,7 @@ def windows(records, keys, model):
                 continue
             dx,dz=xy[0]-pos[0],xy[1]-pos[1]
             errors=[1000*hypot(v.x-s.x-dx,v.north-s.north-dz) for v in variants]
-            yield dict(seq=seq,h=h,spool_delta=correction,deployed=deployed,changes=changes,kn=s.speed_knots,hud=hud,gear=c.telegraph,
+            yield dict(seq=seq,h=h,spool_delta=correction,spool_live=len(actual)>1 and actual[1] is not None,deployed=deployed,changes=changes,kn=s.speed_knots,hud=hud,gear=c.telegraph,
                        rudder=c.rudder,turn=s.rudder_fraction,fast=sample[0] if sample else None,
                        noise=sample[1] if sample else None,errors=errors,
                        heading=[abs((v.heading_deg-observed.heading_deg+180)%360-180) for v in variants])

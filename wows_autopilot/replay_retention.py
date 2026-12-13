@@ -22,6 +22,32 @@ def snapshots(root):
     return {p.name for p in (root/'output/map-distance-fields/packed').glob('*.bin')}
 
 
+def discard_cancelled_preflight(root, record):
+    """Only the no-input case returned by cancel(), before any queue reservation."""
+    capture=record.get('capture_id')
+    if (not CAPTURE.fullmatch(capture or '') or record.get('state')!='cancelled_before_start'
+            or record.get('native_inputs')!=0):
+        return False
+    trials=root/'evidence/telemetry/trials'
+    folder=trials/capture
+    allowed={'preflight-cancelled.json','previous-fields.json','previous-pause.json',
+             'previous-paused-status.json','prebattle-timing.json'}
+    if (not folder.is_dir() or folder.is_junction() or folder.is_symlink() or
+            not folder.resolve().is_relative_to(root.resolve())):
+        return False
+    files=list(folder.iterdir())
+    if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in files):
+        return False
+    marker=folder/'preflight-cancelled.json'
+    if not marker.is_file() or json.loads(marker.read_bytes())!=record:
+        return False
+    for p in files:
+        if p!=marker:forget(p)
+    forget(marker)
+    folder.rmdir()
+    return True
+
+
 def compact(root, probe, capture, existing_packed):
     if not CAPTURE.fullmatch(capture):
         raise ValueError('invalid capture identity')

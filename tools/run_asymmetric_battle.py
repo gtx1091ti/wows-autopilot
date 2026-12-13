@@ -55,10 +55,13 @@ def main(argv=None):
                     if intervention is None:
                         raise ValueError('queue click was reserved; its outcome must be resolved before cancelling')
                     resolved=resolve_queue_attempt(attempt,intervention)
-                try:cancel(staged_id)
+                try:cancelled=cancel(staged_id)
                 except BaseException:
                     if resolved is not None:resolved.replace(attempt)  # the battle may have started: keep the marker
                     raise
+                if resolved is None and os.environ.get('WOWS_REPLAY_ONLY','1')=='1':
+                    from wows_autopilot.replay_retention import discard_cancelled_preflight
+                    discard_cancelled_preflight(ROOT,cancelled)
             except (ValueError,OSError) as error:
                 print('Preflight cancellation could not verify an unused capture:',error,flush=True)
             raise

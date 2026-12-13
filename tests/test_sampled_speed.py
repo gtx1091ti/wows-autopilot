@@ -38,3 +38,44 @@ class SampledSpeedTests(unittest.TestCase):
                 self.assertEqual(blend_speed(state,Controls(gear,0),(fast,noise),params),state.speed_knots)
             state.obstructed=True
             self.assertEqual(blend_speed(state,Controls(4,0),(state.speed_knots-1,0.),params),state.speed_knots)
+
+    def test_spool_uses_ship_time_constant_not_a_fixed_speed_bonus(self):
+        from wows_autopilot.sampled_speed import spool_adjustment
+        from wows_autopilot.control_rollout import MotionState
+        from dataclasses import replace
+        s=MotionState(0,0,0,6,0,0,1.,3)
+        for spool in (5.,11.,20.):
+            p=NS(propulsion=NS(max_forward=30.,power_forward=2.,spool_forward=spool))
+            def correction(state=s,dt=.5,gear=3,noise=.01):
+                return spool_adjustment(state,Controls(gear,0),(6.,noise),p,dt)
+            self.assertAlmostEqual(correction(),1/spool)
+            self.assertAlmostEqual(correction(replace(s,engine_power=1.99)),.01)
+            self.assertEqual(correction(dt=1.2),0)
+            self.assertEqual(correction(gear=4),0)
+            self.assertEqual(correction(noise=1.),0)
+            for change in [dict(engine_cruising=True),dict(engine_downshift=True),
+                           dict(obstructed=True),dict(engine_power=-.2),dict(speed_knots=25.)]:
+                self.assertEqual(correction(replace(s,**change)),0)
+
+    def test_observer_does_not_accumulate_forecast_power(self):
+        from wows_autopilot.motion_observer import MotionObserver
+        from wows_autopilot.motion_runtime import load_shared_motion
+        from pathlib import Path
+        model,_=load_shared_motion(Path(__file__).resolve().parents[1],
+                                    candidate_path='output/controlled-motion-candidate-v9.json')
+        observers=[MotionObserver(model.parameters,42,42,dynamics=model,allow_moving_start=True) for _ in range(2)]
+        scale=model.parameters.km_per_second_per_knot
+        deltas=[]
+        for n in range(9):
+            t=1.+n*.5
+            z=t*6.*scale
+            own=NS(own=True,map_xy=(.5,.5-z/42),metric_xz_km=(0,z),native_xz=(0,z/.03),heading_degrees=0.)
+            w=NS(source_session='s',battle_serial=1,map_name='test',sequence=n,game_clock=t,
+                 speed_knots=6.,telegraph=3,rudder_command=0,rudder_radians=0.,ships=(own,),native_unit_km=.03)
+            plain=observers[0].sample(w)
+            w.native_position_samples=tuple((t-i/60,0.,(t-i/60)*6*scale/.03) for i in range(23,-1,-1))
+            fast=observers[1].sample(w)
+            self.assertEqual(observers[0].previous,observers[1].previous)
+            self.assertAlmostEqual(plain.state.engine_power+fast.sampled_power_delta,fast.state.engine_power)
+            deltas.append(fast.sampled_power_delta)
+        self.assertTrue(any(d>0 for d in deltas))

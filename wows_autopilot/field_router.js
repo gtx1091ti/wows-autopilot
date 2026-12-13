@@ -31,6 +31,8 @@ class FieldRouter{
         this.water[id]=gap>=margin+grid/Math.sqrt(2)?2:(gap>=margin?1:0);
       }
     this.trees=new Map();
+    this.treeLimit=Math.max(1,Math.min(16,Math.floor(48*1024*1024/(13*this.water.length))));
+    this.expansions=0;
   }
   point(id){return {x:-this.field.width/2+Math.floor(id/this.nn)*grid,n:-this.field.height/2+(id%this.nn)*grid};}
   clearance(p){return Math.min(this.field.at(p.x,p.n)-this.uncertainty,this.field.width/2-Math.abs(p.x),this.field.height/2-Math.abs(p.n));}
@@ -69,12 +71,23 @@ class FieldRouter{
     }
     return best;
   }
-  tree(goal){
-    if(this.trees.has(goal))return this.trees.get(goal);
-    const costs=new Float64Array(this.water.length).fill(Infinity),next=new Int32Array(this.water.length).fill(-1);
-    const queue=new Queue();costs[goal]=0;queue.push([0,goal]);
-    while(queue.items.length){
+  tree(goal,stop=-1){
+    // Each cached reverse search resumes at the same heap frontier. Only
+    // settled costs may be consumed, even when a finite estimate exists.
+    let entry=this.trees.get(goal);
+    if(!entry){
+      const next=new Int32Array(this.water.length).fill(-1);
+      next.costs=new Float64Array(this.water.length).fill(Infinity);
+      next.costs[goal]=0;
+      entry={next,queue:new Queue(),done:new Uint8Array(this.water.length)};
+      entry.queue.push([0,goal]);
+      if(this.trees.size>=this.treeLimit)this.trees.delete(this.trees.keys().next().value);
+    }else this.trees.delete(goal);
+    this.trees.set(goal,entry);
+    const {next,queue,done}=entry,costs=next.costs;
+    while(queue.items.length&&!done[stop]){
       const [d,id]=queue.pop();if(costs[id]!==d)continue;
+      done[id]=1;this.expansions++;
       const i=Math.floor(id/this.nn),j=id%this.nn;
       for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){
         if((!di&&!dj)||i+di<0||i+di>=this.nx||j+dj<0||j+dj>=this.nn)continue;
@@ -82,8 +95,7 @@ class FieldRouter{
         if(this.water[q]&&nd<costs[q]&&((this.water[id]===2&&this.water[q]===2)||this.segment(this.point(id),this.point(q)))){next[q]=id;costs[q]=nd;queue.push([nd,q]);}
       }
     }
-    if(this.trees.size>=4)this.trees.delete(this.trees.keys().next().value);
-    next.costs=costs;this.trees.set(goal,next);return next;
+    return next;
   }
   // WP14: geodesic cost-to-go (km) from any point to a destination over the same water graph the
   // routes use. Continuous in space, so scoring envelope trajectories by it does not flip with the
@@ -93,21 +105,24 @@ class FieldRouter{
     const project=this.clearance(goal)<this.margin;
     if(!project&&this.clearance(p)>=this.margin&&this.segment(p,goal))return {km:distance(p,goal),toward:goal,direct:true};
     const t=this.anchor(goal,project);if(t<0)return null;
-    const costs=this.tree(t).costs,end=project?this.point(t):goal,offset=distance(this.point(t),end);
+    const end=project?this.point(t):goal,offset=distance(this.point(t),end);
     const required=Math.max(0,Math.min(this.margin,this.clearance(p)-sample));
     const ix=Math.round((p.x+this.field.width/2)/grid),iy=Math.round((p.n+this.field.height/2)/grid);
-    let best=null;
+    let best=null,tree=null;
     for(let ring=0;ring<=3&&!best;ring++)
       for(let i=Math.max(0,ix-ring);i<=Math.min(this.nx-1,ix+ring);i++)
         for(let j=Math.max(0,iy-ring);j<=Math.min(this.nn-1,iy+ring);j++){
           if(Math.max(Math.abs(i-ix),Math.abs(j-iy))!==ring)continue;
-          const id=i*this.nn+j;if(!Number.isFinite(costs[id]))continue;
+          const id=i*this.nn+j;if(!this.water[id])continue;
+          tree=this.tree(t,id);
+          const costs=tree.costs;
+          if(!Number.isFinite(costs[id]))continue;
           const q=this.point(id),km=distance(p,q)+costs[id]+offset;
           if((!best||km<best.km)&&this.segment(p,q,required))best={km,node:id};
         }
     if(!best)return null;
     // Direction of steepest descent: the farthest node along the tree still in line of sight.
-    const tree=this.tree(t);let toward=this.point(best.node);
+    let toward=this.point(best.node);
     for(let id=best.node,k=0;id!==t&&tree[id]>=0&&k<60;k++){
       id=tree[id];const q=this.point(id);if(!this.segment(p,q,required))break;toward=q;
     }
@@ -136,7 +151,7 @@ class FieldRouter{
     const project=this.clearance(goal)<margin;
     const s=this.anchor(own,false),t=this.anchor(goal,project);
     if(s<0||t<0)return miss;
-    const tree=this.tree(t);
+    const tree=this.tree(t,s);
     if(s!==t&&tree[s]<0)return miss;
     const route=[own,this.point(s)];
     for(let p=s;p!==t;){p=tree[p];route.push(this.point(p));}

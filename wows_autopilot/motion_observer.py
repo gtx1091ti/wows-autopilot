@@ -4,7 +4,7 @@ from dataclasses import dataclass,replace
 from math import atan2,degrees,hypot,isfinite,pi
 from .control_rollout import MotionState,Controls,step
 from .position_speed import PositionSpeed
-from .sampled_speed import estimate, blend_speed
+from .sampled_speed import estimate, blend_speed, spool_adjustment
 from .world_state import own_navigation_position
 
 @dataclass(frozen=True)
@@ -17,6 +17,7 @@ class MotionSample:
     controls: Controls
     marker_step_deg: float | None = None
     sampled_speed_delta: float = 0.
+    sampled_power_delta: float = 0.
 
     def for_world(self,world):
         if ((world.source_session,world.battle_serial,world.sequence,world.game_clock)!=(
@@ -126,7 +127,8 @@ class MotionObserver:
     def sample(self,world):
         state,controls=self.update(world)
         sample=MotionSample(world.source_session,world.battle_serial,world.sequence,world.game_clock,state,controls,
-                            sampled_speed_delta=state.speed_knots-self.position_speed.speed_knots)
+                            sampled_speed_delta=state.speed_knots-self.position_speed.speed_knots,
+                            sampled_power_delta=self.sampled_power_delta)
         own=next(s for s in world.ships if s.own)
         if self.dynamics is None or own_navigation_position(world,own,self.width,self.height)[2]!='native_affine':
             self._marker_anchor=None
@@ -190,6 +192,8 @@ class MotionObserver:
         # Propagate the longitudinal model's own continuous speed/power history.
         # Correct pose/rudder from observations, without overwriting hidden
         # propulsion dynamics with every noisy finite-difference measurement.
+        self.sampled_power_delta=0.
+        prior_anchor=self._power_anchor
         carried=replace(state,speed_knots=engine.speed_knots if engine else world.speed_knots)
         self.previous=(world.game_clock,carried,current)
         if self.dynamics is not None and getattr(own,'native_xz',None) is not None:
@@ -216,4 +220,9 @@ class MotionObserver:
             speed=blend_speed(state,current,fast,self.parameters)
             if speed!=state.speed_knots:
                 state=replace(state,speed_knots=speed)
+            if prior_anchor is not None and prior_anchor[0]+1==world.sequence:
+                delta=spool_adjustment(state,current,fast,self.parameters,world.game_clock-prior_anchor[1])
+                if delta:
+                    state=replace(state,engine_power=state.engine_power+delta)
+                    self.sampled_power_delta=delta
         return state,current

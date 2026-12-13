@@ -39,7 +39,16 @@ class TerrainField{
     this.raw=raw;this.fieldId=descriptor.field_id;
     // Aligned copy of the verified float grid (same bytes) for fast reads.
     this.data=new Float32Array(this.rows*this.cols);
-    for(let k=0;k<this.data.length;k++)this.data[k]=raw.readFloatLE(104+4*k);
+    // For the bilinear interpolant each partial derivative is a convex
+    // combination of neighbouring grid slopes. Measure a conservative
+    // global bound from these exact bytes, including custom field shapes.
+    let east=0,north=0;
+    for(let k=0;k<this.data.length;k++){
+      const value=this.data[k]=raw.readFloatLE(104+4*k);
+      if(k%this.cols)east=Math.max(east,Math.abs(value-this.data[k-1]));
+      if(k>=this.cols)north=Math.max(north,Math.abs(value-this.data[k-this.cols]));
+    }
+    this.gradientBound=Math.hypot(east/this.dx,north/this.dn)*(1+1e-10);
     if(this.alpha)Object.assign(this.alpha.grid,{mapWidth:this.width,mapHeight:this.height});
   }
   at(x,n){

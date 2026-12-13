@@ -31,3 +31,52 @@ test('near-shore edges cost more, open water costs exactly its length',()=>{
   }
   assert.equal(r.weight(open),1);assert.ok(r.weight(near)>1.4&&r.weight(near)<=2);
 });
+
+test('a partial water search resumes to the exact full tree, including equal-cost routes',()=>{
+  const field={width:6,height:5,dx:.01,dn:.01,
+    at:(x,n)=>Math.max(Math.abs(x)-.32,Math.abs(n)-1.2)};
+  const a=new FieldRouter(field,{margin:.15}),b=new FieldRouter(field,{margin:.15});
+  const goal={x:1,n:0},id=a.anchor(goal,false);
+  const full=b.tree(id);
+  const stops=[{x:1,n:.1},{x:1.8,n:0},{x:-1.2,n:.4},{x:2,n:2}];
+  for(const [i,p] of stops.entries()){
+    const stop=a.anchor(p,false),t=a.tree(id,stop);
+    assert.equal(t.costs[stop],full.costs[stop]);
+    if(i===0)assert(a.expansions<b.expansions/10);
+    const count=a.expansions;
+    assert.equal(a.tree(id,stop),t);
+    assert.equal(a.expansions,count);
+    assert.deepEqual(a.costToGo(p,goal),b.costToGo(p,goal));
+    assert.deepEqual(a.route(p,goal),b.route(p,goal));
+  }
+  assert.deepEqual(a.tree(id),full);
+  assert.equal(a.expansions,b.expansions);
+});
+test('disconnected shores stay unreachable after a partial search and eviction',()=>{
+  const field={width:6,height:5,dx:.01,dn:.01,at:x=>Math.abs(x)-.3};
+  const router=new FieldRouter(field,{margin:.15});
+  router.treeLimit=2;
+  for(const n of [0,.5,1,0]){
+    const goal={x:1,n},other={x:-1,n:0};
+    router.tree(router.anchor(goal,false),router.anchor({x:1,n:n+.1},false));
+    assert.equal(router.costToGo(other,goal),null);
+    assert.equal(router.route(other,goal).reachable,false);
+    assert(router.trees.size<=2);
+  }
+});
+
+test('skipping proven water preserves exact land samples including shore tangencies',()=>{
+  const {createLineOfFire}=require('../wows_autopilot/line_of_fire.js');
+  let seed=359;
+  const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+  const point=()=>({x:(rand()-.5)*field.width,n:(rand()-.5)*field.height});
+  let reads=0,slowReads=0;
+  const fast=createLineOfFire({gradientBound:field.gradientBound,at:(x,n)=>{reads++;return field.at(x,n);}});
+  const full=createLineOfFire({at:(x,n)=>{slowReads++;return field.at(x,n);}});
+  assert(Number.isFinite(field.gradientBound)&&field.gradientBound>0);
+  for(let i=0;i<1200;i++){
+    const a=point(),b=point();
+    assert.deepEqual(fast.measure(a,b),full.measure(a,b));
+  }
+  assert(reads<slowReads/2);
+});

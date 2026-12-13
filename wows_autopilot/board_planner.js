@@ -30,7 +30,7 @@
     }
     function step(old,gear,rudderCommand,dt){
       if(shared){
-        const next=shared.advance({x:old.x,north:old.n,heading_deg:old.h,speed_knots:old.speed,rudder_fraction:old.rudder,
+        const next=shared.integrate({x:old.x,north:old.n,heading_deg:old.h,speed_knots:old.speed,rudder_fraction:old.rudder,
           yaw_rate_deg_s:old.yaw,engine_power:old.power,engine_previous_gear:old.enginePreviousGear,engine_downshift:old.down,
           course_slip_deg:old.courseSlip,turn_drag_fraction:old.turnDrag,engine_cruising:old.cruising},{telegraph:gear,rudder:rudderCommand},dt);
         return {...old,x:next.x,n:next.north,h:next.heading_deg,speed:next.speed_knots,rudder:next.rudder_fraction,yaw:next.yaw_rate_deg_s,

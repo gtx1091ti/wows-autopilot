@@ -50,6 +50,35 @@ def ship_names():
     return {int(k):aliases.get(v['parameter_name'],v['parameter_name']) for k,v in index.items()}
 
 
+def navigation_review(proposal,decision,sequence):
+    """Keep compact command provenance in the replay, never the large branch arrays."""
+    nav=(decision or {}).get('navigation') or {}
+    proof=nav.get('latest_execution_validation') or {}
+    execution=(proposal or {}).get('execution') or {}
+    guard=((proposal or {}).get('strategy') or {}).get('navigationGuard') or {}
+    safety=execution.get('platformSafety') or {}
+    avoid=execution.get('torpedoEvasion') or {}
+    plan=avoid.get('planned') or {}
+    result=dict(proposal_seq=(proposal or {}).get('sourceSequence'),
+                course_reason=guard.get('reason'),path_state=safety.get('state'),
+                requested=safety.get('requested'),selected=execution.get('steeringProposal'),
+                evasion=avoid.get('state'),evasion_reason=avoid.get('reason'),
+                checked=plan.get('evaluated'),terrain_rejected=plan.get('terrainRejected'),
+                release=(nav.get('shore_release') or {}).get('reason'))
+    acceptance = (decision or {}).get('execution_acceptance') or {}
+    accepted,issued = acceptance.get('game_clock'),(proposal or {}).get('issuedAt')
+    if all(isinstance(v,(float,int)) and isfinite(v) for v in (accepted,issued)) and accepted>=issued:
+        result.update(accepted_at=accepted,acceptance_ms=round(1000*(accepted-issued),2))
+    if proof.get('source_sequence')==sequence:
+        result.update(validation_seq=sequence,held=nav.get('execution_hold'),
+                      attempted=proof.get('proposed_key'),allowed=proof.get('allowed'),
+                      reasons=sorted({h['kind'] for h in proof.get('hazards') or ()
+                                      if isinstance(h,dict) and isinstance(h.get('kind'),str)}),
+                      pinned_braking=any((row.get('terrain_sources') or {}).get('pinned_braking',{}).get('allowed')
+                                         for row in proof.get('trajectories') or ()))
+    return result
+
+
 def status_snapshot(capture_id,proposal,world,*,reload_view=None):
     own=next(s for s in world.ships if s.own)
     strategy=proposal.get('strategy') or {};tactical=proposal.get('tactical') or {}
@@ -255,6 +284,7 @@ class BattleSandbox:
             self.context=context;self.tracks.clear();self.first_seen.clear();self.last_sequence=None
             self.sunk_positions.clear();self.last_observed.clear();self.torpedo_layer.reset()
         result=status_snapshot(capture_id,proposal,world,reload_view=reload_view)
+        result['navigation_review']=navigation_review(proposal,decision,world.sequence)
         collision=collision_danger_snapshot(frame)
         result['collision_warning_level']=warning_level(collision)
         result['collision_warning_observation']=collision

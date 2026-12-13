@@ -649,9 +649,12 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_state['motion_seed']=dict(sequence=sample.sequence,clock=sample.game_clock,
                     initial=vars(sample.state).copy(),controls=vars(sample.controls).copy(),
                     marker_step_deg=sample.marker_step_deg,sampled_speed_delta=sample.sampled_speed_delta,
+                    sampled_power_delta=sample.sampled_power_delta,
                     profile_sha256=(motion_bundle.get('identity') or {}).get('candidate_sha256'))
             else:
                 display_state.pop('motion_seed',None)
+            display_state['decision_totals']={'accepted':getattr(runtime,'accepted_decisions',0),
+                                              'expired':getattr(runtime,'discarded_decisions',0)}
             display_state['input_handoff']=getattr(runtime,'input_handoff',None)
             display_state['operator_control']=operator_control.receipt() if operator_control is not None else None
             display_state['operations']=list(display_operations);display_operations.clear()
@@ -661,6 +664,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         def emit(event):
             events.write(json.dumps(event, ensure_ascii=False)+'\n')
             events.flush()
+            if event.get('kind') in ('tactical_result_expired','tactical_worker_timeout'):
+                display_operations.append(dict(kind=event['kind'],source_frame=event.get('source_frame')))
             if event.get('kind')=='map_projection_calibration_verified':
                 display_builder.accept_map_projection_calibration(event['calibration'])
             if event.get('kind')=='scoped_input':

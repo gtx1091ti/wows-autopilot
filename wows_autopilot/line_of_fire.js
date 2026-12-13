@@ -89,11 +89,17 @@ function createLineOfFire(field,obstacles=[],ballistic=null){
     }else{
       const d=Math.hypot(b.x-a.x,b.n-a.n),steps=Math.max(1,Math.ceil(d/SAMPLE_KM));
       let land=0;
+      const maximumDrop=field.gradientBound*(d/steps);
       for(let i=0;i<=steps;i++){
         const along=d*i/steps;
         if(along<END_EXCLUSION_KM||along>d-END_EXCLUSION_KM)continue;
         const u=i/steps;
-        if(field.at(a.x+(b.x-a.x)*u,a.n+(b.n-a.n)*u)<=0)land+=d/steps;
+        const gap=field.at(a.x+(b.x-a.x)*u,a.n+(b.n-a.n)*u);
+        if(gap<=0)land+=d/steps;
+        // Skip only samples proved strictly positive. Retain the original
+        // sample lattice and summation order for shore and land cells.
+        else if(maximumDrop>0&&gap>maximumDrop+1e-9)
+          i+=Math.min(steps-i,Math.floor((gap-1e-9)/maximumDrop));
       }
       result={source:'terrain_field',landKm:land,pClear:probabilityForLand(land)};
     }

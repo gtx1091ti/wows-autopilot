@@ -12,12 +12,25 @@ function createDynamics(bundle){
   if(bundle?.schema!==1||!bundle.parameters?.propulsion||!bundle.kinematics)throw Error('shared motion bundle required');
   const data=freeze(clone(bundle)),p=data.parameters,k=data.kinematics,e=p.propulsion;
   const get=(name,fallback)=>k[name]===undefined?fallback:k[name];
+  // This instance owns a frozen profile. Resolve optional parameters once.
+  const baseCompensation=get('cruise_turn_compensation',null),brakingFraction=get('braking_turn_drag_fraction',1);
+  const scale=get('km_per_second_per_knot',p.km_per_second_per_knot);
+  const normalRadius=get('turning_radius_km',p.turning_radius_km),yawTau=get('yaw_tau_s',p.yaw_tau);
+  const normalSpeed=get('normalization_speed_knots',p.equilibrium_knots.at(-1));
+  const rudderExponent=get('rudder_exponent_at_full_speed',p.rudder_exponent);
+  const lowSpeedExponent=get('additional_low_speed_exponent',0);
+  const courseLag=get('course_lag_s',p.course_lag_seconds);
+  const fullLoss=get('full_ahead_turn_drag_loss',k.turn_drag_loss);
+  const decay=tau=>{
+    const quarter=Math.exp(-.25/tau),half=Math.exp(-.5/tau);
+    return dt=>dt===.25?quarter:dt===.5?half:Math.exp(-dt/tau);
+  };
+  const yawDecay=decay(yawTau),dragDecay=decay(k.turn_drag_tau_s),slipDecay=decay(k.course_slip_tau_s);
   function propulsion(s,gear,duration,multiplier){
     let speed=s.speed_knots,power=s.engine_power,down=s.engine_downshift;
     let cruising=gear===s.engine_previous_gear?s.engine_cruising:false;
     if(gear<s.engine_previous_gear&&gear>0)down=true;else if(gear>s.engine_previous_gear)down=false;
     const limit=gear>=0?gear/4*e.max_forward:-e.max_reverse;
-    const baseCompensation=get('cruise_turn_compensation',null),brakingFraction=get('braking_turn_drag_fraction',1);
     const compensation=k.turn_drag_gear_cap&&gear>0&&baseCompensation!==null?0:baseCompensation;
     let remaining=duration;
     while(remaining>1e-10){
@@ -41,24 +54,25 @@ function createDynamics(bundle){
         const needsBalance=k.require_balanced_cruise_snap===true&&holding&&gear>0&&multiplier>1;
         if(!needsBalance||Math.abs(e.max_forward*Math.sqrt(power/(e.power_forward*multiplier))-limit)<.055)next=limit;
       }
+      if(holding&&speed===next)break; // fixed point of this call's constant drag and gear
       speed=next;remaining-=dt;
     }
     return {speed_knots:speed,engine_power:power,engine_previous_gear:gear,engine_downshift:down,engine_cruising:cruising};
   }
   function yawRateLimit(speed){
-    let rate=deg(speed*get('km_per_second_per_knot',p.km_per_second_per_knot)/get('turning_radius_km',p.turning_radius_km));
+    let rate=deg(speed*scale/normalRadius);
     if(k.yaw_gain_saturation_knots)rate*=Math.min(1,Math.abs(speed)/k.yaw_gain_saturation_knots)**k.low_speed_yaw_power;
     return Math.abs(rate);
   }
-  function advance(s,c,dt,platform=null){
+  function integrate(s,c,dt,platform=null){
     if(!Number.isFinite(dt)||dt<=0||dt>1||![-1,0,1,2,3,4].includes(c.telegraph)||![-2,-1,0,1,2].includes(c.rudder))throw Error('bounded shared motion step required');
     if(!Number.isFinite(s.engine_power))throw Error('initialized engine state required');
     const r=s.rudder_fraction+clamp(c.rudder/2-s.rudder_fraction,-p.rudder_rate_per_second*dt,p.rudder_rate_per_second*dt);
     let turnDrag=s.turn_drag_fraction,multiplier=1/(1-p.full_rudder_speed_loss*Math.abs(r))**2;
     if(k.turn_drag_tau_s){
       const target=Math.min(1,Math.abs((s.rudder_fraction+r)*.5))**k.turn_drag_exponent;
-      turnDrag=target+(s.turn_drag_fraction-target)*Math.exp(-dt/k.turn_drag_tau_s);
-      const loss=c.telegraph===4?(k.full_ahead_turn_drag_loss??k.turn_drag_loss):k.turn_drag_loss;
+      turnDrag=target+(s.turn_drag_fraction-target)*dragDecay(dt);
+      const loss=c.telegraph===4?fullLoss:k.turn_drag_loss;
       const retention=1-loss*(s.turn_drag_fraction+turnDrag)*.5;
       multiplier=k.turn_drag_gear_cap&&c.telegraph>0?Math.max(1,(c.telegraph/4)/retention)**2:1/retention**2;
     }
@@ -70,21 +84,26 @@ function createDynamics(bundle){
       next.speed_knots+=Math.abs(rudder)*(converged-next.speed_knots);
     }
     const speed=(s.speed_knots+next.speed_knots)*.5;
-    const exponent=get('rudder_exponent_at_full_speed',p.rudder_exponent)+get('additional_low_speed_exponent',0)*(1-Math.min(Math.abs(speed)/get('normalization_speed_knots',p.equilibrium_knots[p.equilibrium_knots.length-1]),1));
-    const scale=get('km_per_second_per_knot',p.km_per_second_per_knot),radius=alternate?platform[2]:get('turning_radius_km',p.turning_radius_km),tau=get('yaw_tau_s',p.yaw_tau);
+    const exponent=rudderExponent+lowSpeedExponent*(1-Math.min(Math.abs(speed)/normalSpeed,1));
+    const radius=alternate?platform[2]:normalRadius;
     let targetYaw=deg(speed*scale/radius)*signedPow(rudder,exponent);
     if(k.yaw_gain_saturation_knots)targetYaw*=Math.min(1,Math.abs(speed)/k.yaw_gain_saturation_knots)**k.low_speed_yaw_power;
-    const yaw=targetYaw+(s.yaw_rate_deg_s-targetYaw)*Math.exp(-dt/tau),average=(s.yaw_rate_deg_s+yaw)*.5;
-    let slip=average*get('course_lag_s',p.course_lag_seconds),nextSlip=slip;
+    const yaw=targetYaw+(s.yaw_rate_deg_s-targetYaw)*yawDecay(dt),average=(s.yaw_rate_deg_s+yaw)*.5;
+    let slip=average*courseLag,nextSlip=slip;
     if(k.course_slip_tau_s){
       const lag=k.course_lag_base_s+k.course_lag_at_30kn_s*(Math.abs(speed)/30)**k.course_lag_speed_power;
-      const desired=average*lag;nextSlip=desired+(s.course_slip_deg-desired)*Math.exp(-dt/k.course_slip_tau_s);slip=(s.course_slip_deg+nextSlip)*.5;
+      const desired=average*lag;nextSlip=desired+(s.course_slip_deg-desired)*slipDecay(dt);slip=(s.course_slip_deg+nextSlip)*.5;
     }
     const course=s.heading_deg+average*dt*.5-slip,travel=speed*scale*dt;
-    return {...s,...next,x:s.x+Math.sin(rad(course))*travel,north:s.north+Math.cos(rad(course))*travel,
+    return {speed_knots:next.speed_knots,engine_power:next.engine_power,
+      engine_previous_gear:next.engine_previous_gear,engine_downshift:next.engine_downshift,
+      engine_cruising:next.engine_cruising,x:s.x+Math.sin(rad(course))*travel,north:s.north+Math.cos(rad(course))*travel,
       heading_deg:wrap(s.heading_deg+average*dt),rudder_fraction:r,yaw_rate_deg_s:yaw,course_slip_deg:nextSlip,turn_drag_fraction:turnDrag};
   }
-  return {advance,yawRateLimit,parameters:p,kinematics:k,identity:data.identity};
+  // Public callers retain observation metadata. Board rollouts copy metadata
+  // from their own pose representation, so skip copying the native pose twice.
+  function advance(s,c,dt,platform=null){return {...s,...integrate(s,c,dt,platform)};}
+  return {advance,integrate,yawRateLimit,parameters:p,kinematics:k,identity:data.identity};
 }
 
 module.exports={createDynamics};
