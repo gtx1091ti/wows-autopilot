@@ -182,7 +182,7 @@ WINDOW = """<block className="AutoTaskWindow">
 \t</block>
 """ + check_row(2, 'apDLogin', 'apTglLogin', '登录即开启自动任务', '进入港口后自动开始任务，无需再点开始。') \
     + check_row(2.5, 'apDExit', 'apTglExit', '打完自动退出游戏', '达到设定局数后关闭游戏客户端。') \
-    + check_row(3, 'apDGuard', 'apTglGuard', '前台守护', '任务运行期间保持游戏窗口在前台并持有焦点；按 Esc 视为人工介入，任务立即停止，需重新开始。') \
+    + check_row(3, 'apDGuard', 'apTglGuard', '前台守护', '保持游戏窗口在前台。战斗中按 Insert 切换手动与自动，局外按 Insert 停止任务。F12 紧急停止。') \
     + """\t<block>
 """ + appear(3.5) + """\t\t<style>
 \t\t\t<flow value="horizontal"/>

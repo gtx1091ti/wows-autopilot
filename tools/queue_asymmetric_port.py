@@ -219,7 +219,7 @@ def diagnose():
     """Bound game window only. No input owner, no stored screenshots or unrelated UI labels."""
     from rapidocr_onnxruntime import RapidOCR
     from wows_autopilot.windows_input import Win32Backend,WindowBinding
-    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),stop_on_escape=True).after_client_reload()
+    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes()))).after_client_reload()
     backend.assert_target()
     im=read_client(backend)
     backend.assert_target()
@@ -267,12 +267,11 @@ def run(capture,source):
     plan=json.loads((ROOT/'output/asymmetric-battle-staged-plan.json').read_bytes())
     if plan['capture_id']!=capture or plan.get('deployed') is not True or plan.get('status')=='cancelled_before_start':
         raise ValueError('a matching deployed asymmetric stage is required')
-    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),stop_on_escape=True).after_client_reload()
+    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes()))).after_client_reload()
     io=MenuInput(backend)
     folder=ROOT/'evidence/telemetry/trials'/capture;receipt=folder/'port-queue-attempt.json'
     def check():
         io.check()
-        if backend.user.GetAsyncKeyState(0x1b)&0x8000:raise RuntimeError('operator pressed Escape')
         # Automatic task stopped (an operator interaction outside the battle, user 2026-12-13): no queue click.
         if os.environ.get('WOWS_AUTO_TASK')=='1' and (ROOT/'output/auto-task-stop.json').exists():
             raise RuntimeError('auto task stop requested')
@@ -296,8 +295,7 @@ def run(capture,source):
 def return_only(source,*,timeout=30):
     """Leave a verified results screen and stop in port. Never arm a queue."""
     from wows_autopilot.windows_input import MenuInput,Win32Backend,WindowBinding
-    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),
-                         stop_on_escape=True).after_client_reload()
+    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes()))).after_client_reload()
     io=MenuInput(backend)
     def check():
         io.check()
@@ -311,14 +309,11 @@ def return_only(source,*,timeout=30):
     def stage(name):
         print('[port]',name,flush=True,file=sys.stderr)
     def close_results(before_press):
-        # Only this idle, non-queue helper owns a menu shortcut. The task
-        # controller keeps Escape reserved for the operator.
+        # Only this idle, non-queue helper owns the return shortcut.
         if os.environ.get('WOWS_AUTO_TASK')=='1':
             raise RuntimeError('cannot request idle close during automatic task')
-        from wows_autopilot.windows_input import BoundedInput
         check()
-        menu=BoundedInput(Win32Backend(backend.binding,stop_on_escape=False))
-        menu.key_pulse('escape',duration=.06,before_press=before_press)
+        io.key_pulse('escape',duration=.06,before_press=before_press)
     flow=PortFlow.installed(source,report=stage)
     process_port(None,None,io,backend,check,port_reader(backend,check,stage),
                  return_only=True,timeout=timeout,flow=flow,close_results=close_results)

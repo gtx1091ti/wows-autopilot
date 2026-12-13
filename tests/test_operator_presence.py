@@ -122,13 +122,148 @@ class DaemonInterventionTest(unittest.TestCase):
             daemon.operator.record('left_click', (5, 5))
             self.assertEqual(daemon.outside_intervention({'in_battle': True})['phase'], 'dead_exit')
 
-    def test_without_hooks_escape_remains(self):
+    def test_missing_mouse_hook_does_not_fabricate_an_intervention(self):
         clock = Clock()
         with mock.patch('time.monotonic', clock):
             module, daemon = self.daemon(clock)
             daemon.operator = None
             clock.now += 5
             self.assertIsNone(daemon.outside_intervention({'in_battle': False}))
+
+
+class TaskHotkeyTests(unittest.TestCase):
+    def setUp(self):
+        from tools import auto_task_daemon as module
+        self.module=module
+        with mock.patch.object(module.threading,'Thread'),mock.patch.object(module,'OperatorInput'):
+            self.daemon=module.Daemon()
+        d=self.daemon
+        d.session='g'
+        d.note=mock.Mock()
+        d.start_task(dict(count=2,exit_when_done=True),'window')
+        d.child_kind='next_battle'
+        self.state=dict(session='g',in_battle=False,battle_seq=0,guard=False)
+        self.down=set()
+        self.user=mock.Mock()
+        self.user.GetForegroundWindow.return_value=123
+        self.user.GetAsyncKeyState.side_effect=lambda vk:0x8000 if vk in self.down else 0
+        for name,func in [('read_json',lambda _:self.state),('record',mock.Mock())]:
+            patcher=mock.patch.object(module,name,func)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher=mock.patch.object(module.PortFlow,'installed',return_value=None)
+        self.installed=patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def poll(self,*keys):
+        self.down=set(keys)
+        d=self.daemon
+        d.stop_keys.poll(self.user,d.task is not None or d.pending_start is not None,d.outside_play)
+        d.consume_stop_key()
+
+    def test_insert_goes_only_to_the_battle_owner_until_release(self):
+        from wows_autopilot.operator_control import OperatorControl,TOGGLE_VK
+        from wows_autopilot.operator_presence import INSERT_VK
+        self.assertEqual(TOGGLE_VK,INSERT_VK)
+        d=self.daemon
+        self.state.update(in_battle=True,battle_seq=1)
+        control=OperatorControl(123,user=self.user,show_badge=False)
+        for expected in (True,False,True):
+            self.poll()
+            control.poll_hotkey()
+            self.poll(TOGGLE_VK)
+            self.assertTrue(control.poll_hotkey())
+            self.assertEqual(control.manual,expected)
+            self.assertIsNotNone(d.task)
+        self.state['in_battle']=False
+        self.poll(TOGGLE_VK)
+        self.assertIsNotNone(d.task)
+        self.poll()
+        self.poll(TOGGLE_VK)
+        self.assertIsNone(d.task)
+        self.assertIn('Insert',d.result)
+        self.assertIsNone(d.closing)
+
+    def test_insert_stops_port_queue_and_spectator_menu_without_a_grace_period(self):
+        from wows_autopilot.operator_presence import INSERT_VK
+        d=self.daemon
+        for kind in (None,'next_battle','results_exit','dead_exit'):
+            self.poll()
+            d.start_task(dict(count=1),'window')
+            d.child_kind=kind
+            d.exit_origin=('g',1)
+            self.state.update(battle_seq=1,in_battle=kind=='dead_exit')
+            d.request_stop=mock.Mock()
+            self.poll(INSERT_VK)
+            self.assertIsNone(d.task)
+            self.assertEqual(d.request_stop.call_args.kwargs['intervention']['input'],'insert')
+
+    def test_pending_start_can_be_cancelled_and_f12_is_always_a_stop(self):
+        d=self.daemon
+        d.task=None
+        d.pending_start=(100,'window')
+        self.poll(0x2D)
+        self.assertIsNone(d.pending_start)
+        d.start_task(dict(count=2),'window')
+        self.poll(0x2D)
+        self.assertIsNotNone(d.task)
+        self.state.update(in_battle=True,battle_seq=1)
+        self.poll(0x7B)
+        self.assertIsNone(d.task)
+        self.assertIn('F12',d.result)
+
+    def test_escape_never_stops_task_even_if_named_in_child_output(self):
+        d=self.daemon
+        for kind in ('dead_exit','results_exit','next_battle','take_over'):
+            d.child_kind=kind
+            self.poll(0x1B)
+            self.assertIsNotNone(d.task)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(self.module,'STOP',Path(tmp)/'stop'):
+            d.child=mock.Mock(pid=1)
+            d.child.poll.return_value=0
+            d.child_log=Path(tmp)/'child.log'
+            d.child_log.write_text('Escape in diagnostic text',encoding='utf8')
+            d.reap(self.state)
+        self.assertIsNotNone(d.task)
+        self.assertFalse(d.stop_keys.signal.is_set())
+        self.assertGreater(d.next_launch,0)
+
+    def test_pending_continuation_stops_only_before_the_new_battle(self):
+        d=self.daemon
+        self.state.update(in_battle=True,battle_seq=1)
+        d.continuation=mock.Mock(key=('g',1))
+        self.assertTrue(d.outside_play())
+        self.state.update(battle_seq=2)
+        self.assertFalse(d.outside_play())
+        d.last_play_state=dict(self.state)
+        self.state=None
+        self.assertFalse(d.outside_play())
+
+    def test_spectator_handoff_during_replay_finalization_and_respawn(self):
+        self.state.update(in_battle=True,battle_seq=5)
+        flow=self.installed.return_value=mock.Mock()
+        for serial,phase,expected in ((5,'respawning',False),(4,'sunk',False),
+                                       (5,'sunk',True),(5,'battle_ended',True)):
+            flow.read.return_value=({'battle_serial':serial},{'phase':phase})
+            self.assertEqual(self.daemon.outside_play(),expected)
+
+    def test_pending_queue_stop_sends_one_real_stop_file_without_relaunch(self):
+        d=self.daemon
+        d.child=mock.Mock(pid=123)
+        d.child.poll.return_value=None
+        d.run_seen=d.halt_seen=0
+        self.state.update(run_token=0,halt_token=0)
+        d.state=mock.Mock(return_value=self.state)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(self.module,'game_window',return_value=(123,1)), \
+                mock.patch.object(self.module,'STOP',Path(folder)/'stop.json'),mock.patch.object(d,'launch') as launch:
+            self.down={0x2D}
+            d.stop_keys.poll(self.user,True,d.outside_play)
+            d.step()
+            stop=json.loads(self.module.STOP.read_bytes())
+            self.assertEqual(stop['operator_intervention'],{'input':'insert','phase':'next_battle'})
+            self.assertIsNone(d.task)
+            self.assertIsNone(d.closing)
+            launch.assert_not_called()
 
 
 if __name__ == '__main__':

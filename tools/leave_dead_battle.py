@@ -90,8 +90,7 @@ def main():
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     folder = args.evidence or ROOT / 'output/auto-task' / ('dead-exit-' + stamp)
     folder.mkdir(parents=True, exist_ok=True)
-    backend = Win32Backend(WindowBinding(**json.loads((ROOT / 'evidence/live-window.json').read_bytes())),
-                           stop_on_escape=args.results_only is not None).after_client_reload()
+    backend = Win32Backend(WindowBinding(**json.loads((ROOT / 'evidence/live-window.json').read_bytes()))).after_client_reload()
     io = MenuInput(backend)
     engine = RapidOCR(use_angle_cls=False)
     steps = []

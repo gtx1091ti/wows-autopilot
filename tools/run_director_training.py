@@ -311,10 +311,9 @@ def validate_frame(frame, capture, context=None, *, require_stopped=True):
     return identity
 
 
-# Port "自动任务" (feedback.md 40): Escape is the operator-intervention key and F12 the hard stop,
-# in every mode; the guest daemon's stop file is the graceful stop (same release-all path).
+# In a full match OperatorControl owns Insert. F12 and the daemon's stop
+# file still stop and release input. Standalone calibration keeps its own keys.
 AUTO_TASK_STOP = ROOT/'output/auto-task-stop.json'
-STOP_KEYS = (0x1B, 0x7B)
 
 
 def guest_activation_guard():
@@ -377,10 +376,18 @@ class TerminalView:
         report('requested_wide')
 
 
-def operator_stop(raw_io):
+def stop_reason(raw_io, *, calibration=False):
     if AUTO_TASK_STOP.exists():
-        return True
-    return any(raw_io.backend.user.GetAsyncKeyState(key) & 0x8000 for key in STOP_KEYS)
+        return 'Auto task disabled'
+    if raw_io.backend.user.GetAsyncKeyState(0x7B) & 0x8000:
+        return 'F12 emergency stop'
+    if calibration and raw_io.backend.user.GetAsyncKeyState(0x1B) & 0x8000:
+        return 'Escape stop requested'
+    return None
+
+
+def operator_stop(raw_io):
+    return stop_reason(raw_io,calibration=getattr(raw_io.backend,'stop_on_escape',False)) is not None
 
 
 def recover_stop(raw_io, capture, context, plan, emit, frames, seen, *, observe_outcome=None, pending_command=None):
@@ -600,7 +607,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         raise ValueError('reviewed game executable and physical client/DPI binding required')
     if formal and any(getattr(binding,key)!=plan['battle_identity'].get(key) for key in ('hwnd','pid','executable')):
         raise ValueError('formal bound game window changed')
-    raw_io = BoundedInput(Win32Backend(binding, stop_on_escape=True), independent_pulses=formal or args.torpedo_slot_trial or args.helm_only)
+    raw_io = BoundedInput(Win32Backend(binding, stop_on_escape=not (formal or args.full_battle)), independent_pulses=formal or args.torpedo_slot_trial or args.helm_only)
     viewport=ViewportRefresh(binding,capture) if formal else None
     raw_io.backend.watch_viewport=bool(viewport)
     motion_bundle = None
@@ -822,9 +829,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     time.sleep(.05);continue
                 if focus_wait:
                     emit({'kind':'input_focus_resumed'});focus_wait=False
-                if operator_stop(raw_io):
+                stop=stop_reason(raw_io,calibration=not (formal or args.full_battle))
+                if stop:
                     raw_io.stop()
-                    raise ValueError('Auto task disabled' if AUTO_TASK_STOP.exists() else 'Escape stop requested')
+                    raise ValueError(stop)
                 if (SOURCE/'pause.json').exists():
                     pause_evidence={'pause_record':read(SOURCE/'pause.json'),
                         'paused_status':read(SOURCE/'paused-status.json')}
@@ -1011,7 +1019,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     # Pipeline setup may consume a significant fraction of one
                     # sample. Fetch a new frame before the first runtime step.
                     continue
-                if restore_secondary and frame['sequence']>restore_sequence:
+                if restore_secondary and frame['sequence']>restore_sequence and not (operator_control and operator_control.manual):
                     # Use a second fresh, bound observation. A toggle is never
                     # retried on a delayed ACK; navigation continues independently.
                     latest=classify_hud_readiness(plan,frame,binding,datetime.now(timezone.utc))
@@ -1036,6 +1044,22 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     lifecycle=transition_guard.observe(transition_world,frame,
                         now_game=transition_world.game_clock+transition_world.age_seconds+transition_now-transition_anchor_mono,
                         now_monotonic=transition_now)
+                    if operator_control is not None and operator_control.manual:
+                        # Manual control: keep observing and recording, send nothing.
+                        runtime.observe_own_motion(transition_world)
+                        if not operator_hold:
+                            runtime.suspend_inputs(io,'operator manual control')
+                            emit({'kind':'operator_manual_control','source_frame':frame['sequence'],
+                                  'game_clock':frame['game_clock']})
+                            operator_hold=True
+                            publish_status_frame=dict(display_state,operator_control=operator_control.receipt())
+                            try:publish_status(ROOT/'output/live-battle-status.json',publish_status_frame)
+                            except OSError:pass
+                        time.sleep(.01);continue
+                    if operator_hold:
+                        emit({'kind':'operator_auto_control_resumed','source_frame':frame['sequence'],
+                              'game_clock':frame['game_clock']})
+                        operator_hold=False
                     if lifecycle['hold_inputs']:
                         runtime.observe_own_motion(transition_world)
                         if not lifecycle_hold:
@@ -1053,22 +1077,6 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     if lifecycle_hold:
                         emit({'kind':'battle_end_transition_resumed',**lifecycle})
                         lifecycle_hold=False
-                    if operator_control is not None and operator_control.manual:
-                        # Manual control: keep observing and recording, send nothing.
-                        runtime.observe_own_motion(transition_world)
-                        if not operator_hold:
-                            runtime.suspend_inputs(io,'operator manual control')
-                            emit({'kind':'operator_manual_control','source_frame':frame['sequence'],
-                                  'game_clock':frame['game_clock']})
-                            operator_hold=True
-                            publish_status_frame=dict(display_state,operator_control=operator_control.receipt())
-                            try:publish_status(ROOT/'output/live-battle-status.json',publish_status_frame)
-                            except OSError:pass
-                        time.sleep(.01);continue
-                    if operator_hold:
-                        emit({'kind':'operator_auto_control_resumed','source_frame':frame['sequence'],
-                              'game_clock':frame['game_clock']})
-                        operator_hold=False
                     packet = read(SOURCE/'projection-snapshot.json')
                     if packet and packet.get('capture_id') == capture:
                         projection_identity = (packet.get('session'), packet.get('battle_serial'), packet.get('projection_tick'))

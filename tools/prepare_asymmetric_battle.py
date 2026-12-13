@@ -120,7 +120,7 @@ def await_binding(staged_path,timeout):
             plan.get('status')=='cancelled_before_start' or plan.get('deployed') is not True):
         raise ValueError('deployed asymmetric capture required before queue')
     host.validate_installed_sources(plan)
-    window=host.read(ROOT/'evidence/live-window.json');backend=Win32Backend(WindowBinding(**window),stop_on_escape=True)
+    window=host.read(ROOT/'evidence/live-window.json');backend=Win32Backend(WindowBinding(**window))
     static_maps=load_default_static_maps();deadline=time.monotonic()+timeout
     context=None;last_frame=None;reason='waiting_for_staged_capture'
     # Read-only pre-battle timing (2026-12-09): when does a snapshot of this capture first exist, when does it first
@@ -173,7 +173,7 @@ def await_binding(staged_path,timeout):
         if not hud['ready']:
             reason=hud['reason'];note(reason);continue
         # Live 2026-12-09: a focus loss during the countdown ended the runner. Binding sends no input;
-        # wait for the foreground instead (the deadline and Escape stop still apply).
+        # wait for the foreground (the deadline and F12 stop still apply).
         try:backend.assert_target()
         except InputFocusUnavailable:
             reason='waiting_for_game_focus';note(reason);time.sleep(.1);continue

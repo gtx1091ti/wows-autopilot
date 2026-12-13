@@ -10,11 +10,10 @@ for the port button and window. A task runs N battles (0 = unlimited):
   clicks "继续战斗！" on the post-battle screen / Escape menu, which queues the next battle without
   a port visit; the daemon then waits (up to the queue wait) for that battle and takes it over;
 * front-window guard (optional): while a task runs, the game window is kept foreground/focused;
-* Escape is the operator-intervention key: it stops the task at once (the controllers also stop
-  on it); the task must be started again from the window. F12 stays the hard stop;
+* Insert outside active play stops the task. F12 stays the hard stop;
 * outside a battle (port, queue, post-battle screens) any mouse click of the operator ("leave
   battle", or any other interactive place; input the system does not mark as injected) stops the
-  task the same way (user 2026-12-13); key presses alone do not;
+  task the same way (user 2026-12-13);
   inside a battle the runner's own Insert toggle applies instead;
 * "login start": a fresh client session starts a task by itself; "exit when done": the client is
   closed after the last battle;
@@ -43,7 +42,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wows_autopilot.runtime_paths import build_directory, game_executable
-from wows_autopilot.operator_presence import OperatorInput
+from wows_autopilot.operator_presence import OperatorInput, TaskStopKeys
 from wows_autopilot.error_log import record
 from wows_autopilot.continuation import Continuation, review_results
 from wows_autopilot.port_flow import PortFlow
@@ -273,15 +272,14 @@ class Daemon:
         self.last_status = None
         self.card_written = 0.0
         self.last_card = None
-        self.escape = threading.Event()
-        self.escape_source = None
-        self.inject_until = 0.0
+        self.stop_keys = TaskStopKeys()
+        self.last_play_state = None
         self.outside_since = None
         self.task_started_at = 0.0
-        threading.Thread(target=self.watch_escape, daemon=True).start()
+        threading.Thread(target=self.watch_stop_keys, daemon=True).start()
         try:
             self.operator = OperatorInput().start()
-        except Exception as error:  # Escape stays the intervention key
+        except Exception as error:  # Hotkeys remain available without a mouse hook.
             record(ROOT, 'operator_init', traceback.format_exc())
             self.operator = None
             self.operator_error = repr(error)
@@ -294,15 +292,48 @@ class Daemon:
         self.events = (self.events + [event])[-40:]
         print(json.dumps(event, ensure_ascii=False), flush=True)
 
-    def watch_escape(self):
-        """Escape is the operator-intervention key while a task runs (a 30 ms poll catches taps)."""
+    def outside_play(self):
+        # Read only on an Insert edge. The child named next_battle owns both
+        # the queue and the match, so its name alone cannot decide the phase.
+        state=read_json(STATE)
+        if (not isinstance(state,dict) or state.get('session')!=self.session
+                or type(state.get('in_battle')) is not bool):
+            state=self.last_play_state
+        if not state or state.get('session')!=self.session or state.get('in_battle') is not True:
+            return True
+        key=(self.session,state.get('battle_seq'))
+        continuation=self.continuation
+        if ((self.child_kind=='dead_exit' and key==self.exit_origin)
+                or self.dead_exit==key or (continuation is not None and continuation.key==key)):
+            return True
+        # The ship may already be sunk while its runner is sealing the
+        # replay. AutoTask remains in_battle until the spectator leaves.
+        try:
+            flow=PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
+            current=flow.read(terminal=True) if flow else None
+            if current and current[0].get('battle_serial')==key[1]:
+                return current[1].get('phase') in ('sunk','battle_ended')
+        except (OSError,RuntimeError,ValueError,TypeError,KeyError):
+            pass
+        return False
+
+    def watch_stop_keys(self):
         while True:
-            if (self.task is not None and time.monotonic() > self.inject_until
-                    and user.GetAsyncKeyState(0x1B) & 0x8000):
-                if not self.escape.is_set():
-                    self.escape_source = 'GetAsyncKeyState(VK_ESCAPE)'
-                    self.escape.set()
-            time.sleep(.03)
+            self.stop_keys.poll(user,self.task is not None or self.pending_start is not None,self.outside_play)
+            time.sleep(.02)
+
+    def consume_stop_key(self):
+        key=self.stop_keys.consume()
+        if not key:return
+        self.pending_start=None
+        result=('F12 硬急停：任务已停止' if key=='F12' else '已按 Insert 停止自动任务，请重新开始')
+        if self.task is not None:
+            intervention=dict(input='insert',phase=self.child_kind or 'port') if key=='Insert' else None
+            self.end_task(result,intervention=intervention)
+        else:
+            self.result=result
+        self.note('hotkey_stop',key=key)
+        record(ROOT,'hotkey_stop',key=key,prior_failures=self.failures)
 
     def outside_intervention(self, state):
         """An operator click/key press while the task is outside a battle (port, queue, post-battle)."""
@@ -332,8 +363,6 @@ class Daemon:
     def start_task(self, state, origin):
         self.task = dict(origin=origin, started=now_iso(), count=int(state.get('count') or 0), completed=0,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
-        self.escape.clear()
-        self.escape_source = None
         self.task_started_at, self.outside_since = time.monotonic(), None
         self.failures, self.next_launch, self.dead_exit, self.settle_until = 0, 0.0, None, 0.0
         self.takeovers, self.counted = 0, set()
@@ -398,8 +427,6 @@ class Daemon:
             command = [str(VISION), str(ROOT / 'tools/leave_dead_battle.py'), '--evidence', str(WORK / f'{stamp}-menu')]
             if kind=='results_exit':
                 command.extend(['--results-only',str(self.battle_key[1])])
-            else:
-                self.inject_until = time.monotonic() + 8  # only the in-battle menu uses Escape
         else:
             arguments = (['--execute', '--take-over', '--queue-wait-seconds', '120'] if kind == 'take_over' else
                          ['--execute', '--next-battle', '--auto-queue', '--queue-wait-seconds', '600'])
@@ -467,11 +494,6 @@ class Daemon:
         if 'F12 emergency stop' in tail:
             self.end_task('F12 硬急停：任务已停止')
             return
-        if 'Escape' in tail and kind != 'dead_exit':
-            if not self.escape.is_set():
-                self.escape_source = 'child_output_contains_Escape'
-            self.escape.set()
-            return
         if kind in ('dead_exit','results_exit'):
             self.dead_exit = None
             now = time.monotonic()
@@ -527,6 +549,7 @@ class Daemon:
         window = game_window()
         self.finish_closing()
         if state:
+            self.last_play_state=state
             run, halt = state.get('run_token', 0), state.get('halt_token', 0)
             if self.run_seen is None:
                 self.run_seen, self.halt_seen = run, halt  # tokens persist across sessions; start fresh
@@ -541,6 +564,7 @@ class Daemon:
                 self.session = state.get('session')
                 if state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS and self.task is None:
                     self.pending_start = (time.monotonic() + 1.0, 'login')
+        self.consume_stop_key()
         if self.child is not None:
             self.reap(state)
         if self.pending_start and time.monotonic() >= self.pending_start[0] and state and window and self.task is None:
@@ -551,12 +575,6 @@ class Daemon:
             return state, window
         if state is None or window is None:
             self.end_task('游戏已退出，任务结束')
-            return state, window
-        if self.escape.is_set():
-            source = self.escape_source or 'unknown'
-            self.note('escape_stop', source=source)
-            record(ROOT,'escape_stop',source=source,prior_failures=self.failures)
-            self.end_task('已人工干预（Esc），任务已停止，请重新开始')
             return state, window
         intervention = self.outside_intervention(state)
         if intervention:
@@ -597,6 +615,8 @@ class Daemon:
             return state, window
         if not self.rebind(window):
             return state, window
+        self.consume_stop_key()
+        if self.task is None:return state,window
         if in_battle and self.dead_exit == self.battle_key:
             self.launch('dead_exit')
         elif in_battle:
@@ -680,7 +700,7 @@ class Daemon:
             except Exception as error:  # the daemon itself never exits on a step failure
                 record(ROOT,'daemon_step_error',traceback.format_exc(),run=self.child_kind)
                 self.note('daemon_step_error', error=repr(error))
-            time.sleep(0.5)
+            self.stop_keys.signal.wait(.5)
 
 
 if __name__ == '__main__':

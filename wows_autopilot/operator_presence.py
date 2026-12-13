@@ -2,7 +2,7 @@
 
 Outside a battle, any mouse click of the operator -- "leave battle", or any other interactive place --
 interrupts the automatic task; key presses, the wheel and pointer movement do not (user 2026-12-13;
-Escape keeps its own stop role in the daemon). Every input this project sends goes through SendInput,
+Insert has a separate task stop role outside combat). Every mouse click goes through SendInput,
 which the system marks as injected (LLMHF_INJECTED in the low-level hook data); the operator's input
 (local, or through the Hyper-V console) carries no such mark.
 
@@ -18,6 +18,8 @@ from pathlib import Path
 WH_MOUSE_LL = 14
 LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED = 0x01, 0x02
 WM_QUIT = 0x12
+INSERT_VK = 0x2D
+F12_VK = 0x7B
 MOUSE_DOWN = {0x201: 'left_click', 0x204: 'right_click', 0x207: 'middle_click', 0x20B: 'extra_click'}
 LRESULT = C.c_ssize_t
 HOOKPROC = C.WINFUNCTYPE(LRESULT, C.c_int, W.WPARAM, W.LPARAM)
@@ -33,6 +35,34 @@ def mouse_interaction(message, flags):
     if flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED):
         return None
     return MOUSE_DOWN.get(message)
+
+
+class TaskStopKeys:
+    """Latch an Insert edge by phase. Never resample a held key as a new press."""
+    def __init__(self):
+        self.down=False
+        self.signal=threading.Event()
+        self.reason=None
+
+    def poll(self,user,active,outside):
+        if not active and not self.down:return
+        down=bool(user.GetAsyncKeyState(INSERT_VK) & 0x8000)
+        edge=down and not self.down
+        self.down=down
+        if not active or self.signal.is_set():return
+        if user.GetAsyncKeyState(F12_VK) & 0x8000:
+            self.reason='F12'
+        elif edge and outside():
+            self.reason='Insert'
+        else:
+            return
+        self.signal.set()
+
+    def consume(self):
+        if not self.signal.is_set():return None
+        key=self.reason
+        self.signal.clear()
+        return key
 
 
 class OperatorInput:
