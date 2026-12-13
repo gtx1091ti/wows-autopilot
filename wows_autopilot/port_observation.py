@@ -52,6 +52,11 @@ def inspect_port(snapshot, *, session, now, build):
         return outcome('loading' if login.get('doneLoading') is False else 'unknown', 'login_not_ready')
     windows = _one(fields, 'windowManager').get('windows')
     top = windows.get('top') if isinstance(windows, dict) else None
+    # These layers precede onBattleShown in the second recorded match.
+    # They deny port actions but never acknowledge a new battle on their own.
+    if top in ('WaitingWindow','LoadingBattle','Battle'):
+        info.update(top=top,change_seq=last['seq'])
+        return outcome('transition','awaiting_window_change' if top=='WaitingWindow' else 'battle_loading')
     ship = _one(fields, 'shipSelection')
     mode = _one(fields, 'battleType', selected=True)
     denials = mode.get('denials')
@@ -70,6 +75,7 @@ def inspect_port(snapshot, *, session, now, build):
     survey = fields.get('surveyData')
     if not isinstance(survey, dict) or survey.get('state')!='empty' or survey.get('count')!=0:
         return outcome('review', 'surveyData')
+    visible_results=False
     results = fields.get('battleResultsStructured')
     if not isinstance(results,dict) or results.get('state')!='empty' or results.get('count')!=0:
         # Live 13699633: the results entity persisted after ResultsScreen
@@ -84,10 +90,11 @@ def inspect_port(snapshot, *, session, now, build):
                 or type(result.get('shipId')) is not int or result['shipId']!=info.get('active_ship')):
             return outcome('review','battleResultsStructured')
         if top=='ResultsScreen':
-            return outcome('results','visible_results')
-        if top!='ChatNotificationsPanel':
+            visible_results=True
+        elif top=='ChatNotificationsPanel':
+            info['previous_result_retained']=True
+        else:
             return outcome('review','battleResultsStructured')
-        info['previous_result_retained']=True
     if not ship or not mode or mode.get('selected') is not True:
         return outcome('unknown', 'no_unique_selection')
     if type(info['ship_id']) is not int or type(info['mode_id']) is not int:
@@ -103,6 +110,9 @@ def inspect_port(snapshot, *, session, now, build):
             or (fields['webBrowserGlobalState'].get('state') != 'empty'
                 and _one(fields,'webBrowserGlobalState').get('browserHasControl') is not False)):
         return outcome('review', 'unconfirmed_window')
+    if visible_results:
+        info['selection_ready']=True
+        return outcome('results','visible_results')
     if top == 'ModalWindowAlmanacs':
         return outcome('daily_rewards', 'rewards_cover_port')
     if top != 'ChatNotificationsPanel':

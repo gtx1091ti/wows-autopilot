@@ -1,0 +1,65 @@
+{
+  "source": "port-cycle-1 recordings, relative time; status heartbeat reconstructed at each observed change",
+  "events": [
+    {
+      "serial": 1,
+      "at": 153.642,
+      "kind": "shown"
+    },
+    {
+      "serial": 1,
+      "at": 686.637,
+      "kind": "end"
+    },
+    {
+      "serial": 1,
+      "at": 687.261,
+      "kind": "quit"
+    },
+    {
+      "serial": 2,
+      "at": 918.899,
+      "kind": "shown"
+    },
+    {
+      "serial": 2,
+      "at": 1385.664,
+      "kind": "end"
+    },
+    {
+      "serial": 2,
+      "at": 1386.29,
+      "kind": "quit"
+    }
+  ],
+  "changes": [
+    {
+      "seq": 706,
+      "at": 888.859,
+      "top": "WaitingWindow",
+      "serial": 1,
+      "in_battle": false
+    },
+    {
+      "seq": 707,
+      "at": 889.194,
+      "top": "LoadingBattle",
+      "serial": 1,
+      "in_battle": false
+    },
+    {
+      "seq": 764,
+      "at": 918.106,
+      "top": "Battle",
+      "serial": 1,
+      "in_battle": false
+    },
+    {
+      "seq": 766,
+      "at": 918.913,
+      "top": null,
+      "serial": 2,
+      "in_battle": true
+    }
+  ]
+}

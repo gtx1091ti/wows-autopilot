@@ -1,0 +1,177 @@
+"""Replay a real final screen, with synthetic buttons and a recording input owner."""
+from copy import deepcopy
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from tools.leave_dead_battle import request_again
+from wows_autopilot.continuation import Continuation, request_record, review_results, review_terminal
+from wows_autopilot.port_observation import inspect_continuation, inspect_port
+
+
+class ResultsFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.base=json.loads((Path(__file__).parent/'fixtures/port-results-13699633.json').read_bytes())
+        record=next(c for c in self.base['changes'] if c['seq']==323)
+        self.first=dict(self.base,changes=[record],seq=323,at=record['at'])
+        self.second=dict(self.first,seq=324,at=self.first['at']+.55)
+        self.now=self.second['at']+.1
+        self.button=('继续战斗！',(1400,910))
+        self.lines=[('回到港口',(1100,910)),self.button]
+        self.read=Mock(return_value=self.lines)
+        self.clicked=Mock()
+        self.log=StringIO()
+
+    def state(self,s):
+        return s,inspect_continuation(s,session=s['session'],build='13699633',now=s['at'])
+
+    def act(self,second=None):
+        return request_again(self.read,Mock(side_effect=[self.first,second or self.second]),self.clicked,
+                             clock=lambda:self.now,pause=lambda _:None,output=self.log)
+
+    def test_receipt_keeps_quit_and_needs_next_shown(self):
+        self.assertTrue(review_results(self.state(self.first),serial=1,now=self.now,build='13699633'))
+        self.assertEqual(self.act(),'requested')
+        self.clicked.assert_called_once_with(self.button[1])
+        c=Continuation.from_log(self.log.getvalue(),('client',1),100)
+        self.assertEqual(self.state(c.before)[1]['phase'],'results')
+        self.assertEqual(c.before['transitions'],self.first['transitions'][-1:])
+        after=dict(self.second,seq=332,battle_serial=2,at=self.now+3,in_battle=True)
+        state=dict(session='client',battle_seq=2,in_battle=True,at=after['at'])
+        flow=Mock(build='13699633')
+        flow.read.return_value=(after,{})
+        self.assertEqual(c.poll(state,flow,now=after['at'],monotonic=4),'waiting')
+        after['transitions']=[dict(kind='shown',serial=2,at=self.now+2)]
+        self.assertEqual(c.poll(state,flow,now=after['at'],monotonic=4),'shown_by_both')
+
+    def test_cross_match_replay_no_ack_at_loading_or_at_battle_window(self):
+        # The live pair went through port. Simulate an earlier "continue"
+        # intent to check the time ordering, never infer a real direct click.
+        history=json.loads((Path(__file__).parent/'fixtures/port-cross-battle-13699633.json').read_bytes())
+        self.assertEqual(self.act(),'requested')
+        receipt=Continuation.from_log(self.log.getvalue(),('client',1),600)
+        outcomes=[]
+        for change in history['changes']:
+            serial,stamp=change['serial'],change['at']
+            fields=deepcopy(self.base['changes'][-1]['fields'])
+            if change['in_battle']:
+                fields={'battle':True,'ended':False,'own':{'alive':True,'respawn':0}}
+            else:
+                fields['windowManager']['rows'][0]['windows']['top']=change['top']
+            snap=dict(self.base,seq=change['seq'],at=stamp,in_battle=change['in_battle'],battle_serial=serial,
+                      changes=[dict(seq=change['seq'],at=stamp,fields=fields)],
+                      transitions=[v for v in history['events'] if v['at']<=stamp])
+            port=inspect_port(snap,session=0.,now=stamp,build='13699633')
+            self.assertEqual(port['phase'],'battle' if change['in_battle'] else 'transition')
+            flow=Mock(build='13699633')
+            flow.read.return_value=self.state(snap)
+            state=dict(session='client',battle_seq=serial,in_battle=change['in_battle'],at=stamp)
+            outcomes.append(receipt.poll(state,flow,now=stamp,monotonic=stamp-self.now))
+        self.assertEqual(outcomes,['waiting','waiting','waiting','shown_by_both'])
+
+    def test_stale_view_denials_and_sticky_result_cannot_start(self):
+        def allowed(s):
+            return review_results(self.state(s),serial=1,now=s['at'],build='13699633')
+        self.assertFalse(allowed(self.base))
+        for component,key,value in [('battleType','status',1),('battleType','denials',{'count':1}),
+                ('battleType','selected',False),('continuousBattleEnter','warningReasons',1),
+                ('shipSelection','currentShipId',42),('gamefaceGlobalState','gamefaceHasControl',True)]:
+            trial=deepcopy(self.first)
+            trial['changes'][0]['fields'][component]['rows'][0][key]=value
+            self.assertFalse(allowed(trial),component)
+        self.assertEqual(self.act(self.first),'view_changed')
+        self.assertEqual(self.act(self.base),'view_changed')
+        self.clicked.assert_not_called()
+
+    def test_unrelated_label_ambiguity_and_position_change_do_not_click(self):
+        for lines in [[('点击继续战斗领取奖励',(1,1))],self.lines+[self.button],[('进入战斗',(1,2))]]:
+            self.read.return_value=lines
+            self.assertEqual(self.act(),'no_unique_button')
+        self.read.side_effect=[self.lines,[('继续战斗！',(1,2))]]
+        self.assertEqual(self.act(),'label_changed')
+        self.clicked.assert_not_called()
+        self.assertEqual(self.log.getvalue(),'')
+
+    def test_attempt_written_before_input_exception(self):
+        self.clicked.side_effect=RuntimeError('transport')
+        with self.assertRaisesRegex(RuntimeError,'transport'):self.act()
+        self.assertIsNotNone(Continuation.from_log(self.log.getvalue(),('client',1),100))
+
+    def test_sunk_and_waiting_for_respawn_have_different_rules(self):
+        s=deepcopy(self.first)
+        s['in_battle']=True
+        row=s['changes'][-1]['fields']
+        row.update(battle=True,ended=False,own=dict(alive=False,respawn=0))
+        row['windowManager']['rows'][0]['windows']['top']='ConfirmExitBattleModalWindow'
+        def check():
+            return review_terminal(self.state(s),serial=1,now=self.now,build='13699633')
+        self.assertTrue(check())
+        row['windowManager']['rows'][0]['windows']['top']='OtherModal'
+        self.assertFalse(check())
+        row['windowManager']['rows'][0]['windows']['top']='ConfirmExitBattleModalWindow'
+        row['own']['respawn']=12
+        self.assertFalse(check())
+        row['own']['respawn']=0
+        row['own']['alive']=True
+        self.assertFalse(check())
+        row['ended']=True
+        self.assertTrue(check())
+        row['continuousBattleEnter']['rows'][0]['warningReasons']=4
+        self.assertFalse(check())
+        row['continuousBattleEnter']['rows'][0]['warningReasons']=0
+        row['webBrowserGlobalState']=dict(state='observed',count=1,rows=[dict(browserHasControl=True)])
+        self.assertFalse(check())
+        row['webBrowserGlobalState']=dict(state='empty',count=0)
+        row['surveyData']=dict(state='observed',count=1,rows=[dict(answered=False)])
+        self.assertFalse(check())
+
+    def test_wrong_serial_does_not_downgrade_to_single_source(self):
+        c=Continuation.from_log(request_record(self.first,self.now),('client',2),100)
+        state=dict(session='client',battle_seq=3,in_battle=True,at=self.now+1)
+        self.assertEqual(c.poll(state,None,now=self.now+1,monotonic=3),'origin_unconfirmed')
+
+    def test_replay_shown_without_structured_observer_cannot_count_as_dual_proof(self):
+        c=Continuation.from_log(request_record(self.first,self.now),('client',1),100)
+        state=dict(session='client',battle_seq=2,in_battle=True,at=self.now+1)
+        self.assertEqual(c.poll(state,None,now=self.now+1,monotonic=3),'waiting')
+        self.assertEqual(c.poll(state,None,now=self.now+1,monotonic=101),'unconfirmed')
+
+    @unittest.skipUnless(os.name=='nt','Windows daemon')
+    def test_completed_match_routes_to_result_owner_only_if_more_requested(self):
+        from tools import auto_task_daemon as daemon
+        flow=Mock(build='13699633')
+        flow.read.return_value=self.state(self.first)
+        with (tempfile.TemporaryDirectory() as tmp,patch.object(daemon,'game_window',return_value=(22,42)),
+              patch.object(daemon,'WORK',Path(tmp)),patch.object(daemon,'STOP',Path(tmp)/'stop'),
+              patch.object(daemon.time,'time',return_value=self.now),
+              patch.object(daemon.time,'monotonic') as clock,patch.object(daemon.threading,'Thread'),
+              patch.object(daemon,'OperatorInput'),patch.object(daemon.PortFlow,'installed',return_value=flow)):
+            for limit in (1,2):
+                clock.return_value=0
+                d=daemon.Daemon()
+                d.note=Mock()
+                d.launch=Mock()
+                d.rebind=Mock(return_value=True)
+                d.session='client'
+                d.run_seen=d.halt_seen=0
+                d.start_task(dict(count=limit),'window')
+                d.battle_key=('client',1)
+                d.state=Mock(return_value=dict(session='client',battle_seq=1,in_battle=False,guard=False))
+                d.outside_intervention=Mock(return_value=None)
+                d.child_kind='next_battle'
+                d.child=Mock(pid=233)
+                d.child.poll.return_value=0
+                d.child_log=Path(tmp)/'previous.log'
+                d.child_log.write_text('{"completion":"battle_inactive_outcome_unverified"}')
+                d.step()
+                clock.return_value=4
+                d.step()
+                if limit==1:
+                    d.launch.assert_not_called()
+                    self.assertIsNone(d.task)
+                else:
+                    d.launch.assert_called_once_with('results_exit')

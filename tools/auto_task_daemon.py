@@ -45,7 +45,7 @@ sys.path.insert(0, str(ROOT))
 from wows_autopilot.runtime_paths import build_directory, game_executable
 from wows_autopilot.operator_presence import OperatorInput
 from wows_autopilot.error_log import record
-from wows_autopilot.continuation import Continuation
+from wows_autopilot.continuation import Continuation, review_results
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.windows_session import console_session, local_process
 
@@ -391,9 +391,12 @@ class Daemon:
         WORK.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         self.child_log = WORK / f'{stamp}-{kind}.log'
-        if kind == 'dead_exit':
+        if kind in ('dead_exit','results_exit'):
             command = [str(VISION), str(ROOT / 'tools/leave_dead_battle.py'), '--evidence', str(WORK / f'{stamp}-menu')]
-            self.inject_until = time.monotonic() + 8  # our own Escape press is not an intervention
+            if kind=='results_exit':
+                command.extend(['--results-only',str(self.battle_key[1])])
+            else:
+                self.inject_until = time.monotonic() + 8  # only the in-battle menu uses Escape
         else:
             arguments = (['--execute', '--take-over', '--queue-wait-seconds', '120'] if kind == 'take_over' else
                          ['--execute', '--next-battle', '--auto-queue', '--queue-wait-seconds', '600'])
@@ -404,7 +407,7 @@ class Daemon:
             self.child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT,
                                           creationflags=subprocess.CREATE_NO_WINDOW)
         self.child_kind, self.stop_sent = kind, None
-        self.exit_origin = self.battle_key if kind == 'dead_exit' else None
+        self.exit_origin = self.battle_key if kind in ('dead_exit','results_exit') else None
         self.note('launch', run=kind, pid=self.child.pid)
 
     def reap(self, state):
@@ -450,7 +453,7 @@ class Daemon:
             except Exception as error:
                 record(ROOT,'prune_failed',traceback.format_exc())
                 self.note('prune_failed', error=repr(error))
-        if kind == 'dead_exit':
+        if kind in ('dead_exit','results_exit'):
             shutil.rmtree(WORK / (self.child_log.stem.rsplit('-', 1)[0] + '-menu'), ignore_errors=True)
         try:
             self.child_log.unlink()
@@ -466,7 +469,7 @@ class Daemon:
                 self.escape_source = 'child_output_contains_Escape'
             self.escape.set()
             return
-        if kind == 'dead_exit':
+        if kind in ('dead_exit','results_exit'):
             self.dead_exit = None
             now = time.monotonic()
             self.continuation = Continuation.from_log(text, self.exit_origin, now + CONTINUE_WAIT_SECONDS)
@@ -483,8 +486,9 @@ class Daemon:
                 self.counted.add(key)
                 self.task['completed'] += 1
             self.takeovers = MAX_TAKEOVERS_PER_BATTLE
-            if state and state.get('in_battle'):
-                self.dead_exit = key  # sunk, or the post-battle screen is up: take "继续战斗！"
+            if state and self.battle_key == (state.get('session'),state.get('battle_seq')):
+                # onBattleQuit may already have fired while ResultsScreen is still on top.
+                self.dead_exit = key
             if self.task['count'] and self.task['completed'] >= self.task['count']:
                 self.end_task('已完成 %d 局' % self.task['completed'], game_window(),
                               exit_game=self.task['exit_when_done'])
@@ -571,7 +575,7 @@ class Daemon:
                 return state, window
             self.note('continue_receipt', result=outcome, battle_seq=state.get('battle_seq'))
             self.continuation = self.continuation_flow = None
-            if outcome not in ('shown_by_both','shown_by_task','shown_without_terminal_proof'):
+            if outcome not in ('shown_by_both','shown_by_task'):
                 self.end_task('下一局未确认，已停止重复排队，请检查游戏状态')
                 return state, window
             self.settle_until = self.next_launch = 0.
@@ -595,6 +599,13 @@ class Daemon:
                 self.takeovers += 1
                 self.launch('take_over')
         elif time.monotonic() >= self.settle_until:
+            if self.dead_exit is not None and self.dead_exit == self.battle_key == (state.get('session'),state.get('battle_seq')):
+                flow = PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
+                current = flow.read(terminal=True) if flow else None
+                if flow and review_results(current,serial=self.battle_key[1],now=time.time(),build=flow.build):
+                    self.launch('results_exit')
+                    return state,window
+            self.dead_exit = None
             self.launch('next_battle')
         return state, window
 
@@ -606,7 +617,7 @@ class Daemon:
         guard = ' · 前台守护' if self.task['guard'] else ''
         if self.continuation is not None:
             phase = '已请求继续，等待新对局确认'
-        elif self.child_kind == 'dead_exit':
+        elif self.child_kind in ('dead_exit','results_exit'):
             phase = '正在处理战后页面'
         elif self.child_kind == 'take_over':
             phase = '接管当前战斗'

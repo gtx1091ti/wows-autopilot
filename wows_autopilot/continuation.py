@@ -2,7 +2,7 @@
 import json
 import math
 
-from .port_observation import inspect_continuation, next_battle_observed
+from .port_observation import inspect_continuation, inspect_port, next_battle_observed
 
 PREFIX = 'port-continuation '
 
@@ -14,7 +14,58 @@ def request_record(snapshot, issued_at):
         before = {key: snapshot.get(key) for key in
                   ('schema','session','at','seq','battle_serial','in_battle','read_only')}
         before['changes'] = (snapshot.get('changes') or [])[-1:]
+        # A results screen follows quit. Without that event the reader
+        # cannot tell a visible result from an old result left in memory.
+        before['transitions'] = (snapshot.get('transitions') or [])[-1:]
     return PREFIX + json.dumps(dict(issued_at=issued_at, before=before),separators=(',',':'))
+
+
+def review_results(current, *, serial, now, build):
+    """Check whether the current results view merits visual confirmation.
+
+    Never use the results entity alone, or infer the visibility of a control.
+    """
+    if not current:
+        return False
+    snapshot, view = current
+    if (type(serial) is not int or serial<=0 or snapshot.get('battle_serial')!=serial
+            or snapshot.get('in_battle') is not False or view.get('phase')!='results'
+            or type(view.get('warning_mask')) is not int or view['warning_mask']!=0):
+        return False
+    row=inspect_port(snapshot,session=snapshot.get('session'),now=now,build=build)
+    return row['phase']=='results' and row.get('selection_ready') is True
+
+
+def review_terminal(current, *, serial, now, build):
+    """Screen-side retry button review, not authorization from the mere fact of a sinking."""
+    if not current:
+        return False
+    snapshot, view=current
+    if view.get('phase')=='results':
+        return review_results(current,serial=serial,now=now,build=build)
+    if (type(serial) is not int or serial<1 or snapshot.get('battle_serial')!=serial or
+            snapshot.get('in_battle') is not True):
+        return False
+    row=inspect_continuation(snapshot,session=snapshot.get('session'),now=now,build=build)
+    if (row['phase'] not in ('sunk','battle_ended') or row.get('warning_mask')!=0
+            or row.get('top')!='ConfirmExitBattleModalWindow'):
+        return False
+    fields=snapshot['changes'][-1]['fields']
+    survey=fields.get('surveyData')
+    if not isinstance(survey,dict) or survey.get('state')!='empty' or survey.get('count')!=0:
+        return False
+    for name,key in (('gamefaceGlobalState','gamefaceHasControl'),('webBrowserGlobalState','browserHasControl')):
+        component=fields.get(name)
+        if not isinstance(component,dict):
+            return False
+        if component.get('state')=='empty' and component.get('count')==0:
+            continue
+        rows=component.get('rows')
+        if (component.get('state')!='observed' or component.get('count')!=1 or
+                not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict)
+                or rows[0].get(key) is not False):
+            return False
+    return True
 
 
 class Continuation:
@@ -37,14 +88,16 @@ class Continuation:
                 if type(stamp) not in (int,float) or not math.isfinite(stamp):
                     continue
                 before=record.get('before')
-                if not isinstance(before,dict) or before.get('battle_serial')!=key[1]:
-                    before=None
+                if before is not None and (not isinstance(before,dict) or before.get('battle_serial')!=key[1]):
+                    return cls(key,stamp,{'invalid_origin':True},deadline)
                 return cls(key,stamp,before,deadline)
             except (ValueError,KeyError,TypeError):
                 continue
         return None
 
     def poll(self, state, flow, *, now, monotonic):
+        if self.before and self.before.get('invalid_origin'):
+            return 'origin_unconfirmed'
         if state.get('session') != self.key[0]:
             return 'session_changed'
         serial=state.get('battle_seq')
@@ -55,9 +108,9 @@ class Continuation:
                 type(at) in (int,float) and self.issued_at < at <= now and now-at<=10):
             # AutoTask increments this counter only on onBattleShown. If an
             # observer also attested the origin, require both sources.
-            if not self.before or flow is None:
+            if not self.before:
                 return 'shown_by_task'
-            current=flow.read(terminal=True)
+            current=flow.read(terminal=True) if flow is not None else None
             if current:
                 after,_=current
                 if after['session']!=self.before.get('session'):
@@ -68,8 +121,8 @@ class Continuation:
                     if next_battle_observed(self.before,after,requested_at=self.issued_at,
                                             now=now,build=flow.build):
                         return 'shown_by_both'
-                elif after.get('in_battle') is True and after.get('battle_serial')==serial:
-                    return 'shown_without_terminal_proof'
+                else:
+                    return 'origin_unconfirmed'
         if monotonic>=self.deadline:
             return 'unconfirmed'
         return 'waiting'

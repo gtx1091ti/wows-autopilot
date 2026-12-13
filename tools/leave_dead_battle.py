@@ -23,17 +23,50 @@ from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import SurveyDismissal
 from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
-from wows_autopilot.continuation import request_record
+from wows_autopilot.continuation import request_record, review_results, review_terminal
 from wows_autopilot.runtime_paths import probe_directory
 
-NEXT = re.compile(r'下一场|继续战斗|进入战斗|再来一局|开始新战斗')
-LEAVE = re.compile(r'返回港口|回到港口|离开战斗|退出战斗')
+NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
+LEAVE = re.compile(r'^(?:返回港口|回到港口|离开战斗|退出战斗)$')
 CONFIRM = re.compile(r'^(确定|确认|是|离开|返回港口|退出)$')
+
+
+def unique_label(lines, pattern):
+    hits=[(t,p) for t,p in lines if pattern.fullmatch(t)]
+    return hits[0] if len(hits)==1 else None
+
+
+def request_again(read, check, click, *, pause=time.sleep, clock=time.time, output=None):
+    """A results button gets one attempt, only with a stable, current screen."""
+    prior=check()
+    if not prior:
+        return 'unverified'
+    first=unique_label(read('results'), NEXT)
+    if first is None:
+        return 'no_unique_button'
+    pause(.55)
+    second=unique_label(read('results-confirm'), NEXT)
+    if second!=first:
+        return 'label_changed'
+    current=check()
+    if (not current or current['seq']<=prior['seq'] or current['at']<=prior['at']
+            or current['changes'][-1]['seq']!=prior['changes'][-1]['seq']
+            or current['session']!=prior['session'] or current['battle_serial']!=prior['battle_serial']):
+        return 'view_changed'
+    stamp=clock()
+    if not 0<=stamp-current['at']<=1.5:
+        return 'stale'
+    # Reserve before input: a helper failure during a click must not authorize
+    # another attempt. Only the next battle's event is evidence of success.
+    print(request_record(current,stamp),file=output,flush=True)
+    click(first[1])
+    return 'requested'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence', type=Path, default=None)
+    parser.add_argument('--results-only', type=int, metavar='BATTLE_SERIAL')
     args = parser.parse_args()
     import numpy as np
     from PIL import ImageGrab
@@ -43,7 +76,7 @@ def main():
     folder = args.evidence or ROOT / 'output/auto-task' / ('dead-exit-' + stamp)
     folder.mkdir(parents=True, exist_ok=True)
     backend = Win32Backend(WindowBinding(**json.loads((ROOT / 'evidence/live-window.json').read_bytes())),
-                           stop_on_escape=False).after_client_reload()
+                           stop_on_escape=args.results_only is not None).after_client_reload()
     io = BoundedInput(backend)
     engine = RapidOCR(use_angle_cls=False)
     steps = []
@@ -83,7 +116,7 @@ def main():
         data, _ = engine(np.asarray(image.convert('RGB'))[:, :, ::-1].copy())
         lines = []
         for quad, raw, score in data or ():
-            if character_mean_score(raw, score) < .85:
+            if character_mean_score(raw, score) < (.90 if args.results_only is not None else .85):
                 continue
             text = re.sub(r'\s+', '', raw)
             center = tuple(sum(p[i] for p in quad)/4 for i in (0,1))
@@ -97,34 +130,49 @@ def main():
         if os.environ.get('WOWS_AUTO_TASK') == '1' and (ROOT / 'output/auto-task-stop.json').exists():
             raise RuntimeError('auto task stop requested')
         phase = observe_phase()
+        if flow is not None and phase is None:
+            raise RuntimeError('missing fresh terminal heartbeat')
         if phase and phase.get('phase') in ('alive','respawning','port_candidate','daily_rewards'):
             raise RuntimeError('exit no longer applicable: '+phase['phase'])
+        return (latest,phase) if latest else None
 
     survey=SurveyDismissal()
     def observe(name):
         return survey.observe(read_screen,name,io.click,guard)
 
-    def pick(lines, pattern):
-        hits = [(t, p) for t, p in lines if pattern.search(t)]
-        return hits[0] if hits else None
-
     result = {'clicked': None, 'confirmed': None, 'next_battle': False, 'escape_pressed': False}
     try:
+        def check_screen():
+            current=guard()
+            if current is None:return None
+            review=review_results if args.results_only is not None else review_terminal
+            serial=args.results_only if args.results_only is not None else initial_battle
+            if review(current,serial=serial,now=time.time(),build=flow.build):
+                return current[0]
+            return None
+        if args.results_only is not None:
+            result['state']=request_again(read_screen,check_screen,io.click)
+            result['next_battle']=result['state']=='requested'
+            return 0 if result['next_battle'] else 2
         lines = observe('screen')
-        choice = pick(lines, NEXT) or pick(lines, LEAVE)
+        choice = unique_label(lines, NEXT) or unique_label(lines, LEAVE)
         if choice is None:
             guard()
             io.key_pulse('escape')
             result['escape_pressed'] = True
             time.sleep(.9)
             lines = observe('menu')
-            choice = pick(lines, NEXT) or pick(lines, LEAVE)
+            choice = unique_label(lines, NEXT) or unique_label(lines, LEAVE)
         if choice is None:
             if result.get('escape_pressed'):
                 guard()
                 io.key_pulse('escape')  # close the menu again; nothing recognizable
             result['state'] = 'no_exit_button'
             return 2
+        if flow is not None and NEXT.fullmatch(choice[0]):
+            result['state']=request_again(read_screen,check_screen,io.click)
+            result['next_battle']=result['state']=='requested'
+            return 0 if result['next_battle'] else 2
         guard()
         if NEXT.search(choice[0]):
             print(request_record(latest,time.time()),flush=True)
@@ -132,7 +180,7 @@ def main():
         result['clicked'] = choice[0]
         result['next_battle'] = bool(NEXT.search(choice[0]))
         time.sleep(1.0)
-        confirm = pick(observe('confirm'), CONFIRM)
+        confirm = unique_label(observe('confirm'), CONFIRM)
         if confirm is not None:
             guard()
             io.click(confirm[1])
