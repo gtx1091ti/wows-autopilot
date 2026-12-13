@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import SurveyDismissal
+from wows_autopilot.viewport_contract import image_content_rect
 
 NEXT = re.compile(r'下一场|继续战斗|进入战斗|再来一局|开始新战斗')
 LEAVE = re.compile(r'返回港口|回到港口|离开战斗|退出战斗')
@@ -53,13 +54,18 @@ def main():
                 raise RuntimeError('window origin unavailable')
             image = ImageGrab.grab(bbox=(point.x, point.y, point.x + bound.width, point.y + bound.height), all_screens=True)
         image.save(folder / (name + '.png'))
+        rect = image_content_rect(image)
+        if image.size != (rect.width, rect.height):
+            image = image.crop(rect.box)
         data, _ = engine(np.asarray(image.convert('RGB'))[:, :, ::-1].copy())
         lines = []
         for quad, raw, score in data or ():
             if character_mean_score(raw, score) < .85:
                 continue
             text = re.sub(r'\s+', '', raw)
-            lines.append((text, (round(sum(p[0] for p in quad) / 4), round(sum(p[1] for p in quad) / 4))))
+            center = tuple(sum(p[i] for p in quad)/4 for i in (0,1))
+            if 0 <= center[0] < image.width and 0 <= center[1] < image.height:
+                lines.append((text, rect.client_point(center, image.size)))
         steps.append({'step': name, 'lines': [t for t, _ in lines]})
         return lines
 

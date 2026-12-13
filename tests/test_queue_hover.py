@@ -7,6 +7,16 @@ from tools.queue_asymmetric_port import classify,process_port
 
 
 class PortHoverTests(unittest.TestCase):
+    def test_port_ultrawide_offset(self):
+        image=Image.new('RGB',(3440,1440))
+        image.paste('gray',(440,0,3000,1440))
+        def row(t,x,y):return ([[x,y]]*4,t,.99)
+        engine=Mock(side_effect=[([row('加入战斗',487,40),row('非对称战斗',734,28)],None),
+                                 ([row('X施里芬',274,66)],None),([],None)])
+        review={}
+        self.assertEqual(classify(image,engine,review=review),('queue',(1720,40)))
+        self.assertEqual((review['left_pad'],review['right_pad']),(440,440))
+
     def test_paired_black_bands_only_and_physical_button_offset(self):
         from tools.queue_asymmetric_port import port_letterbox
         frame=Image.new('RGB',(2880,1800))

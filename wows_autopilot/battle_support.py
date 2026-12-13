@@ -1,5 +1,6 @@
 """Structured secondary targeting and consumables, with observed acknowledgments."""
 from copy import deepcopy
+from .viewport_contract import ClientRect, hud_marker_point
 from .consumable_observation import acknowledge_consumable, consumable_trigger
 
 CONSUMABLES={
@@ -132,8 +133,10 @@ class BattleSupport:
         if len(stage)!=1:self.last_secondary_reason='stage_dimensions_unavailable';return None
         dims=stage[0]['data'];width=dims.get('width');height=dims.get('height')
         if not width or not height:self.last_secondary_reason='stage_dimensions_unavailable';return None
-        x=round(target.screen_xy[0]*binding.width/width);y=round((target.screen_xy[1]-25)*binding.height/height)
-        if not 0<=x<binding.width or not 0<=y<binding.height:self.last_secondary_reason='target_outside_window';return None
+        try:
+            x,y=hud_marker_point(target.screen_xy,dims,ClientRect(0,0,binding.width,binding.height))
+        except ValueError:
+            self.last_secondary_reason='target_outside_window';return None
         return {'kind':'secondary_lock','target_id':target.entity_id,'point':[x,y],'camera_view':view,
                 'reason':'near torpedo threat' if emergency(target) else 'secondary target priority'}
 

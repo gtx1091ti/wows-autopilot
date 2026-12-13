@@ -18,7 +18,7 @@ from .weapon_ui import decode_main_ui
 from .main_reload_observation import decode_main_reload
 from .map_projection_calibration import MapProjectionCalibrator
 from .static_map_dimensions import load_default_static_maps
-from .viewport_contract import validate_stage_client_mapping
+from .viewport_contract import hud_marker_ui, validate_stage_client_mapping
 from .camera_response import scope_pixels_per_count
 
 
@@ -647,8 +647,11 @@ class CombatRuntime:
         dims=stage[0] if len(stage)==1 else {}
         width,height=dims.get('width'),dims.get('height')
         if not width or not height:return None
-        x,y=target.screen_xy[0],target.screen_xy[1]-25
-        return target if 0<=x<width and 0<=y<height else None
+        try:
+            hud_marker_ui(target.screen_xy,dims)
+        except ValueError:
+            return None
+        return target
 
     def _torpedo_target(self,decision,proposal):
         """Torpedo target = the strategy's designated target (user rule 2026-12-13), never the

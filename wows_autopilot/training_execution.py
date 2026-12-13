@@ -9,6 +9,7 @@ from math import isclose
 import time
 
 from .navigation_validation import maneuver_only_hold
+from .viewport_contract import ClientRect, hud_marker_point, validate_stage_client_mapping
 from .control_feedback import navigation_interval
 from .observation_expiry import ObservationExpired
 from .training_scope import BoundedTrainingScope
@@ -316,16 +317,10 @@ class TrainingExecutionGate:
                 cameras[0].get('isTactical') is not False or type(cameras[0].get('observedShipId')) is not int or
                 cameras[0].get('observedShipId')!=(frame['own_ship'].get('status') or {}).get('vehicle_id')):
             raise ValueError('secondary target has no coherent current on-screen projection')
-        stage=stages[0];width,height,scale=stage.get('width'),stage.get('height'),stage.get('scale')
-        if (not all(number(v) and v>0 for v in (width,height,scale)) or
-                not isclose(width*scale,binding.width,rel_tol=0.,abs_tol=.01) or
-                not isclose(height*scale,binding.height,rel_tol=0.,abs_tol=.01) or
-                stage.get('widthNotScaled',binding.width)!=binding.width or stage.get('heightNotScaled',binding.height)!=binding.height or
-                not 0<=xy[0]<width or not 0<=xy[1]<height):
-            raise ValueError('secondary screen dimensions differ from original window binding')
+        validate_stage_client_mapping(frame,binding,require_physical=False)
         # Same reviewed marker-relative point used by BattleSupport. This is
         # cursor selection in the current view, never a camera tracking target.
-        expected=(round(xy[0]*binding.width/width),round((xy[1]-25)*binding.height/height))
+        expected=hud_marker_point(xy,stages[0],ClientRect(0,0,binding.width,binding.height))
         point=action.get('point')
         if (not isinstance(point,(list,tuple)) or len(point)!=2 or any(type(v) is not int for v in point) or
                 tuple(point)!=expected or not 0<=expected[0]<binding.width or not 0<=expected[1]<binding.height):

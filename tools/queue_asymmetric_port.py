@@ -6,25 +6,14 @@ sys.path.insert(0,str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import survey_action
 
+from wows_autopilot.viewport_contract import image_content_rect
+
+
 def port_letterbox(image):
-    """Accept only paired full-width black bands enclosing a 16:9 viewport."""
-    import numpy as np
-    w,h=image.size
-    expected=(h-w*9/16)/2
-    if not 8<=expected<=.12*h:
-        return 0,0
-    depth=int(expected)+5
-    def edge(y,step):
-        rgb=np.asarray(image.crop((0,y,w,y+depth)).convert('RGB'))[::step]
-        lit=np.flatnonzero(rgb.max(axis=(1,2))>8)
-        if not len(lit):return None
-        n=int(lit[0])
-        if abs(n-expected)>2 or np.mean(rgb[n:n+3].max(axis=2)>16)<.5:
-            return None
-        return n
-    top,bottom=edge(0,1),edge(h-depth,-1)
-    if top is None or bottom is None or abs(top-bottom)>1:return 0,0
-    return top,bottom
+    """Compatibility accessor for the original vertical-only diagnostics."""
+    rect=image_content_rect(image)
+    return rect.top,image.height-rect.box[3]
+
 
 def classify(image,engine,*,observations=None,review=None):
     import numpy as np
@@ -34,16 +23,18 @@ def classify(image,engine,*,observations=None,review=None):
         review.clear()
         review.update(size=image.size,threshold=.90,regions=[])
     if min(original_width,original_height)<=0:return 'unknown',None
-    top_pad,bottom_pad=port_letterbox(image)
-    if review is not None:review.update(top_pad=top_pad,bottom_pad=bottom_pad)
-    if top_pad:
-        image=image.crop((0,top_pad,original_width,original_height-bottom_pad))
-        original_height=image.height
+    rect=image_content_rect(image)
+    if review is not None:
+        review.update(top_pad=rect.top,bottom_pad=image.height-rect.box[3],
+                      left_pad=rect.left,right_pad=image.width-rect.box[2])
+    if (rect.width,rect.height)!=image.size:
+        image=image.crop(rect.box)
+    original_width,original_height=image.size
     height=1440
     width=max(1,round(original_width*height/original_height))
     image=image.resize((width,height),Image.Resampling.LANCZOS)
     def client(point):
-        return round(point[0]*original_width/width),top_pad+round(point[1]*original_height/height)
+        return rect.client_point(point,(width,height))
     def labels(box):
         x,y,r,b=box
         # Keep text proportions; the queue button is centred, ship panel right anchored.

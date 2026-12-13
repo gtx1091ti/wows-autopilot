@@ -3,12 +3,57 @@ from dataclasses import asdict
 from types import SimpleNamespace as NS
 import unittest
 
-from wows_autopilot.viewport_contract import validate_stage_client_mapping
+from wows_autopilot.viewport_contract import ClientRect, image_content_rect, validate_stage_client_mapping
 from wows_autopilot.windows_input import (
     WindowBinding,Win32Backend,BoundedInput,physical_client_coordinates,absolute_coordinates)
 
 
 class ViewportContractTests(unittest.TestCase):
+    def test_nearest_integer_stage_must_have_both_unscaled_dimensions(self):
+        frame=self.frame(1093,614,1.25)
+        binding=self.binding(1366,768)
+        stage=frame['components']['global']['stage'][0]['data']
+        stage.update(widthNotScaled=1366,heightNotScaled=768)
+        mapping=validate_stage_client_mapping(frame,binding)
+        self.assertTrue(mapping['logical_size_rounded'])
+        self.assertAlmostEqual(mapping['scale_x'],1366/1093)
+        self.assertAlmostEqual(mapping['scale_y'],768/614)
+        for width in (1092,1093.1):
+            stage.update(width=width)
+            with self.assertRaises(ValueError):validate_stage_client_mapping(frame,binding)
+        stage.update(width=1093)
+        del stage['heightNotScaled']
+        with self.assertRaises(ValueError):validate_stage_client_mapping(frame,binding)
+
+    def test_explicit_hud_rect_does_not_establish_3d_view(self):
+        frame=self.frame(1920,1080,1.5)
+        binding=self.binding(2880,1800)
+        with self.assertRaises(ValueError):validate_stage_client_mapping(frame,binding)
+        rect=ClientRect(0,90,2880,1620)
+        mapped=validate_stage_client_mapping(frame,binding,hud_rect=rect)
+        self.assertEqual(mapped['hud_rect_px'],(0,90,2880,1710))
+        self.assertFalse(mapped['render_rect_verified'])
+        self.assertEqual(rect.client_point((960,540),(1920,1080)),(1440,900))
+        with self.assertRaises(ValueError):rect.logical_point((20,30),(1920,1080))
+        with self.assertRaises(ValueError):
+            validate_stage_client_mapping(frame,binding,hud_rect=ClientRect(0,200,2880,1620))
+
+    def test_paired_bands_including_4_3_and_32_9(self):
+        from PIL import Image
+        for size,box in [((640,480),(0,60,640,420)),((2880,1800),(0,90,2880,1710)),
+                         ((3440,1440),(440,0,3000,1440)),((5120,1440),(1280,0,3840,1440))]:
+            image=Image.new('RGB',size)
+            image.paste('gray',box)
+            rect=image_content_rect(image)
+            self.assertEqual(rect.box,box)
+            for u,v in [(0,0),(.5,.5),(.15,.8),(.99,.99)]:
+                pt=(u*1920,v*1080)
+                result=rect.logical_point(rect.client_point(pt,(1920,1080)),(1920,1080))
+                self.assertAlmostEqual(pt[0],result[0],delta=960/rect.width+.00001)
+                self.assertAlmostEqual(pt[1],result[1],delta=540/rect.height+.00001)
+            image.paste('white',(0,0,20,20))
+            self.assertEqual(image_content_rect(image).box,(0,0,*size))
+
     def frame(self,width=1920,height=1080,scale=1):
         return {'session':'s','battle_serial':1,'sequence':10,'components':{'global':{'stage':[
             {'entity_id':9,'data':{'width':width,'height':height,'scale':scale,
