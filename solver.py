@@ -20,13 +20,21 @@ def write(path,data):
 def configure_mods(game):
     build=game/'bin'/BUILD
     if not (build/'bin64/WorldOfWarships64.exe').is_file():raise ValueError('unsupported client build or game root')
-    base=build/'res_mods'
+    install_mod_files(build/'res_mods')
+
+
+def install_mod_files(base, *, backup_existing=True):
     settings=base/'gui/uss_settings.xml'
     src=ROOT/'sandbox'
     files={'PnFMods/TelemetryProbe/Main.py':(src/'TelemetryProbe/Main.py').read_bytes(),
            'PnFMods/AutoTask/Main.py':(src/'AutoTask/Main.py').read_bytes()}
     for p in (src/'AutoTask/gui').rglob('*'):
         if p.is_file():files[p.relative_to(src/'AutoTask').as_posix()]=p.read_bytes()
+    files['gui/uss_settings.xml']=merged_settings(settings)
+    install_probe_files(base,files,src,backup_existing)
+
+
+def merged_settings(settings):
     old=settings.read_bytes() if settings.exists() else DEFAULT_USS
     text=old.decode('utf-8-sig')
     doc=ET.fromstring(text)
@@ -40,7 +48,10 @@ def configure_mods(game):
         if value not in [v.text for v in mods.findall(tag)]:
             text=text.replace('</mods>',f'<{tag}>{value}</{tag}></mods>')
     ET.fromstring(text)
-    files['gui/uss_settings.xml']=text.encode('utf8')
+    return text.encode('utf8')
+
+
+def install_probe_files(base,files,src,backup_existing):
     if not (base/'PnFModsLoader.py').exists():files['PnFModsLoader.py']=b''
     probe=base/'PnFMods/TelemetryProbe'
     fields=json.loads((src/'TelemetryProbe/fields.json').read_bytes())
@@ -56,10 +67,13 @@ def configure_mods(game):
         if not path.exists():before[key]=None
         elif path.read_bytes()!=data:before[key]=path.read_bytes()
     if not before:return
-    backup=ROOT/'install-backups'/str(time.time_ns())
-    for key,data in before.items():
-        if data is not None:write(backup/key,data)
-    write(backup/'created.json',json.dumps([k for k,v in before.items() if v is None]).encode())
+    if backup_existing:
+        backup=ROOT/'install-backups'/str(time.time_ns())
+        for key,data in before.items():
+            if data is not None:write(backup/key,data)
+        write(backup/'created.json',json.dumps([k for k,v in before.items() if v is None]).encode())
+    elif any(data is not None for data in before.values()):
+        raise ValueError('portable staging requires a fresh directory')
     done=[]
     try:
         for key in before:
@@ -129,11 +143,21 @@ def main():
     if args.mode=='setup':
         if not args.game:parser.error('--game required')
         return setup(args.game)
+    if (ROOT/'node.exe').is_file():
+        os.environ['PATH']=str(ROOT)+os.pathsep+os.environ.get('PATH','')
+        game=ROOT.parent
+        if args.mode!='verify' and not (game/'bin'/BUILD/'bin64/WorldOfWarships64.exe').is_file():
+            raise ValueError('Run Install.cmd to install beside the supported game client')
+        os.environ['WOWS_GAME_ROOT']=str(game)
+        if args.mode!='verify':
+            initialize_state()
+    elif CONFIG.is_file():
+        os.environ['WOWS_GAME_ROOT']=json.loads(CONFIG.read_bytes())['game']
     if args.mode=='verify':
         return run([sys.executable,'tools/vm_runtime.py','verify'])
     board=[RUNTIME,'tools/serve_battle_status.py','--listen',args.listen,'--port',str(args.port)]
     if args.mode=='board':return run(board)
-    os.environ['WOWS_GAME_ROOT']=json.loads(CONFIG.read_bytes())['game']
+    if 'WOWS_GAME_ROOT' not in os.environ:raise ValueError('installation missing')
     if args.mode=='client':return run([VISION,'tools/launch_vm_client.py','--ensure-port'])
     import msvcrt
     with (ROOT/'output/service.lock').open('a+b') as lock:

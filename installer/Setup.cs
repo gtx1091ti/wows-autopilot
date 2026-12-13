@@ -1,0 +1,121 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+internal static class Setup {
+    internal static int Client(string game) {
+        if (String.IsNullOrWhiteSpace(game) || !Directory.Exists(Path.Combine(game,"bin"))) return 0;
+        int newest=0;
+        foreach (string folder in Directory.GetDirectories(Path.Combine(game,"bin"))) {
+            int build;
+            if (Int32.TryParse(Path.GetFileName(folder),out build) &&
+                File.Exists(Path.Combine(folder,@"bin64\WorldOfWarships64.exe"))) newest=Math.Max(build,newest);
+        }
+        return newest;
+    }
+    internal static string Detect() {
+        var candidates=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var p in Process.GetProcessesByName("WorldOfWarships64")) {
+            try {
+                var game=new FileInfo(p.MainModule.FileName).Directory.Parent.Parent.Parent.FullName;
+                if(Client(game)>0) return game;
+            } catch(Exception) { }
+        }
+        string saved=Path.Combine(Application.LocalUserAppDataPath,"game.txt");
+        if(File.Exists(saved) && Client(File.ReadAllText(saved))>0) return File.ReadAllText(saved);
+        foreach(var drive in DriveInfo.GetDrives()) {
+            if(drive.DriveType!=DriveType.Fixed || !drive.IsReady) continue;
+            foreach(var folder in new []{@"Games","",@"Program Files (x86)\Steam\steamapps\common",@"SteamLibrary\steamapps\common"})
+            foreach(var name in new []{"World_of_Warships","World of Warships","World_of_Warships_ASIA","World_of_Warships_EU","World_of_Warships_NA"}) {
+                var path=Path.Combine(drive.Name,folder,name);
+                if(Client(path)>0) candidates.Add(path);
+            }
+        }
+        if(candidates.Count==1) foreach(var path in candidates) return path;
+        return "";
+    }
+    internal static string Installed(string game) {
+        var path=Path.Combine(game,"WoWSAutopilot","version.txt");
+        return File.Exists(path)?File.ReadAllText(path).Trim():"";
+    }
+    static void Run(string root,string args) {
+        var start=new ProcessStartInfo(Path.Combine(root,@".venv-runtime\Scripts\python.exe"),"-B portable_service.py "+args);
+        start.WorkingDirectory=root;
+        start.UseShellExecute=false;
+        start.CreateNoWindow=true;
+        start.RedirectStandardOutput=true;
+        start.RedirectStandardError=true;
+        start.EnvironmentVariables["PYTHONUTF8"]="1";
+        start.StandardErrorEncoding=Encoding.UTF8;
+        using(var process=Process.Start(start)) {
+            process.BeginOutputReadLine();
+            string error=process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            if(process.ExitCode!=0) {
+                string log=Path.Combine(Application.LocalUserAppDataPath,"install.log");
+                File.WriteAllText(log,error);
+                throw new IOException("操作失败，请检查游戏是否已退出、目录可写及端口 8766 是否空闲。\n日志位置  "+log);
+            }
+        }
+    }
+    static void Unpack(Stream source,string folder,Action<int> advance) {
+        using(var zip=new ZipArchive(source,ZipArchiveMode.Read)) {
+            int i=0, previous=-1;
+            long total=0;
+            foreach(var item in zip.Entries) {
+                string file=Path.GetFullPath(Path.Combine(folder,item.FullName));
+                if(!file.StartsWith(folder+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) ||
+                   item.FullName.Contains(":") || (total+=item.Length)>4294967296L) throw new IOException("安装包目录异常");
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                item.ExtractToFile(file,false);
+                int pct=++i*100/zip.Entries.Count;
+                if(previous!=pct) advance(previous=pct);
+            }
+        }
+    }
+    internal static string Apply(string game,string mode,Action<string,int> report) {
+        int build=Client(game);
+        if(build<=0) throw new IOException("请选择包含 bin 文件夹的游戏根目录。");
+        string root=Path.Combine(game,"WoWSAutopilot");
+        string current=Installed(game);
+        string version=Channel.VersionText;
+        Channel.Entry cloud=null;
+        bool repair=mode=="repair";
+        if(mode=="update" || build>Channel.Build) {
+            report("正在读取 OneDrive 签名清单",5);
+            cloud=Channel.Latest();
+            version=cloud.version;
+            if(cloud.build!=build) throw new IOException("客户端 "+build+" 仍待适配。当前发布支持 "+cloud.build+"。");
+            if(mode=="update" && current!="" && new Version(current)>=new Version(version))
+                return "已是最新版本  "+current;
+            if(version==Channel.VersionText && mode!="update") cloud=null;
+        } else if(build!=Channel.Build) throw new IOException("此客户端版本暂未适配。");
+        if(Process.GetProcessesByName("WorldOfWarships64").Length>0)
+            throw new IOException("请先退出游戏，再继续安装或迁移。");
+        if(current!="" && new Version(current)>new Version(version)) throw new IOException("已安装更新版本，请使用检查更新。");
+        if(current==version && File.Exists(Path.Combine(root,"portable_service.py"))) {
+            report("正在校验本体并合并港口组件",65);
+            Run(root,"repair");
+        } else {
+            string tmp=Path.Combine(Path.GetTempPath(),"WoWS-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try {
+                string path=Path.Combine(tmp,"release.zip");
+                if(cloud!=null) Channel.Download(cloud,path,p=>report("正在从 OneDrive 下载  "+p+"%",5+p/2));
+                using(Stream input=cloud==null?Channel.Resource("bundle"):File.OpenRead(path))
+                    Unpack(input,tmp,p=>report("正在展开安装文件  "+p+"%",55+p/4));
+                report("正在注册模组、启动沙盘和自动任务",83);
+                Run(Path.Combine(tmp,"WoWSAutopilot"),"install \""+game+"\"");
+            } finally {
+                try {Directory.Delete(tmp,true);} catch(IOException) { }
+            }
+        }
+        File.WriteAllText(Path.Combine(Application.LocalUserAppDataPath,"game.txt"),game);
+        return (repair?"已完成组件迁移与校验":"安装完成")+"   ·   开启游戏，在港口点击「自动任务」";
+    }
+}

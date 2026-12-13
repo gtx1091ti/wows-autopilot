@@ -64,6 +64,46 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual({p.name for p in root.rglob('*') if p.is_file()},{REPLAY,'previous.json'})
             with self.assertRaises(ValueError):compact(root,probe,'../'+key,set())
 
+    @unittest.skipUnless(__import__('sys').platform == 'win32','Windows installer')
+    def test_idle_daemon_does_not_need_status_churn(self):
+        import os
+        import portable_service
+        from io import BytesIO
+        with tempfile.TemporaryDirectory() as folder:
+            status=Path(folder)/'state.json'
+            status.write_text('{"daemon_pid": 55}')
+            os.utime(status,(100,100))
+            with patch.object(portable_service,'STATUS',status), \
+                    patch('tools.auto_task_daemon.process_path',return_value=str(portable_service.PYTHON)) as path, \
+                    patch('urllib.request.urlopen',return_value=BytesIO(b'[]')):
+                self.assertTrue(portable_service.ready())
+                self.assertFalse(portable_service.ready(101))
+                path.return_value = str(Path(folder)/'other.exe')
+                self.assertFalse(portable_service.ready())
+
+    def test_permanent_replay_survives_reinstall_and_is_visible_to_board(self):
+        from tools.serve_battle_status import replay_path,archive_for
+        with tempfile.TemporaryDirectory() as temp, patch.dict('os.environ', WOWS_GAME_ROOT=temp):
+            game=Path(temp)
+            root=game/'bin'/solver.BUILD/'res_mods'/'WoWSAutopilot'
+            key='asymmetric-battle-20261213T115027406615Z'
+            folder=root/'evidence/telemetry/trials'/key
+            folder.mkdir(parents=True)
+            with SandboxReplayWriter(folder/REPLAY) as writer:
+                writer.write_frame({'capture_id':key,'source_frame':7})
+            finalize_archive(folder)
+            archive=game/'replays'/'WoWSAutopilot'/(key+'.jsonl.gz')
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b'another replay')
+            with self.assertRaises(FileExistsError):
+                compact(root,game/'probe',key,set())
+            self.assertEqual(archive.read_bytes(),b'another replay')
+            archive.unlink()
+            self.assertEqual(compact(root,game/'probe',key,set()),1)
+            self.assertFalse(folder.exists())
+            self.assertEqual(replay_path(key),archive)
+            self.assertEqual(archive_for(archive).frame(0)['source_frame'],7)
+
     def test_setup_warms_both_terrain_views(self):
         from wows_autopilot.alpha_capsule import _gap
         solver.warm_cache()

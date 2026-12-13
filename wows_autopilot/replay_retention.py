@@ -87,6 +87,33 @@ def compact(root, probe, capture, existing_packed):
               path.name not in ('battle-archive-manifest.json','storage-compression.json')]
     if extras:
         raise ValueError('unrecognized file added after archive seal')
+    from .runtime_paths import replay_directory
+    store = replay_directory()
+    if store is not None:
+        store.mkdir(parents=True, exist_ok=True)
+        permanent = store / (capture + '.jsonl.gz')
+        if permanent.is_symlink():
+            raise FileExistsError(permanent)
+        # Publish a complete file before retiring the working copy. Both the
+        # portable package and the game replay directory normally share NTFS.
+        import os
+        try:
+            os.link(replay, permanent)
+        except FileExistsError:
+            if digest(permanent)!=manifest['files'][REPLAY]['sha256']:
+                raise FileExistsError(permanent)
+        except OSError:
+            import shutil
+            import tempfile
+            with tempfile.NamedTemporaryFile(dir=store,delete=False) as tmp:
+                part=Path(tmp.name)
+            try:
+                shutil.copyfile(replay,part)
+                if digest(part)!=manifest['files'][REPLAY]['sha256']:
+                    raise ValueError('replay copy changed')
+                part.rename(permanent)
+            finally:
+                part.unlink(missing_ok=True)
     status = probe/f'journal-{capture}-status.json'
     journals = [probe/f'journal-{capture}-{suffix}' for suffix in ('full.jsonl','projection.jsonl')]
     journals.append(probe/f'terminal-journal-{capture}.jsonl')
@@ -113,4 +140,7 @@ def compact(root, probe, capture, existing_packed):
         path=packed/name
         if re.fullmatch(r'[0-9a-f]{64}\.bin',name) and not path.is_symlink() and digest(path)==path.stem:
             path.unlink()
+    if store is not None:
+        replay.unlink()
+        folder.rmdir()
     return count

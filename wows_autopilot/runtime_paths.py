@@ -12,6 +12,12 @@ def game_root():
     return root
 
 
+def replay_directory():
+    if 'WOWS_GAME_ROOT' in os.environ:
+        return game_root() / 'replays' / 'WoWSAutopilot'
+    return None
+
+
 def build_directory():
     return game_root() / 'bin' / BUILD
 

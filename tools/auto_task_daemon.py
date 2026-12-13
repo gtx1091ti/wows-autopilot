@@ -563,7 +563,7 @@ class Daemon:
                 self.card_written, self.last_card = time.monotonic(), text
             except OSError:
                 pass
-        status = dict(card=text, task=self.task, result=self.result, mod_state=state,
+        status = dict(daemon_pid=os.getpid(), card=text, task=self.task, result=self.result, mod_state=state,
                       game_window=int(window[0]) if window else None, run=self.child_kind,
                       run_pid=self.child.pid if self.child else None, consecutive_failures=self.failures,
                       focus_restores=self.focus_restores, events=self.events)
@@ -573,8 +573,15 @@ class Daemon:
 
     def run(self):
         self.note('daemon_start', state_file=str(STATE), operator_input=self.operator_error or 'hooked')
+        shutdown = ROOT/'output/installer-stop.json'
         while True:
             try:
+                if shutdown.exists():
+                    request = read_json(shutdown) or {}
+                    shutdown.unlink(missing_ok=True)
+                    if (request.get('pid') == os.getpid() and self.task is None
+                            and self.child is None and game_window() is None):
+                        return
                 self.publish(*self.step())
             except Exception as error:  # the daemon itself never exits on a step failure
                 self.note('daemon_step_error', error=repr(error))

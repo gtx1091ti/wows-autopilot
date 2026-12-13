@@ -1,0 +1,47 @@
+param(
+    [Parameter(Mandatory=$true)][string]$Rclone,
+    [Parameter(Mandatory=$true)][string]$Config,
+    [Parameter(Mandatory=$true)][string]$Remote,
+    [Parameter(Mandatory=$true)][string]$Package,
+    [Parameter(Mandatory=$true)][version]$Version,
+    [Parameter(Mandatory=$true)][int]$Build
+)
+$ErrorActionPreference='Stop'
+if($Remote -notmatch '^[\w-]+:WoWS-Mod-Releases/Autopilot$'){throw 'Use the dedicated Autopilot channel.'}
+function Invoke-Cloud([string[]]$Options) {
+    $reply = & $Rclone --config $Config @Options
+    if($LASTEXITCODE){throw ('OneDrive operation failed: '+$Options[0])}
+    return $reply
+}
+function Get-Share([string]$Path) {
+    $link = Invoke-Cloud @('link',$Path,'--onedrive-link-type','view','--onedrive-link-scope','anonymous')
+    if ($link -notmatch '^https://(1drv.ms|onedrive.live.com)/'){throw 'Invalid public link'}
+    return $link.Trim()
+}
+Add-Type -AssemblyName System.Security
+$private = Join-Path $env:LOCALAPPDATA 'WoWS-Mod-Publisher'
+$lock = [IO.File]::Open((Join-Path $private 'publish.lock'),'OpenOrCreate','ReadWrite','None')
+$rsa = [Security.Cryptography.RSACryptoServiceProvider]::new(3072)
+$rsa.PersistKeyInCsp = $false
+try {
+    $raw = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes((Join-Path $private 'signing-key.dpapi')),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+    $rsa.FromXmlString([Text.Encoding]::UTF8.GetString($raw))
+    $pin = Get-Content (Join-Path $PSScriptRoot 'channel.json') -Raw | ConvertFrom-Json
+    if ($rsa.ToXmlString($false) -cne $pin.key) {throw 'Publisher mismatch'}
+    $hash = (Get-FileHash $Package -Algorithm SHA256).Hash.ToLowerInvariant()
+    $path = "$Remote/packages/$hash.zip"
+    Invoke-Cloud @('copyto',$Package,$path) | Out-Null
+    $entry = @{channel='wows-autopilot';schema=1;version=$Version.ToString();build=$Build;sha256=$hash;bytes=(Get-Item $Package).Length;url=(Get-Share $path)}
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($entry | ConvertTo-Json -Compress))
+    $signature=$rsa.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $envelope=@{payload=[Convert]::ToBase64String($bytes);signature=[Convert]::ToBase64String($signature)}
+    $catalog=Join-Path (Split-Path $Package -Parent) 'latest.json'
+    [IO.File]::WriteAllText($catalog,($envelope | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+    Invoke-Cloud @('copyto',$catalog,"$Remote/latest.json") | Out-Null
+    $link=Get-Share "$Remote/latest.json"
+    if ($pin.url -and $pin.url -cne $link) {throw 'Channel share changed'}
+    $link
+} finally {
+    $rsa.Dispose()
+    $lock.Dispose()
+}
