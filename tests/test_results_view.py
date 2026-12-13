@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 from PIL import Image
 
-from wows_autopilot.results_view import button_regions, check_pair, scan_buttons
+from wows_autopilot.results_view import button_regions, check_pair, scan_buttons, scan_results
 
 
 class ResultButtonTests(TestCase):
@@ -39,6 +39,45 @@ class ResultButtonTests(TestCase):
         stage=self.sample['changes'][-1]['fields']['stage']['rows'][0]
         stage.update(width=1536,height=864,scale=1.25)
         self.assertIsNone(button_regions(self.sample,self.binding))
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_adaptive_result_crops_use_measured_component_and_return_label(self):
+        from tests.test_viewport_matrix import SIZES,SCALES
+        for w,h in SIZES:
+            for scale in SCALES:
+                with self.subTest(size=(w,h),scale=scale):
+                    stage=self.sample['changes'][-1]['fields']['stage']['rows'][0]
+                    self.binding.width,self.binding.height=w,h
+                    stage.update(width=round(w/scale),height=round(h/scale),scale=scale,
+                                 widthNotScaled=w,heightNotScaled=h)
+                    s=min(w/1920,h/1080)
+                    x,y=w/2+622*s,h-80*s
+                    def grab(r):
+                        self.assertLess(r.height,h/2)
+                        im=Image.new('RGB',(r.width,r.height))
+                        left,top=round(x-73*s)-r.left,round(y-15*s)-r.top
+                        im.paste((180,60,0),(left,top,left+round(146*s),top+round(31*s)))
+                        return im
+                    engine=Mock(side_effect=[([([[114,56]]*4,'继续战斗!',.85)],None),
+                                             ([([[120,56]]*4,'回到港口',.85)],None)])
+                    found=scan_results(grab,engine,self.sample,self.binding)
+                    self.assertTrue(found)
+                    self.assertLessEqual(abs(found[0][1][0]-x),6*s+1)
+                    self.assertLessEqual(abs(found[0][1][1]-y),2)
+                    self.assertEqual(engine.call_count,2)
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_other_results_never_authorize_a_label_without_geometry(self):
+        engine=Mock()
+        self.binding.width=1600
+        self.binding.height=900
+        grab=Mock()
+        self.assertFalse(scan_results(grab,engine,self.sample,self.binding))
+        grab.assert_not_called()
+        self.sample['changes'][-1]['fields']['stage']['rows'][0].update(
+            width=1600,height=900,widthNotScaled=1600,heightNotScaled=900)
+        self.assertFalse(scan_results(lambda r:Image.new('RGB',(r.width,r.height)),engine,self.sample,self.binding))
+        engine.assert_not_called()
 
     @skipUnless(find_spec('cv2'),'packaged vision environment')
     def test_native_resolution_regions_are_sufficient_and_low_confidence_fails(self):

@@ -166,6 +166,9 @@ class Win32Backend:
             ('GetWindowThreadProcessId', [C.c_void_p, C.POINTER(DWORD)], DWORD),
             ('GetClientRect', [C.c_void_p, C.POINTER(RECT)], C.c_int),
             ('ClientToScreen', [C.c_void_p, C.POINTER(POINT)], C.c_int),
+            ('GetCursorPos', [C.POINTER(POINT)], C.c_int),
+            ('WindowFromPoint', [POINT], C.c_void_p),
+            ('GetAncestor', [C.c_void_p, C.c_uint], C.c_void_p),
             ('GetSystemMetrics', [C.c_int], C.c_int),
             ('MapVirtualKeyW', [C.c_uint, C.c_uint], C.c_uint),
             ('SendInput', [C.c_uint, C.POINTER(INPUT), C.c_int], C.c_uint),
@@ -298,6 +301,21 @@ class Win32Backend:
         restored=wait_iconic(False)
         if restored and self.user.GetForegroundWindow()!=b.hwnd:self.user.SetForegroundWindow(b.hwnd)
         return dict(attempted=True,minimized=minimized,restored=restored,before=before,after=self.keyboard_focus())
+
+    def menu_cursor_matches(self, position):
+        """Check a physical menu point against the current window, including occlusion."""
+        hwnd=self.binding.hwnd
+        with self._coordinate_context():
+            expected=POINT(*position)
+            actual=POINT()
+            if not self.user.ClientToScreen(hwnd,C.byref(expected)) or not self.user.GetCursorPos(C.byref(actual)):
+                raise RuntimeError('cannot verify menu cursor')
+            if abs(actual.x-expected.x)>1 or abs(actual.y-expected.y)>1:
+                return False
+            child=self.user.WindowFromPoint(actual)
+            if not child or self.user.GetAncestor(child,2)!=hwnd:
+                raise InputFocusUnavailable('menu point covered by another window')
+            return True
 
     def send(self, event, *values):
         packet = INPUT()
@@ -696,3 +714,30 @@ are always attempted even after focus loss to avoid leaving a modifier held.
     def stop(self):
         self.cancel.set()  # active pulse checks every 10 ms and releases in finally
         self._drain_pulses()
+
+
+class MenuInput(BoundedInput):
+    """Absolute menu controls only. Never retry a move or click after uncertain delivery."""
+
+    def click(self, position, *, before_press=None):
+        if len(position)!=2 or any(type(v) is not int for v in position):
+            raise ValueError('integer menu position required')
+        position=tuple(position)
+
+        def perform():
+            self.backend.send('move_absolute',*position)
+            deadline=self.clock()+.25
+            while not self.backend.menu_cursor_matches(position):
+                if self.clock()>=deadline:
+                    raise RuntimeError('menu cursor did not arrive; no press issued')
+                self._wait(.01)
+            # Let the UI process the hover separately from the button down.
+            self._wait(.12)
+            if before_press is not None:before_press()
+            def settled():
+                if not self.backend.menu_cursor_matches(position):
+                    raise RuntimeError('menu cursor moved before press; no press issued')
+            self._down('mouse','left',settled)
+            self._wait(.08)
+
+        self._action(perform)

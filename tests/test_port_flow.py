@@ -32,6 +32,17 @@ class FlowTests(unittest.TestCase):
         self.receipt=self.root/'attempt.json'
         self.visual=Mock(return_value=('queue',(960,30)))
 
+    def test_hover_recheck_is_read_only_and_rejects_a_new_overlay(self):
+        action=('queue',(960,30))
+        self.publish()
+        self.flow.observe(self.visual)
+        self.publish()
+        self.assertEqual(self.flow.observe(self.visual),action)
+        self.flow.guard(action)
+        self.flow.recheck(action)
+        self.publish('hidden')
+        with self.assertRaisesRegex(RuntimeError,'port state changed'):self.flow.recheck(action)
+
     def publish(self,phase='port', *,session=0,age=0,change=None):
         self.seq+=1
         rows=deepcopy(self.sample['changes'][:1 if phase=='daily' else 2])

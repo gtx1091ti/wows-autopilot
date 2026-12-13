@@ -2,9 +2,8 @@
 from .viewport_contract import ClientRect, validate_stage_client_mapping
 
 
-def button_regions(snapshot,binding):
-    """Only reuse the two measured regions with the matching full-client UI."""
-    if not snapshot or snapshot.get('in_battle') is not False:
+def _layout(snapshot,binding):
+    if not snapshot or snapshot.get('in_battle') is not False or not snapshot.get('changes'):
         return None
     fields=snapshot['changes'][-1]['fields']
     stage=fields.get('stage') or {}
@@ -12,12 +11,74 @@ def button_regions(snapshot,binding):
         return None
     raw=stage['rows'][0]
     try:
-        m=validate_stage_client_mapping({'components':{'global':{'stage':[{'data':raw}]}}},binding)
+        return validate_stage_client_mapping({'components':{'global':{'stage':[{'data':raw}]}}},binding)
     except ValueError:
         return None
+
+
+def button_regions(snapshot,binding):
+    """Only reuse the two measured regions with the matching full-client UI."""
+    m=_layout(snapshot,binding)
+    if not m:return None
     if (m['stage_width_ui'],m['stage_height_ui'],m['ui_to_client_scale'])!=(1920,1080,1):
         return None
     return ClientRect(1464,944,236,94),ClientRect(840,944,240,94)
+
+
+def scan_results(grab,engine,snapshot,binding):
+    """On other displays locate the physical button before OCR of two small tiles.
+
+    Layout hypotheses restrict the search only. A hypothesis alone cannot supply
+    a point to press. Require exactly one matching component and both labels.
+    """
+    native=button_regions(snapshot,binding)
+    if native:return scan_buttons(grab,engine,native)
+    m=_layout(snapshot,binding)
+    if not m:return []
+    import cv2
+    import numpy as np
+    from PIL import Image
+    w,h=binding.width,binding.height
+    fit=min(w/1920,h/1080)
+    scales={s for s in (fit,m['ui_to_client_scale']) if 1/3<=s<=min(6,w/480,h/260)}
+    if not scales:return []
+    depth=min(h//3,round(136*max(scales)))
+    strip=ClientRect(w//2,h-depth,w-w//2,depth)
+    tile=grab(strip)
+    if tile.size!=(strip.width,strip.height):return []
+    mask=cv2.inRange(np.asarray(tile.convert('RGB')),(140,35,0),(245,115,50))
+    matches=[]
+    for x,y,bw,bh,area in cv2.connectedComponentsWithStats(mask)[2][1:].tolist():
+        if bw<44 or bh<9 or area<.60*bw*bh:continue
+        cx,cy=strip.left+x+bw/2,strip.top+y+bh/2
+        for s in sorted(scales,key=lambda s:abs(bw/s-146)):
+            if not (138<=bw/s<=154 and 27<=bh/s<=35 and abs((h-cy)/s-80)<=6):continue
+            anchors=(w/2+622*s,w-338*s)
+            if min(abs(cx-a) for a in anchors)>6*s or cx-w/2<240*s:continue
+            matches.append((cx,cy,s))
+            break
+    if len(matches)!=1:return []
+    cx,cy,s=matches[0]
+    # The reference points are bottom-anchored. Crop locally, undo the
+    # uniform scale for recognition, then map the recognized point back.
+    reference=(ClientRect(1464,944,236,94),ClientRect(840,944,240,94))
+    physical=[]
+    for center,rect in zip((cx,w/2),reference):
+        left,top=round(center-rect.width*s/2),round(cy-56*s)
+        width,height=round(rect.width*s),round(rect.height*s)
+        if left<0 or top<0 or left+width>w or top+height>h:return []
+        physical.append(ClientRect(left,top,width,height))
+    def normalized(rect):
+        region=physical[reference.index(rect)]
+        crop=grab(region)
+        if crop.size!=(region.width,region.height):return None
+        return crop.resize((rect.width,rect.height),Image.Resampling.LANCZOS)
+    checked=scan_buttons(normalized,engine,reference)
+    if not checked:return []
+    label,(u,v)=checked[0]
+    origin=reference[0]
+    point=physical[0].client_point((u-origin.left,v-origin.top),(origin.width,origin.height))
+    return [(label,point)]
 
 
 def check_pair(labels,buttons,regions):
@@ -60,7 +121,7 @@ def scan_buttons(grab,engine,regions):
     buttons=[]
     for i,rect in enumerate(regions):
         tile=grab(rect)
-        if tile.size!=(rect.width,rect.height):
+        if tile is None or tile.size!=(rect.width,rect.height):
             return []
         img=np.asarray(tile.convert('RGB'))[:,:,::-1].copy()
         if i==0:

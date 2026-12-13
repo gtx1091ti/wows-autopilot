@@ -25,7 +25,7 @@ from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal
 from wows_autopilot.runtime_paths import probe_directory
-from wows_autopilot.results_view import button_regions, scan_buttons
+from wows_autopilot.results_view import scan_results
 
 NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
 LEAVE = re.compile(r'^(?:返回港口|回到港口|离开战斗|退出战斗)$')
@@ -72,13 +72,13 @@ def main():
     import numpy as np
     from PIL import ImageGrab
     from rapidocr_onnxruntime import RapidOCR
-    from wows_autopilot.windows_input import BoundedInput, Win32Backend, WindowBinding, POINT, physical_client_coordinates
+    from wows_autopilot.windows_input import MenuInput, Win32Backend, WindowBinding, POINT, physical_client_coordinates
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     folder = args.evidence or ROOT / 'output/auto-task' / ('dead-exit-' + stamp)
     folder.mkdir(parents=True, exist_ok=True)
     backend = Win32Backend(WindowBinding(**json.loads((ROOT / 'evidence/live-window.json').read_bytes())),
                            stop_on_escape=args.results_only is not None).after_client_reload()
-    io = BoundedInput(backend)
+    io = MenuInput(backend)
     engine = RapidOCR(use_angle_cls=False)
     steps = []
     flow = PortFlow.installed(probe_directory())
@@ -106,8 +106,7 @@ def main():
         io.check()
         point = POINT(0, 0)
         bound = backend.binding
-        regions=button_regions(latest,bound) if args.results_only is not None else None
-        if regions:
+        if args.results_only is not None:
             def grab(rect):
                 io.check()
                 with physical_client_coordinates(backend.user):
@@ -118,7 +117,7 @@ def main():
                                         all_screens=True)
                     io.check()
                     return tile
-            lines=scan_buttons(grab,engine,regions)
+            lines=scan_results(grab,engine,latest,bound)
             steps.append(dict(step=name,button_pair=bool(lines),observation=observe_phase()))
             return lines
         with physical_client_coordinates(backend.user):
@@ -166,8 +165,17 @@ def main():
             if review(current,serial=serial,now=time.time(),build=flow.build):
                 return current[0]
             return None
+        def click_again(point):
+            origin=latest
+            def recheck():
+                current=check_screen()
+                if (not current or current['session']!=origin['session']
+                        or current['seq']<origin['seq'] or current['changes'][-1]['seq']!=origin['changes'][-1]['seq']):
+                    raise RuntimeError('results changed during hover; no press issued')
+            io.click(point,before_press=recheck)
+            result['cursor_verified_input_inserted']=True
         if args.results_only is not None:
-            result['state']=request_again(read_screen,check_screen,io.click)
+            result['state']=request_again(read_screen,check_screen,click_again)
             result['next_battle']=result['state']=='requested'
             return 0 if result['next_battle'] else 2
         lines = observe('screen')
@@ -186,7 +194,7 @@ def main():
             result['state'] = 'no_exit_button'
             return 2
         if flow is not None and NEXT.fullmatch(choice[0]):
-            result['state']=request_again(read_screen,check_screen,io.click)
+            result['state']=request_again(read_screen,check_screen,click_again)
             result['next_battle']=result['state']=='requested'
             return 0 if result['next_battle'] else 2
         guard()

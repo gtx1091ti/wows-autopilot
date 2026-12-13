@@ -136,6 +136,25 @@ class PhysicalWindowCoordinateTests(unittest.TestCase):
         backend.kernel=NS(OpenProcess=lambda *args:1,QueryFullProcessImageNameW=executable,CloseHandle=lambda handle:1)
         return backend,state
 
+    def test_menu_cursor_checks_physical_origin_and_occlusion(self):
+        backend,state=self.backend()
+        state.origin=(-1600,144)
+        def cursor(pointer):
+            self.assertEqual(state.context,-4)
+            pointer._obj.x=-1000
+            pointer._obj.y=444
+            return 1
+        backend.user.GetCursorPos=cursor
+        backend.user.WindowFromPoint=lambda pt:444
+        backend.user.GetAncestor=lambda hwnd,kind:123
+        self.assertTrue(backend.menu_cursor_matches((600,300)))
+        self.assertTrue(backend.menu_cursor_matches((601,299)))
+        self.assertFalse(backend.menu_cursor_matches((602,300)))
+        backend.user.GetAncestor=lambda hwnd,kind:987
+        with self.assertRaisesRegex(RuntimeError,'covered'):backend.menu_cursor_matches((600,300))
+        self.assertEqual(state.context,1)
+        self.assertEqual(state.events,[])
+
     def test_translation_is_resolved_each_time_in_physical_coordinates_and_context_restored(self):
         backend,state=self.backend();backend.assert_target()
         backend.send('move_absolute',600,300)

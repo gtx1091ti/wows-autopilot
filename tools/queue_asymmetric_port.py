@@ -263,12 +263,12 @@ def run(capture,source):
     def stage(name):
         print('[port]',name,flush=True,file=sys.stderr)
     stage('load window binding')
-    from wows_autopilot.windows_input import BoundedInput,Win32Backend,WindowBinding
+    from wows_autopilot.windows_input import MenuInput,Win32Backend,WindowBinding
     plan=json.loads((ROOT/'output/asymmetric-battle-staged-plan.json').read_bytes())
     if plan['capture_id']!=capture or plan.get('deployed') is not True or plan.get('status')=='cancelled_before_start':
         raise ValueError('a matching deployed asymmetric stage is required')
     backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),stop_on_escape=True).after_client_reload()
-    io=BoundedInput(backend)
+    io=MenuInput(backend)
     folder=ROOT/'evidence/telemetry/trials'/capture;receipt=folder/'port-queue-attempt.json'
     def check():
         io.check()
@@ -295,10 +295,10 @@ def run(capture,source):
 
 def return_only(source,*,timeout=30):
     """Leave a verified results screen and stop in port. Never arm a queue."""
-    from wows_autopilot.windows_input import BoundedInput,Win32Backend,WindowBinding
+    from wows_autopilot.windows_input import MenuInput,Win32Backend,WindowBinding
     backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),
                          stop_on_escape=True).after_client_reload()
-    io=BoundedInput(backend)
+    io=MenuInput(backend)
     def check():
         io.check()
         state=json.loads((source.parent/'AutoTask'/'auto-task.json').read_bytes())
@@ -336,9 +336,13 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
             if time.monotonic()>=deadline:break
             if action==previous and action[0]!='unknown':
                 kind,point=action
+                before_press=check
                 if flow is not None:
                     check()
                     flow.guard(action)
+                    def before_press():
+                        check()
+                        flow.recheck(action)
                 if kind=='clear_hover':
                     if not hover_cleared:
                         check()
@@ -349,10 +353,10 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                         continue
                 elif kind=='dismiss_survey' and not survey_closed:
                     # Never select a rating or submit an opinion for the user.
-                    io.click(point,before_press=check)
+                    io.click(point,before_press=before_press)
                     survey_closed=True;previous=None;time.sleep(.5);continue
                 elif kind=='daily_return' and flow is not None:
-                    io.click(point,before_press=check)
+                    io.click(point,before_press=before_press)
                     previous=None;time.sleep(.5);continue
                 elif kind=='queue':
                     if return_only:
@@ -360,10 +364,10 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                         return
                     # Reserve before mouse-down: an ambiguous click cannot be repeated on retry.
                     with receipt.open('x',encoding='utf8') as fp:json.dump({'capture_id':capture,'point':point,'state':'reserved'},fp)
-                    io.click(point,before_press=check)
+                    io.click(point,before_press=before_press)
                     return
                 elif kind=='return' and not returned:
-                    io.click(point,before_press=check)
+                    io.click(point,before_press=before_press)
                     returned=True;previous=None;time.sleep(.5);continue
             previous=action;time.sleep(.15)
         raise TimeoutError('verified Schlieffen/asymmetric port button was not observed')

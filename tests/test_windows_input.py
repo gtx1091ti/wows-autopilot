@@ -1,7 +1,7 @@
 import ctypes
 import unittest
 
-from wows_autopilot.windows_input import BoundedInput, INPUT, absolute_coordinates
+from wows_autopilot.windows_input import BoundedInput, MenuInput, INPUT, absolute_coordinates
 
 
 class FakeBackend:
@@ -32,6 +32,40 @@ class Clock:
 
 
 class NativeInputTests(unittest.TestCase):
+    def test_only_menu_waits_for_verified_position_and_separate_hover(self):
+        clock=Clock()
+        backend=FakeBackend()
+        observed=[]
+        def matches(point):
+            self.assertEqual(point,(1578,1000))
+            observed.append(clock.now)
+            return clock.now>=.04
+        backend.menu_cursor_matches=matches
+        io=MenuInput(backend,clock=lambda:clock.now,sleep=clock.sleep)
+        io.click((1578,1000),before_press=lambda:backend.events.append(('rechecked',)))
+        self.assertEqual(backend.events,[('move_absolute',1578,1000),('rechecked',),('mouse_down','left'),('mouse_up','left')])
+        self.assertGreaterEqual(observed[-1]-observed[-2],.119)
+        self.assertGreaterEqual(clock.now-observed[-1],.079)
+
+    def test_menu_never_presses_or_repositions_on_lost_cursor(self):
+        for arrives in (False,True):
+            clock=Clock()
+            backend=FakeBackend()
+            backend.menu_cursor_matches=lambda p:arrives and clock.now<.1
+            io=MenuInput(backend,clock=lambda:clock.now,sleep=clock.sleep)
+            with self.assertRaisesRegex(RuntimeError,'no press issued'):io.click((1578,1000))
+            self.assertLess(clock.now,.27)
+            self.assertEqual(backend.events,[('move_absolute',1578,1000)])
+            self.assertFalse(io.held)
+
+    def test_menu_checks_focus_while_waiting(self):
+        backend=FakeBackend()
+        clock=Clock(lambda:setattr(backend,'focused',False))
+        backend.menu_cursor_matches=lambda p:True
+        io=MenuInput(backend,clock=lambda:clock.now,sleep=clock.sleep)
+        with self.assertRaisesRegex(RuntimeError,'focus lost'):io.click((200,250))
+        self.assertEqual(backend.events,[('move_absolute',200,250)])
+
     def test_priority_click_separates_hover_down_and_modifier_release(self):
         clock=Clock();backend=FakeBackend();times={}
         send=backend.send

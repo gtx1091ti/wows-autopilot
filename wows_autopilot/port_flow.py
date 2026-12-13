@@ -126,10 +126,14 @@ class PortFlow:
         self.accepted = signature,action
         return action
 
-    def guard(self, action):
+    def recheck(self, action):
         current = self.read()
         if current is None or self.accepted != (self.signature(current[1]),action):
             raise RuntimeError('port state changed before action')
+        return current
+
+    def guard(self, action):
+        current=self.recheck(action)
         if action[0]=='daily_return':
             if self.returned:
                 raise RuntimeError('already requested daily return')
