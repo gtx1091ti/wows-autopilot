@@ -1,0 +1,84 @@
+{
+  "source": "Shards 25 km perturbed closed-loop simulation, first braking command; all 730 legacy states reproduced exactly",
+  "parameters": {
+    "equilibrium_knots": [
+      -13.368510162898,
+      0.0,
+      8.506876262947053,
+      17.013752525894105,
+      25.520628788841158,
+      34.02750505178821
+    ],
+    "acceleration_tau": 5.9200393964399805,
+    "braking_tau": 9.0,
+    "km_per_second_per_knot": 0.0026854,
+    "rudder_rate_per_second": 0.12404942965779467,
+    "yaw_tau": 0.2868673019101249,
+    "turning_radius_km": 0.97,
+    "steering_calibrated": false,
+    "acceleration_limit_knots_s": 1.2170509141883836,
+    "braking_constant_knots_s": 0.10000000000808448,
+    "braking_linear_per_second": 0.054789410898522156,
+    "full_rudder_speed_loss": 0.25,
+    "rudder_exponent": 1.1494525673163363,
+    "course_lag_seconds": 2.4977213359077317,
+    "propulsion": {
+      "max_forward": 34.02750505178821,
+      "max_reverse": 13.368510162898,
+      "power_forward": 1.7715541808270048,
+      "power_reverse": 0.43041752802339495,
+      "spool_forward": 12.597217073788958,
+      "spool_reverse": 8.116039074744481,
+      "boost_forward": 2.5,
+      "boost_reverse": 2.5,
+      "boost_limit_forward": 6.0,
+      "boost_limit_reverse": 6.0
+    },
+    "max_rudder_angle_deg": 30.0
+  },
+  "kinematics": {
+    "turning_radius_km": 0.9816182283677684,
+    "yaw_tau_s": 0.5584007404948294,
+    "yaw_gain_saturation_knots": 16.880277464849353,
+    "low_speed_yaw_power": 0.4471288197764707,
+    "rudder_exponent_at_full_speed": 0.9537893093230118,
+    "km_per_second_per_knot": 0.0026854,
+    "additional_low_speed_exponent": 0.0,
+    "course_lag_s": 2.5,
+    "course_lag_base_s": 0.11744761587600602,
+    "course_lag_at_30kn_s": 3.0263995324497897,
+    "course_lag_speed_power": 2.9565977545019777,
+    "course_slip_tau_s": 1.1770301042003772,
+    "turn_drag_loss": 0.26244531754242884,
+    "turn_drag_exponent": 0.3240406030003125,
+    "turn_drag_tau_s": 0.39488051986334577,
+    "cruise_turn_compensation": 1.0,
+    "braking_turn_drag_fraction": 0.08689253271665463
+  },
+  "initial": {
+    "x": 9.156278147638831,
+    "north": -7.2113485181293475,
+    "heading_deg": 224.96771338197476,
+    "speed_knots": 24.15164937937311,
+    "rudder_fraction": 0.1240494296577947,
+    "yaw_rate_deg_s": 0.2502853685761314,
+    "engine_power": 1.1191053848162529,
+    "engine_previous_gear": 3,
+    "engine_downshift": false,
+    "course_slip_deg": -0.2320728527006648,
+    "turn_drag_fraction": 0.43263259444481617,
+    "engine_cruising": true
+  },
+  "current": {
+    "telegraph": 3,
+    "rudder": 1
+  },
+  "goal": [
+    8.38864624638427,
+    -7.969248490457835
+  ],
+  "reserve_km": 0.055,
+  "allowance_km": 0.075,
+  "plant_radius_factor": 0.95,
+  "plant_drag_factor": 1.05
+}

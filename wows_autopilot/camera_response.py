@@ -1,0 +1,44 @@
+"""Mode-specific screen error to mouse displacement; no input or feedback loop."""
+from math import atan,tan,isfinite,isclose,pi
+
+def wide_mouse_counts(error_pixels,stage_size,frustum_angle,calibration):
+    if not all(isfinite(v) for v in (*error_pixels,*stage_size,frustum_angle)) or min(stage_size)<=0 or not 0<frustum_angle<pi:
+        raise ValueError('invalid camera geometry')
+    if calibration.get('mode')!='wide':raise ValueError('wide response calibration required')
+    focal=stage_size[0]/2/tan(frustum_angle/2)
+    result=[]
+    for axis,error in zip(('x','y'),error_pixels):
+        response=calibration['axes'][axis]['radians_per_count']
+        if not isfinite(response) or response<=0:raise ValueError('invalid angular camera response')
+        result.append(atan(error/focal)/response)
+    return tuple(result)
+
+
+def scope_pixels_per_count(stage_size,frustum_angle,reference):
+    """Rescale a reviewed scope gain in UI units at the SAME magnification.
+
+    This is a same-native-sensitivity transfer hypothesis, not a live viewport
+    calibration. Physical client/window pixels do not enter the calculation.
+    Both axes use the horizontal-FOV focal length (square UI pixel model), so
+    changing height alone moves the principal point, not the vertical gain.
+    A different scope FOV may change native zoom sensitivity and is rejected.
+    """
+    def positive(value):return type(value) in (int,float) and isfinite(value) and value>0
+    def pair(value):return isinstance(value,(tuple,list)) and len(value)==2 and all(positive(v) for v in value)
+    if not isinstance(reference,dict) or reference.get('schema')!=1 or reference.get('mode')!='binocular':
+        raise ValueError('versioned binocular response reference required')
+    original=reference.get('reference_stage_ui');gains=reference.get('pixels_per_count');fov=reference.get('reference_fov')
+    if not pair(stage_size) or not pair(original) or not pair(gains):
+        raise ValueError('positive finite UI stage dimensions and two-axis gains required')
+    if not positive(frustum_angle) or not frustum_angle<pi or not positive(fov) or not fov<pi:
+        raise ValueError('bounded scope frustum required')
+    # Recorded 1080p scope differs from the original by 1.247e-5 relative.
+    # Allow only 50 ppm numeric/projection variation, far below a zoom step.
+    if not isclose(frustum_angle,fov,rel_tol=5e-5,abs_tol=1e-9):
+        raise ValueError('scope FOV differs from reviewed magnification; native zoom sensitivity unknown')
+    current_focal=stage_size[0]/(2*tan(frustum_angle/2))
+    reference_focal=original[0]/(2*tan(fov/2))
+    ratio=current_focal/reference_focal
+    result=tuple(gain*ratio for gain in gains)
+    if not pair(result):raise ValueError('scope response rescale is outside finite positive domain')
+    return result

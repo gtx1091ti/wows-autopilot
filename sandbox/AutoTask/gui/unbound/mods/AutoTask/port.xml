@@ -1,0 +1,440 @@
+<ui>
+<block className="PortSwitcher">
+	<style>
+		<height value="60px"/>
+		<flow value="horizontal"/>
+	</style>
+	<block>
+		<bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
+		<bind name="name" value="'buttonSelectPort'"/>
+		<bind name="request" value="'click'; 'openModalWindowSelectPort'; {}"/>
+		<bind name="firstEntityDH" value="'currentPort'; CC.port; 'current'"/>
+		<bind name="watch" value="'currentPortName'; currentPort ? currentPort.port.nameIds : 'IDS_PORT_BASIC'"/>
+		<bind name="tooltip" value="'SimpleStatusTooltip';	{	_unifiedStatus: SC.Ui_styles.UNIFIED_STATUS.MOUSE_LEFT,
+												_text: 'IDS_SELECT_PORT' } "/>
+		<bind name="soundSet" value="'resources_widget'"/>
+		<style>
+			<height value="60px"/>
+			<backgroundColor value="0x01000000"/>
+		</style>
+		<block>
+			<block type="text">
+				<style>
+					<marginTop value="15px"/>
+					<multiline value="false"/>
+				</style>
+				<styleClass value="$TextDefaultBold17NM"/>
+				<bind name="class" value="'$FontColorBlueish'"/>
+				<bind name="transition" value="rollOver &amp;&amp; !(mouseDown); 0.07; {alpha: 0.85}; {alpha: 1.0}"/>
+				<bind name="text" value="currentPortName"/>
+			</block>
+			<block>
+				<bind name="primaryEntityDH" value="'unseenPortsEntity'; CC.newContent; SC.Common.CONTENT_CATEGORY.PORTS"/>
+				<bind name="watchDH" value="'portsCount'; ['unseenPortsEntity.newContent.evCountChanged']; unseenPortsEntity.newContent.count"/>
+				<bind name="fade" value="portsCount &gt; 0; 0.15; {alpha: 0, top: 10}; {alpha: 1, top: 0}; {alpha: 0, top: -10}; 2"/>
+				<style>
+					<marginLeft value="4px"/>
+					<marginTop value="7px"/>
+				</style>
+				<bind name="instance" value="'MarkerNewCounter'; portsCount &gt; 0 ? { _newContentCounter: portsCount } : null"/>
+			</block>
+			<style>
+				<flow value="horizontal"/>
+			</style>
+		</block>
+		<block type="text">
+			<bind name="transition" value="rollOver &amp;&amp; !(mouseDown); 0.07; {alpha: 0.75}; {alpha: 1.0}"/>
+			<styleClass value="$TextDefault13NM"/>
+			<bind name="class" value="'$FontColorStrongBlueish'"/>
+			<style>
+				<multiline value="false"/>
+				<marginTop value="8"/>
+			</style>
+			<default_text value="IDS_CHOOSE_CURRENT_PORT"/>
+		</block>
+	</block>
+	<block>
+		<style>
+			<width value="1280:16,1920:32aw"/>
+		</style>
+	</block>
+	<block>
+		<bind name="instance" value="'AutoTaskButton'; {}"/>
+	</block>
+</block>
+<block className="AutoTaskButton">
+	<bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
+	<bind name="name" value="'buttonAutoTask'"/>
+	<bind name="collectionDH" value="CC.userPrefs; 'apPrefsCollection'"/>
+	<bind name="entityDH" value="'apPrefsEntity'; apPrefsCollection[0].id"/>
+	<bind name="watchDH" value="'apPrefs'; ['apPrefsEntity.userPrefs.evUserPrefsChanged']; apPrefsEntity.userPrefs.userPrefs"/>
+	<bind name="watch" value="'apSection'; apPrefs.chatBoxWidth"/>
+	<bind name="primaryEntityDH" value="'apShared'; CC.mods_DataComponent; 'autotask.state'"/>
+	<bind name="watchDH" value="'apData'; ['apShared.mods_DataComponent.evDataChanged']; apShared &amp;&amp; apShared.mods_DataComponent ? apShared.mods_DataComponent.data : null"/>
+	<bind name="watch" value="'apNonce'; apData != null &amp;&amp; apData.nonce &gt; 0 ? apData.nonce : 0"/>
+	<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
+	<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
+	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
+	<bind name="action" value="'click'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_open', value: apNonce}"/>
+	<block>
+		<styleClass value="$FullsizeAbsolute"/>
+		<style>
+			<hitTest value="false"/>
+		</style>
+		<bind name="tooltip" value="'AutoTaskWindow'; {}; TooltipBehaviour.window; null; null; null; true"/>
+	</block>
+	<bind name="soundSet" value="'dropdown'"/>
+	<style>
+		<height value="60px"/>
+		<backgroundColor value="0x01000000"/>
+	</style>
+	<block type="text">
+		<style>
+			<marginTop value="15px"/>
+			<multiline value="false"/>
+		</style>
+		<styleClass value="$TextDefaultBold17NM"/>
+		<bind name="class" value="apRunning ? '$FontColorGolden' : '$FontColorBlueish'"/>
+		<bind name="transition" value="rollOver &amp;&amp; !(mouseDown); 0.07; {alpha: 0.85}; {alpha: 1.0}"/>
+		<bind name="text" value="'自动任务'"/>
+	</block>
+	<block type="text">
+		<bind name="transition" value="rollOver &amp;&amp; !(mouseDown); 0.07; {alpha: 0.75}; {alpha: 1.0}"/>
+		<styleClass value="$TextDefault13NM"/>
+		<bind name="class" value="apRunning ? '$FontColorTurquoise' : '$FontColorStrongBlueish'"/>
+		<style>
+			<multiline value="false"/>
+			<marginTop value="8"/>
+		</style>
+		<bind name="text" value="apRunning ? apStatus : '点击设置'"/>
+	</block>
+</block>
+<block className="AutoTaskWindow">
+	<bind name="collectionDH" value="CC.userPrefs; 'apPrefsCollection'"/>
+	<bind name="entityDH" value="'apPrefsEntity'; apPrefsCollection[0].id"/>
+	<bind name="watchDH" value="'apPrefs'; ['apPrefsEntity.userPrefs.evUserPrefsChanged']; apPrefsEntity.userPrefs.userPrefs"/>
+	<bind name="watch" value="'apSection'; apPrefs.chatBoxWidth"/>
+	<bind name="primaryEntityDH" value="'apShared'; CC.mods_DataComponent; 'autotask.state'"/>
+	<bind name="watchDH" value="'apData'; ['apShared.mods_DataComponent.evDataChanged']; apShared &amp;&amp; apShared.mods_DataComponent ? apShared.mods_DataComponent.data : null"/>
+	<bind name="watch" value="'apNonce'; apData != null &amp;&amp; apData.nonce &gt; 0 ? apData.nonce : 0"/>
+	<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
+	<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
+	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
+	<bind name="stageSize"/>
+	<style>
+		<width value="1px"/>
+		<height value="1px"/>
+	</style>
+	<bind name="left" value="apWindowOpen ? -8 : 0"/>
+	<bind name="top" value="apWindowOpen ? -8 : 0"/>
+	<bind name="style" value="'width'; apWindowOpen ? stageWidth + 16 : 1"/>
+	<bind name="style" value="'height'; apWindowOpen ? stageHeight + 16 : 1"/>
+	<bind name="style" value="'hitTest'; apWindowOpen"/>
+	<bind name="dispatch" value="'apClosing'; 'startHide'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+	<bind name="instance" value="apWindowOpen ? 'AutoTaskModalWindow' : null; apWindowOpen ? {_headerText: '自动任务', _hideDivider: true, _contentElement: 'AutoTaskWindowContent'} : null"/>
+</block>
+<block className="AutoTaskWindowContent">
+	<bind name="collectionDH" value="CC.userPrefs; 'apPrefsCollection'"/>
+	<bind name="entityDH" value="'apPrefsEntity'; apPrefsCollection[0].id"/>
+	<bind name="watchDH" value="'apPrefs'; ['apPrefsEntity.userPrefs.evUserPrefsChanged']; apPrefsEntity.userPrefs.userPrefs"/>
+	<bind name="watch" value="'apSection'; apPrefs.chatBoxWidth"/>
+	<bind name="primaryEntityDH" value="'apShared'; CC.mods_DataComponent; 'autotask.state'"/>
+	<bind name="watchDH" value="'apData'; ['apShared.mods_DataComponent.evDataChanged']; apShared &amp;&amp; apShared.mods_DataComponent ? apShared.mods_DataComponent.data : null"/>
+	<bind name="watch" value="'apNonce'; apData != null &amp;&amp; apData.nonce &gt; 0 ? apData.nonce : 0"/>
+	<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
+	<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
+	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
+	<bind name="var" value="{apDLogin: apSection != null &amp;&amp; apSection.gtxap_login == 1, apDExit: apSection != null &amp;&amp; apSection.gtxap_exit == 1, apDGuard: apSection == null || apSection.gtxap_guard != 0, apDCount: apSection != null &amp;&amp; apSection.gtxap_count &gt; 0 ? apSection.gtxap_count : 0}"/>
+	<bind name="watch" value="'apNextRun'; (apSection != null &amp;&amp; apSection.gtxap_run &gt; 0 ? apSection.gtxap_run : 0) % 1000 + 1"/>
+	<bind name="watch" value="'apNextHalt'; (apSection != null &amp;&amp; apSection.gtxap_halt &gt; 0 ? apSection.gtxap_halt : 0) % 1000 + 1"/>
+	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_login', value: apDLogin ? 1 : 0}"/>
+	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_exit', value: apDExit ? 1 : 0}"/>
+	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_guard', value: apDGuard ? 1 : 0}"/>
+	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_count', value: apDCount}"/>
+	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_login', value: apDLogin ? 1 : 0}"/>
+	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_exit', value: apDExit ? 1 : 0}"/>
+	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_guard', value: apDGuard ? 1 : 0}"/>
+	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_count', value: apDCount}"/>
+	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_run', value: apNextRun}"/>
+	<bind name="action" value="'apHalt'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_halt', value: apNextHalt}"/>
+	<bind name="action" value="'apCommitClose'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_open', value: 0}"/>
+	<bind name="dispatch" value="'apSave'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+	<bind name="dispatch" value="'apStart'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+	<bind name="dispatch" value="'apHalt'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+	<bind name="dispatch" value="'apCancel'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+	<bind name="dispatch" value="'apSave'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
+	<bind name="dispatch" value="'apStart'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
+	<bind name="dispatch" value="'apHalt'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
+	<bind name="dispatch" value="'apCancel'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
+	<bind name="lag" value="'lagAfterAddedToStage'; null; true; 0.4; 'addedToStage'; 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+	<style>
+		<width value="472"/>
+		<align value="center"/>
+	</style>
+	<block>
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 1.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 1.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<width value="100%"/>
+			<marginBottom value="18px"/>
+			<flow value="horizontal"/>
+		</style>
+		<block type="text">
+			<styleClass value="$TextDefault"/>
+			<bind name="class" value="'$FontColorStrongBlueish'"/>
+			<style><multiline value="false"/></style>
+			<bind name="text" value="'当前状态：'"/>
+		</block>
+		<block type="text">
+			<styleClass value="$TextDefault"/>
+			<bind name="class" value="apRunning ? '$FontColorTurquoise' : '$FontColorWhite'"/>
+			<style><multiline value="false"/></style>
+			<bind name="text" value="apStatus"/>
+		</block>
+	</block>
+	<block>
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 2*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 2*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<width value="100%"/>
+			<marginBottom value="14px"/>
+		</style>
+		<bind name="catch" value="'apTglLogin'; {apDLogin: !(apDLogin)}"/>
+		<block>
+			<bind name="instance" value="'CheckBox'; {_isChecked: apDLogin, _label: '登录即开启自动任务', _dispatch: 'apTglLogin', _maxTfWidth: 420}"/>
+		</block>
+		<block type="text">
+			<style>
+				<marginLeft value="28px"/>
+				<marginTop value="2px"/>
+				<width value="440px"/>
+				<multiline value="true"/>
+			</style>
+			<styleClass value="$TextDefault13NM"/>
+			<bind name="class" value="'$FontColorStrongBlueish'"/>
+			<bind name="text" value="'进入港口后自动开始任务，无需再点开始。'"/>
+		</block>
+	</block>
+	<block>
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 2.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 2.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<width value="100%"/>
+			<marginBottom value="14px"/>
+		</style>
+		<bind name="catch" value="'apTglExit'; {apDExit: !(apDExit)}"/>
+		<block>
+			<bind name="instance" value="'CheckBox'; {_isChecked: apDExit, _label: '打完自动退出游戏', _dispatch: 'apTglExit', _maxTfWidth: 420}"/>
+		</block>
+		<block type="text">
+			<style>
+				<marginLeft value="28px"/>
+				<marginTop value="2px"/>
+				<width value="440px"/>
+				<multiline value="true"/>
+			</style>
+			<styleClass value="$TextDefault13NM"/>
+			<bind name="class" value="'$FontColorStrongBlueish'"/>
+			<bind name="text" value="'达到设定局数后关闭游戏客户端。'"/>
+		</block>
+	</block>
+	<block>
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 3*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<width value="100%"/>
+			<marginBottom value="14px"/>
+		</style>
+		<bind name="catch" value="'apTglGuard'; {apDGuard: !(apDGuard)}"/>
+		<block>
+			<bind name="instance" value="'CheckBox'; {_isChecked: apDGuard, _label: '前台守护', _dispatch: 'apTglGuard', _maxTfWidth: 420}"/>
+		</block>
+		<block type="text">
+			<style>
+				<marginLeft value="28px"/>
+				<marginTop value="2px"/>
+				<width value="440px"/>
+				<multiline value="true"/>
+			</style>
+			<styleClass value="$TextDefault13NM"/>
+			<bind name="class" value="'$FontColorStrongBlueish'"/>
+			<bind name="text" value="'任务运行期间保持游戏窗口在前台并持有焦点；按 Esc 视为人工介入，任务立即停止，需重新开始。'"/>
+		</block>
+	</block>
+	<block>
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 3.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<flow value="horizontal"/>
+			<width value="100%"/>
+			<height value="40px"/>
+			<marginTop value="2px"/>
+		</style>
+		<block type="text">
+			<styleClass value="$TextDefault17NM"/>
+			<style>
+				<marginTop value="9px"/>
+				<multiline value="false"/>
+				<alpha value="0.9"/>
+			</style>
+			<bind name="text" value="'一次打多少局'"/>
+		</block>
+		<block>
+			<style>
+				<marginLeft value="12px"/>
+			</style>
+			<block className="text_input_stepper" type="native">
+				<style>
+					<width value="120px"/>
+				</style>
+				<params>
+					<param name="actAsButton" value="true"/>
+					<param name="maxChars" value="3"/>
+					<param name="restrict" value="0-9"/>
+					<param name="enabled" value="true"/>
+					<param name="maxCheckEnabled" value="true"/>
+				</params>
+				<bind name="sync" value="'text'; 'changedWithCorrection'; 'apDCount'"/>
+				<bind name="maxValue" value="999"/>
+				<bind name="ubFocus" value="1; false; true; true"/>
+				<bind name="name" value="'AutoTaskCountInput'"/>
+			</block>
+		</block>
+	</block>
+	<block type="text">
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 3.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<marginTop value="4px"/>
+			<marginBottom value="20px"/>
+			<width value="440px"/>
+			<multiline value="true"/>
+		</style>
+		<styleClass value="$TextDefault13NM"/>
+		<bind name="class" value="'$FontColorStrongBlueish'"/>
+		<bind name="text" value="apDCount &gt; 0 ? '打满 ' + apDCount + ' 局后结束任务；填 0 表示不限局数。' : '当前为不限局数，直到手动停止；填写数字可限定局数。'"/>
+	</block>
+	<block>
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 3.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<width value="100%"/>
+			<marginBottom value="-2px"/>
+		</style>
+		<block className="HorizontalDividerTwoPx">
+			<style>
+				<width value="100%"/>
+				<height value="2px"/>
+				<backgroundSize value="fill"/>
+				<backgroundImage value="url:../service_kit/dividers/divider_h.png"/>
+			</style>
+		</block>
+	</block>
+	<block>
+		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 4*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+		<bind name="appear" value="'startHide'; 0.15; 4*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<style>
+			<marginTop value="16px"/>
+			<width value="100%"/>
+			<align value="center"/>
+			<flow value="horizontal"/>
+		</style>
+		<block>
+			<style>
+				<width value="139px"/>
+				<marginRight value="16px"/>
+			</style>
+			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_start', _enabled: true, _label: apRunning ? '停止任务' : '开始任务', _dispatch: apRunning ? 'apHalt' : 'apStart', _focusIndex: 2, _defaultFocused: false}"/>
+		</block>
+		<block>
+			<style>
+				<width value="139px"/>
+				<marginRight value="16px"/>
+			</style>
+			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_save', _enabled: true, _label: '保存', _dispatch: 'apSave', _focusIndex: 3, _defaultFocused: false}"/>
+		</block>
+		<block>
+			<style>
+				<width value="139px"/>
+				<marginRight value="0px"/>
+			</style>
+			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_cancel', _enabled: true, _label: '取消', _dispatch: 'apCancel', _focusIndex: 4, _defaultFocused: false}"/>
+		</block>
+	</block>
+</block>
+<block className="AutoTaskModalWindow">
+		<styleClass value="$Fullsize"/>
+		<style>
+			<align value="center"/>
+		</style>
+		<bind name="lag" value="'lagAfterAddedToStage'; null; true; 0.4; 'addedToStage'; 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+		<bind name="primaryEntityDH" value="'_blurEntity'; CC.preference; 'graphics.GUI.blur'"/>
+		<bind name="watchDH" value="'isBlurOptionEnabled'; ['_blurEntity.preference.evValueChanged']; _blurEntity.preference.value"/>
+		<styleClass value="$FullsizeAbsolute"/>
+		<block>
+			<bind name="visible" value="!isBlurOptionEnabled"/>
+			<styleClass value="$FullsizeAbsolute"/>
+			<bind name="appear" value="'addedToStage'; 0.2; 0; 	{alpha: 0}; {alpha: 1}"/>
+			<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+			<style>
+				<backgroundImage value="url:../bg/nations_tree_v2.jpg"/>
+				<backgroundSize value="cover"/>
+			</style>
+		</block>
+		<block>
+			<bind name="visible" value="isBlurOptionEnabled"/>
+			<styleClass value="$FullsizeAbsolute"/>
+			<block className="DeclareBlurLayer">
+				<bind name="primaryEntityDH" value="'isBlurEnabledEntity'; CC.preference; 'graphics.GUI.blur'"/>
+				<bind name="watchDH" value="'isBlurEnabled'; ['isBlurEnabledEntity.preference.evValueChanged']; isBlurEnabledEntity.preference.value"/>
+				<bind name="visible" value="isBlurEnabled"/>
+				<block className="transparentPixel" type="native">
+					<bind name="blurLayer" value="0"/>
+				</block>
+				<style>
+					<position value="absolute"/>
+				</style>
+			</block>
+			<block className="mc_blurmap_medium" type="native">
+				<styleClass value="$FullsizeAbsolute"/>
+				<bind name="appear" value="'addedToStage'; 0.2; 0; 	{alpha: 0}; {alpha: 1}"/>
+				<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+				<bind name="blurMap" value="0"/>
+			</block>
+			<block>
+				<styleClass value="$FullsizeAbsolute"/>
+				<bind name="appear" value="'addedToStage'; 0.2; 0; 	{alpha: 0}; {alpha: 1}"/>
+				<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+				<style>
+					<backgroundColor value="0x80000700"/>
+				</style>
+			</block>
+		</block>
+		<block>
+			<styleClass value="$EyeLevelVAligned"/>
+			<block>
+				<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+				<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 1*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+				<bind name="appear" value="'startHide'; 0.15; 1 * 0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+				<style>
+					<width value="100%"/>
+				</style>
+				<bind name="style" value="'marginBottom'; _hideDivider ? '16px' : 0"/>
+				<bind name="instance" value="'ModalWindowShortHeader'; { _header: _headerText,
+														_unifiedStatus: _unifiedStatus,
+														_hideDivider: _hideDivider}"/>
+			</block>
+			<block>
+				<bind name="instance" value="_contentElement; {}"/>
+			</block>
+		</block>
+	</block>
+</ui>

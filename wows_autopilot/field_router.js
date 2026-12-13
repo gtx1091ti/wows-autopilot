@@ -1,0 +1,153 @@
+'use strict';
+const DEFAULT_MARGIN=.650, grid=.10, sample=.025;
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
+class Queue{
+  constructor(){this.items=[];}
+  push(item){
+    const a=this.items;let i=a.length;a.push(item);
+    while(i){const p=(i-1)>>1;if(a[p][0]<=item[0])break;a[i]=a[p];i=p;}a[i]=item;
+  }
+  pop(){
+    const a=this.items,head=a[0],last=a.pop();
+    if(a.length){let i=0;
+      while(2*i+1<a.length){let child=2*i+1;if(child+1<a.length&&a[child+1][0]<a[child][0])child++;
+        if(last[0]<=a[child][0])break;a[i]=a[child];i=child;}
+      a[i]=last;
+    }return head;
+  }
+}
+class FieldRouter{
+  constructor(field,options={}){
+    this.field=field;const margin=this.margin=options.margin??DEFAULT_MARGIN;this.trackingKm=options.trackingKm??.3;
+    // WP14: edges near the shore cost more (slower attainable speed) so cost-to-go prefers water with
+    // room to manoeuvre at speed; connectivity still uses only the hard route clearance.
+    this.manoeuvreKm=options.manoeuvreKm??0;this.nearShoreSlowdown=options.nearShoreSpeedRatio?1/options.nearShoreSpeedRatio-1:0;this.uncertainty=Math.hypot(field.dx,field.dn)/2;
+    this.nx=Math.floor(field.width/grid)+1;this.nn=Math.floor(field.height/grid)+1;
+    this.water=new Uint8Array(this.nx*this.nn);
+    this.gap=new Float32Array(this.nx*this.nn);
+    for(let id=0;id<this.water.length;id++)
+      {
+        const gap=this.gap[id]=this.clearance(this.point(id));
+        this.water[id]=gap>=margin+grid/Math.sqrt(2)?2:(gap>=margin?1:0);
+      }
+    this.trees=new Map();
+  }
+  point(id){return {x:-this.field.width/2+Math.floor(id/this.nn)*grid,n:-this.field.height/2+(id%this.nn)*grid};}
+  clearance(p){return Math.min(this.field.at(p.x,p.n)-this.uncertainty,this.field.width/2-Math.abs(p.x),this.field.height/2-Math.abs(p.n));}
+  weight(id){
+    if(!this.manoeuvreKm||!this.nearShoreSlowdown)return 1;
+    return 1+this.nearShoreSlowdown*Math.max(0,this.manoeuvreKm-this.gap[id])/this.manoeuvreKm;
+  }
+  segment(a,b,required=this.margin){
+    const d=distance(a,b);
+    for(const spacing of [sample,sample/4,sample/16]){
+      const steps=Math.max(1,Math.ceil(d/spacing)),bound=required+d/(2*steps);
+      let proven=true;
+      for(let i=0;i<=steps;i++){
+        const u=i/steps,clear=this.clearance({x:a.x+(b.x-a.x)*u,n:a.n+(b.n-a.n)*u});
+        if(clear<required)return false;
+        if(clear<bound)proven=false;
+      }
+      if(proven)return true;
+    }
+    return false;
+  }
+  anchor(p,project){
+    const ix=Math.round((p.x+this.field.width/2)/grid),iy=Math.round((p.n+this.field.height/2)/grid);
+    // A projected destination may need a wider search if it lies on an island.
+    const max=project?Math.max(this.nx,this.nn):5;
+    let best=-1,cost=Infinity;
+    for(let ring=0;ring<=max;ring++){
+      for(let i=Math.max(0,ix-ring);i<=Math.min(this.nx-1,ix+ring);i++)
+        for(let j=Math.max(0,iy-ring);j<=Math.min(this.nn-1,iy+ring);j++){
+          if(Math.max(Math.abs(i-ix),Math.abs(j-iy))!==ring)continue;
+          const id=i*this.nn+j;if(!this.water[id])continue;
+          const q=this.point(id),d=distance(p,q);
+          if(d<cost&&(project||this.segment(p,q))){best=id;cost=d;}
+        }
+      if(best>=0&&grid*(ring+.5)>=cost)return best;
+    }
+    return best;
+  }
+  tree(goal){
+    if(this.trees.has(goal))return this.trees.get(goal);
+    const costs=new Float64Array(this.water.length).fill(Infinity),next=new Int32Array(this.water.length).fill(-1);
+    const queue=new Queue();costs[goal]=0;queue.push([0,goal]);
+    while(queue.items.length){
+      const [d,id]=queue.pop();if(costs[id]!==d)continue;
+      const i=Math.floor(id/this.nn),j=id%this.nn;
+      for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){
+        if((!di&&!dj)||i+di<0||i+di>=this.nx||j+dj<0||j+dj>=this.nn)continue;
+        const q=(i+di)*this.nn+j+dj,nd=d+(di&&dj?Math.SQRT2:1)*grid*this.weight(q);
+        if(this.water[q]&&nd<costs[q]&&((this.water[id]===2&&this.water[q]===2)||this.segment(this.point(id),this.point(q)))){next[q]=id;costs[q]=nd;queue.push([nd,q]);}
+      }
+    }
+    if(this.trees.size>=4)this.trees.delete(this.trees.keys().next().value);
+    next.costs=costs;this.trees.set(goal,next);return next;
+  }
+  // WP14: geodesic cost-to-go (km) from any point to a destination over the same water graph the
+  // routes use. Continuous in space, so scoring envelope trajectories by it does not flip with the
+  // choice of the first route waypoint. Returns null where the destination is not reachable.
+  costToGo(p,goal){
+    if(![p.x,p.n,goal.x,goal.n].every(Number.isFinite))return null;
+    const project=this.clearance(goal)<this.margin;
+    if(!project&&this.clearance(p)>=this.margin&&this.segment(p,goal))return {km:distance(p,goal),toward:goal,direct:true};
+    const t=this.anchor(goal,project);if(t<0)return null;
+    const costs=this.tree(t).costs,end=project?this.point(t):goal,offset=distance(this.point(t),end);
+    const required=Math.max(0,Math.min(this.margin,this.clearance(p)-sample));
+    const ix=Math.round((p.x+this.field.width/2)/grid),iy=Math.round((p.n+this.field.height/2)/grid);
+    let best=null;
+    for(let ring=0;ring<=3&&!best;ring++)
+      for(let i=Math.max(0,ix-ring);i<=Math.min(this.nx-1,ix+ring);i++)
+        for(let j=Math.max(0,iy-ring);j<=Math.min(this.nn-1,iy+ring);j++){
+          if(Math.max(Math.abs(i-ix),Math.abs(j-iy))!==ring)continue;
+          const id=i*this.nn+j;if(!Number.isFinite(costs[id]))continue;
+          const q=this.point(id),km=distance(p,q)+costs[id]+offset;
+          if((!best||km<best.km)&&this.segment(p,q,required))best={km,node:id};
+        }
+    if(!best)return null;
+    // Direction of steepest descent: the farthest node along the tree still in line of sight.
+    const tree=this.tree(t);let toward=this.point(best.node);
+    for(let id=best.node,k=0;id!==t&&tree[id]>=0&&k<60;k++){
+      id=tree[id];const q=this.point(id);if(!this.segment(p,q,required))break;toward=q;
+    }
+    return {km:best.km,toward,direct:false};
+  }
+  route(own,goal){
+    const margin=this.margin;
+    const miss={points:[],reachable:false};
+    if(![own.x,own.n,goal.x,goal.n].every(Number.isFinite))return miss;
+    if(this.clearance(own)<margin){
+      const lower=this.clearance(own);
+      const candidates=[];
+      for(let i=0;i<32;i++){
+        const a=i*Math.PI/16;
+        for(const km of [.5,1,1.5,2.5]){
+          const q={x:own.x+km*Math.sin(a),n:own.n+km*Math.cos(a)};
+          if(this.clearance(q)>=margin&&this.segment(own,q,Math.max(0,lower-sample))){
+            candidates.push(q);break;
+          }
+        }
+      }
+      candidates.sort((a,b)=>distance(a,goal)-distance(b,goal));
+      return candidates.length?{points:[candidates[0]],reachable:true,clearanceRecovery:true}:miss;
+    }
+    if(this.segment(own,goal))return {points:[goal],reachable:true};
+    const project=this.clearance(goal)<margin;
+    const s=this.anchor(own,false),t=this.anchor(goal,project);
+    if(s<0||t<0)return miss;
+    const tree=this.tree(t);
+    if(s!==t&&tree[s]<0)return miss;
+    const route=[own,this.point(s)];
+    for(let p=s;p!==t;){p=tree[p];route.push(this.point(p));}
+    if(!project)route.push(goal);
+    const points=[];
+    for(let i=0;i<route.length-1;){
+      let j=route.length-1;while(j>i&&!this.segment(route[i],route[j]))j--;
+      if(j===i)return miss;
+      points.push(route[j]);i=j;
+    }
+    return {points,reachable:true,projectedDestination:project};
+  }
+}
+module.exports={FieldRouter};

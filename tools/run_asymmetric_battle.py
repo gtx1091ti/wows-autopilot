@@ -1,0 +1,100 @@
+"""Run one bounded asymmetric battle; optionally verify the port and queue a new stage."""
+import argparse
+import json
+import os
+import subprocess
+from pathlib import Path
+import sys
+
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+from tools import run_director_training as host
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--execute',action='store_true')
+    entry=parser.add_mutually_exclusive_group()
+    entry.add_argument('--plan',default=str(ROOT/'output/asymmetric-battle-live-plan.json'))
+    entry.add_argument('--next-battle',action='store_true',help='stage a fresh capture, then wait for and execute the next asymmetric match')
+    entry.add_argument('--await-staged',action='store_true',help='wait before queue for the first playable HUD, bind once and execute')
+    entry.add_argument('--take-over',action='store_true',help='stage a fresh capture inside the battle already running and take it over (feedback.md 33)')
+    parser.add_argument('--auto-queue',action='store_true',help='with --next-battle, verify port/ship/mode and click Battle once')
+    parser.add_argument('--queue-wait-seconds',type=int,default=900)
+    parser.add_argument('--seconds',type=int);parser.add_argument('--shots',type=int)
+    parser.add_argument('--fire-mode',choices=('single','salvo'));parser.add_argument('--wait-seconds',type=int,default=30)
+    parser.add_argument('--torpedoes',action=argparse.BooleanOptionalAction,default=None,
+                        help='automatic queue and takeover enable torpedo mode by default')
+    args=parser.parse_args(argv)
+    if not args.execute:raise ValueError('explicit --execute required; preparing code does not authorize inputs')
+    if args.auto_queue and not args.next_battle:raise ValueError('--auto-queue requires --next-battle')
+    if args.await_staged or args.next_battle or args.take_over:
+        from tools.prepare_asymmetric_battle import stage,await_binding
+        if not 1<=args.queue_wait_seconds<=1800:raise ValueError('bounded prequeue wait required')
+        if args.next_battle or args.take_over:
+            from types import SimpleNamespace
+            staged=stage(SimpleNamespace(deploy=True,authorized_capture=True,take_over=args.take_over,seconds=1800 if args.seconds is None else args.seconds,
+                shots=200 if args.shots is None else args.shots,fire_mode=args.fire_mode or 'salvo',no_secondary=False,no_consumables=False))
+            print('Take over running battle:' if args.take_over else 'Next asymmetric battle:',staged['capture_id'],
+                'current_battle_poll' if args.take_over else staged['probe_activation'],flush=True)
+        staged_path=ROOT/'output/asymmetric-battle-staged-plan.json'
+        if not args.take_over and not args.auto_queue:
+            print('Queue owner: operator. Return to port, verify Schlieffen and Asymmetric Battle, then click Battle. Waiting for the bound HUD.',flush=True)
+        staged_id=host.read(staged_path).get('capture_id')
+        try:
+            if args.auto_queue:
+                vision_python=ROOT/'.venv/Scripts/python.exe'
+                subprocess.run([str(vision_python),str(ROOT/'tools/queue_asymmetric_port.py'),staged_id,'--source',str(host.SOURCE)],check=True)
+            bound=await_binding(staged_path,args.queue_wait_seconds)
+        except (TimeoutError,OSError,subprocess.CalledProcessError):
+            from tools.cancel_unstarted_asymmetric import cancel
+            try:
+                attempt=ROOT/'evidence/telemetry/trials'/staged_id/'port-queue-attempt.json'
+                resolved=None
+                if attempt.exists():
+                    intervention=operator_intervention()
+                    if intervention is None:
+                        raise ValueError('queue click was reserved; its outcome must be resolved before cancelling')
+                    resolved=resolve_queue_attempt(attempt,intervention)
+                try:cancel(staged_id)
+                except BaseException:
+                    if resolved is not None:resolved.replace(attempt)  # the battle may have started: keep the marker
+                    raise
+            except (ValueError,OSError) as error:
+                print('Preflight cancellation could not verify an unused capture:',error,flush=True)
+            raise
+        args.plan=bound['plan']
+    plan=host.read(Path(args.plan))
+    if not isinstance(plan,dict):raise ValueError('bound asymmetric plan unavailable')
+    modes=plan.get('authorized_fire_modes') or []
+    if len(modes)!=1:raise ValueError('one explicit formal firing mode required')
+    call=['--execute','--navigation','--seconds',str(args.seconds if args.seconds is not None else plan.get('training_seconds')),
+        '--shots',str(args.shots if args.shots is not None else plan.get('max_main_fire_events')),
+        '--fire-mode',args.fire_mode or modes[0],'--wait-seconds',str(args.wait_seconds)]
+    if plan.get('secondary_lock_authorized') is True:call.append('--secondary')
+    if plan.get('consumables_authorized') is True:call.append('--consumables')
+    automatic=args.auto_queue or args.take_over
+    torpedoes=automatic if args.torpedoes is None else args.torpedoes
+    if torpedoes:call.append('--torpedo-cycle-trial')
+    print('Asymmetric run: torpedo mode', 'enabled' if torpedoes else 'disabled',flush=True)
+    return host.main(call,battle_mode='asymmetric',plan_path=Path(args.plan))
+
+
+def operator_intervention():
+    """The automatic task's stop request when it was an operator interaction outside the battle."""
+    if os.environ.get('WOWS_AUTO_TASK')!='1':return None
+    try:stop=json.loads((ROOT/'output/auto-task-stop.json').read_bytes())
+    except (OSError,ValueError):return None
+    return stop.get('operator_intervention') if isinstance(stop,dict) else None
+
+
+def resolve_queue_attempt(attempt,intervention):
+    """The operator took over the port after our queue click (user 2026-12-13): the click's outcome is theirs."""
+    record=json.loads(attempt.read_bytes())
+    record.update(state='resolved_operator_intervention',operator_intervention=intervention)
+    resolved=attempt.with_name('port-queue-attempt-resolved.json')
+    resolved.write_text(json.dumps(record,ensure_ascii=False),encoding='utf8')
+    attempt.unlink()
+    return resolved
+
+
+if __name__=='__main__':main()

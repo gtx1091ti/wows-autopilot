@@ -1,0 +1,108 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const halfBeam=.0336,axis=.28205-halfBeam,step=2*axis/16;
+class TerrainField{
+  constructor(directory,descriptor){
+    for(const k of ['sha256','field_id'])if(typeof descriptor[k]!=='string'||!/^[0-9a-f]{64}$/.test(descriptor[k]))
+      throw Error('invalid field digest');
+    const raw=fs.readFileSync(path.join(directory,descriptor.sha256+'.bin'));
+    const magic=raw.length>=4?raw.toString('ascii',0,4):'';
+    if(raw.length<104||crypto.createHash('sha256').update(raw).digest('hex')!==descriptor.sha256||
+       !['WLF2','WLF3'].includes(magic)||raw.toString('hex',60,92)!==descriptor.field_id)throw Error('unverified field payload');
+    this.rows=raw.readUInt32LE(4);this.cols=raw.readUInt32LE(8);
+    const count=raw.readUInt32LE(92),edgeStart=104+4*this.rows*this.cols,edgeEnd=edgeStart+16*count;
+    if(this.rows<2||this.cols<2||(magic==='WLF2'&&raw.length!==edgeEnd)||raw.length<edgeEnd)throw Error('wrong field dimensions');
+    this.alpha=null;
+    if(magic==='WLF3'){
+      // Authenticated alpha>0 squares (same digest) for exact capsule refinement.
+      if(raw.length<edgeEnd+40)throw Error('wrong alpha dimensions');
+      const rows=raw.readUInt32LE(edgeEnd),cols=raw.readUInt32LE(edgeEnd+4),bytes=Math.ceil(rows*cols/8);
+      if(rows<2||cols<2||raw.length!==edgeEnd+40+bytes)throw Error('wrong alpha dimensions');
+      const g=[0,1,2,3].map(i=>raw.readDoubleLE(edgeEnd+8+8*i));
+      if(!g.every(Number.isFinite)||g[2]<=0||g[3]<=0)throw Error('invalid alpha geometry');
+      const mask=new Uint8Array(rows*cols),bits=edgeEnd+40;
+      for(let k=0;k<rows*cols;k++)mask[k]=(raw[bits+(k>>3)]>>(7-(k&7)))&1;
+      this.alpha={mask,grid:{x0:g[0],n0:g[1],dx:g[2],dn:g[3],width:cols,height:rows}};
+    }
+    this.edgeRadius=raw.readDoubleLE(96);this.bins=new Map();this.edges=[];
+    for(let i=0;i<count;i++){
+      const x=raw.readDoubleLE(edgeStart+16*i),n=raw.readDoubleLE(edgeStart+16*i+8);
+      const key=Math.floor(x*2)+','+Math.floor(n*2);
+      if(!this.bins.has(key))this.bins.set(key,[]);
+      this.bins.get(key).push(i);this.edges.push([x,n]);
+    }
+    const keys=['x0','n0','dx','dn','width','height'];
+    keys.forEach((key,i)=>{this[key]=raw.readDoubleLE(12+8*i);});
+    if(!keys.every(k=>Number.isFinite(this[k]))||!['dx','dn','width','height'].every(k=>this[k]>0))throw Error('invalid field geometry');
+    this.raw=raw;this.fieldId=descriptor.field_id;
+    // Aligned copy of the verified float grid (same bytes) for fast reads.
+    this.data=new Float32Array(this.rows*this.cols);
+    for(let k=0;k<this.data.length;k++)this.data[k]=raw.readFloatLE(104+4*k);
+    if(this.alpha)Object.assign(this.alpha.grid,{mapWidth:this.width,mapHeight:this.height});
+  }
+  at(x,n){
+    const col=Math.max(0,Math.min(this.cols-1,(x-this.x0)/this.dx));
+    const row=Math.max(0,Math.min(this.rows-1,(this.n0-n)/this.dn));
+    const i=Math.min(this.rows-2,Math.floor(row)),j=Math.min(this.cols-2,Math.floor(col)),u=col-j,v=row-i;
+    const d=this.data,pos=i*this.cols+j,next=pos+this.cols;
+    return (1-v)*((1-u)*d[pos]+u*d[pos+1])+v*((1-u)*d[next]+u*d[next+1]);
+  }
+  capsule(poses){
+    if(!poses.length)throw Error('empty swept path');
+    const g=[],interpolation=Math.hypot(this.dx,this.dn)/2;
+    let previous=null;
+    for(const [x,n,h] of poses){
+      if(![x,n,h].every(Number.isFinite))throw Error('invalid hull pose');
+      const a=h*Math.PI/180;let gap=Infinity;
+      for(let j=0;j<17;j++){
+        const d=-axis+step*j,xx=x+d*Math.sin(a),nn=n+d*Math.cos(a);
+        gap=Math.min(gap,this.at(xx,nn)-interpolation,this.width/2-Math.abs(xx),this.height/2-Math.abs(nn));
+      }
+      const poseGap=gap-halfBeam-step/2;
+      if(previous){
+        const delta=Math.abs(((h-previous.h)%360+540)%360-180)*Math.PI/180;
+        const reserve=(Math.hypot(x-previous.x,n-previous.n)+axis*delta)/2;
+        g[g.length-1]=Math.min(g[g.length-1],previous.poseGap-reserve);
+        g.push(poseGap-reserve);
+      }else g.push(poseGap);
+      previous={x,n,h,poseGap};
+    }
+    return g;
+  }
+  nearby(x,n,heading,margin){
+    const ids=new Set(),r=axis+halfBeam+margin+this.edgeRadius;
+    const u=Math.sin(heading*Math.PI/180),v=Math.cos(heading*Math.PI/180);
+    for(let i=Math.floor(2*(x-r));i<=Math.floor(2*(x+r));i++)
+      for(let j=Math.floor(2*(n-r));j<=Math.floor(2*(n+r));j++)
+        for(const id of this.bins.get(i+','+j)||[]){
+          const [a,b]=this.edges[id],dx=a-x,dn=b-n;
+          const t=Math.max(-axis,Math.min(axis,dx*u+dn*v));
+          if(Math.hypot(dx-u*t,dn-v*t)<=halfBeam+margin+this.edgeRadius)ids.add(id);
+        }
+    return ids;
+  }
+}
+class BattleTerrainBinding{
+  constructor(){this.source='unbound';this.reason=null;this.field=null;this.lastSequence=-1;}
+  observe(directory,battle,sequence,binding){
+    if(this.source==='proxy'){this.lastSequence=sequence;return this.source;}
+    try{
+      if(!binding||binding.source!=='field')throw Error(binding?.reason||'no_verified_field');
+      if(this.source==='field'){
+        if(this.battle!==battle||sequence<this.lastSequence||binding.sha256!==this.digest||binding.field_id!==this.field.fieldId)
+          throw Error('stale_or_changed_field_binding');
+      }else{
+        this.field=new TerrainField(directory,binding);this.battle=battle;
+        this.digest=binding.sha256;this.source='field';
+      }
+      this.lastSequence=sequence;
+    }catch(e){
+      this.lastSequence=sequence;this.field=null;this.source='proxy';this.reason=String(e.message);
+    }
+    return this.source;
+  }
+  receipt(){return {source:this.source,field_id:this.field?.fieldId||null,reason:this.reason,sequence:this.lastSequence};}
+}
+module.exports={TerrainField,BattleTerrainBinding};

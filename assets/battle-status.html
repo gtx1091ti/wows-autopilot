@@ -1,0 +1,926 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>战场沙盘</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#081016;--bg2:#0c161e;--panel:#101b24;--panel2:#142230;--line:#1f3140;--line2:#2a4152;
+  --text:#dfe9f0;--muted:#8199a9;--faint:#56707f;
+  --own:#5cc8ff;--ally:#46d39a;--enemy:#ff6d5e;--gold:#f3c25a;--violet:#b49cff;--neutral:#cfd8de;
+  --ok:#46d39a;--warn:#f3c25a;--bad:#ff6d5e;
+  --r:12px;
+  font:14px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text)}
+body{display:grid;grid-template-rows:auto 1fr;min-height:100vh}
+button,select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:5px 11px;cursor:pointer}
+button:hover,select:hover{border-color:#3d5a6e;background:#182a39}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:#1d3a50;border-color:#2f5a78}
+.icon-btn{width:32px;height:32px;padding:0;display:inline-grid;place-items:center;font-size:15px}
+small,.muted{color:var(--muted)}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#0e1a23,#0a141b);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;min-width:220px}
+.brand b{font-size:16px;letter-spacing:.06em}
+.brand small{display:block;font-size:12px;line-height:1.2}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:4px 12px;border-radius:999px;background:#13212c;border:1px solid var(--line2);font-weight:600;font-size:13px}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.pill.live i{background:var(--ok);box-shadow:0 0 0 0 #46d39a88;animation:pulse 1.6s infinite}
+.pill.stale i{background:var(--warn)}
+.pill.replay i{background:var(--violet)}
+.pill.ended i{background:var(--muted)}
+.pill.stopped i{background:var(--bad)}
+@keyframes pulse{70%{box-shadow:0 0 0 8px #46d39a00}100%{box-shadow:0 0 0 0 #46d39a00}}
+.clock{display:flex;flex-direction:column;line-height:1.15}
+.clock b{font-size:20px;letter-spacing:.04em}
+.clock small{font-size:11px}
+.spacer{flex:1}
+.top select{max-width:340px}
+
+/* layout */
+.app{display:grid;grid-template-columns:272px minmax(420px,1fr) 380px;gap:14px;padding:14px;min-height:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);min-height:0}
+aside{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#2a4152 transparent}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.card h3{margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:.12em;color:var(--muted);display:flex;align-items:center;gap:8px}
+.card h3 .tag{margin-left:auto;letter-spacing:0;font-weight:500}
+dl.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0}
+dl.kv dt{color:var(--muted);white-space:nowrap}
+dl.kv dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
+.stage{display:grid;grid-template-rows:1fr auto;gap:10px;min-height:0;min-width:0}
+
+/* map */
+.map-wrap{position:relative;background:radial-gradient(ellipse at center,#0f2230 0%,#081016 70%);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;min-height:420px}
+#board{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#board.dragging{cursor:grabbing}
+.overlay{position:absolute;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none}
+.overlay>*{pointer-events:auto}
+.layers{top:10px;left:10px;max-width:70%}
+.chip{font-size:12px;padding:3px 10px;border-radius:999px;background:#0b1720d9;border:1px solid var(--line2);color:var(--muted);backdrop-filter:blur(6px)}
+.chip[aria-pressed=true]{color:var(--text);border-color:#3f6a86;background:#14304380}
+.mapctl{right:10px;bottom:10px;flex-direction:column}
+.mapctl button{background:#0b1720e0;backdrop-filter:blur(6px)}
+.mapctl button[aria-pressed=true]{border-color:var(--own);color:var(--own)}
+.legend{left:10px;bottom:10px;gap:12px;padding:6px 10px;border-radius:10px;background:#0b1720d0;border:1px solid var(--line);font-size:12px;color:var(--muted);backdrop-filter:blur(6px);align-items:center}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.banner{top:10px;right:10px;max-width:46%;justify-content:flex-end}
+.banner div{padding:6px 12px;border-radius:10px;background:#0b1720e0;border:1px solid var(--line2);font-size:13px;backdrop-filter:blur(6px);text-align:right}
+.banner b{color:var(--gold);font-weight:600}
+.tip{position:absolute;z-index:5;pointer-events:none;min-width:200px;max-width:280px;padding:10px 12px;border-radius:10px;background:#0b1720f2;border:1px solid var(--line2);box-shadow:0 8px 30px #0008;font-size:13px}
+.tip header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.tip header b{font-size:15px}
+.tip dl{grid-template-columns:auto 1fr}
+.map-note{position:absolute;right:56px;bottom:12px;font-size:11px;color:var(--faint);pointer-events:none;text-align:right}
+
+/* timeline */
+.timeline{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+.transport{display:flex;gap:6px;align-items:center}
+.scrub{position:relative;height:46px}
+.scrub canvas{position:absolute;inset:0;width:100%;height:100%}
+.scrub input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.scrub .head{position:absolute;top:0;bottom:0;width:2px;background:var(--text);border-radius:2px;pointer-events:none;box-shadow:0 0 6px #fff8}
+.stamp{font-size:12px;color:var(--muted);text-align:right;min-width:150px;line-height:1.3}
+.stamp b{color:var(--text);font-size:13px}
+#case-notes{grid-column:1/-1;display:flex;gap:10px;align-items:center;font-size:13px;padding-top:6px;border-top:1px solid var(--line)}
+#case-notes[hidden]{display:none}
+#case-notes b{color:var(--gold)}
+
+/* roster */
+.team-head{display:flex;align-items:baseline;gap:8px;margin:0 0 6px}
+.team-head b{font-size:13px;letter-spacing:.1em}
+.team-head small{margin-left:auto}
+.ship-row{display:grid;grid-template-columns:22px 18px 1fr auto;gap:6px;align-items:center;padding:5px 6px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.ship-row:hover{background:#15283666}
+.ship-row.sel{border-color:#3f6a86;background:#14304366}
+.ship-row.dead{opacity:.42}
+.ship-row.dead .nm{text-decoration:line-through}
+.ship-row .lv{font-size:11px;color:var(--muted);text-align:center}
+.ship-row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ship-row .st{font-size:11px;color:var(--muted);white-space:nowrap}
+.ship-row .hp{grid-column:2/-1;height:3px;border-radius:2px;background:#ffffff14;overflow:hidden;margin-top:-2px}
+.ship-row .hp i{display:block;height:100%}
+.own-tag{font-size:10px;padding:0 5px;border-radius:4px;background:#5cc8ff22;color:var(--own);margin-left:4px}
+
+/* decision */
+.hero{font-size:17px;font-weight:600;line-height:1.35}
+.reason{color:var(--muted);font-size:13px;margin-top:4px}
+.target{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;margin-top:10px;padding:8px 10px;border-radius:10px;background:#1a2b2c55;border:1px solid #f3c25a33}
+.target .nm{font-weight:600}
+.target .meta{font-size:12px;color:var(--muted)}
+.bar{height:4px;border-radius:2px;background:#ffffff14;overflow:hidden;grid-column:1/-1}
+.bar i{display:block;height:100%;background:var(--enemy)}
+.exec{display:grid;grid-template-columns:150px 1fr;gap:12px;align-items:center}
+.cmp{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:13px}
+.cmp dt{color:var(--muted)}
+.cmp dd{margin:0;text-align:right}
+.ok{color:var(--ok)}.warn{color:var(--warn)}
+.rudder{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;margin-top:2px}
+.rudder span{height:8px;border-radius:2px;background:#ffffff12;position:relative}
+.rudder span.want{outline:1px solid var(--gold);outline-offset:1px}
+.rudder span.act{background:var(--own)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{padding:8px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);text-align:center}
+.tile b{display:block;font-size:17px}
+.tile small{font-size:11px}
+.reload{display:flex;align-items:center;gap:12px;margin-top:10px}
+.ops{display:flex;flex-direction:column;gap:2px;font-size:12.5px;max-height:220px;overflow:auto;scrollbar-width:thin}
+.ops div{display:grid;grid-template-columns:54px 1fr;gap:8px;padding:2px 0;border-bottom:1px dashed #ffffff0d}
+.ops time{color:var(--faint)}
+.foot{font-size:11.5px;color:var(--faint);line-height:1.5;padding:2px 4px}
+
+@media (max-width:1380px){.app{grid-template-columns:240px minmax(400px,1fr) 340px}}
+@media (max-width:1180px){
+  .app{grid-template-columns:1fr 340px}
+  .roster{grid-column:1/-1;order:3;flex-direction:row;overflow:auto}
+  .roster .card{flex:1;min-width:260px}
+}
+@media (max-width:860px){
+  .app{grid-template-columns:1fr}
+  .map-wrap{min-height:72vw}
+  .side{order:2}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13.5" fill="none" stroke="#2f5a78"/><circle cx="15" cy="15" r="8" fill="none" stroke="#2f5a78" stroke-dasharray="2 3"/><path d="M15 5l4 14-4-3-4 3z" fill="#5cc8ff"/></svg>
+    <div><b>战场沙盘</b><small id="map-title">等待地图</small></div>
+  </div>
+  <div class="pill" id="state-pill"><i></i><span id="state">等待战斗数据</span></div>
+  <div class="clock"><b id="clock">--:--</b><small id="clock-sub">游戏时间</small></div>
+  <div class="spacer"></div>
+  <select id="battles" aria-label="选择历史战斗"><option value="">选择历史战斗</option></select>
+  <button id="load">载入回放</button>
+  <button id="go-live" class="primary" hidden>回到实时</button>
+  <button id="guest-live" hidden>虚拟机实时</button>
+  <button id="export" title="下载当前回放数据">保存回放</button>
+</header>
+
+<main class="app">
+  <aside class="roster" id="roster-panel">
+    <section class="card" id="team-ally"></section>
+    <section class="card" id="team-enemy"></section>
+  </aside>
+
+  <section class="stage">
+    <div class="map-wrap" id="map-wrap">
+      <canvas id="board" aria-label="数据重建的二维战场"></canvas>
+      <div class="overlay layers" id="layers"></div>
+      <div class="overlay banner"><div id="compact-state">等待决策</div></div>
+      <div class="overlay legend" id="legend"></div>
+      <div class="overlay mapctl">
+        <button class="icon-btn" id="zoom-in" title="放大（滚轮）">＋</button>
+        <button class="icon-btn" id="zoom-out" title="缩小">－</button>
+        <button class="icon-btn" id="zoom-reset" title="全图（双击地图）">⤢</button>
+        <button class="icon-btn" id="follow" title="跟随本舰（F）" aria-pressed="false">◎</button>
+      </div>
+      <div class="map-note" id="map-note"></div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <div class="timeline">
+      <div class="transport">
+        <button class="icon-btn" id="step-back" title="上一帧（←）">⏮</button>
+        <button class="icon-btn" id="play" title="播放 / 暂停（空格）">▶</button>
+        <button class="icon-btn" id="step-fwd" title="下一帧（→）">⏭</button>
+        <select id="speed" aria-label="播放速度"><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option><option value="8">8×</option><option value="16">16×</option></select>
+      </div>
+      <div class="scrub" id="scrub"><canvas id="scrub-canvas"></canvas><div class="head" id="scrub-head"></div><input id="timeline" type="range" min="0" max="0" value="0" aria-label="回看时间"></div>
+      <div class="stamp" id="stamp"><b>—</b><br>—</div>
+      <div id="case-notes" hidden><b id="case-title"></b><select id="bookmarks" aria-label="案例节点"></select><span id="case-note" class="muted"></span></div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h3>当前决策 <span class="tag" id="decision-source"></span></h3>
+      <div class="hero" id="hero">等待决策</div>
+      <div class="reason" id="reason"></div>
+      <div id="target-box"></div>
+    </section>
+    <section class="card">
+      <h3>执行对照 <span class="tag" id="exec-tag"></span></h3>
+      <div class="exec"><canvas id="compass" width="300" height="300" style="width:150px;height:150px"></canvas><dl class="cmp" id="exec"></dl></div>
+    </section>
+    <section class="card"><h3>主攻线战略</h3><dl class="kv" id="strategy"></dl></section>
+    <section class="card">
+      <h3>武器与装填</h3>
+      <div class="tiles" id="ranges"></div>
+      <div class="reload"><canvas id="reload-ring" width="112" height="112" style="width:56px;height:56px"></canvas><dl class="kv" id="reload" style="flex:1"></dl></div>
+    </section>
+    <section class="card" id="threat-card" hidden><h3>战列舰威胁趋势</h3><dl class="kv" id="threats"></dl></section>
+    <section class="card"><h3>操作记录 <span class="tag" id="ops-tag"></span></h3><div class="ops" id="ops"></div></section>
+    <p class="foot">回看只暂停本页。首见位置可能与出生点不同。失联敌舰按最后观测位置和不确定范围显示。青线推演按当前航向或舷角操舵的未来 15 秒；橙色实线表示改令暂缓、按已确认船钟与舵令航行。虚线显示执行前检查的方案。</p>
+  </aside>
+</main>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const fmt=(v,s='',d=1)=>typeof v==='number'&&isFinite(v)?v.toFixed(d)+s:(v??'—');
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const el=(tag,props={},...kids)=>{const n=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='class')n.className=v;else if(k==='style')n.style.cssText=v;else if(k in n)n[k]=v;else n.setAttribute(k,v)}n.append(...kids.filter(k=>k!=null));return n};
+
+/* ---------- vocabulary ---------- */
+const TEAM_COLOR={own:'#5cc8ff',ally:'#46d39a',enemy:'#ff6d5e'};
+const KIND={AirCarrier:{n:'航空母舰',o:0},Battleship:{n:'战列舰',o:1},Cruiser:{n:'巡洋舰',o:2},Destroyer:{n:'驱逐舰',o:3},Submarine:{n:'潜艇',o:4}};
+const ROMAN=['','Ⅰ','Ⅱ','Ⅲ','Ⅳ','Ⅴ','Ⅵ','Ⅶ','Ⅷ','Ⅸ','Ⅹ','★'];
+// Class glyphs, bow up, centred on the ship position. Shared by canvas (Path2D) and the roster (SVG).
+const GLYPH={
+  Destroyer:'M0-11L5 8 0 4.5-5 8Z',
+  Cruiser:'M0-12.5L5.5-3 4.6 9.5H-4.6L-5.5-3Z',
+  Battleship:'M0-14.5L7-6.5V10.5H-7V-6.5Z',
+  AirCarrier:'M-6.5-12.5H6.5V12.5H-6.5ZM-2.2-8.5V8.5H2.2V-8.5Z',
+  Submarine:'M0-12.5C4.2-12.5 4.6-4 4.6 2.5S2.8 12.5 0 12.5-4.6 8.5-4.6 2.5-4.2-12.5 0-12.5Z',
+  unknown:'M0-10L7.5 8H-7.5Z'
+};
+const PATHS=Object.fromEntries(Object.entries(GLYPH).map(([k,d])=>[k,new Path2D(d)]));
+const GLYPH_SCALE={Destroyer:.95,Cruiser:1,Battleship:1.05,AirCarrier:1,Submarine:.95,unknown:.9};
+const glyphSvg=(kind,color,size=18,rot=0,ghost=false)=>{const d=GLYPH[kind]||GLYPH.unknown;
+  return `<svg width="${size}" height="${size}" viewBox="-15 -15 30 30" aria-hidden="true"><path d="${d}" transform="rotate(${rot})" fill="${ghost?'none':color}" stroke="${ghost?color:'#06101a'}" stroke-width="${ghost?1.6:1.4}" fill-rule="evenodd" ${ghost?'stroke-dasharray="3 2"':''}/></svg>`};
+// Client ship-class icons (extracted by tools/extract_ship_icons.py). Friendly art points east, enemy art west.
+const ICON_KIND={Destroyer:'destroyer',Cruiser:'cruiser',Battleship:'battleship',AirCarrier:'aircarrier',Submarine:'submarine',Auxiliary:'auxiliary'};
+const iconCache=new Map();
+function iconName(kind,team,dead){const k=ICON_KIND[kind];if(!k)return null;return 'icon_'+(dead?(team==='enemy'?'enemy_sunk_':'sunk_'):team==='own'?'white_':team==='enemy'?'enemy_':'ally_')+k}
+function iconImage(name){if(!name)return null;if(!iconCache.has(name)){const im=new Image();im.onload=()=>S.frame&&draw();im.src='/icon?name='+name;iconCache.set(name,im)}const im=iconCache.get(name);return im.complete&&im.naturalWidth?im:null}
+const glyphHtml=(kind,team,size=20,{ghost=false,dead=false}={})=>{const n=iconName(kind,team,dead);
+  return n?`<img src="/icon?name=${n}" width="${size}" height="${size}" alt="" style="image-rendering:auto;${ghost?'opacity:.45;':''}">`:glyphSvg(kind,TEAM_COLOR[team]||'#cfd8de',size,0,ghost)};
+const GOALS={return_to_home_base:'回防我方基地',defend_home_under_pressure:'应对近身威胁，准备回防',restore_maneuvering_clearance:'恢复航行空间',advance_current_line:'沿本线接敌',engage_current_line:'清除本线敌舰',search_current_line:'搜索本线失去观测的目标',protect_current_line:'处理威胁本线的敌舰',transfer_to_remaining_line:'转往剩余敌舰所在的线',establish_firing_position:'转移至本线可输出的位置',change_approach_waypoint:'改走本线另一条可达航路',engage_urgent_contact:'处理打破交战关系的威胁',evade_urgent_contact:'保住回避空间',finish_local_opponent:'优先消灭本线可处理的敌舰',sustain_local_fire:'持续对本线目标输出',preserve_local_firing_posture:'保持可还击的防御体位'};
+const STRENGTH={relationship_at_risk:'受迫应对',manageable_contact:'预计可及时消灭',sustainable_in_forecast:'预测可持续输出',contested:'交战受压',cannot_engage_effectively:'尚无有效射击机会'};
+const PHASES={base_posture:'维持基础体位',defensive_partial:'防御体位 · 主副炮输出',reload_closed:'装填中收角',pre_salvo_open:'转回齐射角',recover_closed:'射击窗口后收角',navigation_override:'航行接管'};
+const MOBILITY={maintain_speed_angle_to_close_battleship:'保持航速，向近处战列舰摆角',return_to_attack_as_pressure_declines:'威胁下降，回到进攻体位',brief_loss_of_contact_preserves_clear_motion:'目标短时灭点，保持航行',forward_course_retains_current_battery_and_clearance:'保持航速与当前射界'};
+const AIM_PARTS={superstructure:'上层建筑',bow:'舰首',stern:'舰尾',waterline_belt:'水线装甲带',upper_belt:'上部装甲带',bow_low:'舰首低位',stern_low:'舰尾低位',forward_waterline_belt:'前部水线带',aft_waterline_belt:'后部水线带',forward_upper_belt:'前部上装甲带',aft_upper_belt:'后部上装甲带',mid_upper_hull:'舰体中上部'};
+const OPS={navigation_key:'操船',camera_key:'镜头',secondary_lock:'副炮锁定',consumable_key:'消耗品',shot_input:'主炮发射',shot_outcome:'炮击反馈',camera_phase:'镜头阶段'};
+const ZONE_COLOR={neutral:'#e8eef2',ally:'#46d39a',enemy:'#ff6d5e',unknown:'#9aa7b1'},ZONE_TEAM={neutral:'中立',ally:'我方',enemy:'敌方',unknown:'归属未知'};
+
+/* ---------- state ---------- */
+const S={
+  frame:null,mode:'live',follow:true,history:[],archive:null,index:0,
+  playing:false,playClock:0,playWall:0,inflight:false,serial:0,
+  view:{z:1,cx:.5,cy:.5},followOwn:false,selected:null,hover:null,
+  layers:{tracks:true,forecast:true,route:true,ranges:true,zones:true,lastseen:true,torps:true,aim:true,labels:true,first:false},
+  ops:[],opsKey:null,lastKey:null,timeline:[],captureStart:null
+};
+const LAYER_NAMES={tracks:'航迹',forecast:'预测',route:'航线',ranges:'射程圈',zones:'占领区',lastseen:'失联估计',torps:'鱼雷',aim:'镜头/炮塔',labels:'舰名',first:'首见位置'};
+const canvas=$('board'),ctx=canvas.getContext('2d');
+const images=new Map();
+
+/* ---------- helpers on frame data ---------- */
+const sb=d=>d?.sandbox||{};
+const shipName=s=>s?.display_name||s?.name||'未知舰船';
+const shipColor=s=>TEAM_COLOR[s?.team]||'#a8b8c3';
+function rosterIndex(d){
+  const b=sb(d),m=new Map();
+  for(const r of b.roster||[])m.set(String(r.id),{...r,team:r.team==='enemy'?'enemy':'ally'});
+  for(const s of b.ships||[])m.set(String(s.id),{...(m.get(String(s.id))||{}),...s});
+  return m;
+}
+function own(d){return (sb(d).ships||[]).find(s=>s.team==='own')}
+function relKm(d,a,b){const m=sb(d).map||{};if(!m.width_km||!a||!b)return null;
+  const dx=(b.x-a.x)*m.width_km,dn=-(b.y-a.y)*m.height_km;
+  return {km:Math.hypot(dx,dn),bearing:(Math.atan2(dx,dn)*180/Math.PI+360)%360};}
+const mmss=s=>{if(typeof s!=='number'||!isFinite(s))return '--:--';s=Math.max(0,s);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0')};
+
+let zoneCapture=null,zoneFrame=-1;const zoneOwners=new Map();
+function displayedZones(d){
+  const seq=d.source_frame??-1;
+  if(d.capture_id!==zoneCapture||seq<zoneFrame){zoneOwners.clear();zoneCapture=d.capture_id}
+  zoneFrame=seq;
+  return (sb(d).capture_zones||[]).map(z=>{
+    if(['ally','enemy','neutral'].includes(z.owner)){zoneOwners.set(z.id,{owner:z.owner});return z}
+    const k=zoneOwners.get(z.id);return k?{...z,owner:k.owner,displayed_previous_owner:true}:z;
+  });
+}
+function imageFor(name){
+  if(!name)return null;
+  if(!images.has(name)){const im=new Image();im.onload=()=>S.frame&&draw();im.src='/map?name='+encodeURIComponent(name);images.set(name,im)}
+  const im=images.get(name);return im.complete&&im.naturalWidth?im:null;
+}
+
+/* ---------- map geometry ---------- */
+let G=null; // geometry for current draw
+function geometry(d){
+  const m=sb(d).map||{},ratio=m.width_km&&m.height_km?m.height_km/m.width_km:1;
+  const W=canvas.width,H=canvas.height,dpr=devicePixelRatio||1,pad=30*dpr;
+  const base=Math.min(W-2*pad,(H-2*pad)/ratio);
+  if(S.followOwn){const o=own(d);if(o){S.view.cx=o.x;S.view.cy=o.y}}
+  const k=base*S.view.z;
+  const X=x=>W/2+(x-S.view.cx)*k,Y=y=>H/2+(y-S.view.cy)*k*ratio;
+  const km=v=>m.width_km?v/m.width_km*k:0;
+  return {m,ratio,W,H,dpr,k,X,Y,km,inv:(px,py)=>({x:(px-W/2)/k+S.view.cx,y:(py-H/2)/(k*ratio)+S.view.cy})};
+}
+function resize(){
+  const r=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1;
+  const w=Math.max(1,Math.round(r.width*dpr)),h=Math.max(1,Math.round(r.height*dpr));
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+}
+
+/* ---------- drawing ---------- */
+function draw(){
+  const d=S.frame;resize();
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!d){return}
+  const g=G=geometry(d),{X,Y,k,ratio,dpr,km,m}=g,b=sb(d);
+  const mx=X(0),my=Y(0),mw=k,mh=k*ratio;
+  // sea + base map
+  ctx.fillStyle='#0d2533';ctx.fillRect(mx,my,mw,mh);
+  const rect=m.visualization?.drawRect,im=rect?.available?imageFor(m.name):null;
+  ctx.save();ctx.beginPath();ctx.rect(mx,my,mw,mh);ctx.clip();
+  if(im){ctx.drawImage(im,X(rect.x),Y(rect.y),rect.width*k,rect.height*k*ratio);ctx.fillStyle='rgba(5,14,22,.30)';ctx.fillRect(mx,my,mw,mh)}
+  // grid
+  ctx.lineWidth=1*dpr;ctx.strokeStyle='rgba(190,215,230,.10)';
+  for(let i=1;i<10;i++){ctx.beginPath();ctx.moveTo(X(i/10),my);ctx.lineTo(X(i/10),my+mh);ctx.moveTo(mx,Y(i/10));ctx.lineTo(mx+mw,Y(i/10));ctx.stroke()}
+  const ownShip=own(d),roster=rosterIndex(d),L=S.layers;
+  if(L.zones)drawZones(d,g);
+  if(L.tracks)for(const s of b.ships||[])drawTrack((b.tracks||{})[s.id],shipColor(s),g,s.team==='own');
+  if(L.route&&b.planned_route?.length&&ownShip)drawRoute([ownShip,...b.planned_route],g);
+  if(L.forecast)for(const p of b.predicted_paths||[]){
+    const planned=p.label==='planned_heading',held=p.label==='confirmed_control_hold',sent=p.label==='sent_rudder_step';
+    line(p.points,sent?'#c5e889':held?'#ffac69':planned?'#63e2db':p.label==='ack_paced_convergence'?'#f3c25acc':'#b49cffcc',planned||held||sent?[]:[7*dpr,6*dpr],planned||held||sent?2.4:1.6);
+  }
+  if(L.ranges&&ownShip)drawRanges(d,ownShip,g);
+  const hits=[];
+  if(L.aim&&ownShip)drawAimView(d,ownShip,g);
+  if(L.torps)drawTorpedoes(d,g,hits);
+  const target=(b.ships||[]).find(s=>String(s.id)===String(b.main_target_id));
+  if(ownShip&&target){line([ownShip,target],'#f3c25a99',[2*dpr,4*dpr],1.4);const r=relKm(d,ownShip,target);if(r)pill(fmt(r.km,' km'),(X(ownShip.x)+X(target.x))/2,(Y(ownShip.y)+Y(target.y))/2,'#f3c25a')}
+  const sel=S.selected&&roster.get(S.selected);
+  if(ownShip&&sel&&sel.id!==ownShip.id&&typeof sel.x==='number'){line([ownShip,sel],'#ffffffaa',[],1.2);const r=relKm(d,ownShip,sel);if(r)pill(fmt(r.km,' km')+' · '+fmt(r.bearing,'°',0),(X(ownShip.x)+X(sel.x))/2,(Y(ownShip.y)+Y(sel.y))/2,'#ffffff')}
+  if(L.first)for(const p of b.first_observed_positions||[]){ctx.strokeStyle='#cfd8de66';ctx.lineWidth=dpr;ctx.strokeRect(X(p.x)-4*dpr,Y(p.y)-4*dpr,8*dpr,8*dpr)}
+  const present=new Set((b.ships||[]).map(s=>String(s.id)));
+  const labels=[],drawn=new Set(present);
+  // last seen ghosts: last observed position and heading (never a guessed current position)
+  if(L.lastseen)for(const s of b.last_seen||[]){
+    const id=String(s.id);if(drawn.has(id))continue;drawn.add(id);
+    const r=roster.get(id)||{},x=X(s.x),y=Y(s.y),team=r.team==='ally'?'ally':'enemy',c=TEAM_COLOR[team];
+    if(s.uncertainty_km){ctx.save();ctx.beginPath();ctx.arc(x,y,km(s.uncertainty_km),0,Math.PI*2);ctx.fillStyle=c+'0c';ctx.fill();ctx.setLineDash([4*dpr,6*dpr]);ctx.strokeStyle=c+'55';ctx.lineWidth=dpr;ctx.stroke();ctx.restore()}
+    const heading=s.heading??r.last_position?.heading;
+    shipGlyph(x,y,s.kind||r.kind,c,heading??0,{ghost:true,team});
+    labels.push({x,y,text:shipName(r),sub:fmt(s.age_seconds,'s前',0),color:c,dim:true});
+    hits.push({x,y,id,ghost:{...s,heading}});
+  }
+  // ships that left the visible list: wrecks at their final position, or an ally's last report
+  for(const r of roster.values()){
+    const id=String(r.id),p=r.last_position;if(drawn.has(id)||!p||typeof p.x!=='number')continue;drawn.add(id);
+    const x=X(p.x),y=Y(p.y),team=r.team==='enemy'?'enemy':'ally',c=TEAM_COLOR[team],dead=r.alive===false;
+    if(!dead&&!L.lastseen)continue;
+    shipGlyph(x,y,r.kind,c,p.heading??0,{dead,ghost:!dead,team});
+    const age=typeof p.at==='number'&&typeof d.game_clock==='number'?d.game_clock-p.at:null;
+    labels.push({x,y,text:shipName(r),sub:dead?'已沉没':fmt(age,'s前',0),color:c,dead,dim:!dead});
+    hits.push({x,y,id,ghost:dead?null:{...p,age_seconds:age},wreck:dead?{...r,...p}:null});
+  }
+  for(const w of b.sunk_ship_last_positions||[])if(!drawn.has(String(w.id)))cross(X(w.x),Y(w.y),'#9aa7b1aa');
+  // ships
+  const ships=[...(b.ships||[])].sort((a,c)=>(a.team==='own')-(c.team==='own'));
+  for(const s of ships){
+    const x=X(s.x),y=Y(s.y),c=shipColor(s);
+    if(s.team==='own'){const gr=ctx.createRadialGradient(x,y,0,x,y,26*dpr);gr.addColorStop(0,'#5cc8ff55');gr.addColorStop(1,'#5cc8ff00');ctx.fillStyle=gr;ctx.beginPath();ctx.arc(x,y,26*dpr,0,Math.PI*2);ctx.fill()}
+    shipGlyph(x,y,s.kind,c,s.heading||0,{dead:!s.alive,own:s.team==='own',team:s.team});
+    if(String(s.id)===String(b.main_target_id))reticle(x,y);
+    if(String(s.id)===S.selected){ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5*dpr;ctx.beginPath();ctx.arc(x,y,17*dpr,0,Math.PI*2);ctx.stroke()}
+    labels.push({x,y,text:shipName(s),hp:s.max_hp?s.hp/s.max_hp:null,color:c,dead:!s.alive,own:s.team==='own'});
+    hits.push({x,y,id:String(s.id),ship:s});
+  }
+  if(L.labels)placeLabels(labels);
+  ctx.restore();
+  // edge labels follow the visible map edge
+  ctx.font=`600 ${11*dpr}px "Segoe UI",system-ui`;ctx.fillStyle='#8fa6b4';ctx.textAlign='center';ctx.textBaseline='middle';
+  const ty=clamp(my-12*dpr,10*dpr,canvas.height-10*dpr),lx=clamp(mx-12*dpr,10*dpr,canvas.width-10*dpr);
+  for(let i=0;i<10;i++){const cx=X((i+.5)/10),cy=Y((i+.5)/10);if(cx>0&&cx<canvas.width)ctx.fillText(String(i+1),cx,ty);if(cy>0&&cy<canvas.height)ctx.fillText('ABCDEFGHIJ'[i],lx,cy)}
+  ctx.strokeStyle='rgba(190,215,230,.22)';ctx.lineWidth=dpr;ctx.strokeRect(mx,my,mw,mh);
+  G.hits=hits;
+  $('map-note').textContent=(m.width_km?fmt(m.width_km,'',0)+' × '+fmt(m.height_km,' km',0):'')+(im?'':' · 底图未就绪')+(S.view.z>1.01?' · '+fmt(S.view.z,'×'):'');
+}
+// Torpedo segments are {t,x,y,vx,vy}: position at clock t plus velocity per second (normalized map units).
+function torpedoAt(t,clock){if(t.vx==null||typeof clock!=='number')return {x:t.x,y:t.y};const dt=clock-t.t;return {x:t.x+t.vx*dt,y:t.y+t.vy*dt}}
+function drawTorpedoes(d,g,hits){
+  const{X,Y,k,ratio,dpr}=g;
+  for(const[id,t]of Object.entries(sb(d).torpedoes||{})){
+    const p=torpedoAt(t,d.game_clock),c=t.team==='enemy'?'#ff6d5e':'#46d39a',x=X(p.x),y=Y(p.y);
+    line([{x:t.fx,y:t.fy},p],c+'77',[2*dpr,3*dpr],1.1);
+    let ang=null;
+    if(t.vx!=null){line([p,{x:p.x+t.vx*8,y:p.y+t.vy*8}],c+'40',[],1);ang=Math.atan2(t.vy*k*ratio,t.vx*k)}
+    ctx.save();ctx.translate(x,y);ctx.strokeStyle=c;ctx.fillStyle=c;ctx.lineCap='round';
+    if(ang!=null){ctx.rotate(ang);ctx.lineWidth=2.6*dpr;ctx.beginPath();ctx.moveTo(-5*dpr,0);ctx.lineTo(3*dpr,0);ctx.stroke();ctx.beginPath();ctx.arc(4*dpr,0,1.8*dpr,0,Math.PI*2);ctx.fill()}
+    else{ctx.beginPath();ctx.arc(0,0,2.4*dpr,0,Math.PI*2);ctx.fill()}
+    ctx.restore();
+    hits.push({x,y,id:'torp:'+id,torp:{...t,id,pos:p}});
+  }
+}
+// Camera and main-turret world azimuths (north 0, clockwise) from the own ship.
+function drawAimView(d,o,g){
+  const v=d.aim_view;if(!v)return;const m=g.m;if(!m.width_km||!m.height_km)return;
+  const ray=(deg,km)=>{const a=deg*Math.PI/180;return {x:o.x+Math.sin(a)*km/m.width_km,y:o.y-Math.cos(a)*km/m.height_km}};
+  const range=(d.weapon_ranges||{}).main_range_km||20;
+  line([o,ray(v.cam,range)],v.bino?'#ffffffbb':'#ffffff66',[6*g.dpr,5*g.dpr],1.3);
+  for(const[az,st]of v.guns||[])line([o,ray(az,3.2)],st===0?'#f3c25add':st===2?'#ff6d5e99':'#f3c25a66',[],1.6);
+}
+function line(points,color,dash=[],width=1.6){
+  if(!points?.length)return;const{X,Y,dpr}=G;
+  ctx.save();ctx.strokeStyle=color;ctx.lineWidth=width*dpr;ctx.setLineDash(dash);ctx.lineJoin='round';ctx.beginPath();
+  points.forEach((p,i)=>i?ctx.lineTo(X(p.x),Y(p.y)):ctx.moveTo(X(p.x),Y(p.y)));ctx.stroke();ctx.restore();
+}
+function drawTrack(points,color,g,isOwn){
+  if(!points||points.length<2)return;const{X,Y,dpr}=g,n=points.length,buckets=8;
+  ctx.save();ctx.lineWidth=(isOwn?2.2:1.6)*dpr;ctx.lineCap='round';ctx.lineJoin='round';
+  for(let b=0;b<buckets;b++){
+    const a=Math.floor(b*(n-1)/buckets),z=Math.floor((b+1)*(n-1)/buckets);if(z<=a)continue;
+    ctx.globalAlpha=.10+.75*((b+1)/buckets)**1.6;ctx.strokeStyle=color;ctx.beginPath();
+    for(let i=a;i<=z;i++){const p=points[i];i===a?ctx.moveTo(X(p.x),Y(p.y)):ctx.lineTo(X(p.x),Y(p.y))}ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawRoute(points,g){
+  const{X,Y,dpr}=g;line(points,'#cfe6f2aa',[2*dpr,5*dpr],1.6);
+  for(const p of points.slice(1)){ctx.beginPath();ctx.arc(X(p.x),Y(p.y),3.2*dpr,0,Math.PI*2);ctx.fillStyle='#0b1720';ctx.fill();ctx.strokeStyle='#cfe6f2';ctx.lineWidth=1.4*dpr;ctx.stroke()}
+}
+function drawRanges(d,o,g){
+  const{X,Y,km,dpr}=g,wr=d.weapon_ranges||{},x=X(o.x),y=Y(o.y);
+  const rings=[[wr.main_range_km,'#f3c25a','主炮',[]],[wr.secondary_range_km??sb(d).secondary_range_km,'#5cc8ff','副炮',[6,5]],[wr.torpedo_range_km,'#b49cff','鱼雷',[2,5]]];
+  ctx.save();
+  for(const[r,c,name,dash]of rings){if(!r)continue;const R=km(r);
+    ctx.beginPath();ctx.arc(x,y,R,0,Math.PI*2);ctx.setLineDash(dash.map(v=>v*dpr));ctx.strokeStyle=c+'66';ctx.lineWidth=1.2*dpr;ctx.stroke();
+    ctx.setLineDash([]);pill(name+' '+fmt(r,' km'),x,y-R,c,true)}
+  // desired firing direction
+  const t=d.tactic||{},ang=t.desired_relative_angle;
+  if(typeof o.heading==='number'&&typeof ang==='number'){
+    const a=(o.heading+(t.firing_side==='左舷'?-1:1)*ang)*Math.PI/180,R=km(wr.main_range_km||8);
+    ctx.setLineDash([6*dpr,4*dpr]);ctx.strokeStyle='#f3c25acc';ctx.lineWidth=1.6*dpr;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.sin(a)*R,y-Math.cos(a)*R);ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawZones(d,g){
+  const{X,Y,k,ratio,dpr}=g;
+  for(const z of displayedZones(d)){
+    const x=X(z.x),y=Y(z.y),owner=z.owner||'unknown',c=ZONE_COLOR[owner]||ZONE_COLOR.unknown;
+    ctx.save();
+    if(z.radius_x>0&&z.radius_y>0){
+      const rx=z.radius_x*k,ry=z.radius_y*k*ratio;
+      ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+      if(z.inner_x>0&&z.inner_y>0){ctx.moveTo(x+z.inner_x*k,y);ctx.ellipse(x,y,z.inner_x*k,z.inner_y*k*ratio,0,0,Math.PI*2)}
+      ctx.fillStyle=c+'1f';ctx.fill('evenodd');ctx.lineWidth=1.6*dpr;ctx.strokeStyle=c+'bb';if(owner==='unknown')ctx.setLineDash([5*dpr,5*dpr]);ctx.stroke();
+      const taking=!z.contested&&['ally','enemy'].includes(z.invader)&&z.invader!==owner;
+      if(z.contested||taking){ctx.beginPath();ctx.ellipse(x,y,rx+3*dpr,ry+3*dpr,0,0,Math.PI*2);ctx.setLineDash([7*dpr,6*dpr]);ctx.strokeStyle=z.contested?'#f3c25a':ZONE_COLOR[z.invader];ctx.lineWidth=2*dpr;ctx.stroke()}
+    }
+    const taking=!z.contested&&['ally','enemy'].includes(z.invader)&&z.invader!==owner;
+    const state=z.contested?'争夺中':taking?ZONE_TEAM[z.invader]+'占领中':ZONE_TEAM[owner]+(z.displayed_previous_owner?'（上次观测）':'');
+    ctx.restore();
+    zoneBadge(String(z.label??z.id),state,x,y,c);
+  }
+}
+function zoneBadge(label,state,x,y,c){
+  const dpr=G.dpr;ctx.save();ctx.font=`700 ${16*dpr}px "Segoe UI",system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.beginPath();ctx.arc(x,y,13*dpr,0,Math.PI*2);ctx.fillStyle='#0b1720dd';ctx.fill();ctx.strokeStyle=c;ctx.lineWidth=1.6*dpr;ctx.stroke();
+  ctx.fillStyle=c;ctx.fillText(label,x,y+.5*dpr);
+  ctx.font=`500 ${11*dpr}px "Segoe UI","Microsoft YaHei UI",system-ui`;halo(state,x,y+24*dpr,c);ctx.restore();
+}
+function halo(text,x,y,color){ctx.lineWidth=3*G.dpr;ctx.strokeStyle='#071118';ctx.lineJoin='round';ctx.strokeText(text,x,y);ctx.fillStyle=color;ctx.fillText(text,x,y)}
+function pill(text,x,y,color,small){
+  const dpr=G.dpr;ctx.save();ctx.font=`600 ${(small?10.5:11.5)*dpr}px "Segoe UI","Microsoft YaHei UI",system-ui`;
+  const w=ctx.measureText(text).width+12*dpr,h=(small?16:18)*dpr;
+  ctx.fillStyle='#0b1720e6';ctx.strokeStyle=color+'88';ctx.lineWidth=dpr;
+  ctx.beginPath();ctx.roundRect(x-w/2,y-h/2,w,h,h/2);ctx.fill();ctx.stroke();
+  ctx.fillStyle=color;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,x,y+.5*dpr);ctx.restore();
+}
+function shipGlyph(x,y,kind,color,heading,{dead=false,ghost=false,own=false,team=null}={}){
+  const im=iconImage(iconName(kind,team||(own?'own':color===TEAM_COLOR.enemy?'enemy':'ally'),dead));
+  if(im){const dpr=G.dpr,size=(own?32:28)*dpr,enemyArt=(team||(color===TEAM_COLOR.enemy?'enemy':'ally'))==='enemy';
+    ctx.save();ctx.translate(x,y);ctx.rotate((heading-(enemyArt?270:90))*Math.PI/180);ctx.globalAlpha=ghost?.45:dead?.8:1;ctx.imageSmoothingEnabled=true;
+    ctx.drawImage(im,-size/2,-size/2,size,size);ctx.restore();return}
+  const dpr=G.dpr,s=(GLYPH_SCALE[kind]||1)*dpr*(own?1.12:1);
+  ctx.save();ctx.translate(x,y);ctx.rotate(heading*Math.PI/180);ctx.scale(s,s);
+  const p=PATHS[kind]||PATHS.unknown;
+  if(ghost){ctx.setLineDash([3,2]);ctx.strokeStyle=color+'bb';ctx.lineWidth=1.5;ctx.stroke(p)}
+  else if(dead){ctx.fillStyle='#55636d';ctx.globalAlpha=.75;ctx.fill(p,'evenodd');ctx.globalAlpha=1;ctx.strokeStyle='#0a141b';ctx.lineWidth=1.2;ctx.stroke(p)}
+  else{ctx.fillStyle=color;ctx.fill(p,'evenodd');ctx.strokeStyle=own?'#ffffff':'#06101a';ctx.lineWidth=own?1.8:1.4;ctx.stroke(p)}
+  ctx.restore();
+  if(dead)cross(x,y,'#c9d3da');
+}
+function cross(x,y,color){const r=5*G.dpr;ctx.save();ctx.strokeStyle=color;ctx.lineWidth=1.8*G.dpr;ctx.beginPath();ctx.moveTo(x-r,y-r);ctx.lineTo(x+r,y+r);ctx.moveTo(x+r,y-r);ctx.lineTo(x-r,y+r);ctx.stroke();ctx.restore()}
+function reticle(x,y){
+  const dpr=G.dpr,r=19*dpr;ctx.save();ctx.strokeStyle='#f3c25a';ctx.lineWidth=1.8*dpr;
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.stroke();
+  for(let i=0;i<4;i++){const a=i*Math.PI/2;ctx.beginPath();ctx.moveTo(x+Math.cos(a)*(r-4*dpr),y+Math.sin(a)*(r-4*dpr));ctx.lineTo(x+Math.cos(a)*(r+5*dpr),y+Math.sin(a)*(r+5*dpr));ctx.stroke()}
+  ctx.restore();
+}
+function placeLabels(items){
+  const dpr=G.dpr,placed=[];
+  ctx.save();ctx.textBaseline='middle';
+  // own ship first, then live ships, then ghosts
+  items.sort((a,b)=>(b.own?2:0)+(b.dim?0:1)-((a.own?2:0)+(a.dim?0:1)));
+  for(const it of items){
+    ctx.font=`${it.own?700:600} ${12*dpr}px "Segoe UI","Microsoft YaHei UI",system-ui`;
+    const tw=ctx.measureText(it.text).width,sub=it.sub?(ctx.font=`500 ${10.5*dpr}px "Segoe UI",system-ui`,ctx.measureText(' '+it.sub).width):0;
+    const w=tw+sub,h=(it.hp!=null?20:14)*dpr,off=15*dpr;
+    const cands=[[it.x+off,it.y-h/2],[it.x-off-w,it.y-h/2],[it.x-w/2,it.y-off-h],[it.x-w/2,it.y+off]];
+    let pos=cands[0];
+    for(const c of cands){const r={x:c[0],y:c[1],w,h};if(!placed.some(p=>r.x<p.x+p.w&&r.x+r.w>p.x&&r.y<p.y+p.h&&r.y+r.h>p.y)){pos=c;break}}
+    placed.push({x:pos[0],y:pos[1],w,h});
+    const [lx,ly]=pos;ctx.globalAlpha=it.dead?.5:it.dim?.75:1;
+    ctx.textAlign='left';ctx.font=`${it.own?700:600} ${12*dpr}px "Segoe UI","Microsoft YaHei UI",system-ui`;
+    halo(it.text,lx,ly+7*dpr,it.dead?'#9aa7b1':it.color);
+    if(it.sub){ctx.font=`500 ${10.5*dpr}px "Segoe UI",system-ui`;halo(' '+it.sub,lx+tw,ly+7*dpr,'#9fb2bf')}
+    if(it.hp!=null&&!it.dead){const bw=Math.max(34*dpr,tw);ctx.fillStyle='#000000aa';ctx.fillRect(lx,ly+15*dpr,bw,3.5*dpr);ctx.fillStyle=it.hp>.6?it.color:it.hp>.3?'#f3c25a':'#ff6d5e';ctx.fillRect(lx,ly+15*dpr,bw*clamp(it.hp,0,1),3.5*dpr)}
+    ctx.globalAlpha=1;
+  }
+  ctx.restore();
+}
+
+/* ---------- side panels ---------- */
+function kv(id,rows){const n=$(id);n.replaceChildren();for(const[k,v,cls]of rows){if(v===undefined)continue;n.append(el('dt',{textContent:k}),el('dd',{textContent:String(v??'—'),className:cls||''}))}}
+function tubeStatus(tube){
+  const state=({READY:'已装填',RELOAD:'装填中',DESTROYED:'已摧毁',DISABLED:'不可用'})[tube.state_name]??tube.state_name??('HUD 状态 '+(tube.state??'—'));
+  const timer=Number.isFinite(tube.reload_remaining_s)?' · 剩余 '+fmt(tube.reload_remaining_s,' 秒',1):'';
+  if(!tube.mount)return state+timer;
+  const interval=pair=>pair.join('° 至 ')+'°';
+  const side=({port:'左舷',starboard:'右舷'})[tube.observed_side]||'舷侧待确认';
+  return side+' · '+state+timer+' · 挂点局部范围 '+interval(tube.mount.horizontal_sector_deg)+' · 局部禁射区 '+tube.mount.dead_zones_deg.map(interval).join('、');
+}
+function renderPanels(d){
+  const b=sb(d),roster=rosterIndex(d),o=own(d),t=d.tactic||{},ob=d.observed||{};
+  // header
+  $('map-title').textContent=(b.map?.name||'等待地图').replace(/^IDS_SPACES\//,'').replace(/^\d+_/,'').replaceAll('_',' ')+(d.capture_id?' · '+d.capture_id.replace('asymmetric-battle-',''):'');
+  const start=S.captureStart;$('clock').textContent=start!=null&&typeof d.game_clock==='number'?mmss(d.game_clock-start):mmss(d.game_clock);
+  $('clock-sub').textContent='游戏时钟 '+fmt(d.game_clock,'s',0)+' · 帧 '+(d.source_frame??'—')+(d.battle_time===0?' · 开战倒计时':typeof d.battle_time==='number'?' · 开战 '+mmss(d.battle_time):'');
+  // decision
+  $('hero').textContent=d.strategy||'等待决策';
+  $('reason').textContent=d.reason||'';
+  const ds=d.decision_source;$('decision-source').textContent=ds&&typeof ds==='object'?'决策帧 '+(ds.sourceSequence??'—')+(typeof ds.expiresAt==='number'&&typeof d.game_clock==='number'?' · 剩余 '+fmt(Math.max(0,ds.expiresAt-d.game_clock),' 秒'):''):(ds||'');
+  const tgt=(b.ships||[]).find(s=>String(s.id)===String(b.main_target_id||d.target_id));
+  const tb=$('target-box');tb.replaceChildren();
+  if(tgt||d.target_name){
+    const s=tgt||{display_name:d.target_display_name||d.target_name,kind:d.target_kind,team:'enemy'};
+    const box=el('div',{class:'target'});box.innerHTML=glyphHtml(s.kind,s.team||'enemy',26);
+    box.append(el('div',{},el('div',{class:'nm',textContent:shipName(s)}),el('div',{class:'meta',textContent:[KIND[s.kind]?.n||s.kind_name,s.level?ROMAN[s.level]+'级':null].filter(Boolean).join(' · ')})),
+      el('div',{style:'text-align:right'},el('b',{textContent:fmt(d.target_range_km,' km')}),el('div',{class:'meta',textContent:'目标'})));
+    if(s.max_hp){const bar=el('div',{class:'bar'},el('i',{style:`width:${clamp(s.hp/s.max_hp*100,0,100)}%`}));box.append(bar,el('div',{class:'meta',style:'grid-column:1/-1;text-align:right;margin-top:-4px',textContent:fmt(s.hp,'',0)+' / '+fmt(s.max_hp,'',0)}))}
+    tb.append(box);
+  }
+  // compact banner
+  $('compact-state').innerHTML='';$('compact-state').append(el('b',{textContent:d.strategy||'等待决策'}),' · '+(t.firing_side||'—')+' '+fmt(t.desired_relative_angle,'°',0)+' / 实际 '+fmt(ob.relative_angle_deg,'°',0)+' · '+(t.desired_gear||'—'));
+  // execution
+  const c=d.execution_comparison||{};
+  const match=v=>v===true?['到位','ok']:v===false?['调整中','warn']:['—',''];
+  const n=$('exec');n.replaceChildren();
+  const add=(k,v,cls)=>n.append(el('dt',{textContent:k}),el('dd',{textContent:v,className:cls||''}));
+  add('火力舷侧',t.firing_side||'—');
+  add('舷角 设定/实际',fmt(t.desired_relative_angle,'°',0)+' / '+fmt(ob.relative_angle_deg,'°',0),Math.abs(c.relative_angle_error_deg)>15?'warn':'');
+  add('船钟',(t.desired_gear||'—')+(ob.gear&&ob.gear!==t.desired_gear?' → '+ob.gear:''),match(c.gear_matches)[1]);
+  add('航速 / 航向',fmt(ob.speed_knots,' 节',0)+' / '+fmt(ob.heading_deg,'°',0));
+  const land=d.land_distance||{};
+  if(Number.isFinite(land.bow_km)&&Number.isFinite(land.stern_km)){
+    const tip=(raw,adjusted)=>Math.round(raw*1000)+' / '+(Number.isFinite(adjusted)?Math.round(adjusted*1000):'—')+' 米';
+    add('船首岸距 实测图位/补偿',tip(land.bow_km,land.extrapolated_bow_km));
+    add('船尾岸距 实测图位/补偿',tip(land.stern_km,land.extrapolated_stern_km));
+  }
+  const rd=el('div',{class:'rudder',title:'舵：左满 … 右满；金框为设定，蓝色为实际'});for(let i=-2;i<=2;i++)rd.append(el('span',{className:(i===t.rudder_command?'want ':'')+(i===ob.rudder_command?'act':'')}));
+  n.append(el('dt',{textContent:'舵 设定/实际'}),el('dd',{},rd));
+  const [mtxt,mcls]=match(c.rudder_matches&&c.gear_matches);$('exec-tag').textContent=c.relative_angle_error_deg!=null?'误差 '+fmt(c.relative_angle_error_deg,'°',0):'';$('exec-tag').className='tag '+mcls;
+  drawCompass(d,o,tgt);
+  // strategy
+  const line=d.engagement_line;
+  kv('strategy',[...(line?[['主攻线',line.label],['阶段',line.phase==='battle'?'交战':'赶路／搜索'],['当前任务',GOALS[line.task||line.goal]||line.task||line.goal],
+    ['战略主目标',shipName(roster.get(String(line.principalTargetId)))===('未知舰船')?'—':shipName(roster.get(String(line.principalTargetId)))],
+    ['交战评估',STRENGTH[line.strength]||'尚无结论'],
+    ['敌方 可见/曾见/未见',line.account?[line.account.currentlyVisible,line.account.lastSeen,line.account.neverObserved].join(' / '):'—'],
+    ['本线可打目标',line.fireCandidates?.length],['距上次进展',fmt(line.progress?.secondsWithoutProgress,' 秒',0),line.progress?.stalled?'warn':'']]:[['主攻线','—']]),
+    ['出发阶段',d.opening_departure?.active?(d.opening_departure.status==='tactical_or_path_exception'?'存在近危或通路例外':'加速建立机动与攻击舷侧'):d.opening_departure?.established?'已建立':undefined]]);
+  // weapons
+  const wr=d.weapon_ranges||{},rv=d.reload_view||{},hc=d.reload_hull_cycle||{};
+  const tiles=$('ranges');tiles.replaceChildren();
+  for(const[nm,v,col]of [['主炮',wr.main_range_km,'#f3c25a'],['副炮',wr.secondary_range_km??b.secondary_range_km,'#5cc8ff'],['鱼雷',wr.torpedo_range_km,'#b49cff']])
+    tiles.append(el('div',{class:'tile'},el('b',{textContent:fmt(v,'',1),style:`color:${col}`}),el('small',{textContent:nm+' km'})));
+  const until=at=>typeof at==='number'&&typeof d.game_clock==='number'?fmt(Math.max(0,at-d.game_clock),' 秒',0):undefined;
+  const rangeTime=(sb(d).predicted_paths||[]).find(p=>p.label==='planned_heading')?.secondary_range;
+  const viewRange=d.own_torpedo_ui?.view_range;
+  const cursorLabel=viewRange?.cursor_status==='no_distance'?'无读数':fmt(viewRange?.cursor_distance_km,' km',2);
+  const rangeRows=viewRange?.target_distance_km!=null
+    ? [['目标 / 准心',fmt(viewRange.target_distance_km,' km',2)+' / '+cursorLabel]] : [];
+  if(viewRange?.unreachable_count===4 && d.own_torpedo_ui?.selected_weapon?.code===2){
+    const message={no_distance:'准心无测距',beyond_range:'准心测距超过鱼雷射程'}[viewRange.cursor_status];
+    rangeRows.push(['四管不可达',message||'检查当前视角','warn']);
+  }
+  kv('reload',[...rangeRows,...(d.own_torpedo_ui?.launchers||[]).map(v=>['鱼雷管 #'+(v.index??'—'),tubeStatus(v)]),...(rangeTime?[['预计在副炮圈内',shipName(roster.get(String(rangeTime.targetId)))+' · '+fmt(rangeTime.insideSeconds,' 秒')+' / '+rangeTime.horizonSeconds+' 秒']]:[]),['装填',fmt(rv.remaining_seconds,' 秒')+(rv.real_countdown_used?'（实测）':rv.remaining_seconds!=null?'（估计）':'')],
+    ['镜头',d.main_hold_reason==='outside_main_range'?'目标超出主炮射程':rv.wide_reload?'装填中 · 宽视野':d.target_id?'准备瞄准':'宽视野观察'],
+    ...(d.aim_view?[['镜头 / 炮塔',fmt(d.aim_view.cam,'°',0)+(d.aim_view.bino?' 望远':' 宽')+' · '+(d.aim_view.guns||[]).map(([a,st])=>a+'°'+(st===0?'':st===2?'×':'…')).join(' ')]]:[]),
+    ...(d.fire_lane_hold?[['开火层判定遮挡',shipName(roster.get(String(d.fire_lane_hold.target))),'warn']]:[]),
+    ['体位循环',PHASES[hc.phase]||hc.phase||'无活动循环'],['距转回齐射角',until(hc.openingAt)],['距计划收角',until(hc.returnAt)]]);
+  drawReload(rv);
+  // threats
+  const trends=d.battleship_trends||[],mob=d.mobility_review;$('threat-card').hidden=!trends.length&&!mob;
+  const TL={declining:'下降',rising:'上升',steady:'持平'};
+  kv('threats',[...trends.map(x=>[shipName(roster.get(String(x.id))),(TL[x.trend]||x.trend)+' · '+fmt(x.rangeKm,' km')+' → '+fmt(x.projectedRangeKm,' km'),x.trend==='rising'?'warn':'']),...(mob?[['体位调整',MOBILITY[mob.reason]||mob.reason]]:[])]);
+  renderOps(d);renderRoster(d,roster);
+}
+function drawCompass(d,o,tgt){
+  const cv=$('compass'),c=cv.getContext('2d'),W=cv.width,R=W/2-18;c.clearRect(0,0,W,W);c.save();c.translate(W/2,W/2);
+  c.strokeStyle='#2a4152';c.lineWidth=2;c.beginPath();c.arc(0,0,R,0,Math.PI*2);c.stroke();
+  for(let i=0;i<72;i++){const a=i*5*Math.PI/180,l=i%18===0?14:i%6===0?8:4;c.strokeStyle=i%18===0?'#8199a9':'#2a4152';c.beginPath();c.moveTo(Math.sin(a)*(R-l),-Math.cos(a)*(R-l));c.lineTo(Math.sin(a)*R,-Math.cos(a)*R);c.stroke()}
+  c.fillStyle='#8199a9';c.font='600 20px "Segoe UI",system-ui';c.textAlign='center';c.textBaseline='middle';
+  [['北',0],['东',90],['南',180],['西',270]].forEach(([t,a])=>{const r=a*Math.PI/180;c.fillText(t,Math.sin(r)*(R-30),-Math.cos(r)*(R-30))});
+  const ob=d.observed||{},t=d.tactic||{},h=ob.heading_deg??o?.heading;
+  if(typeof h==='number'){
+    const side=t.firing_side==='左舷'?-1:1;
+    if(typeof t.desired_relative_angle==='number'){const a=(h+side*t.desired_relative_angle)*Math.PI/180;c.setLineDash([8,6]);c.strokeStyle='#f3c25a';c.lineWidth=3;c.beginPath();c.moveTo(0,0);c.lineTo(Math.sin(a)*R,-Math.cos(a)*R);c.stroke();c.setLineDash([])}
+    if(typeof ob.relative_angle_deg==='number'&&tgt){const a=(h+ob.relative_angle_deg)*Math.PI/180;c.fillStyle='#ff6d5e';c.beginPath();c.arc(Math.sin(a)*R,-Math.cos(a)*R,9,0,Math.PI*2);c.fill()}
+    c.rotate(h*Math.PI/180);c.scale(3.2,3.2);c.fillStyle='#5cc8ff';c.strokeStyle='#fff';c.lineWidth=.6;const p=PATHS[o?.kind]||PATHS.Battleship;c.fill(p,'evenodd');c.stroke(p);
+  }
+  c.restore();
+}
+function drawReload(rv){
+  const cv=$('reload-ring'),c=cv.getContext('2d'),W=cv.width,r=W/2-8;c.clearRect(0,0,W,W);
+  const rem=rv.remaining_seconds,ready=typeof rem==='number'&&rem<=0.05;
+  c.lineWidth=9;c.strokeStyle='#1f3140';c.beginPath();c.arc(W/2,W/2,r,0,Math.PI*2);c.stroke();
+  if(typeof rem==='number'){const total=Math.max(rem,S.reloadTotal||0);S.reloadTotal=ready?0:total;const f=total?1-rem/total:1;
+    c.strokeStyle=ready?'#46d39a':'#f3c25a';c.lineCap='round';c.beginPath();c.arc(W/2,W/2,r,-Math.PI/2,-Math.PI/2+f*Math.PI*2);c.stroke()}
+  c.fillStyle=ready?'#46d39a':'#dfe9f0';c.font='700 26px "Segoe UI",system-ui';c.textAlign='center';c.textBaseline='middle';
+  c.fillText(ready?'就绪':typeof rem==='number'?rem.toFixed(0):'—',W/2,W/2+1);
+}
+function opTime(op){return op.feedback_observed_game_clock??op.terminal_game_clock??op.replay_event_game_clock??op.now_game??op.input_game_clock??op.game_clock}
+function renderOps(d){
+  if(S.opsKey!==d.capture_id||(S.ops.length&&typeof d.game_clock==='number'&&d.game_clock<S.opsClock-0.01)){S.ops=[];S.opsKey=d.capture_id}
+  S.opsClock=d.game_clock;
+  const seen=new Set(S.ops.map(o=>o.key));
+  for(const op of d.operations||[]){const t=opTime(op),key=op.kind+'|'+(op.number??'')+'|'+(op.key||op.phase||'')+'|'+(typeof t==='number'?t.toFixed(1):'');
+    if(seen.has(key))continue;seen.add(key);
+    S.ops.push({key,t,text:(OPS[op.kind]||op.kind)+' '+(op.key||op.phase||'')+(op.number?' #'+op.number:'')+(op.minimum_ready_guns?' · ≥'+op.minimum_ready_guns+'座炮塔':'')+(op.aim_part?' · 瞄 '+(AIM_PARTS[op.aim_part]||op.aim_part)+(typeof op.aim_height_m==='number'?' '+fmt(op.aim_height_m,' 米',1):''):'')+(typeof op.impact_aspect_deg==='number'?' · 夹角 '+fmt(op.impact_aspect_deg,'°',0)+' '+fmt(op.impact_range_km,' km'):'')+(typeof op.observed_hp_loss==='number'?' · 目标掉血 '+fmt(op.observed_hp_loss,'',0):'')+(op.outcome_truncated_by_battle_end?' · 战斗结束截断':'')})}
+  if(S.ops.length>120)S.ops.splice(0,S.ops.length-120);
+  const box=$('ops');box.replaceChildren();
+  for(const o of [...S.ops].reverse().slice(0,60))box.append(el('div',{},el('time',{textContent:S.captureStart!=null&&typeof o.t==='number'?mmss(o.t-S.captureStart):fmt(o.t,'s',0)}),el('span',{textContent:o.text})));
+  if(!S.ops.length)box.append(el('div',{class:'muted',textContent:'暂无离散操作记录'}));
+  $('ops-tag').textContent=S.ops.length?S.ops.length+' 条':'';
+}
+function renderRoster(d,roster){
+  const lastSeen=new Map((sb(d).last_seen||[]).map(s=>[String(s.id),s]));
+  for(const team of ['ally','enemy']){
+    const rows=[...roster.values()].filter(s=>(team==='ally')===(s.team!=='enemy'));
+    rows.sort((a,b)=>(a.alive===false)-(b.alive===false)||(a.team==='own'?-1:b.team==='own'?1:0)||(KIND[a.kind]?.o??9)-(KIND[b.kind]?.o??9)||String(shipName(a)).localeCompare(shipName(b),'zh'));
+    const alive=rows.filter(s=>s.alive!==false).length;
+    const card=$('team-'+team);card.replaceChildren(el('div',{class:'team-head'},el('b',{textContent:team==='ally'?'我方':'敌方',style:`color:${TEAM_COLOR[team]}`}),el('small',{textContent:`存活 ${alive} / ${rows.length}`})));
+    for(const s of rows){
+      const color=s.team==='own'?TEAM_COLOR.own:TEAM_COLOR[team],ls=lastSeen.get(String(s.id));
+      const status=s.alive===false?'已沉没':ls?fmt(ls.age_seconds,'s 前',0):s.position_observed===false||typeof s.x!=='number'?'未观测':'';
+      const row=el('div',{class:'ship-row'+(s.alive===false?' dead':'')+(String(s.id)===S.selected?' sel':''),title:[shipName(s),KIND[s.kind]?.n,s.nation,s.index_name].filter(Boolean).join(' · ')});
+      const ico=el('span');ico.innerHTML=glyphHtml(s.kind,s.team==='own'?'own':team,22,{ghost:!!ls&&s.alive!==false&&typeof s.x!=='number',dead:s.alive===false});
+      const nm=el('span',{class:'nm'},shipName(s));if(s.team==='own')nm.append(el('span',{class:'own-tag',textContent:'本舰'}));
+      row.append(ico,el('span',{class:'lv',textContent:ROMAN[s.level]||''}),nm,el('span',{class:'st',textContent:status}));
+      if(s.max_hp&&s.alive!==false){const f=clamp(s.hp/s.max_hp,0,1);row.append(el('div',{class:'hp'},el('i',{style:`width:${f*100}%;background:${f>.6?color:f>.3?'#f3c25a':'#ff6d5e'}`})))}
+      row.onclick=()=>select(String(s.id),true);
+      card.append(row);
+    }
+    if(!rows.length)card.append(el('div',{class:'muted',textContent:'暂无数据'}));
+  }
+}
+function select(id,center){
+  S.selected=S.selected===id?null:id;
+  if(S.selected&&center){const s=rosterIndex(S.frame).get(id),ls=(sb(S.frame).last_seen||[]).find(x=>String(x.id)===id),p=typeof s?.x==='number'?s:ls;
+    if(p&&S.view.z>1.01){S.followOwn=false;$('follow').setAttribute('aria-pressed','false');S.view.cx=p.x;S.view.cy=p.y}}
+  render(S.frame,{keepOps:true});
+}
+
+/* ---------- state / header ---------- */
+function setState(text,cls){$('state').textContent=text;$('state-pill').className='pill '+(cls||'')}
+function liveStateText(d){
+  const age=(Date.now()-Date.parse(d.updated_utc))/1000;
+  if(d.state==='running'&&d.input_handoff)return [d.input_handoff.reason==='own_ship_destroyed'?'本舰已沉没 · 继续记录':'观察视角 · 已释放键鼠','live'];
+  if(d.state==='running')return age>3?['数据已过期 · '+fmt(age,' 秒',0),'stale']:['实时','live'];
+  if(d.state==='waiting')return ['等待战斗数据',''];
+  if(d.completion==='stopped_on_guard_or_failure')return ['自动控制已停止 · '+(d.failure_reason||'见本局记录'),'stopped'];
+  return ['已结束 · '+(d.completion||d.state),'ended'];
+}
+function render(d,{keepOps=false}={}){
+  if(!d)return;S.frame=d;
+  try{renderPanels(d)}catch(e){console.error(e)}
+  draw();updateScrubHead();
+  const tl=S.mode==='replay'?S.archive?.timeline:null;
+  $('stamp').innerHTML='';
+  $('stamp').append(el('b',{textContent:S.mode==='replay'?`回放 ${S.index+1} / ${S.archive?.sequences.length||0}`:S.follow?'实时':`回看 ${S.index+1} / ${S.history.length}`}),el('br'),
+    (d.replay_tail_events_after_last_observation?'末帧后反馈 · ':'')+'帧 '+(d.source_frame??'—'));
+  if(S.mode==='live'&&S.follow){const[t,c]=liveStateText(d);setState(t,c)}
+}
+
+/* ---------- timeline ---------- */
+function timelineRows(){return S.mode==='replay'?(S.archive?.timeline||[]):S.history.map(h=>({t:h.game_clock,hp:h.own_hp,sunk:(sb(h).ships||[]).filter(s=>s.alive===false).length,ev:(h.operations||[]).map(o=>o.kind==='shot_input'?'shot':o.kind==='consumable_key'?'consumable':null).filter(Boolean)}))}
+function drawScrub(){
+  const cv=$('scrub-canvas'),r=cv.getBoundingClientRect(),dpr=devicePixelRatio||1;cv.width=Math.max(1,r.width*dpr);cv.height=Math.max(1,r.height*dpr);
+  const c=cv.getContext('2d'),W=cv.width,H=cv.height,rows=timelineRows(),n=rows.length;c.clearRect(0,0,W,H);
+  c.fillStyle='#0c161e';c.beginPath();c.roundRect(0,0,W,H,6*dpr);c.fill();
+  if(n<2)return;
+  const x=i=>i/(n-1)*W,maxHp=Math.max(...rows.map(r=>r.hp||0))||1;
+  // own HP area
+  c.beginPath();c.moveTo(0,H);rows.forEach((r,i)=>c.lineTo(x(i),H-4*dpr-(H-14*dpr)*((r.hp??0)/maxHp)));c.lineTo(W,H);c.closePath();
+  const gr=c.createLinearGradient(0,0,0,H);gr.addColorStop(0,'#5cc8ff44');gr.addColorStop(1,'#5cc8ff05');c.fillStyle=gr;c.fill();
+  c.beginPath();rows.forEach((r,i)=>{const y=H-4*dpr-(H-14*dpr)*((r.hp??0)/maxHp);i?c.lineTo(x(i),y):c.moveTo(x(i),y)});c.strokeStyle='#5cc8ffaa';c.lineWidth=1.2*dpr;c.stroke();
+  // events
+  let prevSunk=rows[0].sunk||0;
+  rows.forEach((r,i)=>{
+    if(r.ev?.includes('shot')){c.fillStyle='#f3c25a';c.fillRect(x(i)-.5*dpr,0,1.6*dpr,9*dpr)}
+    if(r.ev?.includes('consumable')){c.fillStyle='#b49cff';c.fillRect(x(i)-.5*dpr,H-7*dpr,1.6*dpr,7*dpr)}
+    if((r.sunk||0)>prevSunk){c.fillStyle='#ff6d5e';c.beginPath();c.arc(x(i),13*dpr,3*dpr,0,Math.PI*2);c.fill()}
+    prevSunk=r.sunk||0;
+  });
+  // case bookmarks
+  const rev=S.archive?.case_review;if(rev&&S.archive)for(const bm of rev.bookmarks||[]){const i=S.archive.sequences.findIndex(s=>s>=bm.frame);if(i>=0){c.fillStyle='#ffffff';c.beginPath();c.moveTo(x(i),H);c.lineTo(x(i)-4*dpr,H-7*dpr);c.lineTo(x(i)+4*dpr,H-7*dpr);c.fill()}}
+}
+function updateScrubHead(){
+  const n=S.mode==='replay'?(S.archive?.sequences.length||0):S.history.length,head=$('scrub-head');
+  head.style.left=n>1?`calc(${S.index/(n-1)*100}% - 1px)`:'0';
+  $('timeline').max=Math.max(0,n-1);$('timeline').value=S.index;
+}
+async function showIndex(i){
+  const n=S.mode==='replay'?(S.archive?.sequences.length||0):S.history.length;if(!n)return;
+  i=clamp(Math.round(i),0,n-1);S.index=i;
+  if(S.mode!=='replay'){render(S.history[i]);return}
+  const serial=++S.serial;S.inflight=true;
+  try{const r=await fetch(S.archive.url+'&frame='+i);if(!r.ok)throw Error(r.status);const f=await r.json();
+    if(serial===S.serial&&S.mode==='replay'){render(f);setState('回放','replay')}}
+  catch{if(serial===S.serial)setState('该帧读取失败','stopped')}
+  finally{if(serial===S.serial)S.inflight=false}
+}
+function clockAt(i){const r=timelineRows()[i];return r?.t}
+function indexForClock(t){const rows=timelineRows();let lo=0,hi=rows.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if((rows[mid].t??-Infinity)<=t)lo=mid;else hi=mid-1}return lo}
+function setPlaying(on){
+  S.playing=on;$('play').textContent=on?'⏸':'▶';
+  if(on){if(S.mode==='live'&&S.follow){S.playing=false;$('play').textContent='▶';return}
+    const n=S.mode==='replay'?(S.archive?.sequences.length||0):S.history.length;if(S.index>=n-1)S.index=0;
+    S.playClock=clockAt(S.index)??0;S.playWall=performance.now();tick()}
+}
+function tick(){
+  if(!S.playing)return;
+  const n=S.mode==='replay'?(S.archive?.sequences.length||0):S.history.length;
+  const t=S.playClock+(performance.now()-S.playWall)/1000*Number($('speed').value);
+  const i=indexForClock(t);
+  if(i!==S.index&&!S.inflight)showIndex(i);
+  if(i>=n-1&&!S.inflight){setPlaying(false);if(S.mode==='live')goLive();return}
+  setTimeout(tick,60);
+}
+function leaveFollow(){if(S.mode==='live'&&S.follow){S.follow=false;$('go-live').hidden=false}}
+function goLive(){
+  setPlaying(false);S.mode='live';S.follow=true;S.archive=null;++S.serial;S.inflight=false;$('go-live').hidden=true;$('case-notes').hidden=true;
+  $('battles').value='';S.captureStart=S.history[0]?.game_clock??null;S.index=Math.max(0,S.history.length-1);drawScrub();if(S.history.length)render(S.history.at(-1));
+}
+
+/* ---------- data loading ---------- */
+function slim(d){const c={...d,sandbox:{...sb(d)}};delete c.sandbox.tracks;return c}
+function tracksFromHistory(i){
+  // Rebuild 90 s of track per ship from the slimmed live history (frames without stored tracks).
+  const cur=S.history[i],t0=(cur.game_clock??0)-90,out={};
+  for(let j=Math.max(0,i-900);j<=i;j++){const h=S.history[j];if((h.game_clock??0)<t0)continue;for(const s of sb(h).ships||[]){(out[s.id]||(out[s.id]=[])).push({x:s.x,y:s.y})}}
+  return out;
+}
+const baseRender=render;
+render=function(d,opts){if(d&&S.mode==='live'&&!sb(d).tracks){const i=S.history.indexOf(d);if(i>=0)d={...d,sandbox:{...sb(d),tracks:tracksFromHistory(i)}}}return baseRender(d,opts)};
+async function refresh(){
+  try{
+    if(S.mode==='live'){
+      const r=await fetch('/status',{cache:'no-store'}),d=await r.json(),key=d.capture_id+':'+d.source_frame+':'+d.state+':'+d.updated_utc;
+      if(S.mode==='live'&&key!==S.lastKey){
+        if(S.history.length&&S.history.at(-1).capture_id!==d.capture_id){S.history.length=0;S.captureStart=null}
+        if(S.history.length)S.history[S.history.length-1]=slim(S.history.at(-1));
+        S.history.push(d);if(S.history.length>2400)S.history.shift();S.lastKey=key;
+        if(S.captureStart==null&&typeof d.game_clock==='number')S.captureStart=d.game_clock;
+        if(S.follow){S.index=S.history.length-1;render(d)}else updateScrubHead();
+        if(S.history.length%8===1)drawScrub();
+      }else if(S.follow&&S.frame){const[t,c]=liveStateText(d);setState(t,c)}
+    }
+  }catch{if(S.mode==='live')setState('暂时无法读取数据','stopped')}
+  setTimeout(refresh,500);
+}
+async function loadReplay(capture){
+  if(!capture)return;setPlaying(false);
+  const serial=++S.serial,url='/replay?capture='+encodeURIComponent(capture);
+  S.mode='replay';S.follow=false;S.archive=null;$('go-live').hidden=false;setState('正在读取回放索引','replay');
+  try{const r=await fetch(url+'&index=1');if(!r.ok)throw Error();const data=await r.json();if(serial!==S.serial)return;
+    S.archive={url,capture,sequences:data.sequences,timeline:data.timeline||data.sequences.map(()=>({})),case_review:data.case_review};
+    S.captureStart=S.archive.timeline.find(t=>typeof t.t==='number')?.t??null;S.ops=[];S.opsKey=null;
+    const query=new URLSearchParams(location.search);
+    const frame=query.get('battle')===capture?Number(query.get('frame')):0;
+    const start=Number.isSafeInteger(frame)&&frame>0?data.sequences.findIndex(s=>s>=frame):-1;
+    showBookmarks(data.case_review);drawScrub();S.inflight=false;await showIndex(Math.max(0,start));
+    history.replaceState(null,'','?battle='+encodeURIComponent(capture)+(start>=0?'&frame='+data.sequences[start]:''));
+  }catch{if(serial===S.serial)setState('回放读取失败','stopped')}
+}
+function showBookmarks(review){
+  const box=$('case-notes'),sel=$('bookmarks');box.hidden=!review;if(!review)return;
+  $('case-title').textContent=review.title;$('case-note').textContent='';sel.replaceChildren(new Option('跳至案例节点',''));
+  for(const[i,b]of review.bookmarks.entries())sel.add(new Option(b.label,i));
+  sel.onchange=()=>{if(sel.value==='')return;const b=review.bookmarks[Number(sel.value)],i=S.archive.sequences.findIndex(s=>s>=b.frame);if(i<0)return;showIndex(i);$('case-note').textContent=b.note};
+}
+async function listBattles(){
+  const r=await fetch('/battles?annotated=1',{cache:'no-store'});if(!r.ok)return;
+  const stamp=id=>(id.match(/\d{8}T\d{6}/)||[''])[0];
+  const items=(await r.json()).map(v=>typeof v==='string'?{id:v}:v).sort((a,b)=>!!b.case_title-!!a.case_title||stamp(b.id).localeCompare(stamp(a.id)));
+  const groups={case:el('optgroup',{label:'案例'}),asymmetric:el('optgroup',{label:'非对称实战'}),training:el('optgroup',{label:'训练 / 标定'}),other:el('optgroup',{label:'其他'})};
+  for(const v of items){const id=v.id,m=id.match(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/);
+    const when=m?`${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC`:id;
+    const g=v.case_title?'case':id.startsWith('asymmetric')?'asymmetric':id.startsWith('director-training')?'training':'other';
+    groups[g].append(new Option(v.case_title?'★ '+v.case_title:when,id))}
+  for(const g of Object.values(groups))if(g.children.length)$('battles').append(g);
+  const chosen=new URLSearchParams(location.search).get('battle');
+  if(chosen&&[...$('battles').options].some(o=>o.value===chosen)){$('battles').value=chosen;loadReplay(chosen)}
+}
+
+/* ---------- interaction ---------- */
+function buildChrome(){
+  const L=$('layers');
+  for(const[k,name]of Object.entries(LAYER_NAMES)){const b=el('button',{class:'chip',textContent:name,'aria-pressed':String(S.layers[k])});b.onclick=()=>{S.layers[k]=!S.layers[k];b.setAttribute('aria-pressed',String(S.layers[k]));draw()};L.append(b)}
+  const lg=$('legend');
+  for(const[k,v]of Object.entries(KIND))lg.insertAdjacentHTML('beforeend',`<span>${glyphHtml(k,'own',18)}${v.n}</span>`);
+  lg.insertAdjacentHTML('beforeend',`<span style="color:${TEAM_COLOR.own}">● 本舰</span><span style="color:${TEAM_COLOR.ally}">● 友军</span><span style="color:${TEAM_COLOR.enemy}">● 敌军</span><span>${glyphHtml('Cruiser','enemy',18,{ghost:true})}失联</span><span>${glyphHtml('Cruiser','enemy',18,{dead:true})}沉没</span>`);
+}
+function zoomAt(f,px,py){
+  if(!G)return;const before=G.inv(px,py);S.view.z=clamp(S.view.z*f,1,12);
+  if(!S.followOwn){const g=geometry(S.frame),after=g.inv(px,py);S.view.cx+=before.x-after.x;S.view.cy+=before.y-after.y}
+  if(S.view.z<=1.001&&!S.followOwn){S.view.cx=.5;S.view.cy=.5}draw();
+}
+let drag=null;
+canvas.addEventListener('wheel',e=>{e.preventDefault();const r=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1;zoomAt(e.deltaY<0?1.18:1/1.18,(e.clientX-r.left)*dpr,(e.clientY-r.top)*dpr)},{passive:false});
+canvas.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,cx:S.view.cx,cy:S.view.cy,moved:false};canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener('pointermove',e=>{
+  const r=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1;
+  if(drag&&G){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>3){drag.moved=true;canvas.classList.add('dragging');if(S.view.z>1.001){S.followOwn=false;$('follow').setAttribute('aria-pressed','false');S.view.cx=drag.cx-dx*dpr/G.k;S.view.cy=drag.cy-dy*dpr/(G.k*G.ratio);draw()}}}
+  hover((e.clientX-r.left)*dpr,(e.clientY-r.top)*dpr,e.clientX-r.left,e.clientY-r.top);
+});
+canvas.addEventListener('pointerup',e=>{canvas.classList.remove('dragging');if(drag&&!drag.moved&&G){const r=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1,h=nearest((e.clientX-r.left)*dpr,(e.clientY-r.top)*dpr);select(h?h.id:S.selected,false);if(!h&&S.selected)select(S.selected,false)}drag=null});
+canvas.addEventListener('pointerleave',()=>{$('tip').hidden=true});
+canvas.addEventListener('dblclick',()=>{S.view={z:1,cx:.5,cy:.5};S.followOwn=false;$('follow').setAttribute('aria-pressed','false');draw()});
+function nearest(px,py){let best=null,bd=20*(devicePixelRatio||1);for(const h of G?.hits||[]){const dd=Math.hypot(px-h.x,py-h.y);if(dd<bd){bd=dd;best=h}}return best}
+function hover(px,py,cssX,cssY){
+  const h=nearest(px,py),tip=$('tip');if(!h||!S.frame){tip.hidden=true;return}
+  if(h.torp){torpedoTip(h.torp,cssX,cssY);return}
+  const d=S.frame,roster=rosterIndex(d),s={...(roster.get(h.id)||{}),...(h.ship||{})},o=own(d),pos=h.ship||h.ghost||h.wreck,rel=o&&pos&&s.team!=='own'?relKm(d,o,pos):null;
+  const color=s.team==='own'?TEAM_COLOR.own:TEAM_COLOR[s.team==='enemy'?'enemy':'ally'];
+  tip.innerHTML='';const head=el('header');head.innerHTML=glyphHtml(s.kind,s.team==='own'?'own':s.team==='enemy'?'enemy':'ally',24,{ghost:!!h.ghost,dead:s.alive===false});
+  head.append(el('div',{},el('b',{textContent:shipName(s),style:`color:${color}`}),el('div',{class:'muted',style:'font-size:12px',textContent:[ROMAN[s.level]?ROMAN[s.level]+'级':null,s.nation,KIND[s.kind]?.n||s.kind].filter(Boolean).join(' · ')})));
+  const dl=el('dl',{class:'kv'});
+  const add=(k,v)=>v!=null&&dl.append(el('dt',{textContent:k}),el('dd',{textContent:v}));
+  add('状态',s.alive===false?'已沉没'+(h.wreck?' · 最终位置':''):h.ghost?'失联 · '+fmt(h.ghost.age_seconds,' 秒前',0)+'观测':'当前观测');
+  if(s.max_hp)add('生命',fmt(s.hp,'',0)+' / '+fmt(s.max_hp,'',0)+'（'+fmt(s.hp/s.max_hp*100,'%',0)+'）');
+  if(typeof pos?.heading==='number')add('航向',fmt(pos.heading,'°',0));
+  if(rel)add('距本舰',fmt(rel.km,' km')+' · 方位 '+fmt(rel.bearing,'°',0));
+  if(h.ghost?.uncertainty_km)add('位置不确定',fmt(h.ghost.uncertainty_km,' km'));
+  if(String(s.id)===String(sb(d).main_target_id))add('角色','当前攻击目标');
+  if(s.index_name&&s.index_name!==shipName(s))add('内部名',s.index_name);
+  tip.append(head,dl);tip.hidden=false;
+  const wrap=$('map-wrap').getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight;
+  tip.style.left=(cssX+16+tw>wrap.width?cssX-16-tw:cssX+16)+'px';tip.style.top=clamp(cssY-th/2,6,wrap.height-th-6)+'px';
+}
+function torpedoTip(t,cssX,cssY){
+  const d=S.frame,m=sb(d).map||{},o=own(d),tip=$('tip');tip.innerHTML='';
+  const c=t.team==='enemy'?TEAM_COLOR.enemy:TEAM_COLOR.ally;
+  tip.append(el('header',{},el('div',{},el('b',{textContent:(t.team==='enemy'?'敌方':'友方')+'鱼雷',style:`color:${c}`}),el('div',{class:'muted',style:'font-size:12px',textContent:[KIND[t.owner]?.n||t.owner,t.type==='normal'?null:t.type].filter(Boolean).join(' · ')}))));
+  const dl=el('dl',{class:'kv'}),add=(k,v)=>v!=null&&dl.append(el('dt',{textContent:k}),el('dd',{textContent:v}));
+  add('已观测',fmt(d.game_clock-t.ft,' 秒',1));
+  if(t.vx!=null&&m.width_km){const kms=Math.hypot(t.vx*m.width_km,t.vy*m.height_km);add('航速',fmt(kms/.0026854,' 节',0));
+    add('航向',fmt((Math.atan2(t.vx*m.width_km,-t.vy*m.height_km)*180/Math.PI+360)%360,'°',0));
+    if(o){const rx=(o.x-t.pos.x)*m.width_km,ry=(t.pos.y-o.y)*m.height_km,vx=t.vx*m.width_km,vy=-t.vy*m.height_km,vv=vx*vx+vy*vy,tc=vv?(rx*vx+ry*vy)/vv:0;
+      add('距本舰',fmt(Math.hypot(rx,ry),' km'));if(tc>0)add('最近点（本舰静止）',fmt(Math.hypot(rx-vx*tc,ry-vy*tc)*1000,' 米',0)+' · '+fmt(tc,' 秒后',0))}}
+  else add('航速','待第二次观测');
+  tip.append(dl);tip.hidden=false;
+  const wrap=$('map-wrap').getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight;
+  tip.style.left=(cssX+16+tw>wrap.width?cssX-16-tw:cssX+16)+'px';tip.style.top=clamp(cssY-th/2,6,wrap.height-th-6)+'px';
+}
+$('zoom-in').onclick=()=>zoomAt(1.4,canvas.width/2,canvas.height/2);
+$('zoom-out').onclick=()=>zoomAt(1/1.4,canvas.width/2,canvas.height/2);
+$('zoom-reset').onclick=()=>canvas.dispatchEvent(new Event('dblclick'));
+$('follow').onclick=()=>{S.followOwn=!S.followOwn;$('follow').setAttribute('aria-pressed',String(S.followOwn));if(S.followOwn&&S.view.z<2)S.view.z=2.5;if(!S.followOwn&&S.view.z<=1.001){S.view.cx=.5;S.view.cy=.5}draw()};
+$('timeline').addEventListener('input',()=>{setPlaying(false);leaveFollow();showIndex(Number($('timeline').value))});
+$('play').onclick=()=>{if(S.mode==='live'&&S.follow){leaveFollow();S.index=Math.max(0,S.history.length-120)}setPlaying(!S.playing)};
+$('step-back').onclick=()=>{setPlaying(false);leaveFollow();showIndex(S.index-1)};
+$('step-fwd').onclick=()=>{setPlaying(false);leaveFollow();showIndex(S.index+1)};
+$('speed').onchange=()=>{if(S.playing){S.playClock=clockAt(S.index)??0;S.playWall=performance.now()}};
+$('load').onclick=()=>loadReplay($('battles').value);
+$('battles').onchange=()=>{if($('battles').value)loadReplay($('battles').value)};
+$('go-live').onclick=()=>{history.replaceState(null,'',location.pathname);goLive()};
+$('export').onclick=()=>{const a=document.createElement('a');
+  if(S.mode==='replay'&&S.archive){a.href=S.archive.url+'&download=1';a.click();return}
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({schema:1,frames:S.history})],{type:'application/json'}));a.download='battle-sandbox-replay.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+document.addEventListener('keydown',e=>{
+  if(e.target.closest('select,input:not([type=range])'))return;
+  if(e.key===' '){e.preventDefault();$('play').click()}
+  else if(e.key==='ArrowLeft'){e.preventDefault();$('step-back').click()}
+  else if(e.key==='ArrowRight'){e.preventDefault();$('step-fwd').click()}
+  else if(e.key==='f'||e.key==='F')$('follow').click();
+  else if(e.key==='r'||e.key==='R')$('zoom-reset').click();
+  else if((e.key==='l'||e.key==='L')&&S.mode!=='live'||(e.key==='l'||e.key==='L')&&!S.follow)$('go-live').click();
+  else if(e.key==='Escape'){S.selected=null;S.frame&&render(S.frame)}
+});
+new ResizeObserver(()=>{draw();drawScrub()}).observe($('map-wrap'));
+window.addEventListener('resize',drawScrub);
+
+if(['127.0.0.1','localhost'].includes(location.hostname)&&location.port==='8766'){
+  $('guest-live').hidden=false;
+  $('guest-live').onclick=()=>location.assign('http://wows-guest.mshome.net:8766/');
+}
+buildChrome();listBattles().catch(()=>{});refresh();
+(function watchViewVersion(){let prev=null;async function check(){try{const r=await fetch('/view-version',{cache:'no-store'});if(r.ok){const v=(await r.json()).version;if(prev&&v!==prev&&S.mode==='live'&&S.follow){location.reload();return}prev??=v}}catch{}setTimeout(check,10000)}check()})();
+</script>
+</body>
+</html>

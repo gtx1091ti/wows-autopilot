@@ -1,0 +1,358 @@
+/* Strategic flank assignment, using observed spawn and public objectives. */
+const km=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
+const K=.0026854;
+const {rankTargets,chooseFocus,threatOf}=require('./target_priority.js');
+const {fireBlocked}=require('./firing_position.js');
+const FINISH_REENTRY_SECONDS=6;  // policy assumptions (battle 12)
+const SUBJECT_LOSS_GRACE_SECONDS=4;  // policy assumption: a frame or two of lost spotting, not a real disappearance
+const valid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.n);
+function unit(x,n){const length=Math.hypot(x,n);return length>1e-6?{x:x/length,n:n/length}:null;}
+function nearest(point,items){return items.reduce((a,b)=>km(point,a)<=km(point,b)?a:b);}
+
+class EngagementLine{
+  constructor(layout,map){
+    const {spawn,teamOrigin,objectives}=layout;
+    if(!valid(spawn)||!valid(teamOrigin)||!Array.isArray(objectives)||objectives.length>16||!objectives.every(valid))
+      throw Error('bounded observed spawn and objective coordinates required');
+    this.scale=Math.min(map.widthKm,map.heightKm);
+    this.origin={x:0,n:0};
+    let advance=unit(-teamOrigin.x,-teamOrigin.n)||unit(-spawn.x,-spawn.n)||{x:0,n:1};
+    let across={x:advance.n,n:-advance.x};
+    if(objectives.length===2){
+      const home=nearest(teamOrigin,objectives),away=objectives.find(o=>o!==home);
+      this.home={x:home.x,n:home.n};
+      advance=unit(away.x-home.x,away.n-home.n)||advance;
+      across={x:advance.n,n:-advance.x};
+      this.origin={x:(home.x+away.x)/2,n:(home.n+away.n)/2};
+    }
+    if(objectives.length>=3){
+      let ends=[objectives[0],objectives[0]];
+      for(const a of objectives)for(const b of objectives)if(km(a,b)>km(...ends))ends=[a,b];
+      const axis=unit(ends[1].x-ends[0].x,ends[1].n-ends[0].n);
+      if(axis&&km(...ends)>this.scale*.18){
+        const sign=axis.x*across.x+axis.n*across.n<0?-1:1;
+        across={x:sign*axis.x,n:sign*axis.n};
+      }
+    }
+    this.roster=new Set(layout.enemyRoster||[]);this.seen=new Set();this.sunk=new Set();
+    this.progress=null;this.recovery=null;this.healthTracks=new Map();this.finishing=null;this.subjectSince=-Infinity;this.priorityReview=null;
+    this.across=across;
+    const forward={x:-across.n,n:across.x};
+    const sign=forward.x*advance.x+forward.n*advance.n<0?-1:1;
+    this.forward={x:sign*forward.x,n:sign*forward.n};
+    const ordered=objectives.slice().sort((a,b)=>this.offset(a)-this.offset(b));
+    const distinct=ordered.length>=3&&ordered.every((o,i)=>i===0||this.offset(o)-this.offset(ordered[i-1])>this.scale*.08);
+    this.source=distinct?'observed_capture_points':'spawn_and_map_width';
+    this.lanes=distinct?ordered.map((o,i)=>({x:o.x,n:o.n,label:o.label||String(i+1)})):
+      [-1,0,1].map((side,i)=>({x:this.origin.x+side*this.scale*.26*across.x,
+        n:this.origin.n+side*this.scale*.26*across.n,label:['左线','中线','右线'][i]}));
+    this.approaches=new Map();this.current=this.index(spawn);this.visited=false;this.cleared=false;this.engaged=new Set();
+  }
+  offset(p){return (p.x-this.origin.x)*this.across.x+(p.n-this.origin.n)*this.across.n;}
+  index(p){
+    const x=this.offset(p);let best=0;
+    for(let i=1;i<this.lanes.length;i++)if(Math.abs(x-this.offset(this.lanes[i]))<Math.abs(x-this.offset(this.lanes[best])))best=i;
+    return best;
+  }
+  belongs(e){
+    if(this.index(e)===this.current)return true;
+    if(e.visible===false||!Number.isFinite(e.speed)||!Number.isFinite(e.h))return false;
+    const travel=e.speed*K*15,a=e.h*Math.PI/180;
+    return this.index({x:e.x+travel*Math.sin(a),n:e.n+travel*Math.cos(a)})===this.current;
+  }
+  reachedFront(point,anchor){
+    return (point.x-anchor.x)*this.forward.x+(point.n-anchor.n)*this.forward.n>=-this.scale*.05;
+  }
+  approach(own,resolve){
+    const anchor=this.lanes[this.current];
+    if(!resolve)return anchor;
+    if(!this.approaches.has(this.current))this.approaches.set(this.current,resolve(own,anchor,this.current));
+    return this.approaches.get(this.current);
+  }
+  reviewProgress(obs,subject,destination,transfer,account,alternative){
+    const phase=subject?'battle':'transit';
+    const waypoint=phase==='transit'&&obs.previousWaypoint&&!transfer?obs.previousWaypoint:destination;
+    const window=Math.max(15,...(obs.bank||[]).map(b=>b.reloadSeconds||0))+(subject?km(obs.own,subject)*.75:0);
+    // Live battle 7: creeping into an island closed the straight-line distance and reset the stall clock
+    // forever. Progress toward the committed point is measured along water (terrain-field geodesic) when known.
+    const water=(a,b)=>{const v=this.waterKm?.(a,b);return Number.isFinite(v)?v:km(a,b);};
+    if(!this.progress||transfer){
+      this.recovery=null;this.progress={enteredAt:obs.now,since:obs.now,point:{x:waypoint.x,n:waypoint.n},best:water(obs.own,waypoint),
+        commitment:null,changes:0,evidence:'entered_line',localSubjects:new Set(),lastReview:-Infinity,lastShot:-Infinity,lastSecondary:-Infinity,
+        targetHealth:new Map()};
+    }
+    const p=this.progress,combo=obs.commitment;
+    const removedLocal=[...p.localSubjects].filter(id=>this.sunk.has(id));
+    for(const id of removedLocal)p.localSubjects.delete(id);
+    for(const e of obs.enemies)if(e.active&&e.visible!==false&&this.belongs(e))p.localSubjects.add(e.id);
+    const key=combo?[combo.target,combo.side,combo.mode].join('/'):null;
+    if(p.commitment!==null&&key!==p.commitment)p.changes++;
+    p.commitment=key;
+    const shot=obs.executionFeedback?.mainShot,secondary=obs.executionFeedback?.secondaryHitAt;
+    const evading=['sustain_kiting_engagement','emergency_evade','evade_torpedo_approach'].includes(obs.previousStrategyMode);
+    if(subject&&p.rangeTarget!==subject.id){p.rangeTarget=subject.id;p.range=km(obs.own,subject);}
+    let evidence=null;
+    let healthReduced=false;
+    for(const e of obs.enemies){
+      if(!e.active||e.visible===false||!Number.isFinite(e.hpAbsolute))continue;
+      const old=p.targetHealth.get(e.id);
+      if(e.id===subject?.id&&Number.isFinite(old)&&e.hpAbsolute<old-1)healthReduced=true;
+      p.targetHealth.set(e.id,e.hpAbsolute);
+    }
+    if(healthReduced){
+      evidence='selected_target_health_reduced';this.recovery=null;
+    }else if(shot&&Number.isFinite(shot.at)&&shot.at>=p.enteredAt&&shot.at<=obs.now&&shot.at>p.lastShot){
+      const firstShot=p.lastShot===-Infinity;
+      p.lastShot=shot.at;
+      if(firstShot){evidence='first_main_shot_pending_outcome';this.recovery=null;}
+    }else if(Number.isFinite(secondary)&&secondary>=p.enteredAt&&secondary<=obs.now&&secondary>p.lastSecondary){
+      p.lastSecondary=secondary;evidence='observed_secondary_hit';this.recovery=null;
+    }else if(evading&&subject&&km(obs.own,subject)>=p.range+.3){p.range=km(obs.own,subject);evidence='opened_range_under_pressure';}
+    else if(removedLocal.length){evidence='local_enemy_removal_observed';this.recovery=null;}
+    else if(p.best-water(obs.own,p.point)>=.3)evidence='closed_on_committed_waypoint';
+    if(this.recovery&&km(obs.own,this.recovery.point)<1.){evidence='reposition_completed';this.recovery=null;}
+    if(evidence){p.since=obs.now;p.evidence=evidence;p.changes=0;
+      p.point=this.recovery?.point||{x:waypoint.x,n:waypoint.n};p.best=water(obs.own,p.point);}
+    const waiting=obs.awaitingDeparture===true&&!subject&&!this.visited&&
+      obs.applied?.gear===0&&!this.recovery&&!obs.enemies.some(e=>e.active&&e.visible!==false);
+    if(waiting){
+      p.awaitingDeparture=true;
+      p.since=obs.now;p.changes=0;p.evidence='awaiting_first_helm_response';
+    }else if(p.awaitingDeparture){
+      p.awaitingDeparture=false;
+      p.since=obs.now;p.changes=0;p.evidence='departure_or_contact_observed';
+      p.point={x:waypoint.x,n:waypoint.n};p.best=water(obs.own,p.point);
+    }
+    const idle=obs.now-p.since,stalled=idle>=window;
+    if(stalled&&alternative&&obs.now-p.lastReview>=window){
+      p.lastReview=obs.now;
+      const point=alternative(obs.own,destination,this.current,this.recovery?.point);
+      if(point){this.recovery={point,at:obs.now,reason:p.changes>=2?'repeated_choices_without_progress':'no_observed_progress',
+        priorChanges:p.changes,priorIdleSeconds:idle};p.point=point;p.best=water(obs.own,point);}
+      else if(!this.recovery)p.evidence='no_reachable_alternative_in_current_line';
+    }
+    return {phase,progress:{lastEvidence:p.evidence,lastEvidenceAt:p.since,secondsWithoutProgress:idle,
+      evaluationWindowSeconds:window,decisionChanges:p.changes,stalled,recovery:this.recovery},recovery:this.recovery};
+  }
+  reviewHome(obs,visible){
+    const bases=obs.executionFeedback?.basePressure;
+    if(!this.home||bases?.length!==2||!bases.every(valid))return null;
+    const home=nearest(this.home,bases);
+    if(km(home,this.home)>.1)return null;
+    const radius=Math.min(8,this.scale*.18);
+    const near=visible.filter(e=>km(home,e)<=radius);
+    const incoming=near.filter(e=>{
+      if(!Number.isFinite(e.speed)||!Number.isFinite(e.h))return false;
+      const a=e.h*Math.PI/180;
+      const next={x:e.x+Math.sin(a)*e.speed*K*20,n:e.n+Math.cos(a)*e.speed*K*20};
+      return km(next,home)<km(e,home)-.25;
+    });
+    const occupied=home.enemy===true;
+    if(occupied||incoming.length>=2){
+      this.homeAlert={at:obs.now,ids:near.map(e=>e.id),reason:occupied?'enemy_capturing':'multiple_approaching'};
+    }
+    const alert=this.homeAlert;
+    if(!alert||obs.now<alert.at||obs.now-alert.at>12||
+        (!occupied&&alert.ids.length&&alert.ids.every(id=>this.sunk.has(id))))return null;
+    return {home:this.home,reason:alert.reason,contacts:near.map(e=>e.id),
+      ageSeconds:obs.now-alert.at,returning:km(obs.own,home)>radius};
+  }
+  crossfireFocus(obs,reachable,previous,estimates){
+    const kind=e=>e?.kind||e?.profile?.binding?.kind;
+    const close=obs.enemies.filter(e=>e.active&&e.visible!==false&&kind(e)==='Battleship'&&km(obs.own,e)<=10);
+    const current=new Map();
+    for(const e of close){
+      const a=estimates.get(e.id);
+      if(a)current.set(e.id,{range:Number.isFinite(e.observedRangeKm)?e.observedRangeKm:a.rangeKm,
+        bow:a.enemyBowAngleDeg,heading:e.h});
+    }
+    const history=this.closeContacts||new Map();
+    this.closeContacts=current;
+    if(kind(previous)!=='Battleship'||!current.has(previous.id))return null;
+    const prior=estimates.get(previous.id);
+    if(!prior)return null;
+    const other=close.filter(e=>e.id!==previous.id).map(e=>estimates.get(e.id)).filter(a=>{
+      if(!a||!Number.isFinite(a.ownRelativeBearingDeg))return false;
+      const gap=Math.abs((a.ownRelativeBearingDeg-prior.ownRelativeBearingDeg+540)%360-180);
+      return a.ownRelativeBearingDeg*prior.ownRelativeBearingDeg<0&&gap>=70&&gap<=150;
+    }).sort((a,b)=>a.rangeKm-b.rangeKm)[0];
+    if(!other)return null;
+    const approaching=a=>a.enemyApproachKmPerSecond>.005&&a.closingKmPerSecond>.005&&a.enemyBowAngleDeg<=60;
+    const before=history.get(other.id);
+    const next=current.get(other.id);
+    const turned=before&&Math.abs((next.heading-before.heading+540)%360-180)>=25;
+    const closingIn=before&&before.range-next.range>=1;
+    const newThreat=!before||turned||closingIn;
+    if(!newThreat)current.set(other.id,before);
+    const incoming=newThreat&&next.bow<=60&&reachable.some(e=>e.id===other.id)&&
+      (next.bow<=30&&(prior.enemyBowAngleDeg>=120||next.range<=current.get(previous.id).range+1)||
+       approaching(other)&&next.range<=prior.rangeKm&&other.closingKmPerSecond>prior.closingKmPerSecond+.005);
+    const formerly=history.get(previous.id);
+    const withdrawing=formerly&&formerly.bow<120&&prior.enemyBowAngleDeg>=120&&prior.closingKmPerSecond<=0&&
+      other.rangeKm<prior.rangeKm&&approaching(other);
+    return {id:incoming||withdrawing?other.id:previous.id,
+      reason:withdrawing?'principal_withdrawing':incoming?(!before?'new_close_crossfire':'close_battleship_maneuver'):'crossfire_relation_unchanged'};
+  }
+  review(obs,searched,resolve,alternative){
+    const visible=obs.enemies.filter(e=>e.active&&e.visible!==false);
+    for(const e of visible){
+      if(!Number.isFinite(e.hpAbsolute))continue;
+      const samples=this.healthTracks.get(e.id)||[];
+      if(!samples.length||samples.at(-1).at!==obs.now)samples.push({at:obs.now,hp:e.hpAbsolute});
+      while(samples.length>1&&obs.now-samples[0].at>12)samples.shift();
+      this.healthTracks.set(e.id,samples);
+    }
+    const remembered=obs.enemies.filter(e=>e.active&&e.visible===false&&!searched.has(e.id));
+    for(const e of visible)this.seen.add(e.id);
+    for(const id of obs.confirmedRemovedIds||[])this.sunk.add(id);
+    for(const e of obs.enemies)if(!e.active)this.sunk.add(e.id);
+    const defense=this.reviewHome(obs,visible);
+    const unconfirmed=[...this.roster].filter(id=>!this.sunk.has(id));
+    const visibleIds=new Set(visible.map(e=>e.id));
+    const account={rosterTotal:this.roster.size||null,confirmedSunk:this.sunk.size,
+      notConfirmedSunk:this.roster.size?unconfirmed.length:null,currentlyVisible:visible.length,
+      lastSeen:unconfirmed.filter(id=>this.seen.has(id)&&!visibleIds.has(id)).length,
+      neverObserved:unconfirmed.filter(id=>!this.seen.has(id)).length};
+    const range=obs.mainRangeKm||16;
+    this.visited||=this.reachedFront(obs.own,this.lanes[this.current])&&km(obs.own,this.approach(obs.own,resolve))<=this.scale*.10;
+    let local=visible.filter(e=>this.belongs(e)),lastSeen=remembered.filter(e=>this.index(e)===this.current);
+    const removed=new Set(obs.confirmedRemovedIds||[]);
+    for(const e of obs.enemies)if(!e.active)removed.add(e.id);
+    if(this.engaged.size>0&&[...this.engaged].every(id=>removed.has(id)))this.cleared=true;
+    const cleared=this.cleared;
+    let transfer=null;
+    if(!local.length&&!lastSeen.length&&visible.length&&(cleared||this.visited)){
+      const next=nearest(obs.own,visible);transfer={from:this.lanes[this.current].label,
+        reason:cleared?'local_opponents_confirmed_removed':'local_contact_line_searched',toward:next.id};
+      this.current=this.index(next);this.engaged.clear();this.visited=false;this.cleared=false;
+      local=visible.filter(e=>this.belongs(e));lastSeen=remembered.filter(e=>this.index(e)===this.current);
+    }
+    // Remember confirmed losses across updates, including staggered kills.
+    for(const id of removed)this.engaged.delete(id);
+    const inLocal=new Set(local.map(e=>e.id));
+    const radius=Math.min(range,obs.secondaryRangeKm||0);
+    // WP12: a ship of another line that is shooting at us from inside our main range is a
+    // legitimate target too; the target priority decides whether it outranks the local ones.
+    const neighbors=visible.filter(e=>!inLocal.has(e.id)&&(km(obs.own,e)<=radius||
+      km(obs.own,e)<=range&&threatOf(obs.own,e)>0));
+    const inRange=local.filter(e=>km(obs.own,e)<=range).concat(neighbors);
+    if(inRange.length)this.cleared=false;
+    for(const e of inRange)if(inLocal.has(e.id))this.engaged.add(e.id);
+    const estimates=new Map((obs.contactAssessments||[]).map(a=>[a.id,a]));
+    const blocked=e=>fireBlocked(obs,e,estimates.get(e.id));
+    const reachable=[],obscured=[];
+    for(const e of inRange)(blocked(e)?obscured:reachable).push(e);
+    const anchor=this.lanes[this.current];
+    const owner=inRange.find(e=>e.id===this.crossfireOwner);
+    const ownerBearing=estimates.get(owner?.id)?.ownRelativeBearingDeg;
+    const activePair=owner&&km(obs.own,owner)<=10&&inRange.some(e=>e.id!==owner.id&&
+      (e.kind||e.profile?.binding?.kind)==='Battleship'&&km(obs.own,e)<=10&&
+      ownerBearing*estimates.get(e.id)?.ownRelativeBearingDeg<0);
+    if(!activePair||defense?.returning||blocked(owner))this.crossfireOwner=null;
+    const previous=reachable.find(e=>e.id===(this.crossfireOwner??obs.commitment?.target));
+    const reload=Math.max(1,...(obs.bank||[]).map(b=>b.reloadSeconds||27)),window=reload*1.5;
+    const yields=reachable.map(e=>{
+      const a=estimates.get(e.id),d=a?.damage;
+      const impact=d?.mainFirstImpactSeconds;
+      // A continuous comparison avoids target flips when a second salvo
+      // moves across the review-window boundary by a fraction of a second.
+      const salvos=Number.isFinite(impact)&&impact<=window?1+(window-impact)/reload:0;
+      const main=salvos*(d?.nominalMainSalvoDamage||0);
+      const secondary=window*(d?.nominalSecondaryDps||0);
+      const finish=a?.processingTime?.nominal;
+      const removal=Number.isFinite(finish)&&finish<=window;
+      const damage=Math.min(d?.targetHealth??Infinity,main+secondary);
+      const health=this.healthTracks.get(e.id)||[],span=health.length?obs.now-health[0].at:0;
+      const reductions=health.slice(1).filter((p,i)=>p.hp<health[i].hp).length;
+      const rate=span>=4&&reductions>=2?(health[0].hp-e.hpAbsolute)/span:0;
+      const observedFinish=rate>0?e.hpAbsolute/rate:null;
+      return {id:e.id,rangeKm:km(obs.own,e),main,secondary,firstImpactSeconds:impact,removal,
+        observedHealthFinishSeconds:observedFinish,healthTrendIncludesAllDamageSources:true,
+        terrainBlocked:blocked(e),
+        secondaryTerrainUncertain:a?.secondaryTerrainUncertain===true,
+        score:damage+(removal?Math.max(damage*.5,(d.nominalMainSalvoDamage||0)*.5):0)};
+    }).sort((a,b)=>b.score-a.score||a.rangeKm-b.rangeKm);
+    const best=yields[0],prior=yields.find(y=>y.id===previous?.id);
+    // Finishing the current local opponent is a strategic objective. A larger
+    // full-health damage total elsewhere must not silently cancel that task.
+    const enterFinishing=previous&&prior&&prior.score>0&&
+      (prior.removal||Number.isFinite(previous.hpAbsolute)&&previous.hpAbsolute<=prior.main+prior.secondary||
+        Number.isFinite(prior.observedHealthFinishSeconds)&&prior.observedHealthFinishSeconds<=window);
+    let finishingShip=this.finishing&&reachable.find(e=>e.id===this.finishing.id);
+    let finishingCard=finishingShip&&yields.find(e=>e.id===finishingShip.id);
+    if(finishingShip&&Number.isFinite(finishingShip.hpAbsolute)&&finishingShip.hpAbsolute<this.finishing.lowestHp-1){
+      this.finishing.lowestHp=finishingShip.hpAbsolute;this.finishing.progressAt=obs.now;
+    }
+    // A lost line cancels finishing immediately. Keep re-entry hysteresis to avoid oscillation.
+    const hysteresis=!globalThis.__WP14_NO_FINISH_HYSTERESIS;
+    if(this.finishing&&(!finishingShip||!(finishingCard.rangeKm<=obs.secondaryRangeKm||finishingCard.main>0)||
+        obs.now-this.finishing.progressAt>window*2)){
+      this.finishExit={id:this.finishing.id,at:obs.now};
+      this.finishing=null;finishingShip=null;finishingCard=null;
+    }else if(!finishingShip){this.finishing=null;finishingShip=null;finishingCard=null;}
+    const recentlyLeft=id=>hysteresis&&this.finishExit?.id===id&&obs.now-this.finishExit.at<FINISH_REENTRY_SECONDS;
+    if(!this.finishing&&enterFinishing&&!recentlyLeft(previous.id)){
+      this.finishing={id:previous.id,progressAt:obs.now,lowestHp:previous.hpAbsolute};
+      finishingShip=previous;finishingCard=prior;
+    }
+    let finishing=!!this.finishing;
+    // Rank potential threats first, then compare current access and near-term progress.
+    const defenders=defense?reachable.filter(e=>defense.contacts.includes(e.id)):[];
+    const ranking=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked});
+    // Live battle 9 (381 s): the subject dropped out of view for one frame and the lock jumped to another ship
+    // without any hysteresis. A subject unseen for under SUBJECT_LOSS_GRACE_SECONDS (and not removed) is kept.
+    if(previous)this.subjectSeenAt=obs.now;
+    const brieflyLost=!previous&&!visibleIds.has(this.lastSubject)&&this.lastSubject!=null&&this.lastSubject===obs.commitment?.target&&!removed.has(this.lastSubject)&&
+      obs.now-(this.subjectSeenAt??-Infinity)<=SUBJECT_LOSS_GRACE_SECONDS&&!globalThis.__WP14_NO_SUBJECT_GRACE;  // switch: SIM A/B only
+    const choice=brieflyLost?{focus:this.lastSubject,switch:false,reason:'subject_briefly_unobserved_retained'}:
+      chooseFocus(ranking,previous?.id??null,obs.now,this.subjectSince,{
+        yields,secondaryRangeKm:obs.secondaryRangeKm,
+        productive:prior?.score>0&&prior.rangeKm<=obs.secondaryRangeKm,
+        currentYield:prior?.score,challengerYield:yields.find(y=>y.id===ranking[0]?.id)?.score});
+    let selected=choice.focus??previous?.id;
+    if(finishing)selected=this.finishing.id;
+    const relation=this.crossfireFocus(obs,reachable,previous,estimates);
+    if(relation&&!defenders.length&&ranking.some(r=>r.id===relation.id)&&ranking.some(r=>r.id===selected&&r.kind==='Battleship')){
+      selected=relation.id;
+      if(relation.reason!=='crossfire_relation_unchanged')this.crossfireOwner=selected;
+      if(finishing&&this.finishing.id!==selected){
+        this.finishExit={id:this.finishing.id,at:obs.now};
+        this.finishing=null;
+        finishing=false;
+      }
+    }
+    if(selected!==this.lastSubject)this.subjectSince=obs.now;
+    this.lastSubject=selected;
+    this.priorityReview={selected,reason:relation&&selected===relation.id?relation.reason:
+      finishing?'finishing_current_target':choice.reason,ratio:choice.ratio??null,
+      ranking:ranking.slice(0,6)};
+    const subject=reachable.find(e=>e.id===selected)||(brieflyLost?obs.enemies.find(e=>e.id===selected&&e.active):null)||
+      (reachable.length?nearest(obs.own,reachable):null);
+    const search=lastSeen.length?nearest(obs.own,lastSeen):null;
+    const advanceTarget=this.visited&&local.length?nearest(obs.own,local):null;
+    const approach=this.approach(obs.own,resolve);
+    const blockedApproach=!subject&&obscured.length?nearest(obs.own,obscured):null;
+    const returning=defense?.returning;
+    if(!!returning!==!!this.returningHome){
+      this.progress=null;
+      this.recovery=null;
+      this.returningHome=!!returning;
+    }
+    const destination=returning?defense.home:subject||blockedApproach||search||advanceTarget||approach;
+    const objective=this.reviewProgress(obs,subject,destination,transfer,account,alternative);
+    const goal=returning?'return_to_home_base':objective.recovery?(subject?'establish_firing_position':'change_approach_waypoint'):subject?'engage_current_line':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
+    return {phase:objective.phase,task:goal,account,progress:objective.progress,goal,label:anchor.label,source:this.source,anchor:{...anchor},approach:{x:approach.x,n:approach.n},transfer,
+      localIds:local.map(e=>e.id),neighborContacts:neighbors.map(e=>e.id),engagementSubject:subject?.id??null,targetPriority:this.priorityReview,
+      yieldWindowSeconds:window,estimatedTargetYields:yields,
+      finishingTarget:finishing?{id:this.finishing.id,reason:Number.isFinite(finishingCard.observedHealthFinishSeconds)&&finishingCard.observedHealthFinishSeconds<=window?
+        'observed_health_decline_within_output_window':'remaining_health_within_output_window',
+        killGuaranteed:false,ownDamageAttribution:false,
+        temporary_arc_loss_does_not_cancel:true,stalledAfterSeconds:window*2,
+        interruptedBy:'confirmed_removal_lost_effective_access_or_urgent_relationship_threat'}:null,
+      blockedContacts:obscured.map(e=>e.id),blockedApproach:blockedApproach?.id??null,
+      rememberedIds:lastSeen.map(e=>e.id),fireCandidates:reachable.map(e=>e.id),
+      homeDefense:defense,
+      destination:{point:!returning&&objective.recovery?.point||{x:destination.x,n:destination.n},goal,sourceTarget:destination.id??null}};
+  }
+}
+module.exports={EngagementLine};

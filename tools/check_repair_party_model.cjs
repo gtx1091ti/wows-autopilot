@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict');
+const {RepairPartyModel,shouldUseRepair}=require('../wows_autopilot/repair_party_model.js');
+const model=()=>new RepairPartyModel({maxHealth:10000,charges:2,durationSeconds:10,cooldownSeconds:20,healPerUsage:2000});
+let checks=0;const check=fn=>{fn();checks++;};
+check(()=>{const m=model();assert.equal(m.activate(0,10000),false);m.recordDamage(4000);assert.equal(m.observe(0,6000).regenerationHealth,2000);assert(m.activate(0,6000));assert.equal(m.advance(0,5,6000),1000);assert.equal(m.advance(5,5,7000),1000);assert.equal(m.advance(10,1,8000),0);});
+check(()=>{const m=model();m.recordDamage(1000);m.activate(0,9000);assert.equal(m.advance(0,10,9000),500);assert.equal(m.advance(10,10,9500),0);assert.throws(()=>m.advance(1,1,9500),/counted twice/);});
+check(()=>{const m=model();m.recordDamage(8000);assert(m.activate(0,2000));assert.equal(m.activate(5,2000),false);assert.equal(m.activate(29,2000),false);assert(m.activate(30,2000));assert.equal(m.activate(60,2000),false);});
+check(()=>{const m=model();m.recordDamage(10000);assert.equal(m.activate(0,0),false);m.activate(0,1000);assert.equal(m.advance(0,10,0),0);});
+check(()=>{const m=model();m.recordDamage(10000);m.activate(0,9999);assert.equal(m.advance(0,10,9999),1);});
+check(()=>{const m=model();m.recordDamage(4000);assert(shouldUseRepair({ownHealth:6000,repair:m.observe(0,6000)},10000));m.activate(0,6000);assert(!shouldUseRepair({ownHealth:6000,repair:m.observe(0,6000)},10000));});
+console.log(JSON.stringify({passed:checks,clientInputs:0}));

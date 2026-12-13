@@ -1,0 +1,274 @@
+"""Real Ocean frame and planner result, synthetic HUD transitions and no OS input."""
+from copy import deepcopy
+import json
+from math import radians
+from pathlib import Path
+import unittest
+from unittest.mock import Mock
+
+from wows_autopilot.training_torpedo_cycle import TrainingTorpedoCycle,can_enter,requested_groups
+
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class TrainingCycleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        data=ROOT/'evidence/telemetry/trials/torpedo-training-near-J/probe-full.jsonl'
+        with data.open('rb') as stream:
+            cls.source=next(r for r in map(json.loads,stream) if r['sequence']==406)
+        plans=json.loads((ROOT/'output/wp-reports/near-J-slot-replay.json').read_bytes())
+        cls.proposal=next(r['proposal'] for r in plans if r['seq']==406)
+
+    def setUp(self):
+        self.frame=deepcopy(self.source)
+        self.plan=deepcopy(self.proposal)
+        self.detail=self.plan['strategy']['torpedoTerrainReview'][0]
+        self.target=self.detail['id']
+        self.io=Mock()
+        self.cycle=TrainingTorpedoCycle()
+        self.now=self.frame['game_clock']
+        self.cycle.begin(self.detail,self.now)
+        self.entities=self.frame['components']['visible_entities']
+        self.ui=self.frame['components']['global']
+        self.guns={v['data']['index']:v for v in self.ui['gun'] if v['data']['type']==2}
+        self.markers={v['entity_id']:v['data'] for v in self.ui['gunTarget']}
+        # The recorded near-J target had 8 370 HP left; ordinary cases use a healthy target.
+        self.entities[self.target]['health']['value']=60000.
+
+    def align(self):
+        self.entities[self.target]['target']['flags']=4
+        self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=2
+        for index in (0,2):
+            self.markers[self.guns[index]['entity_id']].update(rotated=False,invalid=True)
+        for path in self.detail['launcherPaths']:
+            gun=self.guns[path['index']]
+            gun['data']['yaw']=radians(path['track']['mapBearingDeg'])
+            self.markers[gun['entity_id']].update(rotated=True,invalid=False,unreachable=False)
+        self.ui['camera'][0]['data'].update(yaw=self.guns[1]['data']['yaw'],isBinocular=False,isAnimating=False)
+
+    def step(self,n=0,plan_age=0.):
+        self.frame['sequence']=self.plan['sourceSequence']=406+n
+        self.frame['game_clock']=self.now+n*.5
+        self.plan['issuedAt']=self.frame['game_clock']-plan_age
+        self.plan['expiresAt']=self.plan['issuedAt']+1
+        return self.cycle.update(self.frame,self.plan,self.frame['game_clock'],self.io,15.)
+
+    def turn_view(self,delta):
+        """Launchers follow the camera (tube yaw = camera yaw + fixed parallax)."""
+        self.ui['camera'][0]['data']['yaw']+=delta
+        for index in (1,3):self.guns[index]['data']['yaw']+=delta
+
+    def tick(self,start,seconds,dt=1/60):
+        t=start
+        while t<start+seconds:
+            self.cycle.tick_camera(self.io,self.frame,t);t+=dt
+
+    def test_real_offscreen_and_wrong_posture_do_not_claim_camera(self):
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+        self.entities[self.target]['screenPosition'].update(behindCamera=False,extended=False,position={'x':960,'y':480})
+        self.assertTrue(can_enter(self.frame,self.plan,self.target))
+        self.entities[str(self.frame['own_ship']['uiId'])]['mapPosition']['yaw']=radians(250)
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+
+    def test_close_binocular_marker_above_screen_needs_unique_lock(self):
+        marker=self.entities[self.target]
+        marker['screenPosition'].update(behindCamera=False,extended=False,position={'x':1095,'y':-141})
+        self.ui['camera'][0]['data'].update(isBinocular=True,isAnimating=False)
+        for entity in self.entities.values():
+            if 'target' in entity:entity['target']['flags']=0
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+        marker['target']['flags']=1
+        self.assertTrue(can_enter(self.frame,self.plan,self.target))
+        self.ui['camera'][0]['data']['isBinocular']=False
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+
+    def test_each_click_waits_for_its_receipt_then_second_launcher_fires(self):
+        self.align()
+        self.assertEqual(self.step(),'waiting_reload')
+        self.assertTrue(self.cycle.solution['shared'])
+        self.io.training_torpedo_click.assert_called_once()
+        # The game chooses which launcher the click releases; no second click before the receipt.
+        self.tick(self.frame['game_clock'],.4)
+        self.assertEqual(self.step(1),'waiting_reload')
+        self.io.training_torpedo_click.assert_called_once()
+        self.guns[1]['data']['state']=3
+        self.assertEqual(self.step(2),'waiting_reload')
+        self.assertEqual(self.io.training_torpedo_click.call_count,2)
+        self.guns[3]['data']['state']=3
+        self.assertEqual(self.step(3),'return')
+        self.assertEqual(self.cycle.reason,'reload_confirmed')
+        self.assertEqual(sorted(self.cycle.reloaded),[1,3])
+
+    def test_budget_limits_the_second_click_and_entry(self):
+        self.align()
+        self.cycle.clicks_left=1
+        self.assertEqual(self.step(),'waiting_reload')
+        self.guns[1]['data']['state']=3
+        self.assertEqual(self.step(1),'return')
+        self.assertEqual(self.cycle.reason,'reload_confirmed')
+        self.io.training_torpedo_click.assert_called_once()
+        self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=0
+        self.entities[self.target]['screenPosition'].update(behindCamera=False,extended=False,position={'x':960,'y':480})
+        self.assertFalse(can_enter(self.frame,self.plan,self.target,clicks_left=0))
+        self.assertTrue(can_enter(self.frame,self.plan,self.target,clicks_left=1,now=self.frame['game_clock']))
+
+    def test_unreachable_is_not_a_launch_condition(self):
+        self.align()
+        for gun in self.guns.values():
+            self.markers[gun['entity_id']]['unreachable']=True
+        self.assertEqual(self.step(),'waiting_reload')
+        self.io.training_torpedo_click.assert_called_once()
+
+    def test_camera_servo_is_one_smooth_stroke_corrected_every_frame(self):
+        self.align()
+        self.turn_view(-radians(6))
+        self.assertEqual(self.step(),'adjust_view')
+        self.io.training_torpedo_click.assert_not_called()
+        self.tick(self.frame['game_clock'],.3)
+        packets=[call.args[0] for call in self.io.aim_step.call_args_list]
+        self.assertGreater(len(packets),5)
+        self.assertLessEqual(max(map(abs,packets)),40)
+        self.assertTrue(all(p>0 for p in packets))
+        key=self.cycle.camera.key
+        # The next fresh frame corrects the same stroke instead of restarting it.
+        self.turn_view(radians(3))
+        self.assertEqual(self.step(1),'adjust_view')
+        self.assertEqual(self.cycle.camera.key,key)
+
+    def test_stale_plan_waits_without_input(self):
+        self.align()
+        self.assertEqual(self.step(plan_age=2.),'wait_fresh_plan')
+        self.io.training_torpedo_click.assert_not_called()
+        self.io.aim_step.assert_not_called()
+
+    def test_missing_receipt_never_repeats(self):
+        self.align()
+        self.step()
+        for i in range(1,6):self.step(i)
+        self.assertEqual(self.cycle.reason,'missing_receipt')
+        self.io.training_torpedo_click.assert_called_once()
+
+    def test_broken_or_blocked_withdraws(self):
+        self.align()
+        self.guns[1]['data']['state']=8
+        self.detail['launcherPaths'][1]['track']['waterPath']='land'
+        self.assertEqual(self.step(),'return')
+        self.io.training_torpedo_click.assert_not_called()
+
+    def test_new_helm_pose_interrupts(self):
+        self.align()
+        self.turn_view(-.2)
+        self.assertEqual(self.step(),'adjust_view')
+        self.entities[str(self.frame['own_ship']['uiId'])]['mapPosition']['yaw']=radians(250)
+        self.assertEqual(self.step(1),'return')
+        self.io.training_torpedo_click.assert_not_called()
+
+    def test_scoped_click_rechecks_solution_before_press(self):
+        from wows_autopilot.training_execution import ScopedTrainingInput
+        from wows_autopilot.windows_input import BoundedInput, InputPreconditionRejected
+        from test_windows_input import FakeBackend
+        self.align()
+        gate=Mock()
+        gate.frame=self.frame
+        gate.world=None
+        gate.accepted_focus=int(self.target)
+        gate.times.return_value={'now_game':self.now}
+        gate.decision={'foundation':{'proposal':self.plan}}
+        backend=FakeBackend()
+        io=ScopedTrainingInput(gate,BoundedInput(backend))
+        with self.assertRaises(InputPreconditionRejected):
+            io.training_torpedo_click(self.target,{1},check=lambda *a:'launcher outside its hit tolerance')
+        self.assertEqual(backend.events,[])
+        gate.reserve.return_value={}
+        io.training_torpedo_click(self.target,{1},check=lambda *a:None)
+        self.assertEqual(backend.events,[('mouse_down','left'),('mouse_up','left')])
+        self.assertTrue(gate.reserve.return_value['input_confirmed'])
+
+    def test_forecast_blocked_exits_and_blocks_entry(self):
+        self.align()
+        self.turn_view(-3)
+        # In the mode, a shortened hold alone does not flap the mode out ...
+        self.detail['posture']={'forecast':{'feasible':False,'feasibleSeconds':2.,'samples':[{'t':0,'ok':True}]}}
+        self.assertEqual(self.step(),'adjust_view')
+        # ... "cannot fire now" does.
+        self.detail['posture']['forecast']['samples']=[{'t':0,'ok':False}]
+        self.assertEqual(self.step(1),'return')
+        self.assertEqual(self.cycle.reason,'posture_forecast_blocked')
+        self.io.training_torpedo_click.assert_not_called()
+        self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=0
+        self.entities[self.target]['screenPosition'].update(behindCamera=False,extended=False,position={'x':960,'y':480})
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+        self.detail['posture']['forecast']['feasible']=True
+        self.assertTrue(can_enter(self.frame,self.plan,self.target))
+
+    def test_launcher_fault_after_entry_exits(self):
+        self.align()
+        self.turn_view(-.2)
+        self.assertEqual(self.step(),'adjust_view')
+        self.guns[3]['data']['state']=8
+        self.assertEqual(self.step(1),'return')
+        self.assertEqual(self.cycle.reason,'launcher_fault')
+        self.io.training_torpedo_click.assert_not_called()
+
+    def test_evasive_orders_keep_helm_authority(self):
+        from wows_autopilot.training_torpedo_cycle import evasive_order
+        self.assertFalse(evasive_order(self.plan,self.target))
+        self.plan['strategy']['navigationGuard']={'reason':'observed_torpedo_path'}
+        self.assertTrue(evasive_order(self.plan,self.target))
+        self.plan['strategy']['navigationGuard']={'reason':'follow_clear_public_route'}
+        self.detail['posture']={'evasiveNavigation':True}
+        self.assertTrue(evasive_order(self.plan,self.target))
+        self.detail['posture']={}
+        self.assertFalse(evasive_order(self.plan,self.target))
+        # User ruling 2026-12-13: a committed torpedo evasion program keeps the helm.
+        self.plan['strategy']['torpedoEvasion']={'state':'committed','strategicOrderSuspended':True}
+        self.assertTrue(evasive_order(self.plan,self.target))
+
+    def test_low_hp_target_is_left_to_the_guns(self):
+        self.align()
+        self.entities[self.target]['health']={'value':9500.,'max':97200.}
+        self.assertEqual(self.step(),'return')
+        self.assertEqual(self.cycle.reason,'target_low_hp')
+        self.io.training_torpedo_click.assert_not_called()
+        self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=0
+        self.entities[self.target]['screenPosition'].update(behindCamera=False,extended=False,position={'x':960,'y':480})
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+        self.entities[self.target]['health']['value']=10500.
+        self.assertTrue(can_enter(self.frame,self.plan,self.target))
+
+    def test_running_salvo_bars_entry_but_not_its_second_launcher(self):
+        self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=0
+        self.entities[self.target]['screenPosition'].update(behindCamera=False,extended=False,position={'x':960,'y':480})
+        self.assertTrue(can_enter(self.frame,self.plan,self.target))
+        self.detail['runningTorpedoes']=4
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+        self.align()
+        self.assertEqual(self.step(),'waiting_reload')
+
+
+class FittedBearingTests(unittest.TestCase):
+    def test_frame_noise_is_averaged_and_drift_kept(self):
+        from wows_autopilot.training_torpedo_cycle import fitted_bearing
+        # Live battle 4 frames 1272-1280: 235.8, 235.4, 231.1, 233.7, 235.9 deg at 0.5 s.
+        history = [(0., 235.8), (.5, 235.4), (1., 231.1), (1.5, 233.7), (2., 235.9)]
+        fitted = fitted_bearing(history, 2.)
+        self.assertLess(abs(fitted-234.3), 1.)
+        drift = [(t*.5, 10+.75*t*.5) for t in range(6)]
+        self.assertAlmostEqual(fitted_bearing(drift, 2.5), 10+.75*2.5, places=6)
+        wrap = [(0., 359.), (.5, 1.), (1., 0.)]
+        self.assertLess(abs(((fitted_bearing(wrap, 1.)+180) % 360)-180), .7)
+
+    def test_smoothing_is_shared_by_click_check(self):
+        from wows_autopilot.training_torpedo_cycle import TrainingTorpedoCycle
+        cycle = TrainingTorpedoCycle()
+        rows = [dict(launcher=1, bearing=236., tube_yaw=234.)]
+        cycle._smooth(rows, 1., record=True)
+        rows = [dict(launcher=1, bearing=230., tube_yaw=234.)]
+        cycle._smooth(rows, 1.5, record=True)
+        check = [dict(launcher=1, bearing=232., tube_yaw=234.)]
+        cycle._smooth(check, 2., record=False)
+        self.assertEqual(check[0]['fit_samples'], 3)
+        self.assertEqual(len(cycle.bearing_history[1]), 2)
+        self.assertEqual(check[0]['raw_bearing'], 232.)

@@ -1,0 +1,146 @@
+'use strict';
+// User ruling 2026-12-13 (live battle 3): committed torpedo evasion on the shared calibrated model.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {createDynamics}=require('../wows_autopilot/shared_motion.js');
+const E=require('../wows_autopilot/torpedo_evasion.js');
+const {checkPath,steeringSafety}=require('../wows_autopilot/platform_safety.js');
+const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/battle3_torpedo_fan.json')));
+const model=createDynamics(fixture.bundle);
+
+function context(seq){
+  const s=fixture.starts[seq];
+  return {ctx:{initial:s.initial,age:0,current:s.current,tracks:s.tracks},clock:s.clock,
+    wish:{telegraph:s.strategicWish.telegraph,rudder:s.strategicWish.rudder},tracks:s.tracks};
+}
+function hits(points,tracks){
+  return tracks.map(t=>({id:t.id.join('/'),raw:E.trackGap(points,{...t,uncertainty:0},0).raw}));
+}
+// Closed loop: the hull follows the latest order one notch per 0.5 s (telegraph first); orders refresh every 1 s.
+function closedLoop(seq,policy,seconds=20){
+  const {ctx,clock,wish,tracks}=context(seq),ev=new E.TorpedoEvasion();
+  let s={...ctx.initial},applied={...ctx.current},order=applied,t=0,nextInput=.5,nextDecide=0;const points=[s],reports=[];
+  while(t<seconds-1e-9){
+    if(t>=nextDecide-1e-9){
+      const now=tracks.map(k=>({...k,x:k.x+k.vx*t,n:k.n+k.vn*t}));
+      if(policy==='hold')order=ctx.current;
+      else{const r=ev.update(model,{initial:s,age:0,current:applied,tracks:now},wish,clock+t);reports.push(r?.report);order=r?.order||wish;}
+      nextDecide=t+1;
+    }
+    if(t>=nextInput-1e-9){
+      if(applied.telegraph!==order.telegraph)applied={...applied,telegraph:applied.telegraph+Math.sign(order.telegraph-applied.telegraph)};
+      else if(applied.rudder!==order.rudder)applied={...applied,rudder:applied.rudder+Math.sign(order.rudder-applied.rudder)};
+      nextInput=t+.5;
+    }
+    s=model.advance(s,applied,.25);t+=.25;points.push(s);
+  }
+  return {gaps:hits(points,tracks),reports};
+}
+
+test('battle 3: the latched full-ahead right-full order meets exactly the two torpedoes that hit',()=>{
+  const {gaps}=closedLoop(322,'hold');
+  const struck=gaps.filter(g=>g.raw<0).map(g=>g.id).sort();
+  assert.deepEqual(struck,[...fixture.observedHits].sort());
+});
+
+test('battle 3: from every reviewed start the committed program clears the whole fan',()=>{
+  for(const seq of [322,327,330]){
+    const {gaps,reports}=closedLoop(seq,'evasion');
+    const worst=Math.min(...gaps.map(g=>g.raw));
+    assert.ok(worst>.04,`seq ${seq}: worst raw gap ${(worst*1000).toFixed(0)} m`);
+    assert.equal(reports[0].state,'planned');
+    assert.ok(reports.some(r=>r?.state==='finished'&&r.reason==='wave_passed'),`seq ${seq}: wave not completed`);
+  }
+});
+
+test('the strategic order cannot change the helm while the program is committed',()=>{
+  const {ctx,clock}=context(327),ev=new E.TorpedoEvasion();
+  const first=ev.update(model,ctx,{telegraph:4,rudder:2},clock);
+  assert.ok(first.order);
+  const phases=first.report.phases;
+  for(const [dt,wish] of [[1,{telegraph:1,rudder:2}],[2,{telegraph:4,rudder:-2}],[3,{telegraph:0,rudder:0}]]){
+    const later={...ctx,initial:ctx.initial,tracks:ctx.tracks.map(k=>({...k,x:k.x+k.vx*dt,n:k.n+k.vn*dt}))};
+    // Same pose on purpose: only the strategy changes; the committed order must follow the program clock.
+    const r=ev.update(model,later,wish,clock+dt);
+    const expected=phases.filter(p=>p.at<=dt+1e-9).at(-1);
+    assert.equal(r.report.state,'committed');
+    assert.deepEqual(r.order,{telegraph:expected.telegraph,rudder:expected.rudder});
+  }
+});
+
+test('the strategic order is kept when it already clears every torpedo',()=>{
+  const {ctx,clock}=context(322);
+  const far=ctx.tracks.map(k=>({...k,x:k.x+30,n:k.n+30}));
+  assert.equal(new E.TorpedoEvasion().update(model,{...ctx,tracks:far},{telegraph:4,rudder:0},clock),null);
+});
+
+test('a torpedo outside the wave that the program would meet forces a replan',()=>{
+  const {ctx,clock}=context(327),ev=new E.TorpedoEvasion();
+  const first=ev.update(model,ctx,{telegraph:4,rudder:2},clock);
+  const s0=E.project(model,ctx.initial,ctx.current,first.report.phases,8).at(-1);
+  // A new torpedo placed on the committed path, arriving 4 s later.
+  const extra={id:[1,1],x:s0.x-.6,n:s0.north,vx:.15,vn:0,uncertainty:.06};
+  const r=ev.update(model,{...ctx,tracks:[...ctx.tracks,{...extra,x:extra.x-.15*4}]},{telegraph:4,rudder:2},clock+1);
+  assert.equal(r.report.state,'replanned');
+  assert.equal(r.report.reason,'new_threatening_torpedo');
+  assert.ok(r.report.wave.some(id=>id[0]===1&&id[1]===1));
+});
+
+test('without a clean program the least-bad one is chosen, never the latched order by default',()=>{
+  const {ctx}=context(330);
+  // Torpedoes 150 m off the bow in every direction: no program is clean.
+  const s=ctx.initial,tracks=[0,60,120,180,240,300].map((b,i)=>{
+    const a=b*Math.PI/180;return {id:[50,i],x:s.x+Math.sin(a)*.45,n:s.north+Math.cos(a)*.45,vx:-Math.sin(a)*.15,vn:-Math.cos(a)*.15,uncertainty:.06};});
+  const plan=E.planEvasion(model,{...ctx,tracks},{telegraph:4,rudder:0});
+  const hold=E.pathGaps(E.project(model,s,ctx.current,[{at:0,...ctx.current}],plan.horizon),tracks,0);
+  assert.ok(plan.best.robust>=hold.robust-1e-9);
+  assert.ok(plan.evaluated>100);
+});
+
+test('platform guard compares the worst torpedo gap with holding, not torpedo by torpedo',()=>{
+  const base=context(330).ctx,s=base.initial;
+  // A stationary decoy 0.6 km beyond where the comb to port ends: the comb closes on it, but stays clear of it.
+  const end=E.project(model,s,base.current,[{at:0,telegraph:4,rudder:-2}],16).at(-1),h=end.heading_deg*Math.PI/180;
+  const decoy={id:[60,1],x:end.x+Math.sin(h)*.6,n:end.north+Math.cos(h)*.6,vx:0,vn:0,uncertainty:.06};
+  const ctx={...base,tracks:[...base.tracks,decoy]};
+  const points=E.project(model,ctx.initial,ctx.current,[{at:0,...ctx.current}],16);
+  const quiet={...ctx,obstacles:[],contacts:[],width:1e3,height:1e3,existingHazards:[]};
+  const hold=checkPath(points,quiet,null);
+  const comb=checkPath(E.project(model,ctx.initial,ctx.current,[{at:0,telegraph:4,rudder:-2}],16),quiet,null,hold);
+  assert.ok(hold.hazards.includes('observed_torpedo_path'));
+  assert.ok(comb.torpedo>hold.torpedo);
+  assert.ok(!comb.hazards.includes('observed_torpedo_path'),JSON.stringify(comb.hazards));
+  // One torpedo gets closer under the comb, yet the change is allowed: the worst gap improves.
+  const closer=[...comb.torpedoBy].some(([id,d])=>d<hold.torpedoBy.get(id));
+  assert.ok(closer);
+  assert.ok(steeringSafety(model,{...quiet,current:ctx.current},{telegraph:4,rudder:-2}).branches.length>0);
+});
+
+test('capsule geometry: a torpedo crossing the hull axis touches, one passing a beam away does not',()=>{
+  const s={x:0,north:0,heading_deg:0};
+  const across={x:-.2,n:.1,vx:.4,vn:0};
+  assert.ok(E.stepGap(s,s,across,0,1)<0);
+  const beside={x:E.HALF_BEAM+.05,n:-1,vx:0,vn:2};
+  assert.ok(Math.abs(E.stepGap(s,s,beside,0,1)-.05)<1e-9);
+  const ahead={x:0,n:E.AXIS+E.HALF_BEAM+.1,vx:0,vn:0};
+  assert.ok(Math.abs(E.stepGap(s,s,ahead,0,1)-.1)<1e-9);
+});
+
+test('worker: the committed program replaces the strategic steering proposal until the wave is past',()=>{
+  const {DirectorFoundation}=require('../tools/director_training_worker.cjs');
+  const worker=Object.create(DirectorFoundation.prototype);worker.model={sharedMotion:fixture.bundle};
+  const {ctx,clock}=context(327);
+  const safety={...ctx,obstacles:[],contacts:[],width:1000,height:1000,existingHazards:[],jammed_axes:[],source_sequence:5};
+  const proposal={execution:{steeringProposal:{gear:4,rudder:2}}};
+  const r=worker.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,safety,clock);
+  assert.equal(r.report.state,'planned');
+  assert.notDeepEqual(r.order,{telegraph:4,rudder:2});
+  // A terrain hazard on every program falls back to the best-ranked program, it never returns the latched order.
+  const blocked={...safety,width:ctx.initial.x+.45};   // already inside the 0.5 km boundary margin on every path
+  const fresh=Object.create(DirectorFoundation.prototype);fresh.model={sharedMotion:fixture.bundle};
+  const b=fresh.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,blocked,clock);
+  assert.equal(b.report.planned.terrainRejected,b.report.planned.evaluated);
+  assert.ok(b.order);
+  // Jammed helm axes: no program can be executed, the platform guard keeps authority.
+  const jammed=Object.create(DirectorFoundation.prototype);jammed.model={sharedMotion:fixture.bundle};
+  assert.equal(jammed.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,{...safety,jammed_axes:['rudder']},clock),null);
+});

@@ -1,0 +1,130 @@
+'use strict';
+// WP15 ballistic line of fire (user ruling 2026-12-13). The one obstruction criterion for the main battery: from our
+// predicted position when the battery is ready to the target's predicted position after the shell's flight, does
+// the shell arc clear the terrain?
+// WP15: map-specific nested boxes and a build-bound game profile. The
+// projected endpoint is already on the selected game object, no blind end gap.
+const fs=require('node:fs'),path=require('node:path');
+const {decodeColumns,columnClearance}=require('./terrain_columns.js');
+const BUILD='13699633';
+const CALIBRATION={verticalMetresPerRaw:30,marginM:0,endExclusionKm:0};
+
+// Interval of the segment a->b (parameter 0..1) inside an oriented box, or null.
+function boxInterval(a,b,box){
+  const angle=box.angleDeg*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+  const ax=a.x-box.x,an=a.n-box.n,dx=b.x-a.x,dn=b.n-a.n;
+  const p=[ax*c+an*s,-ax*s+an*c],d=[dx*c+dn*s,-dx*s+dn*c],half=[box.halfLengthKm,box.halfWidthKm];
+  let t0=0,t1=1;
+  for(let k=0;k<2;k++){
+    if(Math.abs(d[k])<1e-12){if(Math.abs(p[k])>half[k])return null;continue;}
+    let ta=(-half[k]-p[k])/d[k],tb=(half[k]-p[k])/d[k];
+    if(ta>tb)[ta,tb]=[tb,ta];
+    t0=Math.max(t0,ta);t1=Math.min(t1,tb);
+    if(t0>t1)return null;
+  }
+  return [t0,t1];
+}
+function rangeIndex(table,rangeKm){
+  const r=table.rangesKm,clamped=Math.max(r[0],Math.min(r.at(-1),rangeKm));
+  let i=1,hi=r.length-1;
+  while(i<hi){
+    const mid=(i+hi)>>1;
+    if(r[mid]<clamped)i=mid+1;else hi=mid;
+  }
+  return [i,(clamped-r[i-1])/(r[i]-r[i-1])];
+}
+function shellHeight(table,rangeKm,u){
+  const [i,w]=rangeIndex(table,rangeKm),f=table.fractions;
+  const uu=Math.max(0,Math.min(1,u))*(f.length-1),j=Math.min(f.length-2,Math.floor(uu)),v=uu-j;
+  const at=row=>row[j]+(row[j+1]-row[j])*v;
+  return at(table.heightsM[i-1])*(1-w)+at(table.heightsM[i])*w;
+}
+function flightSeconds(table,rangeKm){
+  if(!(rangeKm>0))return 0;
+  // below the first table range the flight time scales with range
+  if(rangeKm<table.rangesKm[0])return table.flightSeconds[0]*rangeKm/table.rangesKm[0];
+  const [i,w]=rangeIndex(table,rangeKm),t=table.flightSeconds;
+  return t[i-1]*(1-w)+t[i]*w;
+}
+// Index boxes on a coarse grid so a line only visits nearby boxes.
+function indexBoxes(boxes,cellKm=2){
+  const cells=new Map();
+  for(const box of boxes){
+    const r=box.halfLengthKm+box.halfWidthKm;
+    for(let i=Math.floor((box.x-r)/cellKm);i<=Math.floor((box.x+r)/cellKm);i++)
+      for(let j=Math.floor((box.n-r)/cellKm);j<=Math.floor((box.n+r)/cellKm);j++){
+        const key=i+','+j;if(!cells.has(key))cells.set(key,[]);cells.get(key).push(box);
+      }
+  }
+  return {cellKm,cells};
+}
+function candidates(index,a,b){
+  const seen=new Set(),out=[],d=Math.hypot(b.x-a.x,b.n-a.n),steps=Math.max(1,Math.ceil(d/(index.cellKm/2)));
+  for(let k=0;k<=steps;k++){
+    const x=a.x+(b.x-a.x)*k/steps,n=a.n+(b.n-a.n)*k/steps;
+    for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){
+      const list=index.cells.get((Math.floor(x/index.cellKm)+di)+','+(Math.floor(n/index.cellKm)+dj));
+      if(list)for(const box of list)if(!seen.has(box)){seen.add(box);out.push(box);}
+    }
+  }
+  return out;
+}
+function createBallisticLine(model,table,calibration=CALIBRATION){
+  const grid=model.schema===2?decodeColumns(model):null;
+  const index=grid?null:indexBoxes(model.boxes);
+  const scale=calibration.verticalMetresPerRaw,margin=calibration.marginM,end=calibration.endExclusionKm||0;
+  const memo=new Map();
+  return function arc(a,b){
+    if(![a.x,a.n,b.x,b.n].every(Number.isFinite))return null;
+    const key=a.x+','+a.n+'|'+b.x+','+b.n;
+    const hit=memo.get(key);if(hit)return hit;
+    const d=Math.hypot(b.x-a.x,b.n-a.n);
+    let worst=Infinity,blocking=null;
+    if(grid){
+      if(d>table.rangesKm.at(-1))return null;
+      const [i,w]=rangeIndex(table,d),left=table.heightsM[i-1],right=table.heightsM[i];
+      const height=u=>{
+        const k=u*(left.length-1),j=Math.min(left.length-2,Math.floor(k)),v=k-j;
+        return (left[j]+(left[j+1]-left[j])*v)*(1-w)+(right[j]+(right[j+1]-right[j])*v)*w;
+      };
+      const result=columnClearance(grid,a,b,d,height,scale);
+      if(!result)return null;
+      worst=result.clearanceM;blocking=result.blockingBox;
+    }else if(d>end)for(const box of candidates(index,a,b)){
+      const span=boxInterval(a,b,box);if(!span)continue;
+      const lo=span[0],hi=Math.min(span[1],1-end/d);if(lo>hi)continue;
+      // the arc is concave: its lowest point over an interval is at one of the interval ends
+      const shell=Math.min(shellHeight(table,d,lo),shellHeight(table,d,hi));
+      const gap=shell-box.topRaw*scale;
+      if(gap<worst){worst=gap;blocking={island:box.island,topM:box.topRaw*scale,fromKm:lo*d,toKm:hi*d};}
+    }
+    const result={source:'shell_arc_terrain_boxes',clear:worst>margin,clearanceM:worst,blockingBox:worst<=margin?blocking:null,rangeKm:d};
+    if(memo.size>=8192)memo.clear();
+    memo.set(key,result);
+    return result;
+  };
+}
+// Map name as the public map gives it (IDS_SPACES/54_FAROE); null when this client has no terrain boxes for it.
+function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null){
+  const key=String(mapName||'').split('/').pop().toLowerCase();
+  const maps=path.join(assets,'maps',BUILD),arcs=path.join(assets,'ballistics',BUILD,'main-ap-arcs.json');
+  if(!key||!fs.existsSync(maps)||!fs.existsSync(arcs))return null;
+  const space=fs.readdirSync(maps).find(d=>d.toLowerCase()===key);
+  if(!space)return null;
+  const file=path.join(maps,space,'terrain-columns.json');
+  if(!fs.existsSync(file))return null;
+  const model=JSON.parse(fs.readFileSync(file,'utf8'));
+  const table=JSON.parse(fs.readFileSync(arcs,'utf8'));
+  if(model.space!==space||model.build!==BUILD||model.schema!==2||table.build!==BUILD||
+     table.ammo_id!==4171219760||!table.flight_fit)throw Error('incompatible game visibility assets');
+  if(map&&(!Number.isFinite(map.widthKm)||!Number.isFinite(map.heightKm)||
+      Math.abs(map.widthKm-model.widthKm)>.1||Math.abs(map.heightKm-model.heightKm)>.1))return null;
+  const {rangesKm:r,heightsM:h,flightSeconds:t,fractions:f}=table;
+  if(!r||r.length<2||h.length!==r.length||t.length!==r.length||f.length<2||
+      f.some((v,i)=>Math.abs(v-i/(f.length-1))>1e-6)||
+      r.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(t[i])||t[i]<=0||
+        (i&&(v<=r[i-1]||t[i]<=t[i-1]))||h[i].length!==f.length||
+        h[i].some(y=>!Number.isFinite(y))))throw Error('invalid game visibility table');
+  return {space,arc:createBallisticLine(model,table),flightSeconds:km=>flightSeconds(table,km)};
+}
+module.exports={createBallisticLine,loadBallisticLine,boxInterval,shellHeight,flightSeconds,indexBoxes,CALIBRATION};

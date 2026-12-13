@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('assert');const I=require('../wows_autopilot/intent.js');
+let n=0;const check=(f)=>{f();n++;};
+const base=I.fromCombo({target:7,side:-1,mode:'track',angle:60,gear:3},{now:100});
+check(()=>{const s=I.salvoIntent(base,{deadline:127,sideSwitchCostS:35});
+  assert.deepStrictEqual(s.salvo,{deadline:127,band:{low:34.25,high:147},mountsRequired:4});
+  assert.equal(s.heading.mode,'target_relative');assert.equal(s.heading.side,-1);assert.equal(s.sideSwitchCostS,35);
+  assert.deepStrictEqual(I.validate(s),[]);assert.ok(s.validUntil>=128);});
+check(()=>assert.throws(()=>I.salvoIntent(base,{deadline:NaN})));
+check(()=>assert.throws(()=>I.salvoIntent(base,{deadline:120,band:{low:90,high:40}})));
+check(()=>{const s=I.salvoIntent(base,{deadline:120,band:{low:36,high:56}});assert.notEqual(s.key,base.key);});
+check(()=>assert.deepStrictEqual(I.toCombo(I.salvoIntent(base,{deadline:120})),base.legacy));
+console.log(`salvo intent ${n}/${n}`);

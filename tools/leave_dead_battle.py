@@ -1,0 +1,113 @@
+"""Leave a finished battle (own ship sunk, or the match ended) through "继续战斗！".
+
+Port "自动任务" (feedback.md 40): both the post-battle screen and the Escape menu of a sunk ship
+offer "回到港口" and "继续战斗！"; the latter goes straight into the next battle. The helper first
+reads the current screen; only when no exit button is visible does it press Escape once and read
+again. It clicks, in priority order, a next-battle button, else a return-to-port button, then any
+confirmation. Every step is saved (screenshot + OCR lines). Exit 0 when a button was clicked
+(the JSON result names it), 2 when nothing recognizable was shown.
+"""
+import argparse
+import ctypes as C
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from wows_autopilot.vision import character_mean_score
+
+NEXT = re.compile(r'下一场|继续战斗|进入战斗|再来一局|开始新战斗')
+LEAVE = re.compile(r'返回港口|回到港口|离开战斗|退出战斗')
+CONFIRM = re.compile(r'^(确定|确认|是|离开|返回港口|退出)$')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--evidence', type=Path, default=None)
+    args = parser.parse_args()
+    import numpy as np
+    from PIL import ImageGrab
+    from rapidocr_onnxruntime import RapidOCR
+    from wows_autopilot.windows_input import BoundedInput, Win32Backend, WindowBinding, POINT, physical_client_coordinates
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    folder = args.evidence or ROOT / 'output/auto-task' / ('dead-exit-' + stamp)
+    folder.mkdir(parents=True, exist_ok=True)
+    backend = Win32Backend(WindowBinding(**json.loads((ROOT / 'evidence/live-window.json').read_bytes())),
+                           stop_on_escape=False).after_client_reload()
+    io = BoundedInput(backend)
+    engine = RapidOCR(use_angle_cls=False)
+    steps = []
+
+    def observe(name):
+        io.check()
+        point = POINT(0, 0)
+        bound = backend.binding
+        with physical_client_coordinates(backend.user):
+            if not backend.user.ClientToScreen(bound.hwnd, C.byref(point)):
+                raise RuntimeError('window origin unavailable')
+            image = ImageGrab.grab(bbox=(point.x, point.y, point.x + bound.width, point.y + bound.height), all_screens=True)
+        image.save(folder / (name + '.png'))
+        data, _ = engine(np.asarray(image.convert('RGB'))[:, :, ::-1].copy())
+        lines = []
+        for quad, raw, score in data or ():
+            if character_mean_score(raw, score) < .85:
+                continue
+            text = re.sub(r'\s+', '', raw)
+            lines.append((text, (round(sum(p[0] for p in quad) / 4), round(sum(p[1] for p in quad) / 4))))
+        steps.append({'step': name, 'lines': [t for t, _ in lines]})
+        return lines
+
+    def guard():
+        # Automatic task stopped (an operator interaction outside the battle, user 2026-12-13).
+        if os.environ.get('WOWS_AUTO_TASK') == '1' and (ROOT / 'output/auto-task-stop.json').exists():
+            raise RuntimeError('auto task stop requested')
+
+    def pick(lines, pattern):
+        hits = [(t, p) for t, p in lines if pattern.search(t)]
+        return hits[0] if hits else None
+
+    result = {'clicked': None, 'confirmed': None, 'next_battle': False, 'escape_pressed': False}
+    try:
+        lines = observe('screen')
+        choice = pick(lines, NEXT) or pick(lines, LEAVE)
+        if choice is None:
+            guard()
+            io.key_pulse('escape')
+            result['escape_pressed'] = True
+            time.sleep(.9)
+            lines = observe('menu')
+            choice = pick(lines, NEXT) or pick(lines, LEAVE)
+        if choice is None:
+            if result.get('escape_pressed'):
+                guard()
+                io.key_pulse('escape')  # close the menu again; nothing recognizable
+            result['state'] = 'no_exit_button'
+            return 2
+        guard()
+        io.click(choice[1])
+        result['clicked'] = choice[0]
+        result['next_battle'] = bool(NEXT.search(choice[0]))
+        time.sleep(1.0)
+        confirm = pick(observe('confirm'), CONFIRM)
+        if confirm is not None:
+            guard()
+            io.click(confirm[1])
+            result['confirmed'] = confirm[0]
+            time.sleep(.8)
+            observe('after')
+        result['state'] = 'exit_clicked'
+        return 0
+    finally:
+        io.release_all()
+        result['steps'] = steps
+        (folder / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

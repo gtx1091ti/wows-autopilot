@@ -1,0 +1,1346 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evidence-bound battle outcome",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "capture_id",
+    "context",
+    "battle_binding",
+    "result",
+    "automation",
+    "classification",
+    "metrics",
+    "damage_sources",
+    "daily_goal_complete",
+    "daily_stop_correct",
+    "ai_cost_currency",
+    "provenance",
+    "limitations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "capture_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "context": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "battle_binding": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "value",
+        "verified",
+        "source"
+      ],
+      "properties": {
+        "value": {
+          "enum": [
+            "unknown",
+            "victory",
+            "defeat",
+            "draw"
+          ]
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "automation": {
+      "type": "object",
+      "required": [
+        "completion",
+        "failure",
+        "runtime_interrupted",
+        "unattended_complete_verified",
+        "manual_takeover_confirmed"
+      ],
+      "properties": {
+        "completion": {
+          "type": "string"
+        },
+        "failure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runtime_interrupted": {
+          "type": "boolean"
+        },
+        "unattended_complete_verified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "manual_takeover_confirmed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "classification": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "evidence",
+          "detail",
+          "root_cause_verified"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "target_acquisition",
+              "camera_state",
+              "telemetry_gap",
+              "input_unacknowledged",
+              "input_focus",
+              "binding_or_own_state",
+              "prediction_out_of_scope",
+              "budget_exhausted",
+              "planning_infeasible",
+              "terminal_unverified",
+              "manual_takeover",
+              "undetermined"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "root_cause_verified": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "required": [
+        "battle_duration_s",
+        "survival_s",
+        "damage_main",
+        "damage_secondary",
+        "damage_received",
+        "main_hit_rate",
+        "kills",
+        "main_fire_events",
+        "reload_ready_unavailable_s",
+        "target_idle_s",
+        "unnecessary_stop_s",
+        "unnecessary_side_changes",
+        "recovery_s",
+        "experience",
+        "experience_per_minute",
+        "daily_progress",
+        "ai_cost",
+        "human_interventions",
+        "human_intervention_s"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "battle_duration_s": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "seconds"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "survival_s": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "seconds"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "damage_main": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "hp"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "damage_secondary": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "hp"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "damage_received": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "hp"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "main_hit_rate": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "ratio"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "kills": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "ships"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "main_fire_events": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "events"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "reload_ready_unavailable_s": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "seconds"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "target_idle_s": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "seconds"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "unnecessary_stop_s": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "seconds"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "unnecessary_side_changes": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "events"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "recovery_s": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "seconds"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "experience": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "xp"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "experience_per_minute": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "xp/min"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "daily_progress": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "game_display_units"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "ai_cost": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "currency"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "human_interventions": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "events"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "human_intervention_s": {
+          "type": "object",
+          "required": [
+            "value",
+            "unit",
+            "availability",
+            "source",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "unit": {
+              "const": "seconds"
+            },
+            "availability": {
+              "enum": [
+                "unavailable",
+                "observed",
+                "derived"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "availability": {
+                    "const": "unavailable"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "damage_sources": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "daily_goal_complete": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "daily_stop_correct": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "ai_cost_currency": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "provenance": {
+      "type": "object"
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

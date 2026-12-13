@@ -1,0 +1,159 @@
+"""Shot-bound camera phases; countdown estimates never authorize firing."""
+from math import isfinite
+from statistics import median
+
+
+def number(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+class ReloadViewCycle:
+    def __init__(self, nominal_reload_seconds=None, preaim_seconds=5., *, duration_source='unknown'):
+        if nominal_reload_seconds is not None and (not number(nominal_reload_seconds) or not .5 <= nominal_reload_seconds <= 120):
+            raise ValueError('bounded nominal reload estimate required')
+        if not number(preaim_seconds) or not 0 <= preaim_seconds <= 15:
+            raise ValueError('bounded preaim lead time required')
+        self.nominal = nominal_reload_seconds
+        self.preaim_seconds = preaim_seconds
+        self.duration_source = duration_source
+        self.context = None
+        self.seen = set()
+        self.cycle = None
+        self.durations = []
+        self.events = []
+
+    def bind(self, world):
+        context = (world.source_session, world.battle_serial, world.own_id)
+        if self.context != context:
+            self.context = context
+            self.seen.clear()
+            self.cycle = None
+            self.durations.clear()
+
+    def observe_shots(self, shots, world, now_game):
+        self.bind(world)
+        if not number(now_game):
+            raise ValueError('finite reload-view clock required')
+        for shot in shots:
+            if shot.get('input_inserted') is not True or tuple(shot.get('context', ())) != self.context[:2]:
+                continue
+            key = (*self.context[:2], shot.get('number'))
+            if key in self.seen:
+                continue
+            stamp = shot.get('input_game_clock')
+            if not number(stamp) or stamp > now_game:
+                raise ValueError('confirmed shot needs a current input timestamp')
+            ids = shot.get('aimed_ready_guns_before') or shot.get('ready_guns_before') or []
+            if any(type(i) is not int or i < 0 for i in ids):
+                raise ValueError('invalid shot gun identities')
+            self.seen.add(key)
+            estimate = median(self.durations[-3:]) if self.durations else self.nominal
+            self.cycle = {'shot': key, 'shot_at': stamp, 'guns': frozenset(ids), 'phase': 'wide_reload',
+                'estimate': estimate, 'busy_at': None, 'learned': False, 'last_frame': None,
+                'reason': 'confirmed_shot_input', 'remaining_source': 'observed_reload_edges_estimate' if self.durations else self.duration_source,
+                'estimate_source': 'observed_reload_edges_estimate' if self.durations else self.duration_source,
+                'remaining_seconds': estimate, 'real_countdown_used': False}
+            self.events.append({'kind': 'reload_view_cycle_started', 'shot_number': shot.get('number'),
+                'game_clock': now_game, 'shot_at': stamp, 'estimated_reload_seconds': estimate,
+                'estimate_source': self.cycle['remaining_source'], 'weapon_release_authorized': False})
+
+    def _remaining(self, observation, world, now_game, ui):
+        c = self.cycle
+        if not isinstance(observation, dict) or observation.get('state') != 'decoded_reload_observation' or observation.get('unit_semantics_verified') is not True:
+            return None
+        if (tuple(observation.get('context', ())) != self.context[:2] or observation.get('own_id') != world.own_id or
+                observation.get('source_frame') != world.sequence or not number(observation.get('observed_at')) or
+                not 0 <= now_game-observation['observed_at'] <= .75 or observation['observed_at'] <= c['shot_at']):
+            return None
+        values = observation.get('remaining_seconds_by_gun')
+        if not isinstance(values, dict) or not c['guns']:
+            return None
+        if (isinstance(ui,dict) and ui.get('state')=='decoded_ui_observation' and
+                ui.get('source_frame')==world.sequence and
+                ui.get('context')==world.source_session+'/'+str(world.battle_serial)):
+            aligned=[g['ui_gun_id'] for g in ui.get('guns',[]) if g.get('state_name')=='RELOAD'
+                     and g.get('aim_ready_from_ui') is True and not g.get('unreachable') and not g.get('invalid')]
+            timers=[values.get(i,values.get(str(i))) for i in aligned]
+            if timers and all(number(v) and 0<=v<=120 for v in timers):
+                return min(timers)
+        relevant = [values.get(i, values.get(str(i))) for i in c['guns']]
+        if any(not number(v) or not 0 <= v <= 120 for v in relevant):
+            return None
+        # This schedules a camera transition only. Actual ready/aligned guns
+        # and the existing final-fire checks remain authoritative.
+        return max(relevant)
+
+    def observe(self, world, ui, now_game, *, reload_observation=None, ready_reopen_allowed=False):
+        self.bind(world)
+        c = self.cycle
+        if c is None:
+            progress=reload_observation or {}
+            rows=list((progress.get('progress_by_gun') or {}).values())
+            if (self.nominal and rows and progress.get('state') in ('reload_progress_candidate','decoded_reload_observation')
+                    and progress.get('source_frame')==world.sequence and progress.get('own_id')==world.own_id
+                    and tuple(progress.get('context',()))==self.context[:2]
+                    and number(progress.get('observed_at')) and 0<=now_game-progress['observed_at']<=.75
+                    and all(r.get('state')=='RELOAD' and number(r.get('max')) and r['max']>0
+                            and number(r.get('value')) and 0<=r['value']<=r['max'] for r in rows)):
+                values=progress.get('remaining_seconds_by_gun') or {}
+                measured=(progress.get('unit_semantics_verified') is True and
+                          progress.get('state')=='decoded_reload_observation' and
+                          len(values)==len(rows) and all(number(v) and 0<=v<=120 for v in values.values()))
+                remaining=min(values.values()) if measured else min(self.nominal*(1-r['value']/r['max']) for r in rows)
+                wide=remaining>self.preaim_seconds
+                return dict(self.status(),phase='wide_reload' if wide else 'scope_preaim',wide_reload=wide,
+                    reason='initial_battery_loading',remaining_seconds=remaining,
+                    real_countdown_used=measured,
+                    remaining_source='verified_live_reload_countdown' if measured else 'initial_reload_fraction_times_nominal_estimate')
+            return self.status()
+        phase_before = c['phase']
+        if not number(now_game) or not 0 <= now_game-world.game_clock <= .75:
+            raise ValueError('fresh world required for reload view')
+        valid_ui = (isinstance(ui, dict) and ui.get('state') == 'decoded_ui_observation' and
+            ui.get('source_frame') == world.sequence and ui.get('context') == world.source_session+'/'+str(world.battle_serial))
+        if valid_ui and c['last_frame'] != world.sequence and world.game_clock > c['shot_at']:
+            c['last_frame'] = world.sequence
+            states = {g['ui_gun_id']: g.get('state_name') for g in ui.get('guns', [])}
+            if any(states.get(i) == 'RELOAD' for i in c['guns']) and c['busy_at'] is None:
+                c['busy_at'] = world.game_clock
+            if (ready_reopen_allowed is True and c['busy_at'] is not None and
+                    ui.get('ui_ready_and_aimed_gun_ids')):
+                c.update(phase='scope_preaim', reason='available_unfired_guns')
+            ready = bool(c['guns']) and c['busy_at'] is not None and all(states.get(i) == 'READY' for i in c['guns'])
+            if ready:
+                if not c['learned']:
+                    span = world.game_clock-c['busy_at']
+                    if .5 <= span <= 120:
+                        self.durations.append(span)
+                        self.events.append({'kind': 'reload_duration_observed', 'seconds': span,
+                            'source_frame': world.sequence, 'shot_number': c['shot'][-1],
+                            'semantics': 'first observed RELOAD to first all-shot-guns READY; sampled estimate'})
+                    c['learned'] = True
+                c.update(phase='scope_preaim', reason='actual_shot_guns_ready', remaining_seconds=0.,
+                         remaining_source='actual_READY_edges', real_countdown_used=False)
+        remaining = self._remaining(reload_observation, world, now_game, ui)
+        if remaining is not None and (remaining > 0 or c['busy_at'] is not None):
+            c.update(remaining_seconds=remaining, remaining_source='verified_live_reload_countdown', real_countdown_used=True)
+        elif c['reason'] != 'actual_shot_guns_ready':
+            c['remaining_seconds'] = max(0., c['shot_at']+c['estimate']-now_game) if c['estimate'] is not None else None
+            c.update(remaining_source=c['estimate_source'], real_countdown_used=False)
+            remaining = None
+        if c['phase'] == 'wide_reload' and c['remaining_seconds'] is not None and c['remaining_seconds'] <= self.preaim_seconds:
+            c.update(phase='scope_preaim', reason='verified_countdown_preaim_window' if remaining is not None else 'estimated_preaim_window')
+        if phase_before == 'wide_reload' and c['phase'] == 'scope_preaim':
+            self.events.append({'kind': 'reload_view_preaim_window', 'game_clock': now_game,
+                'reason': c['reason'], 'remaining_seconds': c['remaining_seconds'], 'weapon_release_authorized': False})
+        return self.status()
+
+    def status(self):
+        c = self.cycle
+        return {'phase': c['phase'] if c else 'scope_preaim', 'wide_reload': bool(c and c['phase'] == 'wide_reload'),
+            'shot_number': c['shot'][-1] if c else None, 'reason': c['reason'] if c else 'no_confirmed_shot_cycle',
+            'remaining_seconds': c['remaining_seconds'] if c else None,
+            'remaining_source': c['remaining_source'] if c else None,
+            'real_countdown_used': bool(c and c['real_countdown_used']), 'preaim_seconds': self.preaim_seconds,
+            'weapon_release_authorized': False}
+
+    def drain_events(self):
+        events, self.events = self.events, []
+        return events

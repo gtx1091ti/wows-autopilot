@@ -1,0 +1,129 @@
+import copy
+from dataclasses import asdict
+from types import SimpleNamespace as NS
+import unittest
+
+from wows_autopilot.viewport_contract import validate_stage_client_mapping
+from wows_autopilot.windows_input import (
+    WindowBinding,Win32Backend,BoundedInput,physical_client_coordinates,absolute_coordinates)
+
+
+class ViewportContractTests(unittest.TestCase):
+    def frame(self,width=1920,height=1080,scale=1):
+        return {'session':'s','battle_serial':1,'sequence':10,'components':{'global':{'stage':[
+            {'entity_id':9,'data':{'width':width,'height':height,'scale':scale,
+                                 'widthNotScaled':width*scale,'heightNotScaled':height*scale}}]}}}
+
+    def binding(self,width=1920,height=1080,dpi=144):
+        return WindowBinding(123,456,'D:/Games/WorldOfWarships64.exe',width,height,
+            dpi=dpi,coordinate_space='physical_client_pixels')
+
+    def test_windowed_client_and_game_ui_scale_are_independent_of_windows_dpi(self):
+        for width,height,scale,dpi in ((1920,1080,1,144),(3840,2160,2,144),(1600,900,1,96),(2560,1440,1.5,192)):
+            with self.subTest(width=width,scale=scale,dpi=dpi):
+                result=validate_stage_client_mapping(self.frame(width/scale,height/scale,scale),self.binding(width,height,dpi))
+                self.assertEqual(result['ui_to_client_scale'],scale)
+                self.assertTrue(result['physical_binding_verified']);self.assertFalse(result['camera_gain_verified'])
+                self.assertEqual(result['client_width_px'],width)
+
+    def test_legacy_binding_parses_but_requires_explicit_nonformal_opt_out(self):
+        old=WindowBinding(123,456,'D:/Games/WorldOfWarships64.exe',1920,1080)
+        self.assertIsNone(old.dpi)
+        with self.assertRaisesRegex(ValueError,'physical client'):validate_stage_client_mapping(self.frame(),old)
+        self.assertFalse(validate_stage_client_mapping(self.frame(),old,require_physical=False)['physical_binding_verified'])
+        self.assertEqual(WindowBinding(**asdict(self.binding())),self.binding())
+
+    def test_partial_or_invalid_physical_binding_is_rejected(self):
+        for dpi,space in ((None,'physical_client_pixels'),(144,None),(0,'physical_client_pixels'),
+                          (True,'physical_client_pixels'),(144,'logical_client_pixels')):
+            with self.subTest(dpi=dpi,space=space),self.assertRaises(ValueError):
+                WindowBinding(123,456,'D:/Games/WorldOfWarships64.exe',1920,1080,dpi=dpi,coordinate_space=space)
+
+    def test_unique_stage_both_axes_scale_and_unscaled_values_are_checked(self):
+        for change in ('absent','duplicate','width','height','scale','unscaled','nan','bool'):
+            frame=self.frame();rows=frame['components']['global']['stage'];stage=rows[0]['data']
+            if change=='absent':rows.clear()
+            elif change=='duplicate':rows.append(copy.deepcopy(rows[0]))
+            elif change=='width':stage['width']=1600
+            elif change=='height':stage['height']=1000
+            elif change=='scale':stage['scale']=2
+            elif change=='unscaled':stage['heightNotScaled']=2160
+            elif change=='nan':stage['scale']=float('nan')
+            else:stage['scale']=True
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                validate_stage_client_mapping(frame,self.binding())
+
+
+class PhysicalWindowCoordinateTests(unittest.TestCase):
+    def backend(self):
+        state=NS(context=1,dpi=144,size=(1920,1080),origin=(100,200),focus=123,events=[],contexts=[])
+        backend=Win32Backend.__new__(Win32Backend)
+        backend.binding=WindowBinding(123,456,'D:/Games/WorldOfWarships64.exe',1920,1080,
+            dpi=144,coordinate_space='physical_client_pixels')
+        backend.stop_on_escape=True
+        def context(value):
+            previous=state.context;state.context=value;state.contexts.append(value);return previous
+        def rectangle(hwnd,pointer):
+            self.assertEqual(state.context,-4)
+            pointer._obj.right,pointer._obj.bottom=state.size;return 1
+        def dpi(hwnd):self.assertEqual(state.context,-4);return state.dpi
+        def pid(hwnd,pointer):pointer._obj.value=456;return 1
+        def executable(handle,flags,buffer,length):buffer.value=backend.binding.executable;return 1
+        def client_to_screen(hwnd,pointer):
+            self.assertEqual(state.context,-4)
+            pointer._obj.x+=state.origin[0];pointer._obj.y+=state.origin[1];return 1
+        desktop={76:-1920,77:0,78:5760,79:2160}
+        def metric(index):self.assertEqual(state.context,-4);return desktop[index]
+        def send(count,pointer,size):
+            state.events.append((pointer._obj.mi.dx,pointer._obj.mi.dy,pointer._obj.mi.dwFlags));return 1
+        backend.user=NS(SetThreadDpiAwarenessContext=context,GetDpiForWindow=dpi,
+            GetClientRect=rectangle,GetWindowThreadProcessId=pid,
+            IsWindow=lambda hwnd:True,IsWindowVisible=lambda hwnd:True,IsIconic=lambda hwnd:False,
+            GetForegroundWindow=lambda:state.focus,GetAsyncKeyState=lambda key:0,
+            ClientToScreen=client_to_screen,GetSystemMetrics=metric,SendInput=send)
+        backend.kernel=NS(OpenProcess=lambda *args:1,QueryFullProcessImageNameW=executable,CloseHandle=lambda handle:1)
+        return backend,state
+
+    def test_translation_is_resolved_each_time_in_physical_coordinates_and_context_restored(self):
+        backend,state=self.backend();backend.assert_target()
+        backend.send('move_absolute',600,300)
+        self.assertEqual(state.events[-1][:2],absolute_coordinates(700,500,(-1920,0,5760,2160)))
+        self.assertEqual(state.context,1)
+        state.origin=(-1200,100);backend.assert_target();backend.send('move_absolute',600,300)
+        self.assertEqual(state.events[-1][:2],absolute_coordinates(-600,400,(-1920,0,5760,2160)))
+        self.assertEqual(state.events[-1][2],0x1|0x8000|0x4000)
+        self.assertEqual(state.context,1)
+
+    def test_size_or_dpi_change_hard_stops_and_does_not_auto_resume(self):
+        for change in ('size','dpi'):
+            backend,state=self.backend();raw=BoundedInput(backend);raw.check()
+            if change=='size':state.size=(1600,900)
+            else:state.dpi=192
+            with self.subTest(change=change),self.assertRaisesRegex(RuntimeError,'changed'):raw.check()
+            self.assertTrue(raw.cancel.is_set());self.assertEqual(state.context,1);self.assertEqual(state.events,[])
+            state.size=(1920,1080);state.dpi=144
+            with self.assertRaisesRegex(RuntimeError,'input stopped'):raw.check()
+
+    def test_focus_guard_waits_without_input_and_restores_thread_context(self):
+        backend,state=self.backend();state.focus=999;raw=BoundedInput(backend)
+        with self.assertRaisesRegex(RuntimeError,'lost focus'):raw.check()
+        self.assertFalse(raw.cancel.is_set());self.assertEqual(state.context,1)
+        self.assertEqual(state.events,[])
+        state.focus=backend.binding.hwnd
+        raw.check()
+        self.assertEqual(state.context,1)
+
+    def test_failed_context_switch_does_not_run_body_or_send_input(self):
+        backend,state=self.backend();backend.user.SetThreadDpiAwarenessContext=lambda value:0
+        with self.assertRaisesRegex(RuntimeError,'DPI context unavailable'):
+            with physical_client_coordinates(backend.user):self.fail('unverified coordinate body ran')
+        self.assertEqual(state.events,[])
+
+    def test_body_failure_restores_original_thread_context(self):
+        backend,state=self.backend()
+        with self.assertRaisesRegex(ValueError,'fixture'):
+            with physical_client_coordinates(backend.user):raise ValueError('fixture')
+        self.assertEqual(state.context,1);self.assertEqual(state.contexts,[-4,1])
+
+
+if __name__=='__main__':unittest.main()

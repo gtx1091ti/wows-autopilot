@@ -1,0 +1,583 @@
+"""Guest auto-task daemon driven by the port "自动任务" window (feedback.md 40).
+
+The AutoTask mod mirrors the window's saved settings and its start/stop tokens into
+PnFMods/AutoTask/auto-task.json; this daemon writes its status back to auto-task-daemon.json
+for the port button and window. A task runs N battles (0 = unlimited):
+
+* in port: ``run_asymmetric_battle --next-battle --auto-queue``; a battle found already running:
+  ``--take-over`` (at most 3 attempts per battle);
+* battle finished (own ship sunk, or the match ended while a task continues): ``leave_dead_battle``
+  clicks "继续战斗！" on the post-battle screen / Escape menu, which queues the next battle without
+  a port visit; the daemon then waits (up to the queue wait) for that battle and takes it over;
+* front-window guard (optional): while a task runs, the game window is kept foreground/focused;
+* Escape is the operator-intervention key: it stops the task at once (the controllers also stop
+  on it); the task must be started again from the window. F12 stays the hard stop;
+* outside a battle (port, queue, post-battle screens) any mouse click of the operator ("leave
+  battle", or any other interactive place; input the system does not mark as injected) stops the
+  task the same way (user 2026-12-13); key presses alone do not;
+  inside a battle the runner's own Insert toggle applies instead;
+* "login start": a fresh client session starts a task by itself; "exit when done": the client is
+  closed after the last battle;
+* clean pipeline: after every controller run only the structured sandbox replay
+  (battle-sandbox.jsonl.gz, verified to decode) is kept in its capture folder; runs that never
+  entered a battle are removed entirely, as are our child logs and menu screenshots. The game's
+  own files (including its replays) are never touched.
+
+Runs in the interactive desktop session (logon task) and never exits on a step failure.
+"""
+import ctypes as C
+from ctypes import wintypes as W
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from wows_autopilot.runtime_paths import build_directory, game_executable
+from wows_autopilot.operator_presence import OperatorInput
+
+STATE = build_directory() / 'res_mods/PnFMods/AutoTask/auto-task.json'
+CARD = STATE.with_name('auto-task-daemon.json')
+STOP = ROOT / 'output/auto-task-stop.json'
+STATUS = ROOT / 'output/auto-task-status.json'
+WORK = ROOT / 'output/auto-task'
+TRIALS = ROOT / 'evidence/telemetry/trials'
+OBJECTS = ROOT / 'evidence/source-objects'
+BINDING = ROOT / 'evidence/live-window.json'
+PYTHON = ROOT / '.venv-runtime/Scripts/python.exe'
+VISION = ROOT / '.venv/Scripts/python.exe'
+REPLAY = 'battle-sandbox.jsonl.gz'
+CAPTURE = re.compile(r'asymmetric-battle-\d{8}T\d{6,}Z')
+FRESH_SECONDS = 10.0
+GRACE_SECONDS = 20.0
+LOGIN_WINDOW_SECONDS = 600.0
+MAX_TAKEOVERS_PER_BATTLE = 3
+DEAD_EXIT_SETTLE_SECONDS = 10.0
+CONTINUE_WAIT_SECONDS = 600.0
+FAILURE_BACKOFF = (15, 30, 60, 120, 300)
+BATTLE_DONE = ('own_ship_destroyed', 'battle_inactive_outcome_unverified')
+OUTSIDE_GRACE_SECONDS = 1.0  # the task-start click, and input from the last battle moment, are not interventions
+INTERVENTION_RESULT = '已人工干预（局外操作），任务已停止，请重新开始'
+
+user = C.WinDLL('user32', use_last_error=True)
+kernel = C.WinDLL('kernel32', use_last_error=True)
+user.GetForegroundWindow.restype = W.HWND
+user.GetWindowThreadProcessId.argtypes = [W.HWND, C.POINTER(W.DWORD)]
+user.IsWindow.argtypes = user.IsWindowVisible.argtypes = user.IsIconic.argtypes = [W.HWND]
+user.ShowWindow.argtypes = [W.HWND, C.c_int]
+user.SetForegroundWindow.argtypes = user.BringWindowToTop.argtypes = user.SetFocus.argtypes = [W.HWND]
+user.AttachThreadInput.argtypes = [W.DWORD, W.DWORD, W.BOOL]
+user.SystemParametersInfoW.argtypes = [W.UINT, W.UINT, C.c_void_p, W.UINT]
+user.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+user.GetAsyncKeyState.argtypes = [C.c_int]
+user.GetAsyncKeyState.restype = C.c_short
+EnumProc = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+user.EnumWindows.argtypes = [EnumProc, W.LPARAM]
+kernel.OpenProcess.restype = W.HANDLE
+kernel.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, C.POINTER(W.DWORD)]
+kernel.CloseHandle.argtypes = [W.HANDLE]
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path, value, *, ascii_only=False):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + '.tmp')
+    temporary.write_text(json.dumps(value, ensure_ascii=ascii_only, indent=None if ascii_only else 2),
+                         encoding='ascii' if ascii_only else 'utf-8')
+    os.replace(temporary, path)
+
+
+def process_path(pid):
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        size = W.DWORD(32768)
+        buffer = C.create_unicode_buffer(size.value)
+        return buffer.value if kernel.QueryFullProcessImageNameW(handle, 0, buffer, C.byref(size)) else None
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def game_window():
+    """The visible top-level window of the selected client executable: (hwnd, pid) or None."""
+    expected = PureWindowsPath(game_executable())
+    found = []
+
+    def visit(hwnd, _):
+        if user.IsWindowVisible(hwnd):
+            pid = W.DWORD()
+            user.GetWindowThreadProcessId(hwnd, C.byref(pid))
+            path = process_path(pid.value)
+            if path and PureWindowsPath(path) == expected:
+                found.append((hwnd, pid.value))
+        return True
+    user.EnumWindows(EnumProc(visit), 0)
+    return found[0] if found else None
+
+
+def bring_to_front(hwnd):
+    if user.GetForegroundWindow() == hwnd:
+        return False
+    if user.IsIconic(hwnd):
+        user.ShowWindow(hwnd, 9)  # SW_RESTORE
+    user.SystemParametersInfoW(0x2001, 0, None, 0)  # SPI_SETFOREGROUNDLOCKTIMEOUT = 0
+    foreground = user.GetForegroundWindow()
+    mine = kernel.GetCurrentThreadId()
+    other = user.GetWindowThreadProcessId(foreground, None) if foreground else 0
+    target = user.GetWindowThreadProcessId(hwnd, None)
+    attached = []
+    for thread in {other, target} - {0, mine}:
+        if user.AttachThreadInput(mine, thread, True):
+            attached.append(thread)
+    try:
+        user.BringWindowToTop(hwnd)
+        user.SetForegroundWindow(hwnd)
+        user.SetFocus(hwnd)
+    finally:
+        for thread in attached:
+            user.AttachThreadInput(mine, thread, False)
+    return True
+
+
+def replay_decodes(path):
+    from wows_autopilot.sandbox_replay_codec import iter_frames
+    count = 0
+    for _ in iter_frames(path, with_tracks=False):
+        count += 1
+    return count
+
+
+def remove(entry):
+    """Delete a file or tree; archive source snapshots are read-only hard links."""
+    def writable(function, path, _):
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+    if entry.is_dir() and not entry.is_symlink():
+        shutil.rmtree(entry, onerror=writable)
+    else:
+        try:
+            entry.unlink()
+        except PermissionError:
+            os.chmod(entry, stat.S_IWRITE)
+            entry.unlink()
+
+
+def prune_source_objects():
+    """Drop content-addressed archive sources no capture links to any more (link count 1)."""
+    removed = 0
+    if not OBJECTS.is_dir():
+        return removed
+    for blob in OBJECTS.glob('*/*'):
+        if blob.is_file() and (blob.name.endswith('.pending') or blob.stat().st_nlink <= 1):
+            remove(blob)
+            removed += 1
+    for bucket in OBJECTS.iterdir():
+        if bucket.is_dir() and not any(bucket.iterdir()):
+            bucket.rmdir()
+    return removed
+
+
+def clean_capture(capture):
+    """Keep only the verified structured replay of one capture launched by this daemon."""
+    if not CAPTURE.fullmatch(capture or ''):
+        return {'capture': capture, 'skipped': 'not an asymmetric capture id'}
+    folder = (TRIALS / capture).resolve()
+    if folder.parent != TRIALS.resolve() or not folder.is_dir():
+        return {'capture': capture, 'skipped': 'no capture folder'}
+    replay = folder / REPLAY
+    if replay.is_file():
+        try:
+            frames = replay_decodes(replay)
+        except Exception as error:
+            return {'capture': capture, 'kept_everything': 'replay does not decode: ' + repr(error)}
+        if frames <= 0:
+            return {'capture': capture, 'kept_everything': 'replay has no frames'}
+        removed = 0
+        for entry in folder.iterdir():
+            if entry.name == REPLAY:
+                continue
+            remove(entry)
+            removed += 1
+        return {'capture': capture, 'replay_frames': frames, 'removed_entries': removed}
+    if (folder / 'port-queue-attempt.json').exists():
+        # A reserved queue click whose outcome was never resolved guards against a double queue.
+        return {'capture': capture, 'kept_everything': 'unresolved queue reservation'}
+    remove(folder)
+    return {'capture': capture, 'removed_folder': 'never produced a replay'}
+
+
+class Daemon:
+    def __init__(self):
+        self.child = None
+        self.child_kind = None
+        self.child_log = None
+        self.stop_sent = None
+        self.task = None
+        self.result = '未开始'
+        self.run_seen = None
+        self.halt_seen = None
+        self.session = None
+        self.pending_start = None
+        self.battle_key = None
+        self.takeovers = 0
+        self.counted = set()
+        self.failures = 0
+        self.next_launch = 0.0
+        self.dead_exit = None
+        self.settle_until = 0.0
+        self.closing = None
+        self.events = []
+        self.focus_restores = 0
+        self.last_status = None
+        self.card_written = 0.0
+        self.last_card = None
+        self.escape = threading.Event()
+        self.inject_until = 0.0
+        self.outside_since = None
+        self.task_started_at = 0.0
+        threading.Thread(target=self.watch_escape, daemon=True).start()
+        try:
+            self.operator = OperatorInput().start()
+        except Exception as error:  # Escape stays the intervention key
+            self.operator = None
+            self.operator_error = repr(error)
+        else:
+            self.operator_error = None
+
+    # ---- bookkeeping -------------------------------------------------------------------------
+    def note(self, kind, **fields):
+        event = dict(at=now_iso(), kind=kind, **fields)
+        self.events = (self.events + [event])[-40:]
+        print(json.dumps(event, ensure_ascii=False), flush=True)
+
+    def watch_escape(self):
+        """Escape is the operator-intervention key while a task runs (a 30 ms poll catches taps)."""
+        while True:
+            if (self.task is not None and time.monotonic() > self.inject_until
+                    and user.GetAsyncKeyState(0x1B) & 0x8000):
+                self.escape.set()
+            time.sleep(.03)
+
+    def outside_intervention(self, state):
+        """An operator click/key press while the task is outside a battle (port, queue, post-battle)."""
+        now = time.monotonic()
+        outside = not state.get('in_battle') or self.child_kind == 'dead_exit'
+        if not outside:
+            self.outside_since = None
+            return None
+        if self.outside_since is None:
+            self.outside_since = now
+        if self.operator is None:
+            return None
+        event = self.operator.since(max(self.outside_since, self.task_started_at) + OUTSIDE_GRACE_SECONDS)
+        if event is None:
+            return None
+        return dict(input=event['kind'], detail=event['detail'], seconds_ago=round(now - event['at'], 2),
+                    phase=self.child_kind or ('port' if not state.get('in_battle') else 'battle'))
+
+    def state(self):
+        state = read_json(STATE)
+        if not isinstance(state, dict) or state.get('schema') != 3:
+            return None
+        age = time.time() - float(state.get('at') or 0)
+        return dict(state, age=age) if -5 <= age <= FRESH_SECONDS else None
+
+    # ---- task lifecycle ----------------------------------------------------------------------
+    def start_task(self, state, origin):
+        self.task = dict(origin=origin, started=now_iso(), count=int(state.get('count') or 0), completed=0,
+                         guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
+        self.escape.clear()
+        self.task_started_at, self.outside_since = time.monotonic(), None
+        self.failures, self.next_launch, self.dead_exit, self.settle_until = 0, 0.0, None, 0.0
+        self.takeovers, self.counted = 0, set()
+        self.result = '运行中'
+        self.note('task_start', **self.task)
+
+    def end_task(self, result, window=None, *, exit_game=False, intervention=None):
+        if self.task is None:
+            return
+        self.note('task_end', result=result, completed=self.task['completed'], count=self.task['count'])
+        self.request_stop(result, intervention=intervention)
+        self.result = result
+        self.task = None
+        self.pending_start = None
+        if exit_game and window is not None:
+            self.closing = (window, time.monotonic())
+            user.PostMessageW(window[0], 0x0010, 0, 0)  # WM_CLOSE
+            self.note('close_game', pid=window[1])
+
+    def finish_closing(self):
+        if self.closing is None:
+            return
+        (hwnd, pid), since = self.closing
+        if not user.IsWindow(hwnd):
+            self.closing = None
+            return
+        elapsed = time.monotonic() - since
+        if elapsed > 60:
+            subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
+            self.note('close_game_forced', pid=pid)
+            self.closing = None
+        elif elapsed > 30:
+            subprocess.run(['taskkill', '/PID', str(pid)], capture_output=True)
+
+    # ---- controller runs ---------------------------------------------------------------------
+    def rebind(self, window):
+        hwnd, pid = window
+        binding = read_json(BINDING) or {}
+        if binding.get('hwnd') == int(hwnd) and binding.get('pid') == pid:
+            return True
+        if user.GetForegroundWindow() != hwnd:
+            return False
+        result = subprocess.run([str(PYTHON), str(ROOT / 'tools/bind_foreground_game.py')], cwd=ROOT,
+                                capture_output=True, text=True, encoding='utf-8', errors='replace')
+        self.note('rebind', ok=result.returncode == 0)
+        return result.returncode == 0
+
+    def launch(self, kind):
+        STOP.unlink(missing_ok=True)
+        WORK.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        self.child_log = WORK / f'{stamp}-{kind}.log'
+        if kind == 'dead_exit':
+            command = [str(VISION), str(ROOT / 'tools/leave_dead_battle.py'), '--evidence', str(WORK / f'{stamp}-menu')]
+            self.inject_until = time.monotonic() + 8  # our own Escape press is not an intervention
+        else:
+            arguments = (['--execute', '--take-over', '--queue-wait-seconds', '120'] if kind == 'take_over' else
+                         ['--execute', '--next-battle', '--auto-queue', '--queue-wait-seconds', '600'])
+            command = [str(PYTHON), '-u', str(ROOT / 'tools/run_asymmetric_battle.py'), *arguments]
+        environment = dict(os.environ, WOWS_AUTO_TASK='1', PYTHONUTF8='1')
+        with self.child_log.open('wb') as handle:
+            self.child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT,
+                                          creationflags=subprocess.CREATE_NO_WINDOW)
+        self.child_kind, self.stop_sent = kind, None
+        self.note('launch', run=kind, pid=self.child.pid)
+
+    def reap(self, state):
+        code = self.child.poll()
+        if code is None:
+            return
+        kind, graceful = self.child_kind, self.stop_sent is not None
+        try:
+            text = self.child_log.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            text = ''
+        completion = None
+        for line in reversed(text.splitlines()):
+            if line.startswith('{') and '"completion"' in line:
+                try:
+                    completion = json.loads(line).get('completion')
+                except ValueError:
+                    pass
+                break
+        captures = sorted(set(CAPTURE.findall(text)))
+        tail = text[-600:]
+        self.note('run_exit', run=kind, code=code, completion=completion, graceful_stop=graceful,
+                  captures=captures, tail=None if code == 0 else tail[-300:])
+        self.child = self.child_kind = None
+        STOP.unlink(missing_ok=True)
+        # Clean pipeline: only the verified structured replay survives a run.
+        for capture in captures:
+            try:
+                self.note('clean', **clean_capture(capture))
+            except Exception as error:
+                self.note('clean_failed', capture=capture, error=repr(error))
+        if captures:
+            try:
+                self.note('prune_sources', removed=prune_source_objects())
+            except Exception as error:
+                self.note('prune_failed', error=repr(error))
+        if kind == 'dead_exit':
+            shutil.rmtree(WORK / (self.child_log.stem.rsplit('-', 1)[0] + '-menu'), ignore_errors=True)
+        try:
+            self.child_log.unlink()
+        except OSError:
+            pass
+        if self.task is None:
+            return
+        if 'F12 emergency stop' in tail:
+            self.end_task('F12 硬急停：任务已停止')
+            return
+        if 'Escape' in tail and kind != 'dead_exit':
+            self.escape.set()
+            return
+        if kind == 'dead_exit':
+            self.dead_exit = None
+            continued = code == 0 and '"next_battle": true' in text
+            # "继续战斗！" queues the next battle by itself: wait for it instead of queueing from port.
+            wait = CONTINUE_WAIT_SECONDS if continued else (DEAD_EXIT_SETTLE_SECONDS if code == 0 else 0)
+            self.settle_until = time.monotonic() + wait
+            self.next_launch = time.monotonic() + (1 if code == 0 else 10)
+            return
+        if completion in BATTLE_DONE:
+            key = self.battle_key or ('run', captures[0] if captures else now_iso())
+            if key not in self.counted:
+                self.counted.add(key)
+                self.task['completed'] += 1
+            self.takeovers = MAX_TAKEOVERS_PER_BATTLE
+            if state and state.get('in_battle'):
+                self.dead_exit = key  # sunk, or the post-battle screen is up: take "继续战斗！"
+            if self.task['count'] and self.task['completed'] >= self.task['count']:
+                self.end_task('已完成 %d 局' % self.task['completed'], game_window(),
+                              exit_game=self.task['exit_when_done'])
+                return
+        if code == 0 or graceful or completion in BATTLE_DONE:
+            self.failures = 0
+            self.next_launch = time.monotonic() + 3
+        else:
+            if kind == 'next_battle':
+                self.takeovers = 0  # the battle (if still shown) may be taken over again
+            delay = FAILURE_BACKOFF[min(self.failures, len(FAILURE_BACKOFF) - 1)]
+            self.failures += 1
+            self.next_launch = time.monotonic() + delay
+
+    def request_stop(self, reason, *, intervention=None):
+        if self.child is None:
+            return
+        if self.stop_sent is None:
+            stop = dict(at=now_iso(), reason=reason)
+            if intervention:
+                stop['operator_intervention'] = intervention
+            write_json(STOP, stop)
+            self.stop_sent = time.monotonic()
+            self.note('stop_requested', reason=reason, run=self.child_kind)
+        elif time.monotonic() - self.stop_sent > GRACE_SECONDS:
+            subprocess.run(['taskkill', '/PID', str(self.child.pid), '/T', '/F'], capture_output=True)
+            self.note('run_terminated', reason='graceful stop timeout', pid=self.child.pid)
+            self.child.wait(10)
+
+    # ---- main step ---------------------------------------------------------------------------
+    def step(self):
+        state = self.state()
+        window = game_window()
+        self.finish_closing()
+        if state:
+            run, halt = state.get('run_token', 0), state.get('halt_token', 0)
+            if self.run_seen is None:
+                self.run_seen, self.halt_seen = run, halt  # tokens persist across sessions; start fresh
+            if run != self.run_seen:
+                self.run_seen = run
+                self.pending_start = (time.monotonic() + 1.0, 'window')  # let the saved settings land first
+            if halt != self.halt_seen:
+                self.halt_seen = halt
+                self.pending_start = None
+                self.end_task('已在窗口中停止任务')
+            if state.get('session') != self.session:
+                self.session = state.get('session')
+                if state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS and self.task is None:
+                    self.pending_start = (time.monotonic() + 1.0, 'login')
+        if self.child is not None:
+            self.reap(state)
+        if self.pending_start and time.monotonic() >= self.pending_start[0] and state and window and self.task is None:
+            self.start_task(state, self.pending_start[1])
+            self.pending_start = None
+        if self.task is None:
+            self.request_stop('no task')
+            return state, window
+        if state is None or window is None:
+            self.end_task('游戏已退出，任务结束')
+            return state, window
+        if self.escape.is_set():
+            self.end_task('已人工干预（Esc），任务已停止，请重新开始')
+            return state, window
+        intervention = self.outside_intervention(state)
+        if intervention:
+            self.note('operator_intervention', **intervention)
+            self.end_task(INTERVENTION_RESULT, intervention=intervention)
+            return state, window
+        self.task['guard'] = state.get('guard') is not False
+        if self.task['guard'] and bring_to_front(window[0]):
+            self.focus_restores += 1
+        in_battle = bool(state.get('in_battle'))
+        if in_battle:
+            key = (state.get('session'), state.get('battle_seq'))
+            if key != self.battle_key:
+                # A battle reached by our own queue run belongs to that run; takeovers are for
+                # battles found already running (after a dead-ship exit, or after that run failed).
+                self.battle_key = key
+                self.takeovers = MAX_TAKEOVERS_PER_BATTLE if self.child_kind == 'next_battle' else 0
+                self.settle_until = 0.0
+        if self.child is not None or time.monotonic() < self.next_launch:
+            return state, window
+        if not self.rebind(window):
+            return state, window
+        if in_battle and self.dead_exit == self.battle_key:
+            self.launch('dead_exit')
+        elif in_battle:
+            if self.takeovers < MAX_TAKEOVERS_PER_BATTLE:
+                self.takeovers += 1
+                self.launch('take_over')
+        elif time.monotonic() >= self.settle_until:
+            self.launch('next_battle')
+        return state, window
+
+    def card_status(self, state):
+        if self.task is None:
+            return self.result if self.result != '运行中' else '未开始'
+        done = self.task['completed']
+        total = '%d/%d' % (done, self.task['count']) if self.task['count'] else '%d/不限' % done
+        guard = ' · 前台守护' if self.task['guard'] else ''
+        if self.child_kind == 'dead_exit':
+            phase = '已阵亡，进入下一局'
+        elif self.child_kind == 'take_over':
+            phase = '接管当前战斗'
+        elif self.child_kind == 'next_battle':
+            phase = '战斗中' if state and state.get('in_battle') else '排队 / 等待匹配'
+        elif self.failures and time.monotonic() < self.next_launch:
+            phase = '异常，%d 秒后重试' % max(1, int(self.next_launch - time.monotonic()))
+        elif state and state.get('in_battle'):
+            phase = '等待本局结束'
+        else:
+            phase = '准备排队'
+        return '已完成 %s · %s%s' % (total, phase, guard)
+
+    def publish(self, state, window):
+        text = self.card_status(state)
+        card = dict(status=text, running=self.task is not None,
+                    completed=self.task['completed'] if self.task else 0, at=time.time())
+        if text != self.last_card or time.monotonic() - self.card_written > 2:
+            try:
+                write_json(CARD, card, ascii_only=True)  # decoded by the client's Python 2
+                self.card_written, self.last_card = time.monotonic(), text
+            except OSError:
+                pass
+        status = dict(card=text, task=self.task, result=self.result, mod_state=state,
+                      game_window=int(window[0]) if window else None, run=self.child_kind,
+                      run_pid=self.child.pid if self.child else None, consecutive_failures=self.failures,
+                      focus_restores=self.focus_restores, events=self.events)
+        if status != self.last_status:
+            write_json(STATUS, dict(status, updated=now_iso()))
+            self.last_status = status
+
+    def run(self):
+        self.note('daemon_start', state_file=str(STATE), operator_input=self.operator_error or 'hooked')
+        while True:
+            try:
+                self.publish(*self.step())
+            except Exception as error:  # the daemon itself never exits on a step failure
+                self.note('daemon_step_error', error=repr(error))
+            time.sleep(0.5)
+
+
+if __name__ == '__main__':
+    Daemon().run()

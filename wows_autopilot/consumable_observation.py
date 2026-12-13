@@ -1,0 +1,237 @@
+"""Version-bound own consumable observations, activation reasons and ACKs.
+
+These are the current client UI states: READY0, AT_WORK3, RELOAD4. Older
+ModsAPI documentation lists a different enum and must not decode this source.
+"""
+from copy import deepcopy
+from functools import lru_cache
+import json
+from math import hypot
+from pathlib import Path
+
+from .world_state import component_rows, number
+
+
+CONSUMABLE_BINDINGS = {
+    'damage_control': {'key':'r','icon':'PCY009_CrashCrewPremium',
+        'ident':'consumable_PCY009_CrashCrew_Limited_Premium','id':4284653488,'index':0,'type':0},
+    'repair': {'key':'t','icon':'PCY010_RegenCrewPremium',
+        'ident':'consumable_PCY010_RegenCrewPremium','id':4283604912,'index':1,'type':8},
+    'hydro': {'key':'y','icon':'PCY016_SonarSearchPremium',
+        'ident':'consumable_PCY016_SonarSearchPremium','id':4277313456,'index':2,'type':10},
+}
+VALID_STATE = 'decoded_consumable_observation'
+_BATTLE_IDENTITY_FIELDS = ('battleType','battleTypeGameParamsId','mapName','scenario','isReplayPlaying')
+CONSUMABLE_TRIGGER_POLICY = {
+    'damage_control': 'immediate_on_observed_fire_flooding_or_jammed_controls',
+    'repair_pool_fraction': .14, 'repair_emergency_health_fraction': .3,
+    'hydro_observed_torpedo_alert_km': 8., 'hydro_capable_ship_km': 8.,
+    'thresholds_are_engineering_policy_not_detection_ranges': True,
+}
+
+
+@lru_cache(maxsize=1)
+def _tactical_catalog():
+    # Reuse extracted public ship facts. No client or network reads; the first
+    # proposal warms the cache before any immediate pre-keydown revalidation.
+    from .tactics import TacticalEvaluator
+    return TacticalEvaluator(Path(__file__).resolve().parents[1]/'assets/parameters/13699633')
+
+
+@lru_cache(maxsize=256)
+def _torpedo_capable(parameter_id):
+    if type(parameter_id) is not int or parameter_id <= 0:
+        return None
+    try:
+        profile = _tactical_catalog().profile(parameter_id)
+        return profile.get('has_torpedoes') if profile else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def consumable_trigger(world, frame, name):
+    """One trigger policy shared by proposal and actual pre-keydown checks.
+
+    Hydro is a precaution, not an evasive steering order or proof that a nearby
+    ship makes the joint engagement relation unfavorable. Unknown torpedo
+    capability does not create a ship-based trigger. Actual observed enemy torpedoes
+    are a separate sufficient trigger inside the declared alert envelope.
+    """
+    own = next((s for s in world.ships if s.own), None)
+    result = {'triggered': False, 'reason': 'no_current_trigger', 'evidence': {},
+              'policy': deepcopy(CONSUMABLE_TRIGGER_POLICY)}
+    if own is None or not own.alive or not number(own.hp) or not number(own.max_hp) or not 0 < own.hp <= own.max_hp:
+        return dict(result, reason='living_own_health_unavailable')
+    health = (frame.get('own_ship') or {}).get('health') or {}
+    status = (frame.get('own_ship') or {}).get('status') or {}
+    # The documented predicate returns a Boolean, but build13699633's live
+    # wrapper also returned integer2 while burning (181448 full journal).
+    # Treat positive integer status as active; do not infer a fire/flood count.
+    active = lambda value: value is True or type(value) is int and value > 0
+    if name == 'damage_control':
+        fire, flood = active(status.get('burning')), active(status.get('flooding'))
+        jammed=sorted(getattr(world,'jammed_axes',()))
+        return dict(result, triggered=fire or flood or bool(jammed),
+            reason='observed fire or flooding; immediate damage-control policy' if fire or flood else
+                   'observed jammed ship controls' if jammed else 'no_observed_fire_or_flooding',
+            evidence={'burning': status.get('burning'), 'flooding': status.get('flooding'),
+                'burning_active':fire,'flooding_active':flood,'jammed_axes':jammed,
+                'status_semantics':'Boolean or positive integer means active; exact count not inferred'})
+    if name == 'repair':
+        pool, per_use = health.get('regenerationHealth'), health.get('regenPerUsage')
+        if not number(pool) or pool < 0 or not number(per_use) or per_use <= 0:
+            return dict(result, reason='repair_pool_or_per_use_amount_unavailable')
+        threshold = min(per_use, CONSUMABLE_TRIGGER_POLICY['repair_pool_fraction']*own.max_hp)
+        emergency = own.hp/own.max_hp < CONSUMABLE_TRIGGER_POLICY['repair_emergency_health_fraction']
+        triggered = pool > 0 and (pool >= threshold or emergency)
+        return dict(result, triggered=triggered,
+            reason='recoverable pool sufficient or low-health emergency' if triggered else 'recoverable_pool_below_policy_threshold',
+            evidence={'recoverable_health': pool, 'threshold': threshold, 'per_usage': per_use,
+                      'low_health_emergency': emergency})
+    if name != 'hydro':
+        raise ValueError('known consumable trigger required')
+    own_native = getattr(own, 'native_xz', None)
+    unit = getattr(world, 'native_unit_km', None)
+    if own_native and all(number(v) for v in own_native) and number(unit) and unit > 0:
+        for torpedo in (frame.get('visible_torpedoes') or [])[:128]:
+            position, team = torpedo.get('position') or {}, torpedo.get('ownerTeamId')
+            if type(team) is not int or team < 0 or team == own.team_id or not all(number(position.get(k)) for k in ('x', 'z')):
+                continue
+            distance = hypot(position['x']-own_native[0], position['z']-own_native[1])*unit
+            if distance <= CONSUMABLE_TRIGGER_POLICY['hydro_observed_torpedo_alert_km']:
+                return dict(result, triggered=True, reason='observed hostile torpedo inside hydro alert envelope',
+                    evidence={'torpedo_id': torpedo.get('uiId'), 'distance_km': distance,
+                              'trajectory_or_arrival_time_verified': False})
+    raw_visible = {s.get('uiId'): s for s in frame.get('visible_ships', []) if isinstance(s, dict)}
+    for enemy in world.ships:
+        raw = raw_visible.get(enemy.entity_id)
+        if (enemy.own or not enemy.alive or enemy.team_id == own.team_id or raw is None or
+                raw.get('teamId') != enemy.team_id or raw.get('alive') not in (True, 1) or
+                not number(enemy.distance_km) or not 0 < enemy.distance_km <= CONSUMABLE_TRIGGER_POLICY['hydro_capable_ship_km']):
+            continue
+        parameter = getattr(enemy, 'parameter_id', None)
+        if (raw.get('parameter_binding') or {}).get('parameter_id') != parameter or _torpedo_capable(parameter) is not True:
+            continue
+        return dict(result, triggered=True, reason='visible torpedo-capable enemy within hydro alert range',
+            evidence={'target_id': enemy.entity_id, 'parameter_id': parameter, 'distance_km': enemy.distance_km,
+                'torpedo_capability_source': 'versioned extracted ship configuration',
+                'position_basis': 'observed_ship_distance', 'strategic_evasion_required': False})
+    return result
+
+
+@lru_cache(maxsize=8)
+def _normalized_asymmetric_binding(serialized):
+    # Scope already validated this small static object. Verify its provenance
+    # once here as well, rather than reading files in every pre-keydown callback.
+    from .training_scope import validate_asymmetric_battle_binding
+    supplied=json.loads(serialized)
+    expected=validate_asymmetric_battle_binding(supplied,build=supplied.get('build'),map_name=supplied.get('mapName'))
+    if supplied!=expected:
+        raise ValueError('normalized asymmetric scope binding required')
+    return expected
+
+
+def decode_consumable_observation(world, frame, now_game, name, *, battle_binding=None):
+    if name not in CONSUMABLE_BINDINGS:
+        raise ValueError('known consumable name required')
+    expected=CONSUMABLE_BINDINGS[name]
+    def unavailable(reason):
+        return {'state':'consumable_observation_unavailable','name':name,'reason':reason,
+                'ready':False,'triggered':False,'eligible':False,'effect_verified':False}
+    own=frame.get('own_ship') or {}
+    if ((frame.get('session'),frame.get('battle_serial'),frame.get('sequence'),frame.get('game_clock')) !=
+            (world.source_session,world.battle_serial,world.sequence,world.game_clock) or
+            str(frame.get('game_version','')).split(',')[-1]!='13699633' or
+            (own.get('parameter_binding') or {}).get('parameter_id')!=4074714928 or own.get('uiId')!=world.own_id):
+        return unavailable('own_consumable_context_or_build_mismatch')
+    if (not number(now_game) or not 0<=now_game-world.game_clock<=.75 or
+            not number(world.age_seconds) or not 0<=world.age_seconds<=.75):
+        return unavailable('own_consumable_observation_expired')
+    typed=[s for s in world.ships if s.own]
+    camera=component_rows(frame,'camera')
+    self_rows=frame.get('components',{}).get('global',{}).get('selfVehicle',[])
+    info=component_rows(frame,'battleInfo')
+    formal=None
+    if battle_binding is not None:
+        try:
+            formal=_normalized_asymmetric_binding(json.dumps(battle_binding,sort_keys=True,allow_nan=False))
+        except (ValueError,TypeError,KeyError,OSError):
+            return unavailable('normalized_asymmetric_consumable_scope_required')
+        if (len(info)!=1 or any(info[0].get(k)!=formal[k] for k in _BATTLE_IDENTITY_FIELDS) or
+                type(info[0].get('battleTypeGameParamsId')) is not int or info[0].get('isReplayPlaying') is not False or
+                world.map_name!=formal['mapName']):
+            return unavailable('asymmetric_consumable_battle_binding_mismatch')
+    elif len(info)!=1 or info[0].get('battleType')!='TrainingBattle':
+        return unavailable('training_consumable_scope_required')
+    if (len(typed)!=1 or typed[0].entity_id!=world.own_id or not typed[0].alive or
+            not number(typed[0].hp) or not number(typed[0].max_hp) or not 0<typed[0].hp<=typed[0].max_hp or
+            own.get('alive') not in (True,1) or len(info)!=1 or
+            frame.get('battle_started') is not True or len(camera)!=1 or camera[0].get('observing') is not False or
+            type(camera[0].get('observedShipId')) is not int or
+            camera[0]['observedShipId']!=(own.get('status') or {}).get('vehicle_id') or
+            not isinstance(self_rows,list) or len(self_rows)!=1 or self_rows[0].get('entity_id')!=world.own_id):
+        return unavailable('living_own_surface_consumable_owner_unavailable')
+    raw_rows=own.get('consumables')
+    ui_rows=frame.get('components',{}).get('global',{}).get('battleConsumable')
+    if not isinstance(raw_rows,list) or not isinstance(ui_rows,list):
+        return unavailable('consumable_sources_missing')
+    api=[c for c in raw_rows if isinstance(c,dict) and c.get('icon')==expected['icon']]
+    matches=[r for r in ui_rows if isinstance(r,dict) and isinstance(r.get('data'),dict) and
+             (r['data'].get('ident')==expected['ident'] or r['data'].get('id')==expected['id'] or r['data'].get('index')==expected['index'])]
+    if len(api)!=1 or len(matches)!=1:
+        return unavailable('consumable_icon_or_slot_ambiguous')
+    api=api[0];row=matches[0];ui=row['data']
+    if (type(row.get('entity_id')) is not int or
+            any(ui.get(k)!=expected[k] for k in ('ident','id','index','type')) or
+            ui.get('ownerSquadronId')!=-1 or ui.get('selectedActivationMode')!=1 or
+            type(ui.get('isLocked')) is not bool):
+        return unavailable('consumable_ui_binding_or_manual_mode_mismatch')
+    state,charges=api.get('currentState'),api.get('num')
+    if (type(state) is not int or state not in range(8) or type(charges) is not int or charges<0 or
+            type(ui.get('state')) is not int or ui['state']!=state or
+            type(ui.get('currentCharge')) is not int or ui['currentCharge']!=charges):
+        return unavailable('consumable_api_ui_state_or_charge_disagreement')
+    health=own.get('health') or {};status=own.get('status') or {}
+    if health.get('health')!=typed[0].hp or health.get('maxHealth')!=typed[0].max_hp:
+        return unavailable('consumable_own_health_binding_mismatch')
+    if name=='repair':
+        recoverable,per_use=health.get('regenerationHealth'),health.get('regenPerUsage')
+        if not number(recoverable) or recoverable<0 or not number(per_use) or per_use<=0:
+            return unavailable('repair_pool_or_per_use_amount_unavailable')
+    trigger=consumable_trigger(world,frame,name)
+    ready=state==0 and charges>0 and ui['isLocked'] is False
+    binding={'schema':1,'build':'13699633','ship_parameter_id':4074714928,
+        'capture_id':(frame.get('probe_sampling',{}).get('capture_limits') or {}).get('id'),
+        'context':[world.source_session,world.battle_serial],'own_id':world.own_id,
+        'battle_identity':{key:info[0].get(key) for key in _BATTLE_IDENTITY_FIELDS},
+        'battle_binding':deepcopy(formal),
+        'source_frame':world.sequence,'observed_at':world.game_clock,'name':name,
+        **expected,'ui_entity_id':row['entity_id'],'charges':charges,'state':state}
+    return {'state':VALID_STATE,'name':name,'key':expected['key'],'binding':binding,
+        'ready':ready,'triggered':trigger['triggered'],'eligible':ready and trigger['triggered'],
+        'trigger_reason':trigger['reason'],'trigger_evidence':trigger['evidence'],'trigger_policy':trigger['policy'],
+        'current_state':state,'charges':charges,'is_locked':ui['isLocked'],
+        'work_time_left':health.get('regenWorkTimeLeft') if name=='repair' else None,
+        'effect_verified':False,'input_sent':False}
+
+
+def acknowledge_consumable(binding, world, frame, now_game, *, battle_binding=None):
+    """A newer bound API/UI edge, never a claim from key insertion or a timer."""
+    result={'confirmed':False,'effect_verified':False,'name':binding.get('name')}
+    after=decode_consumable_observation(world,frame,now_game,binding.get('name'),battle_binding=battle_binding)
+    if after['state']!=VALID_STATE:
+        return dict(result,reason=after['reason'])
+    current=after['binding']
+    stable=('schema','build','ship_parameter_id','capture_id','context','own_id','name','key','icon','ident','id','index','type','ui_entity_id',
+            'battle_identity','battle_binding')
+    if any(current.get(k)!=binding.get(k) for k in stable):
+        return dict(result,reason='consumable_ack_binding_changed')
+    inserted=binding.get('input_game_clock')
+    if (not number(inserted) or world.sequence<=binding['source_frame'] or
+            world.game_clock<=inserted or current['charges']>binding['charges']):
+        return dict(result,reason='consumable_ack_not_new_post_input_observation')
+    changed=(current['state']==3 or current['charges']<binding['charges'])
+    return dict(result,confirmed=changed,reason='new_active_or_charge_edge' if changed else 'awaiting_state_edge',
+                source_frame=world.sequence,observed_at=world.game_clock,state_after=current['state'],
+                charges_before=binding['charges'],charges_after=current['charges'],
+                work_time_left=after['work_time_left'],binding=deepcopy(current))

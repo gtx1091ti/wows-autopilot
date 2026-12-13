@@ -1,0 +1,236 @@
+{
+  "revision": 1,
+  "global": {
+    "battleInfo": [
+      "mapId",
+      "gameModeId",
+      "gameMode",
+      "gameModeDescription",
+      "battleType",
+      "battleTypeGameParamsId",
+      "duration",
+      "maxDivisions",
+      "scenario",
+      "isReplayPlaying",
+      "maxDiplomacyTeamSize",
+      "mapPath",
+      "mapName",
+      "bitmapId",
+      "helpText",
+      "loadingProgress",
+      "strategicActionsTaskIndex",
+      "strategicActionsTerritoryID",
+      "teamWinScore",
+      "battleTypeCategory",
+      "operationIndex"
+    ],
+    "battleTimer": [
+      "battleTime"
+    ],
+    "battleState": [
+      "battleState",
+      "readyToBattle",
+      "finishReasonId",
+      "resultId",
+      "winnerTeamId"
+    ],
+    "minimap": [
+      "rotationAngleDeg",
+      "rotationStartDeg",
+      "followVehicle",
+      "centerPoint",
+      "displayRadius"
+    ],
+    "mapInfo": [
+      "id",
+      "name",
+      "gpName",
+      "nameIds",
+      "minimapPath",
+      "minimapWaterPath",
+      "smallPreviewPath",
+      "mapBGPath",
+      "scenarios",
+      "durations",
+      "disabledShipClasses"
+    ],
+    "mapBorder": [
+      "ratio",
+      "relativeMargin"
+    ],
+    "cruise": [
+      "type",
+      "states",
+      "statesPositiveNum",
+      "statesNegativeNum",
+      "state",
+      "min",
+      "max",
+      "value",
+      "softCriticalEnabled",
+      "jammed"
+    ],
+    "selfVehicle": [
+      "subtype",
+      "levelRome",
+      "name",
+      "selectedWeapon",
+      "selectedAmmo",
+      "selectedNextAmmo"
+    ],
+    "shipATBA": [
+      "enabled"
+    ],
+    "aimAssist": [
+      "distance",
+      "collisionTime",
+      "shootVisibilityDistance",
+      "shootVisibilityTimer",
+      "shootVisibilityTimerVisible"
+    ],
+    "aimLock": [
+      "cameraDiffYaw",
+      "lockRelativeShipYaw",
+      "angleLock",
+      "sectorLock",
+      "observeLock"
+    ],
+    "camera": [
+      "yaw",
+      "frustumAngle",
+      "heightPercent",
+      "directionLineAngle",
+      "frustrumPoints",
+      "visibilityRange",
+      "visibilityRangePerc",
+      "trackingTargetType",
+      "trackingMask",
+      "mode",
+      "altVision",
+      "isTactical",
+      "isBinocular",
+      "isMaskedBinocular",
+      "observing",
+      "isAnimating",
+      "observedPlayerId",
+      "observedShipId"
+    ],
+    "weapon": [
+      "type",
+      "state",
+      "iconType",
+      "groupsCount",
+      "canForceReload"
+    ],
+    "gun": [
+      "id",
+      "index",
+      "state",
+      "type",
+      "gunAdapterType",
+      "position",
+      "x",
+      "y",
+      "yaw",
+      "location",
+      "status",
+      "shipDollIconName"
+    ],
+    "gunTarget": [
+      "azimuth",
+      "offset",
+      "invalid",
+      "unreachable",
+      "rotated"
+    ],
+    "gunsCount": [
+      "countGuns",
+      "countAliveGuns",
+      "countReloadedGuns",
+      "countActiveGuns"
+    ],
+    "battleConsumable": [
+      "index",
+      "id",
+      "type",
+      "ident",
+      "reloadTime",
+      "workTime",
+      "reloadTimeCoeff",
+      "workTimeCoeff",
+      "isSpecial",
+      "state",
+      "buffName",
+      "isLocked",
+      "currentCharge",
+      "ownerSquadronId",
+      "modifierIndex",
+      "selectedActivationMode"
+    ],
+    "capturePoint": [
+      "id",
+      "label",
+      "type",
+      "invaderRelation",
+      "visible",
+      "active",
+      "bothInside",
+      "timeLeft",
+      "timerName",
+      "epicenterId",
+      "epicenterIndex",
+      "selfInvader"
+    ],
+    "stage": [
+      "width",
+      "height",
+      "widthNotScaled",
+      "heightNotScaled",
+      "scale"
+    ],
+    "collisionDanger": [
+      "state"
+    ]
+  },
+  "entity": {
+    "vehicle": [
+      "id",
+      "isObserved",
+      "appearing",
+      "visibilityFlags"
+    ],
+    "mapPosition": [
+      "position",
+      "yaw"
+    ],
+    "screenPosition": [
+      "position",
+      "behindCamera",
+      "extended",
+      "heightOffset",
+      "useRealPosition"
+    ],
+    "distance": [
+      "distanceToShip",
+      "distanceToShipBW",
+      "distanceToCamera",
+      "distanceIndex"
+    ],
+    "target": [
+      "flags",
+      "atbaPriorityTarget"
+    ],
+    "health": [
+      "value",
+      "delta",
+      "max",
+      "damage",
+      "selfDamage",
+      "mirrorDamage",
+      "isAlive",
+      "isOnboardingDone",
+      "killerId"
+    ],
+    "worldPosition": []
+  }
+}

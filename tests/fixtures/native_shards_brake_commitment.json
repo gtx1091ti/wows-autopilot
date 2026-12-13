@@ -1,0 +1,271 @@
+{
+  "source": "evidence\\telemetry\\trials\\director-training-20261206T200802Z\\shards-threequarter-v8.jsonl",
+  "source_sequence": 731,
+  "parameters": {
+    "equilibrium_knots": [
+      -13.368510162898,
+      0.0,
+      8.506876262947053,
+      17.013752525894105,
+      25.520628788841158,
+      34.02750505178821
+    ],
+    "acceleration_tau": 5.9200393964399805,
+    "braking_tau": 9.0,
+    "km_per_second_per_knot": 0.0026854,
+    "rudder_rate_per_second": 0.12404942965779467,
+    "yaw_tau": 0.2868673019101249,
+    "turning_radius_km": 0.97,
+    "steering_calibrated": false,
+    "acceleration_limit_knots_s": 1.2170509141883836,
+    "braking_constant_knots_s": 0.10000000000808448,
+    "braking_linear_per_second": 0.054789410898522156,
+    "full_rudder_speed_loss": 0.25,
+    "rudder_exponent": 1.1494525673163363,
+    "course_lag_seconds": 2.4977213359077317,
+    "propulsion": {
+      "max_forward": 34.02750505178821,
+      "max_reverse": 13.368510162898,
+      "power_forward": 1.7715541808270048,
+      "power_reverse": 0.43041752802339495,
+      "spool_forward": 12.597217073788958,
+      "spool_reverse": 8.116039074744481,
+      "boost_forward": 2.5,
+      "boost_reverse": 2.5,
+      "boost_limit_forward": 6.0,
+      "boost_limit_reverse": 6.0
+    },
+    "max_rudder_angle_deg": 30.0
+  },
+  "kinematics": {
+    "turning_radius_km": 0.9816182283677684,
+    "yaw_tau_s": 0.5584007404948294,
+    "yaw_gain_saturation_knots": 16.880277464849353,
+    "low_speed_yaw_power": 0.4471288197764707,
+    "rudder_exponent_at_full_speed": 0.9537893093230118,
+    "km_per_second_per_knot": 0.0026854,
+    "additional_low_speed_exponent": 0.0,
+    "course_lag_s": 2.5,
+    "course_lag_base_s": 0.11744761587600602,
+    "course_lag_at_30kn_s": 3.0263995324497897,
+    "course_lag_speed_power": 2.9565977545019777,
+    "course_slip_tau_s": 1.1770301042003772,
+    "turn_drag_loss": 0.26244531754242884,
+    "turn_drag_exponent": 0.3240406030003125,
+    "turn_drag_tau_s": 0.39488051986334577,
+    "cruise_turn_compensation": 1.0,
+    "braking_turn_drag_fraction": 0.08689253271665463
+  },
+  "previous_state": {
+    "x": 32.12660368323326,
+    "north": 35.463382766246795,
+    "heading_deg": 127.43059345811777,
+    "speed_knots": 23.785654377306958,
+    "rudder_fraction": 0.08208798087825887,
+    "yaw_rate_deg_s": 0.42119542833281753,
+    "engine_power": 1.1180787736049094,
+    "engine_previous_gear": 3,
+    "engine_downshift": false,
+    "course_slip_deg": 1.0232000676323625,
+    "turn_drag_fraction": 0.441620224466066,
+    "engine_cruising": true
+  },
+  "previous_controls": {
+    "telegraph": 3,
+    "rudder": 1
+  },
+  "state": {
+    "x": 32.15228788733482,
+    "north": 35.44414021253586,
+    "heading_deg": 127.51840237008746,
+    "speed_knots": 23.814081855338223,
+    "rudder_fraction": 0.1461677960607057,
+    "yaw_rate_deg_s": 0.4203343423094781,
+    "engine_power": -0.018634374618630215,
+    "engine_previous_gear": 2,
+    "engine_downshift": true,
+    "course_slip_deg": 0.8948841303505503,
+    "turn_drag_fraction": 0.48430907410540863,
+    "engine_cruising": false
+  },
+  "current": {
+    "telegraph": 2,
+    "rudder": 1
+  },
+  "previous_game_clock": 33019.011619435565,
+  "game_clock": 33019.51266533596,
+  "goal": [
+    32.94398719581539,
+    34.80864438313198
+  ],
+  "reserve_km": 0.055,
+  "tolerance_km": 0.075,
+  "rudder": -2,
+  "hold_s": 4.0,
+  "prior_review": {
+    "cost": -2.496093035412967,
+    "minimum_clearance_km": 0.6776336180758451,
+    "planned_hold_s": 4.0,
+    "complete": false,
+    "progress_km": 23.959052624819492,
+    "cross_track_km": 0.11500747397329707,
+    "remaining_km": 1.040947375180508,
+    "stopping": true,
+    "execute": false,
+    "control_envelope_checked": false,
+    "trajectory_uncertainty_checked": true,
+    "precision_approach_gear": null,
+    "predicted_stop_error_km": 0.015039162723017356,
+    "prediction_error_reserve_km": 0.055,
+    "braking_mode": 0,
+    "brake_trigger": {
+      "predicted_stop_error_km": 0.01733360295508048,
+      "brake_gear": 0,
+      "rudder": -1,
+      "rudder_hold_s": 4.0,
+      "prediction_error_reserve_km": 0.055,
+      "tactical_allowance_km": 0.075
+    },
+    "braking_plan_release_at": 33023.011619435565,
+    "actual_clearance_km": 0.7436059796407224,
+    "native_speed_knots": 23.785654377306958,
+    "stop_evidence_confirmed": false,
+    "speed_phase": "exercise_route",
+    "collision_danger": {
+      "state": "unavailable_or_no_active_warning",
+      "observations": [],
+      "own_binding_live_verified": false,
+      "absence_is_not_clearance_proof": true,
+      "control_authority": false,
+      "enum_source": "assets/ui/13699633/gui/unbound2/pc/shared_constants/shared_constants.unbound:COLLISION_DANGER_STATE"
+    }
+  },
+  "envelope": {
+    "candidate_sha256": "1f69b3ddccbca596fe7586b59fd58579e1918ad9dd158e0414fd4a720b36c477",
+    "physics_signature": "2623343c08454f32cd2a2f300ac5cd4c9e540fbd838c0eac4129960f902cbc28",
+    "model_code_sha256": {
+      "control_rollout.py": "a28db6d34865d43a3d173aa1c09abe147ca47a44fcb26991f774c86ec1da2b7c",
+      "propulsion.py": "46480956f0faf15a25a287995756f06a03345feb29de38a1d8dcdf45442d508b",
+      "motion_dynamics.py": "c5c737d7e786b9e01758148f58ecda7856d645c13b59d96eb82805a2ecb92e08",
+      "heading_capture.py": "951aa0ab79b2093e83dcd4655616e3d9f10fdc00e9a62ec09e07709c77d3256f",
+      "heading_trial.py": "497e6954ae9e348e254a94fce4f5fa3a89a5cc0d2d7b9f6e60233231a83f6c6a",
+      "actuator_profile.py": "9629b7afb93eda32c81a5aee2fa97c936bf0a18a7241f17324f21269b34a2769",
+      "navigation_receipts.py": "0536276e69e9c15b5d3c76e83299e0145e46719c96ebe4385453058a5bc5647f"
+    },
+    "motion_profile_sha256": "639c6d56e6ee5d5aae25dc61cc29c055a49db37ab072ad7004b920e9072a58b2",
+    "empirical_margin_factor": 1.25,
+    "observed_speed_range_knots": [
+      -13.396313971020309,
+      34.25285565511108
+    ],
+    "supported_speed_range_knots": [
+      -13.5,
+      34.5
+    ],
+    "supported_telegraph_states": [
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "bounds": [
+      {
+        "horizon_seconds": 5.0,
+        "error_bounds": {
+          "longitudinal_km": 0.016653249723781075,
+          "lateral_km": 0.01225967393352612,
+          "heading_deg": 2.570443967169709,
+          "speed_knots": 1.9315982307576274
+        },
+        "windows": 1774
+      },
+      {
+        "horizon_seconds": 10.0,
+        "error_bounds": {
+          "longitudinal_km": 0.024863501997128643,
+          "lateral_km": 0.016758123586480937,
+          "heading_deg": 3.299064270410419,
+          "speed_knots": 2.106035003368927
+        },
+        "windows": 1753
+      },
+      {
+        "horizon_seconds": 20.0,
+        "error_bounds": {
+          "longitudinal_km": 0.04078580566013768,
+          "lateral_km": 0.04180098331391449,
+          "heading_deg": 3.5039072524122616,
+          "speed_knots": 2.106035003368927
+        },
+        "windows": 1708
+      },
+      {
+        "horizon_seconds": 30.0,
+        "error_bounds": {
+          "longitudinal_km": 0.07030340767774271,
+          "lateral_km": 0.0777604111848631,
+          "heading_deg": 5.050821873505704,
+          "speed_knots": 2.106035003368927
+        },
+        "windows": 1663
+      },
+      {
+        "horizon_seconds": 45.0,
+        "error_bounds": {
+          "longitudinal_km": 0.11019733187486591,
+          "lateral_km": 0.14532330266458077,
+          "heading_deg": 5.806654970882654,
+          "speed_knots": 2.106035003368927
+        },
+        "windows": 1594
+      },
+      {
+        "horizon_seconds": 60.0,
+        "error_bounds": {
+          "longitudinal_km": 0.13252446662005463,
+          "lateral_km": 0.194571634534859,
+          "heading_deg": 5.806654970882654,
+          "speed_knots": 2.106035003368927
+        },
+        "windows": 1528
+      }
+    ],
+    "tactical_allowances": null,
+    "runtime_deployed": false,
+    "universal_guarantee": false,
+    "bound_basis": "maximum excursion at all recorded frames in each forecast window",
+    "source_reviews": [
+      {
+        "path": "output\\v8-all-speed-envelope-validation.json",
+        "sha256": "2d5cc40abfea626d4b6f966c5036b7dadd77e654850fade607fc0ebb55ce414f"
+      },
+      {
+        "path": "output\\v8-half-speed-envelope-validation.json",
+        "sha256": "d1506de9db9d6d690ffce93beaff0da45b22eb07bf12a61981091ae4ec61caa2"
+      },
+      {
+        "path": "output\\heading-envelope-v8-forecast-validation.json",
+        "sha256": "28f0a0b2ce0d55d72b7b2492ea617c01a38a37becfac4019219dbb98b9f8f515"
+      }
+    ],
+    "validation_sources": [
+      "evidence\\telemetry\\trials\\director-training-20261206T133609Z\\propulsion-rudder-v2.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T141042Z\\propulsion-rudder-holdout-v1.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T144829Z\\heading-capture-v1.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T144829Z\\heading-quick-v1.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T154933Z\\island-route-v2.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T164310Z\\central-full-half-v1.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T161525Z\\central-channel-v1.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T192356Z\\central-tube-v7.jsonl",
+      "evidence\\telemetry\\trials\\director-training-20261206T194401Z\\heading-envelope-v8.jsonl"
+    ],
+    "limitations": [
+      "Observed maxima plus an explicit margin are empirical bounds, not a proof over unseen states.",
+      "Scenario/regime coverage and tactical allowances must be checked separately before live use.",
+      "Arrival-time uncertainty is not inferred from fixed-horizon position errors."
+    ],
+    "native_inputs": 0
+  }
+}

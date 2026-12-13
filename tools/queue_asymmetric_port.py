@@ -1,0 +1,187 @@
+"""Verified, one-shot port return and queue for an already staged asymmetric battle."""
+from pathlib import Path
+import argparse,ctypes as C,json,os,re,sys,time
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from wows_autopilot.vision import character_mean_score
+
+def classify(image,engine,*,observations=None):
+    import numpy as np
+    from PIL import Image
+    original_width,original_height=image.size
+    if abs(original_width/original_height-16/9)>.02:return 'unknown',None
+    width,height=2560,1440
+    image=image.resize((width,height),Image.Resampling.LANCZOS)
+    def client(point):
+        return round(point[0]*original_width/width),round(point[1]*original_height/height)
+    def labels(box):
+        x,y,r,b=box
+        area=(int(x*width),int(y*height),int(r*width),int(b*height))
+        crop=np.asarray(image.crop(area).convert('RGB'))[:,:,::-1].copy()
+        data,_=engine(crop)
+        result=[]
+        for quad,raw,score in data or ():
+            text=re.sub(r'\s+','',raw)
+            confidence=character_mean_score(raw,score)
+            if observations is not None and re.search(
+                    r'战斗|港口|登录|连接|返回|继续|关闭|奖励|确认|领取|活动|结算|对称|施里|导航仪|跳过|重新|战绩|取消|退出|服务器|胜利|失败|战败|平局',text):
+                observations.append(dict(text=text[:32],score=round(confidence,3),area=box))
+            if confidence<.90:continue
+            result.append((text,(area[0]+round(sum(p[0] for p in quad)/4),area[1]+round(sum(p[1] for p in quad)/4))))
+        return result
+    bar=labels((.31,0,.67,.10));ships=labels((.76,.06,.96,.21))
+    if not any(re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t) for t,_ in ships):
+        ships=labels((.82,.05,1,.16))
+    buttons=[p for text,p in bar if text=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
+    if len(buttons)==1 and any(t=='非对称战斗' for t,_ in bar):
+        if any(re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t) for t,_ in ships):
+            return 'queue',client(buttons[0])
+        # VM: hovering over the credits counter hid the ship name for 30 s.
+        # Hover only. Never treat the mode/button pair as proof of the ship.
+        return 'clear_hover',client((width*.5,height*.43))
+    top=labels((0,0,1,.25))
+    back=[p for t,p in top if t in ('返回港口','回到港口')]
+    if len(back)==1:return 'return',client(back[0])
+    # The personal results screen places its return button below the report.
+    # Do not confuse it with the adjacent button for starting another battle.
+    results_tabs={t for t,_ in top} & {'个人成绩','团队成绩','详细报告','银币与经验'}
+    if not buttons and (any(t.startswith('战斗开始时间') for t,_ in top) or len(results_tabs)>=2):
+        panel=labels((.2,.25,.8,.98))
+        bottom=[p for t,p in panel if t in ('回到港口','返回港口') and p[1]>=height*.6]
+        if not bottom and len(results_tabs)>=2:
+            bottom=[p for t,p in labels((.40,.86,.60,.98)) if t in ('回到港口','返回港口')]
+        if len(bottom)==1:return 'return',client(bottom[0])
+    close=[p for text,p in top if text=='关闭' and p[0]>.8*width]
+    if (len(close)==1 and any(t=='版本导航仪' for t,_ in top) and not buttons
+            and not any(t in ('更改战斗模式','加入战斗','非对称战斗') for t,_ in bar)):
+        return 'return',client(close[0])
+    if observations is not None:
+        labels((.2,.25,.8,.98))
+    return 'unknown',None
+
+
+def read_client(backend):
+    from PIL import ImageGrab
+    from wows_autopilot.windows_input import POINT,physical_client_coordinates
+    point=POINT(0,0);bound=backend.binding
+    with physical_client_coordinates(backend.user):
+        if not backend.user.ClientToScreen(bound.hwnd,C.byref(point)):raise RuntimeError('window origin unavailable')
+        return ImageGrab.grab(bbox=(point.x,point.y,point.x+bound.width,point.y+bound.height),all_screens=True)
+
+
+def diagnose():
+    """Bound game window only. No input owner, no stored screenshots or unrelated UI labels."""
+    from rapidocr_onnxruntime import RapidOCR
+    from wows_autopilot.windows_input import Win32Backend,WindowBinding
+    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),stop_on_escape=True).after_client_reload()
+    backend.assert_target()
+    im=read_client(backend)
+    backend.assert_target()
+    evidence=[]
+    action,_=classify(im,RapidOCR(use_angle_cls=False),observations=evidence)
+    print(json.dumps(dict(state=action,observations=evidence,dimensions=im.size,inputs=0)))
+
+
+def run(capture,source):
+    from rapidocr_onnxruntime import RapidOCR
+    from wows_autopilot.windows_input import BoundedInput,Win32Backend,WindowBinding
+    plan=json.loads((ROOT/'output/asymmetric-battle-staged-plan.json').read_bytes())
+    if plan['capture_id']!=capture or plan.get('deployed') is not True or plan.get('status')=='cancelled_before_start':
+        raise ValueError('a matching deployed asymmetric stage is required')
+    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),stop_on_escape=True).after_client_reload()
+    io=BoundedInput(backend);engine=RapidOCR(use_angle_cls=False)
+    folder=ROOT/'evidence/telemetry/trials'/capture;receipt=folder/'port-queue-attempt.json'
+    def check():
+        io.check()
+        if backend.user.GetAsyncKeyState(0x1b)&0x8000:raise RuntimeError('operator pressed Escape')
+        # Automatic task stopped (an operator interaction outside the battle, user 2026-12-13): no queue click.
+        if os.environ.get('WOWS_AUTO_TASK')=='1' and (ROOT/'output/auto-task-stop.json').exists():
+            raise RuntimeError('auto task stop requested')
+        fields=json.loads((source/'fields.json').read_bytes())
+        try:used=json.loads((source/'capture-used.json').read_bytes())
+        except FileNotFoundError:
+            # A fresh, paused guest installation has never consumed any capture.
+            marker=fields.get('arm_next_battle') or {}
+            paused=json.loads((source/'paused-status.json').read_bytes())
+            if (marker.get('capture_id')!=capture or marker.get('previous_capture_id') is not None or
+                not paused.get('session') or marker.get('previous_session')!=paused['session'] or
+                paused.get('state')!='paused' or paused.get('capture_limits')):raise
+            used={}
+        if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
+            raise ValueError('stage changed, paused, or already entered battle')
+    def observe():
+        check()
+        im=read_client(backend)
+        check()
+        result=classify(im,engine);check()
+        return result
+    return process_port(capture,receipt,io,backend,check,observe)
+
+
+def return_only(source,*,timeout=30):
+    """Leave a verified results screen and stop in port. Never arm a queue."""
+    from rapidocr_onnxruntime import RapidOCR
+    from wows_autopilot.windows_input import BoundedInput,Win32Backend,WindowBinding
+    engine=RapidOCR(use_angle_cls=False)
+    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes())),
+                         stop_on_escape=True).after_client_reload()
+    io=BoundedInput(backend)
+    def check():
+        io.check()
+        state=json.loads((source.parent/'AutoTask'/'auto-task.json').read_bytes())
+        status=json.loads((ROOT/'output/auto-task-status.json').read_bytes())
+        pause=json.loads((source/'paused-status.json').read_bytes())
+        if (not 0<=time.time()-state['at']<=10 or state.get('in_battle') is not False
+                or status.get('task') or status.get('run_pid') or pause.get('state')!='paused'
+                or not (source/'pause.json').exists() or (ROOT/'output/auto-task-stop.json').exists()):
+            raise ValueError('port requires an idle client and paused capture')
+    def observe():
+        check()
+        result=classify(read_client(backend),engine)
+        check()
+        return result
+    process_port(None,None,io,backend,check,observe,return_only=True,timeout=timeout)
+    print(json.dumps(dict(verified_port=True,queue_clicks=0)))
+
+
+def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30):
+    if not 0<timeout<=90:raise ValueError('bounded port wait required')
+    previous=None;returned=False;hover_cleared=False;deadline=time.monotonic()+timeout
+    try:
+        while time.monotonic()<deadline:
+            action=observe()
+            if action==previous and action[0]!='unknown':
+                kind,point=action
+                if kind=='clear_hover':
+                    if not hover_cleared:
+                        check()
+                        backend.send('move_absolute',*point)
+                        hover_cleared=True
+                        previous=None
+                        time.sleep(.5)
+                        continue
+                elif kind=='queue':
+                    if return_only:
+                        check()
+                        return
+                    # Reserve before mouse-down: an ambiguous click cannot be repeated on retry.
+                    with receipt.open('x',encoding='utf8') as fp:json.dump({'capture_id':capture,'point':point,'state':'reserved'},fp)
+                    io.click(point,before_press=check)
+                    return
+                elif kind=='return' and not returned:
+                    io.click(point,before_press=check)
+                    returned=True;previous=None;time.sleep(.5);continue
+            previous=action;time.sleep(.15)
+        raise TimeoutError('verified Schlieffen/asymmetric port button was not observed')
+    finally:io.release_all()
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('capture',nargs='?');p.add_argument('--source',type=Path)
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument('--diagnose',action='store_true')
+    modes.add_argument('--return-only',action='store_true')
+    args=p.parse_args()
+    if args.diagnose and args.capture is None and args.source is None:diagnose()
+    elif args.return_only and args.source and not args.capture:return_only(args.source)
+    elif not args.return_only and not args.diagnose and args.capture and args.source:run(args.capture,args.source)
+    else:p.error('use --diagnose, --return-only with --source, or a capture and --source')
