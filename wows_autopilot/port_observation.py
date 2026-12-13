@@ -67,10 +67,27 @@ def inspect_port(snapshot, *, session, now, build):
     for name, key in [('gamefaceGlobalState','gamefaceHasControl'),('webBrowserGlobalState','browserHasControl')]:
         if _one(fields, name).get(key) is True:
             return outcome('overlay', name)
-    for name in ('surveyData', 'battleResultsStructured'):
-        entry = fields.get(name)
-        if not isinstance(entry, dict) or entry.get('state') != 'empty' or entry.get('count') != 0:
-            return outcome('review', name)
+    survey = fields.get('surveyData')
+    if not isinstance(survey, dict) or survey.get('state')!='empty' or survey.get('count')!=0:
+        return outcome('review', 'surveyData')
+    results = fields.get('battleResultsStructured')
+    if not isinstance(results,dict) or results.get('state')!='empty' or results.get('count')!=0:
+        # Live 13699633: the results entity persisted after ResultsScreen
+        # closed. Only recognize that case with an independently observed quit.
+        result = _one(fields,'battleResultsStructured')
+        serial = snapshot.get('battle_serial')
+        history = snapshot.get('transitions')
+        quit_event = history[-1] if isinstance(history,list) and history else None
+        if (type(serial) is not int or serial<1 or not isinstance(quit_event,dict)
+                or quit_event.get('serial')!=serial or quit_event.get('kind')!='quit'
+                or not _number(quit_event.get('at')) or not session<=quit_event['at']<=last['at']
+                or type(result.get('shipId')) is not int or result['shipId']!=info.get('active_ship')):
+            return outcome('review','battleResultsStructured')
+        if top=='ResultsScreen':
+            return outcome('results','visible_results')
+        if top!='ChatNotificationsPanel':
+            return outcome('review','battleResultsStructured')
+        info['previous_result_retained']=True
     if not ship or not mode or mode.get('selected') is not True:
         return outcome('unknown', 'no_unique_selection')
     if type(info['ship_id']) is not int or type(info['mode_id']) is not int:
@@ -147,7 +164,7 @@ def next_battle_observed(before, after, *, requested_at, now, build):
             or now<requested_at or not _number(before.get('at')) or before['at']>requested_at
             or after.get('battle_serial')!=serial+1):
         return False
-    if inspect_continuation(before,session=session,now=requested_at,build=build)['phase'] not in ('sunk','battle_ended'):
+    if inspect_continuation(before,session=session,now=requested_at,build=build)['phase'] not in ('sunk','battle_ended','results'):
         return False
     if inspect_port(after,session=session,now=now,build=build)['phase']!='battle':
         return False

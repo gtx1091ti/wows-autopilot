@@ -1,0 +1,442 @@
+{
+  "read_only": true,
+  "seq": 532,
+  "changes": [
+    {
+      "fields": {
+        "battle": true,
+        "ended": false,
+        "own": {
+          "respawn": 0,
+          "alive": true
+        }
+      },
+      "at": 153.654,
+      "seq": 291
+    },
+    {
+      "fields": {
+        "gamefaceGlobalState": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "gamefaceHasControl": false
+            }
+          ]
+        },
+        "battleResultsStructured": {
+          "count": 0,
+          "state": "empty"
+        },
+        "webBrowserGlobalState": {
+          "count": 0,
+          "state": "empty"
+        },
+        "shipSelection": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isFitForBattleType": true,
+              "currentShipId": 4074714928
+            }
+          ]
+        },
+        "loginProgress": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isConnected": true,
+              "doneLoading": true
+            }
+          ]
+        },
+        "windowManager": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "windows": {
+                "count": 0
+              }
+            }
+          ]
+        },
+        "continuousBattleEnter": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "warningReasons": 0
+            }
+          ]
+        },
+        "active_ship": 4074714928,
+        "battleType": {
+          "count": 8,
+          "state": "observed",
+          "rows": [
+            {
+              "status": 0,
+              "battleTypeGameParamId": 4266503088,
+              "denials": {
+                "count": 0
+              },
+              "selected": true,
+              "type": "EventBattle"
+            }
+          ]
+        },
+        "surveyData": {
+          "count": 0,
+          "state": "empty"
+        },
+        "stage": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "width": 1920.0,
+              "widthNotScaled": 1920.0,
+              "scale": 1,
+              "heightNotScaled": 1080.0,
+              "height": 1080.0
+            }
+          ]
+        }
+      },
+      "at": 687.284,
+      "seq": 321
+    },
+    {
+      "fields": {
+        "gamefaceGlobalState": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "gamefaceHasControl": false
+            }
+          ]
+        },
+        "battleResultsStructured": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "shipId": 4074714928
+            }
+          ]
+        },
+        "webBrowserGlobalState": {
+          "count": 0,
+          "state": "empty"
+        },
+        "shipSelection": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isFitForBattleType": true,
+              "currentShipId": 4074714928
+            }
+          ]
+        },
+        "loginProgress": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isConnected": true,
+              "doneLoading": true
+            }
+          ]
+        },
+        "windowManager": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "windows": {
+                "count": 1,
+                "top": "ResultsScreen"
+              }
+            }
+          ]
+        },
+        "continuousBattleEnter": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "warningReasons": 0
+            }
+          ]
+        },
+        "active_ship": 4074714928,
+        "battleType": {
+          "count": 8,
+          "state": "observed",
+          "rows": [
+            {
+              "status": 0,
+              "battleTypeGameParamId": 4266503088,
+              "denials": {
+                "count": 0
+              },
+              "selected": true,
+              "type": "EventBattle"
+            }
+          ]
+        },
+        "surveyData": {
+          "count": 0,
+          "state": "empty"
+        },
+        "stage": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "width": 1920.0,
+              "widthNotScaled": 1920.0,
+              "scale": 1,
+              "heightNotScaled": 1080.0,
+              "height": 1080.0
+            }
+          ]
+        }
+      },
+      "at": 688.998,
+      "seq": 323
+    },
+    {
+      "fields": {
+        "gamefaceGlobalState": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "gamefaceHasControl": false
+            }
+          ]
+        },
+        "battleResultsStructured": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "shipId": 4074714928
+            }
+          ]
+        },
+        "webBrowserGlobalState": {
+          "count": 0,
+          "state": "empty"
+        },
+        "shipSelection": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isFitForBattleType": true,
+              "currentShipId": 4074714928
+            }
+          ]
+        },
+        "loginProgress": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isConnected": true,
+              "doneLoading": true
+            }
+          ]
+        },
+        "windowManager": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "windows": {
+                "count": 7,
+                "top": "ChatNotificationsPanel"
+              }
+            }
+          ]
+        },
+        "continuousBattleEnter": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "warningReasons": 0
+            }
+          ]
+        },
+        "active_ship": 4074714928,
+        "battleType": {
+          "count": 8,
+          "state": "observed",
+          "rows": [
+            {
+              "status": 0,
+              "battleTypeGameParamId": 4266503088,
+              "denials": {
+                "count": 0
+              },
+              "selected": true,
+              "type": "EventBattle"
+            }
+          ]
+        },
+        "surveyData": {
+          "count": 0,
+          "state": "empty"
+        },
+        "stage": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "width": 1920.0,
+              "widthNotScaled": 1920.0,
+              "scale": 1,
+              "heightNotScaled": 1080.0,
+              "height": 1080.0
+            }
+          ]
+        }
+      },
+      "at": 695.108,
+      "seq": 335
+    },
+    {
+      "fields": {
+        "gamefaceGlobalState": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "gamefaceHasControl": false
+            }
+          ]
+        },
+        "battleResultsStructured": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "shipId": 4074714928
+            }
+          ]
+        },
+        "webBrowserGlobalState": {
+          "count": 0,
+          "state": "empty"
+        },
+        "shipSelection": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isFitForBattleType": true,
+              "currentShipId": 4074714928
+            }
+          ]
+        },
+        "loginProgress": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "isConnected": true,
+              "doneLoading": true
+            }
+          ]
+        },
+        "windowManager": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "windows": {
+                "count": 6,
+                "top": "ChatNotificationsPanel"
+              }
+            }
+          ]
+        },
+        "continuousBattleEnter": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "warningReasons": 0
+            }
+          ]
+        },
+        "active_ship": 4074714928,
+        "battleType": {
+          "count": 8,
+          "state": "observed",
+          "rows": [
+            {
+              "status": 0,
+              "battleTypeGameParamId": 4266503088,
+              "denials": {
+                "count": 0
+              },
+              "selected": true,
+              "type": "EventBattle"
+            }
+          ]
+        },
+        "surveyData": {
+          "count": 0,
+          "state": "empty"
+        },
+        "stage": {
+          "count": 1,
+          "state": "observed",
+          "rows": [
+            {
+              "width": 1920.0,
+              "widthNotScaled": 1920.0,
+              "scale": 1,
+              "heightNotScaled": 1080.0,
+              "height": 1080.0
+            }
+          ]
+        }
+      },
+      "at": 697.685,
+      "seq": 340
+    }
+  ],
+  "session": 0.0,
+  "at": 796.465,
+  "in_battle": false,
+  "transitions": [
+    {
+      "serial": 1,
+      "at": 153.642,
+      "kind": "shown"
+    },
+    {
+      "serial": 1,
+      "at": 686.637,
+      "kind": "end"
+    },
+    {
+      "serial": 1,
+      "at": 687.261,
+      "kind": "quit"
+    }
+  ],
+  "battle_serial": 1,
+  "schema": 1
+}

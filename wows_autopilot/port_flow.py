@@ -119,7 +119,7 @@ class PortFlow:
                 return WAIT
             if phase=='daily_rewards' and action[0]!='daily_return':
                 return WAIT
-            if phase=='review' and action[0] not in ('return','dismiss_survey'):
+            if phase in ('review','results') and action[0] not in ('return','dismiss_survey'):
                 return WAIT
             if action==WAIT:
                 return WAIT

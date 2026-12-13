@@ -31,6 +31,32 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(self.receipt.observe(dict(self.first,session=1),now=self.first['at']),'session_changed')
         self.assertEqual(self.receipt.observe(self.after,now=self.after['at']),'session_changed')
 
+    def test_result_entity_survives_closing_the_results_window(self):
+        # Port cycle 1: rows 323 and 335 hold the same result. Only the
+        # foreground window changed, and the quit event belongs to battle 1.
+        s=self.after
+        s.update(battle_serial=1,transitions=[dict(kind='quit',serial=1,at=140.)])
+        f=s['changes'][-1]['fields']
+        f['battleResultsStructured']=dict(state='observed',count=1,rows=[dict(shipId=4074714928)])
+        def read():
+            return inspect_port(s,session=0.,now=s['at'],build='13699633')
+        self.assertEqual(read()['phase'],'port_candidate')
+        self.assertTrue(read()['previous_result_retained'])
+        window=f['windowManager']['rows'][0]['windows']
+        window['top']='ResultsScreen'
+        self.assertEqual(read()['phase'],'results')
+        window['top']='OtherScreen'
+        self.assertEqual(read()['phase'],'review')
+        window['top']='ChatNotificationsPanel'
+        s['transitions'][0]['serial']=2
+        self.assertEqual(read()['phase'],'review')
+        s['transitions'][0]['serial']=1
+        f['battleResultsStructured']['rows'][0]['shipId']=42
+        self.assertEqual(read()['phase'],'review')
+        f['battleResultsStructured']['rows'][0]['shipId']=4074714928
+        f['surveyData']=dict(state='observed',count=1,rows=[dict(answered=False)])
+        self.assertEqual(read()['reason'],'surveyData')
+
     def test_disagreeing_selection_and_timeout(self):
         slow=PortReturnReceipt(self.before,**self.args)
         self.assertEqual(slow.observe(self.after,now=self.before['at']+11),'expired')

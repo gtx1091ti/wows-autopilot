@@ -64,7 +64,7 @@ class Continuation:
                     return 'session_changed'
                 prior=inspect_continuation(self.before,session=after['session'],
                                            now=self.issued_at,build=flow.build)
-                if prior['phase'] in ('sunk','battle_ended'):
+                if prior['phase'] in ('sunk','battle_ended','results'):
                     if next_battle_observed(self.before,after,requested_at=self.issued_at,
                                             now=now,build=flow.build):
                         return 'shown_by_both'

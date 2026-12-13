@@ -172,3 +172,25 @@ class FlowTests(unittest.TestCase):
             self.assertEqual((self.flow.path.parent/'Main.py').read_bytes(),
                              (solver.ROOT/'sandbox/PortObserver/Main.py').read_bytes())
             self.assertEqual(self.flow.path.read_bytes(),before)
+
+    def test_live_results_to_port_does_not_require_result_deletion(self):
+        data=json.loads((Path(__file__).parent/'fixtures/port-results-13699633.json').read_bytes())
+        history=data['changes']
+        def load(seq):
+            change=next(c for c in history if c['seq']==seq)
+            self.now=change['at']
+            self.flow.path.write_text(json.dumps(dict(data,seq=seq,at=self.now,changes=[change])))
+            self.flow.task.write_text(json.dumps(dict(schema=3,at=self.now,in_battle=False,
+                battle_seq=1,session='1970-01-01 00:00:00')))
+            return self.flow.read()[1]
+        self.assertEqual(load(321)['phase'],'review')
+        self.assertEqual(load(323)['phase'],'results')
+        self.assertEqual(self.flow.observe(self.visual),WAIT)
+        row=load(335)
+        self.assertTrue(row['previous_result_retained'])
+        self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.assertEqual(load(340)['phase'],'port_candidate')
+        self.assertEqual(self.flow.observe(self.visual),WAIT)
+        self.now+=.5
+        self.flow.path.write_text(json.dumps(dict(data,seq=341,at=self.now)))
+        self.assertEqual(self.flow.observe(self.visual),('queue',(960,30)))
