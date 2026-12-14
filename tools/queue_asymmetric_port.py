@@ -8,6 +8,7 @@ from wows_autopilot.post_battle_survey import survey_action
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.port_button import header_region, measure_header
 from wows_autopilot.probe_readiness import check_live_rearm
+from wows_autopilot.queue_return import queue_origin
 from wows_autopilot.viewport_contract import image_content_rect
 
 
@@ -367,7 +368,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                 before_press=check
                 if flow is not None:
                     check()
-                    flow.guard(action)
+                    origin=flow.guard(action)
                     def before_press():
                         check()
                         flow.recheck(action)
@@ -406,6 +407,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     reservation=dict(capture_id=capture,point=point,state='reserved',
                                      detector='solo_header' if kind=='queue_header' else 'ocr',
                                      ocr_loaded='rapidocr_onnxruntime' in sys.modules)
+                    if flow is not None:reservation['origin']=queue_origin(origin,time.time())
                     with receipt.open('x',encoding='utf8') as fp:json.dump(reservation,fp)
                     io.click(point,before_press=before_press)
                     return

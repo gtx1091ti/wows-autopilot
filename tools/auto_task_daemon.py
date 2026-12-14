@@ -538,6 +538,9 @@ class Daemon:
         if 'F12 emergency stop' in tail:
             self.end_task('F12 硬急停：任务已停止')
             return
+        if kind == 'next_battle' and completion == 'matchmaking_returned':
+            self.end_task('匹配后已回到港口，任务已停止，未重复排队')
+            return
         if kind in ('dead_exit','results_exit'):
             self.dead_exit = None
             now = time.monotonic()

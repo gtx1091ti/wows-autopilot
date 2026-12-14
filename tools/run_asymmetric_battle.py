@@ -8,6 +8,7 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from tools import run_director_training as host
+from wows_autopilot.queue_return import QueueReturned
 
 
 def main(argv=None):
@@ -52,6 +53,14 @@ def main(argv=None):
                     print(f'port worker exit: {exc.returncode} (0x{exc.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
                     raise
             bound=await_binding(staged_path,args.queue_wait_seconds)
+        except QueueReturned as returned:
+            # A return is terminal even if cleanup fails. Never turn it into
+            # an automatic retry, and never call this a completed battle.
+            origin,evidence=returned.args
+            print(json.dumps(dict(completion='matchmaking_returned',capture_id=staged_id,
+                                  queue_return=evidence)),flush=True)
+            finish_returned_attempt(staged_id,origin)
+            return
         except (TimeoutError,OSError,subprocess.CalledProcessError):
             from tools.cancel_unstarted_asymmetric import cancel
             try:
@@ -96,6 +105,28 @@ def main(argv=None):
         count=compact(ROOT,host.SOURCE,report['capture_id'],previous)
         print(json.dumps({'verified_replay_frames':count}),flush=True)
     return report
+
+
+def finish_returned_attempt(identity,origin):
+    from tools.cancel_unstarted_asymmetric import cancel
+    from wows_autopilot.replay_retention import discard_cancelled_preflight
+    folder=ROOT/'evidence/telemetry/trials'/identity
+    attempt=folder/'port-queue-attempt.json'
+    record=json.loads(attempt.read_bytes())
+    if (record.get('capture_id')!=identity or record.get('state')!='reserved'
+            or record.get('origin')!=origin or not origin):
+        raise ValueError('queue reservation changed during return')
+    resolved=folder/'port-queue-returned.json'
+    if resolved.exists():raise ValueError('return already recorded')
+    attempt.rename(resolved)
+    try:
+        cancelled=cancel(identity,root=ROOT,source=host.SOURCE)
+    except BaseException:
+        resolved.rename(attempt)
+        raise
+    if os.environ.get('WOWS_REPLAY_ONLY','1')=='1':
+        resolved.unlink()
+        discard_cancelled_preflight(ROOT,cancelled)
 
 
 def operator_intervention():

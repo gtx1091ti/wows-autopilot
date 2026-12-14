@@ -95,6 +95,14 @@ def sample(hub, cc, terminal=False):
         out[name] = 'unknown'
     if not terminal:
         out['port_routes'] = port_routes(hub, cc)
+        # A positive preparing flag vetoes interpreting a route change as a
+        # return to dock. Never collect player lists, counts, or queue times.
+        try:
+            rows = hub.getEntityCollections('balancerInfo')
+            value = rows[0][cc.balancerInfo].isPreparingForBattle if rows and len(rows) == 1 else None
+            out['preparing_for_battle'] = value if type(value) is bool else None
+        except Exception:
+            out['preparing_for_battle'] = None
     for name, keys in (
             ('loginProgress', ('isConnected', 'doneLoading')),
             ('shipSelection', ('currentShipId', 'isFitForBattleType')),

@@ -318,6 +318,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(capture.call_count,2)
         self.io.click.assert_called_once()
         record=json.loads((trial/'port-queue-attempt.json').read_bytes())
+        self.assertEqual(record.pop('origin'),dict(session=0,serial=0,seq=303,issued_at=self.now))
         self.assertEqual(record,dict(state='reserved',point=[720,30],detector='solo_header',
                                      ocr_loaded=False,capture_id='abc'))
 

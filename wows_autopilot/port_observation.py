@@ -81,6 +81,8 @@ def inspect_port(snapshot, *, session, now, build):
     top = windows.get('top') if isinstance(windows, dict) else None
     # These layers precede onBattleShown in the second recorded match.
     # They deny port actions but never acknowledge a new battle on their own.
+    if fields.get('preparing_for_battle') is True:
+        return outcome('transition','battle_loading')
     if top in ('WaitingWindow','LoadingBattle','Battle'):
         info.update(top=top,change_seq=last['seq'])
         return outcome('transition','awaiting_window_change' if top=='WaitingWindow' else 'battle_loading')

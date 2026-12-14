@@ -19,6 +19,8 @@ from wows_autopilot.asymmetric_battle_plan import EXPERIMENT,BUILD,bind_staged_p
 from wows_autopilot.auto_hud_readiness import classify_hud_readiness
 from wows_autopilot.battle_status import publish_waiting
 from wows_autopilot.probe_readiness import check_live_rearm
+from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.queue_return import QueueReturn, QueueReturned
 from wows_autopilot.windows_input import WindowBinding,Win32Backend,InputFocusUnavailable
 from wows_autopilot.training_profile import ASYMMETRIC,training_profile_limits
 from wows_autopilot.world_state import WorldBuilder,component_rows
@@ -139,6 +141,12 @@ def await_binding(staged_path,timeout):
     # The file is now rewritten on every reason change and on exit (evidence only, never blocks).
     timing['reason_changes']=[];timing['reason_counts']={}
     timing_path=ROOT/'evidence/telemetry/trials'/plan['capture_id']/'prebattle-timing.json'
+    attempt=host.read(timing_path.parent/'port-queue-attempt.json')
+    monitor=None
+    if isinstance(attempt,dict) and attempt.get('state')=='reserved' and attempt.get('capture_id')==plan['capture_id']:
+        monitor=QueueReturn.create(attempt.get('origin'))
+    flow=PortFlow.installed(host.SOURCE) if monitor else None
+    next_poll=0.
     def save_timing():
         try:timing_path.write_text(json.dumps(timing,ensure_ascii=False,indent=2),encoding='utf8')
         except (OSError,TypeError,ValueError):pass
@@ -157,11 +165,23 @@ def await_binding(staged_path,timeout):
         f=host.read(host.SOURCE/'snapshot.json') or {}
         limits=(f.get('probe_sampling') or {}).get('capture_limits') or {}
         if limits.get('id')==plan['capture_id']:
+            monitor=None
             mark('first_capture_snapshot',f)
             if not f.get('battle_started'):
                 mark('first_prebattle_snapshot',f)
                 if component_rows(f,'battleInfo'):mark('first_prebattle_battle_info',f)
             else:mark('first_battle_started_snapshot',f)
+        elif monitor and flow and not monitor.finished and time.monotonic()>=next_poll:
+            next_poll=time.monotonic()+.25
+            try:current_view=flow.read(terminal=True)
+            except RuntimeError:
+                monitor=None  # Never resolve a reservation across a client change.
+            else:
+                evidence=monitor.observe(current_view[0] if current_view else None,now=time.time(),build=flow.build)
+                if evidence:
+                    timing['queue_return']=evidence
+                    note('returned_to_port')
+                    raise QueueReturned(monitor.origin,evidence)
         if limits.get('id')!=plan['capture_id'] or not f.get('battle_started'):
             time.sleep(.05);continue
         current=(f.get('session'),f.get('battle_serial'))

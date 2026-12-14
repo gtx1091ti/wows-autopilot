@@ -198,3 +198,4 @@ class PortFlow:
                                               require_routes=action[0]!='daily_return')
             self.returned = True
             self.previous = None
+        return current[0]

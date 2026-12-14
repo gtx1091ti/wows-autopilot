@@ -128,6 +128,20 @@ class PortObserverTests(unittest.TestCase):
         self.assertNotIn('division',terminal)
         self.assertNotIn('not exported',json.dumps(terminal))
 
+    def test_matchmaker_only_reports_known_preparation_flags(self):
+        read=self.mod['sample']
+        self.cc.balancerInfo=31
+        for rows,expected in ((None,None),([],None),([{}],None),
+                              ([{31:NS(isPreparingForBattle=0)}],None),
+                              ([{31:NS(isPreparingForBattle=True)}]*2,None),
+                              ([{31:NS(isPreparingForBattle=True)}],True),
+                              ([{31:NS(isPreparingForBattle=False,playersTotal=42)}],False)):
+            self.groups['balancerInfo']=rows
+            data=read(self.hub,self.cc)
+            self.assertIs(data['preparing_for_battle'],expected)
+            self.assertNotIn('playersTotal',str(data))
+        self.assertNotIn('preparing_for_battle',read(self.hub,self.cc,True))
+
     def test_subscription_keeps_no_input_details_and_reads_the_documented_getter(self):
         callback=self.env['events'].onSFMEvent.call_args.args[0]
         callback('KeyDown',{'key':'private'})

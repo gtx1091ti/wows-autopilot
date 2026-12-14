@@ -3,6 +3,7 @@ import json
 import math
 
 from .port_observation import inspect_continuation, inspect_port, next_battle_observed
+from .queue_return import QueueReturn, queue_origin
 
 PREFIX = 'port-continuation '
 
@@ -86,6 +87,7 @@ class Continuation:
         self.issued_at = issued_at
         self.before = before
         self.deadline = deadline
+        self.queue_return=QueueReturn.create(queue_origin(before,issued_at)) if isinstance(before,dict) else None
 
     @classmethod
     def from_log(cls, text, key, deadline):
@@ -116,6 +118,11 @@ class Continuation:
         if type(serial) is not int or serial not in (self.key[1], self.key[1]+1):
             return 'serial_changed'
         at=state.get('at')
+        if (self.queue_return and flow is not None and serial==self.key[1] and state.get('in_battle') is False
+                and type(at) in (int,float) and self.issued_at < at <= now and now-at<=10):
+            current=flow.read(terminal=True)
+            if self.queue_return.observe(current[0] if current else None,now=now,build=flow.build):
+                return 'returned_to_port'
         if (state.get('in_battle') is True and serial==self.key[1]+1 and
                 type(at) in (int,float) and self.issued_at < at <= now and now-at<=10):
             # AutoTask increments this counter only on onBattleShown. If an
