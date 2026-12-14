@@ -21,6 +21,29 @@ class InitialMotionTests(unittest.TestCase):
             track.update({'observed_game_clock': t, 'position_native': [position[0]/.03, 0., position[1]/.03],
                           'target_ui_id': target}, heading_rate*t, context=context, sequence=i, native_unit_km=.03)
 
+    def test_brief_projection_fit_requires_fresh_continuous_qualified_measurements(self):
+        from wows_autopilot.structured_target_motion import final_history_ready
+        track=StructuredTargetMotion(35,high_rate=True,rolling_only=True)
+        self.feed(track,[.125*i for i in range(7)])
+        self.assertIsNone(track.brief_projection_fit(.75,.9))
+        self.assertIsNone(track.brief_projection_fit(.75,1.5))
+        self.assertIsNone(track.brief_projection_fit(1.,.6))
+        fit=track.brief_projection_fit(.75,.62)
+        self.assertTrue(final_history_ready(fit,.62))
+        self.assertFalse(final_history_ready(fit,1.1))
+        self.assertFalse(fit['weapon_release_authorized'])
+        self.assertAlmostEqual(displacement(fit,.62,final=True)[0],.03*.62)
+        self.assertIsNone(track.estimate(.75))
+        with self.assertRaises(ValueError):displacement(fit,2.,final=True)
+
+    def test_brief_projection_fit_rejects_gaps_and_inconsistent_velocity(self):
+        track=StructuredTargetMotion(35,high_rate=True,rolling_only=True)
+        self.feed(track,[0.,.12,.24,.65,.78,.9])
+        self.assertIsNone(track.brief_projection_fit(.9,.6))
+        track=StructuredTargetMotion(35,high_rate=True,rolling_only=True)
+        self.feed(track,[.125*i for i in range(7)],acceleration=.02)
+        self.assertIsNone(track.brief_projection_fit(.75,.62))
+
     def test_short_baseline_provides_velocity_without_weakening_default_estimate(self):
         track = StructuredTargetMotion(35)
         self.feed(track, (0., .2, .4))

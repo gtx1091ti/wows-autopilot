@@ -55,16 +55,23 @@ class ImpactAimPolicyTests(unittest.TestCase):
         self.assertFalse(result['expected_damage_modelled'])
         self.assertFalse(result['exact_citadel_location_known'])
 
-    def test_close_battleship_uses_same_anchor_through_both_ends_and_broadside(self):
-        for distance in (1.04,2.,2.47,3.04,3.24,3.8,4.):
-            for angle in (0.,2.,39.2,45.,59.5,89.99,90.):
-                for end in ('bow','stern'):
-                    observed=pose(angle,distance,end)
-                    self.assertEqual(candidate_groups('Battleship',observed),[('waterline_belt',)])
-                    result=select_impact_region('Battleship',observed,None,
-                        previous_part='superstructure',coarse_dimensions_only=True)
-                    self.assertEqual(result['selected_part'],'waterline_belt')
-                    self.assertFalse(result['weapon_release_authorized'])
+    def test_coarse_history_holds_only_a_still_eligible_anchor(self):
+        def choose(angle,distance,end,previous=None):
+            observed=dict(pose(angle,distance,end),half_anchor_km=.090864)
+            result=select_impact_region('Battleship',observed,None,
+                previous_part=previous,coarse_dimensions_only=True)
+            self.assertFalse(result['weapon_release_authorized'])
+            self.assertTrue(any(result['selected_part'] in g for g in result['candidate_groups']))
+            return result['selected_part']
+        # Consecutive samples of 40474. The chosen half remains usable when
+        # the centre moves a few degrees across either decision boundary.
+        self.assertEqual(choose(89.3,2.604,'stern','forward_waterline_belt'),'forward_waterline_belt')
+        self.assertEqual(choose(43.01,1.495,'stern','aft_waterline_belt'),'aft_waterline_belt')
+        self.assertEqual(choose(43.01,1.495,'stern'),'superstructure')
+        self.assertEqual(choose(43.01,1.495,'stern','forward_waterline_belt'),'superstructure')
+        self.assertEqual(choose(18.,1.495,'stern','aft_waterline_belt'),'superstructure')
+        self.assertEqual(choose(59.5,2.47,'bow','superstructure'),'forward_waterline_belt')
+        self.assertEqual(choose(89.,16.1,'bow','forward_waterline_belt'),'forward_upper_belt')
         self.assertEqual(candidate_groups('Cruiser',pose(0.,2.))[0],('bow_low',))
 
     def test_future_heading_changes_end_on_decision(self):

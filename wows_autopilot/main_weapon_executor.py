@@ -8,7 +8,7 @@ import time
 from copy import deepcopy
 from math import hypot, isfinite
 from .cadenced_aim import CadencedAim
-from .impact_aim_policy import CLOSE_BATTLESHIP_KM
+from .structured_target_motion import BRIEF_FLIGHT_S
 from .observation_expiry import ObservationExpired
 from .windows_input import InputPreconditionRejected,InputFocusUnavailable
 from .main_fire_policy import MainFirePolicy, observed_battery, number
@@ -229,7 +229,13 @@ class MainWeaponExecutor:
             self.attempts = 0
             self.context = context
             self.lease_expires_monotonic = None
-        if self.pending and now_game-self.pending['lead']['observed_at'] > 1.1:
+        # A previous projection can disprove a frozen near-field placement
+        # before its ordinary expiry. Only a new observation may replace it.
+        disproved=(self.pending is not None and
+                   0<self.pending['lead'].get('flight_time_s',float('inf'))<=BRIEF_FLIGHT_S and
+                   bool({'fresh_flight_time','motion_consistent','impact_region_consistent'}
+                        .intersection(self.waiting_reason or ())))
+        if self.pending and (disproved or now_game-self.pending['lead']['observed_at'] > 1.1):
             alignment_failures={'aim_error','hoop_ray','motion_consistent','impact_region_consistent',
                                 'complete_trajectory','trajectory'}
             counted=bool(alignment_failures.intersection(self.waiting_reason or ()))
@@ -451,7 +457,10 @@ class MainWeaponExecutor:
                 # An in-flight preaim stroke can finish the final placement if
                 # the fresh final point lies inside its existing aim deadband.
                 # The actual post-stroke projection still gates mouse-down.
-                if self.moving and shift>self.cadence.tolerance:
+                observed_alignment=(flight<=BRIEF_FLIGHT_S and
+                    hypot(*final_preparation['error_ui_pixels'])<=self.cadence.tolerance and
+                    anchor_monotonic+(measurement['read_started_game_clock']-anchor_game)>self.last_input)
+                if self.moving and shift>self.cadence.tolerance and not observed_alignment:
                     final_lead=None
             if final_lead is not None:
                 continued_key=self.cadence.key if self.moving else None
@@ -477,8 +486,7 @@ class MainWeaponExecutor:
         camera,point=measurement.get('camera_center_native'),measurement.get('position_native')
         range_native=(hypot(camera[0]-point[0],camera[2]-point[2]) if isinstance(camera,(list,tuple)) and
                       isinstance(point,(list,tuple)) and len(camera)==3 and len(point)==3 else None)
-        pose=(lead.get('impact_selection') or {}).get('impact_pose') or {}
-        close_final=self.pending is not None and 0<(pose.get('range_km') or 0)<=CLOSE_BATTLESHIP_KM
+        close_final=self.pending is not None and 0<flight<=BRIEF_FLIGHT_S
         action = self.cadence.observe(cadence_key,
                                      sequence, error, mono-age, mono, range_native=range_native,
                                      close_final=close_final)

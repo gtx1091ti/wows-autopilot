@@ -51,6 +51,25 @@ class StructuredMainAimTests(unittest.TestCase):
             result = self.prepare()
         return result
 
+    def test_brief_fit_requires_current_lock_and_does_not_survive_subject_change(self):
+        self.core.select_observation(('test',1,7))
+        for sequence in range(8):
+            self.sample(sequence)
+            p=self.core.prepare(self.world,self.frame,7,self.reply,self.lock,.62,self.now)
+            if sequence<7:
+                self.assertFalse((p.get('motion') or {}).get('final_fire_eligible',False))
+        self.assertEqual(p['motion']['model_kind'],'brief_projection_velocity')
+        self.assertIsNotNone(self.core.make_lead(p,.62,final=True))
+        self.assertIsNone(self.core.make_lead(p,2.,final=True))
+        self.sample(8)
+        absent=self.core.prepare(self.world,self.frame,7,self.reply,None,.62,self.now)
+        self.assertEqual(absent['state'],'waiting_for_matching_lock')
+        self.core.select_observation(None)
+        self.core.select_observation(('test',1,7))
+        self.sample(9)
+        fresh=self.core.prepare(self.world,self.frame,7,self.reply,self.lock,.62,self.now)
+        self.assertFalse((fresh.get('motion') or {}).get('final_fire_eligible',False))
+
     def test_global_coordinator_uses_structural_geometry_without_legacy_motion(self):
         result = self.warmed()
         self.assertIsNone(self.coordinator.motion)

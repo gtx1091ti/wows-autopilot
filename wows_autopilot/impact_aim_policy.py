@@ -1,11 +1,7 @@
 """User-agreed class/range/impact-aspect policy; no expected-damage claim."""
-from math import atan2,degrees,hypot,isfinite
+from math import atan2,degrees,hypot,isfinite,sin,cos,radians
 from .structured_target_motion import forecast_offset
 from .coarse_aim_points import world_offset_to_ship
-
-# Use one continuous screen anchor through a close pass. Switching halves
-# at broadside otherwise moves the reference by 36% of the model length.
-CLOSE_BATTLESHIP_KM = 4.0
 
 
 def impact_pose(state,origin_km,flight_time,*,final=False):
@@ -28,10 +24,19 @@ def candidate_groups(kind,pose):
     angle=pose['aspect_degrees'];distance=pose['range_km'];end=pose['exposed_end']
     if kind=='Destroyer':return [('mid_upper_hull',)]
     if kind not in ('Battleship','Cruiser','AirCarrier','AircraftCarrier'):return []
-    if kind=='Battleship' and 0<distance<=CLOSE_BATTLESHIP_KM:
-        return [('waterline_belt',)]
     if angle<=45.+1e-8:
-        return [('superstructure',)] if kind=='Battleship' else [(end+'_low',),('superstructure',)]
+        if kind!='Battleship':return [(end+'_low',),('superstructure',)]
+        groups=[('superstructure',)]
+        # The ship centre and the existing on-screen anchor can cross the
+        # angle boundary at different times. Keep the nearer half eligible
+        # only while its own local aspect is still side-on.
+        offset=pose.get('half_anchor_km',0.)
+        if 0<offset<distance<=16.:
+            lateral=distance*sin(radians(angle))
+            longitudinal=distance*cos(radians(angle))
+            if lateral>abs(longitudinal-offset):
+                groups.append((('forward' if end=='bow' else 'aft')+'_waterline_belt',))
+        return groups
     prefix=('forward','aft') if end=='bow' else ('aft','forward')
     def band(name):
         halves=tuple(p+'_'+name for p in prefix)
@@ -53,14 +58,26 @@ def select_impact_region(kind,pose,selector,*,previous_part=None,switch_margin_d
         'exact_citadel_location_known':False,'descent_is_scenario_assumption':True,
         'candidates':[],'weapon_release_authorized':False}
     if not groups:return dict(base,reason='unsupported_ship_kind')
-    if kind=='Battleship' and groups==[('waterline_belt',)]:
-        return dict(base,selected_part='waterline_belt',reason='close_battleship_stable_center',
-                    coarse_dimensions_only=coarse_dimensions_only,armor_angle_checked=False)
     if coarse_dimensions_only:
         # The user's class/range/impact-aspect rule selects a coarse body
         # region. No plate normals, penetration, core bounds or hull mesh are
         # synthesized from length/deck/waterline data.
-        return dict(base,selected_part=groups[0][0],reason='coarse_class_range_impact_pose_region',
+        part=groups[0][0]
+        reason='coarse_class_range_impact_pose_region'
+        if kind=='Battleship' and pose.get('half_anchor_km',0.)>0:
+            # Do not make a full screen traverse for a bow/stern label flip.
+            # No preservation across an incompatible range or hull region.
+            angle=radians(pose['aspect_degrees'])
+            along=pose['range_km']*cos(angle)
+            bands=('forward_waterline_belt','aft_waterline_belt','forward_upper_belt','aft_upper_belt')
+            valid_groups=groups if pose['aspect_degrees']<=45. else groups[:1]
+            if previous_part in bands and any(previous_part in g for g in valid_groups):
+                near=previous_part.startswith('forward')==(pose['exposed_end']=='bow')
+                offset=pose['half_anchor_km']*(1 if near else -1)
+                if pose['range_km']*sin(angle)>abs(along-offset):
+                    part=previous_part
+                    reason='retained_projected_half'
+        return dict(base,selected_part=part,reason=reason,
             coarse_dimensions_only=True,armor_angle_checked=False,armor_mesh_available=False,
             armor_angle_check_available=False,descent_is_scenario_assumption=False,
             selection_basis='ship class, predicted impact aspect/range, coarse hull dimensions',

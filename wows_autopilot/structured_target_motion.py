@@ -20,6 +20,7 @@ SHORT_MIN_SPAN_S=1.75  # at most one old, expired .25 s projection at the start
 SHORT_MIN_SAMPLES=10
 SHORT_MAX_GAP_S=.5
 MAX_SHORT_CORRECTION_KM=.010
+BRIEF_FLIGHT_S=1.
 
 
 def short_motion_fit(rows,cap):
@@ -217,6 +218,40 @@ class StructuredTargetMotion:
                                      'final_minimum_span_s':4.5,'statistical_confidence_claimed':False},
             'actual_controls_known':False,'weapon_release_authorized':False}
 
+    def brief_projection_fit(self,now,flight_time):
+        """Separate short-horizon fit. Never promote a map seed or stale history."""
+        if (not self.high_rate or not self.latest or not 0<=now-self.latest['game_clock']<=.15
+                or type(flight_time) not in (int,float) or not .1<=flight_time<=BRIEF_FLIGHT_S):
+            return None
+        rows=[r for r in self.recent if self.latest['game_clock']-r['game_clock']<=1.+1e-9]
+        if len(rows)<5:return None
+        span=rows[-1]['game_clock']-rows[0]['game_clock']
+        gap=max(b['game_clock']-a['game_clock'] for a,b in zip(rows,rows[1:]))
+        if span<flight_time or gap>.25:return None
+        fit=self._early_preaim(rows)
+        if fit is None:return None
+        # Require a stable screen-derived track over both halves. A direction
+        # reversal or a discontinuity must fall back to the normal estimator.
+        middle=len(rows)//2
+        def slope(a,b):
+            return tuple((y-x)/(b['game_clock']-a['game_clock'])
+                         for x,y in zip(a['position_km'],b['position_km']))
+        left=slope(rows[0],rows[middle]);right=slope(rows[middle],rows[-1])
+        jitter=hypot(left[0]-right[0],left[1]-right[1])*1000
+        if jitter*flight_time>2.:return None
+        t=np.array([r['game_clock']-rows[-1]['game_clock'] for r in rows])
+        yaw=np.unwrap([r['heading_radians'] for r in rows])
+        z=t-t.mean()
+        rate=float(z@yaw/(z@z))
+        if not isfinite(rate) or abs(rate)>.3:return None
+        fit.update(model_kind='brief_projection_velocity',final_fire_eligible=True,
+                   source='validated short-horizon projection velocity',turn_rate_rad_s=rate,
+                   turn_rate_supported=True,acceleration_evidence=dict(
+                       state='brief_projection_velocity',acceleration_supported=False))
+        fit['history_qualification'].update(minimum_samples=5,maximum_gap_s=gap,
+            velocity_disagreement_m_s=jitter,minimum_span_s=max(.4,flight_time))
+        return fit
+
     def _early_preaim(self,rows):
         epoch=self.latest['game_clock']
         rows=[r for r in rows if epoch-r['game_clock']<=1.+1e-9]
@@ -258,6 +293,11 @@ def final_history_ready(state,flight_time):
     if state.get('model_kind')=='full_quadratic_endpoint':
         return state['history_span_s']>=4.5
     q=state.get('history_qualification') or {}
+    if state.get('model_kind')=='brief_projection_velocity':
+        return (flight_time<=BRIEF_FLIGHT_S and max(.4,flight_time)<=state['history_span_s']<=1.+1e-9
+                and q.get('sample_count',0)>=5 and 0<q.get('maximum_gap_s',1.)<=.25
+                and 0<=q.get('velocity_disagreement_m_s',float('inf'))*flight_time<=2.
+                and 0<=state.get('fit_residual_game_m',float('inf'))<=2.)
     if state.get('model_kind')=='short_turn_endpoint':
         return (SHORT_MIN_SPAN_S<=state['history_span_s']<=SHORT_WINDOW_S+1.e-8 and
                 q.get('sample_count',0)>=SHORT_MIN_SAMPLES and q.get('maximum_gap_s',1.)<=SHORT_MAX_GAP_S
@@ -270,6 +310,9 @@ def displacement(state,seconds,*,final=False):
     if final and state.get('model_kind')=='short_window_constant_velocity':
         raise ValueError('short-window preaim cannot supply a final-shot prediction')
     vx,vz=state['velocity_km_s'];speed=hypot(vx,vz);course=atan2(vx,vz);omega=state['turn_rate_rad_s']
+    if state.get('model_kind')=='brief_projection_velocity':
+        if seconds>BRIEF_FLIGHT_S:raise ValueError('short-horizon projection expired')
+        return vx*seconds,vz*seconds
     # The centre track can lag a change in bow orientation. Limit the
     # long-horizon course extrapolation without changing the observed yaw.
     curvature=state.get('observed_track_curvature_rad_s')

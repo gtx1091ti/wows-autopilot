@@ -262,6 +262,38 @@ class MainWeaponExecutorTests(unittest.TestCase):
         self.assertFalse(self.actor.moving)
         self.assertEqual(self.backend.events, [])
 
+    def test_brief_aligned_final_does_not_wait_for_stale_preaim_stroke(self):
+        self.clock.now=.2
+        self.observe(1,error=(240.,0.),flight=.62,ready=False)
+        self.assertTrue(self.actor.moving)
+        self.core.project_solution=lambda p,lead,now:dict(p,lead=lead,error_ui_pixels=(0.,0.))
+        self.clock.now=.3
+        self.observe(2,error=(70.,0.),flight=.62)
+        self.assertFalse(self.actor.moving)
+        self.assertIsNotNone(self.actor.pending)
+        # The fixture's independent post-plan check still applies.
+        self.assertIsNone(self.actor.candidate)
+        self.clock.now=.46
+        self.observe(3,flight=.62)
+        self.assertIsNotNone(self.actor.candidate)
+        self.assertFalse(self.backend.events)
+
+    def test_brief_disproved_point_is_refreshed_without_waiting_a_full_second(self):
+        self.clock.now=.2
+        self.observe(1,flight=.91)
+        self.clock.now=.38
+        self.observe(2,flight=.60)
+        self.assertIn('fresh_flight_time',self.actor.waiting_reason)
+        self.assertIsNone(self.actor.candidate)
+        self.clock.now=.48
+        self.observe(3,flight=.60)
+        self.assertAlmostEqual(self.actor.pending['lead']['flight_time_s'],.60)
+        self.assertIsNone(self.actor.candidate)
+        self.clock.now=.65
+        self.observe(4,flight=.60)
+        self.assertIsNotNone(self.actor.candidate)
+        self.assertFalse(self.backend.events)
+
     def test_current_flight_is_checked_against_frozen_flight(self):
         self.candidate()
         frozen = copy.deepcopy(self.actor.pending['lead'])

@@ -18,9 +18,11 @@ class CadencedAimTests(unittest.TestCase):
         c=CadencedAim()
         c.observe('a',1,(0.,0.),0.,0.,close_final=True)
         c.observe('a',2,(120.,0.),.12,.12,close_final=True)
-        self.assertEqual(c.state,'holding')
+        self.assertEqual(c.state,'moving')
+        self.assertEqual(c.decision_times,[.12])
         c.observe('a',3,(120.,0.),.2,.2,close_final=True)
         self.assertEqual(c.state,'moving')
+        self.assertEqual(c.decision_times,[.12])
 
     def test_observations_cannot_revise_active_stroke_and_followups_are_low_rate(self):
         controller=CadencedAim();controller.observe('target',1,(126.28,0),0,0)

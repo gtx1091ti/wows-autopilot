@@ -5,7 +5,6 @@ from .camera_trajectory import CameraTrajectory
 from .camera_response import wide_focal,wide_mouse_counts,scope_pixels_per_count,frustum_for_stage
 from .screen_point_servo import acquisition_view_action
 from .coarse_aim_points import world_anchors
-from .impact_aim_policy import CLOSE_BATTLESHIP_KM
 from .capture_projection import hull_view,screen_xy,view_sample
 
 
@@ -45,7 +44,7 @@ def locked_target_in_view(world,frame,target_id):
     # retain a verified lock, never infer one from the camera azimuth.
     distance=getattr(target,'distance_km',None)
     cameras=component_rows(frame,'camera')
-    if not (isinstance(distance,(float,int)) and 0<distance<=CLOSE_BATTLESHIP_KM
+    if not (isinstance(distance,(float,int)) and 0<distance<=4.
             and len(cameras)==1 and cameras[0].get('isBinocular') is True
             and cameras[0].get('isAnimating') is False):return False
     yaw=cameras[0].get('yaw')

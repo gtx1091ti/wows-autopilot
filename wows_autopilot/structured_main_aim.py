@@ -6,7 +6,7 @@ geometry. Continuous trajectories and shot insertion belong to the executor.
 from dataclasses import dataclass
 from copy import deepcopy
 from math import hypot,isfinite,isclose,pi
-from .coarse_aim_points import world_offset_to_ship
+from .coarse_aim_points import world_offset_to_ship,region_anchors
 from .projection_geometry import calibration_points, reconstruct_target, project_native_point, CameraCalibrationRejected
 from .structured_target_motion import StructuredTargetMotion, MotionFitRejected, final_history_ready
 from .structured_lead import relative_lead, place_relative_lead
@@ -287,6 +287,10 @@ class StructuredMainAim:
                 return dict(result,state='acquisition_motion_unavailable',reason=reason)
             return dict(result,state=WAIT_STATE if fast_required else 'warming_motion_history',
                         waiting_reasons=[reason])
+        if (not observe_only and not fast_wait and matching_lock
+                and not (state or {}).get('final_fire_eligible')):
+            brief=self.track.brief_projection_fit(now,flight_time)
+            if brief is not None:state=brief
         map_entry=self.global_tracks.get(target_id)
         if not observe_only and map_entry and map_entry['last_seen_frame']==world.sequence and not (state or {}).get('final_fire_eligible'):
             combined=self.track.with_map_history(map_entry['track'],now,flight_time,state)
@@ -318,7 +322,7 @@ class StructuredMainAim:
         else:
             if aim_part == 'auto':
                 if allow_part_update and now-self.selection_at >= .8:
-                    pose=impact_pose(state,result['firing_origin_km'],flight_time)
+                    pose=self._impact_pose(result,flight_time,final=False)
                     self.selection=select_impact_region(target.kind,pose,model.armor_selector,
                         previous_part=self.selection['selected_part'] if self.selection else None,
                         coarse_dimensions_only=model.coarse_dimensions_only)
@@ -330,6 +334,13 @@ class StructuredMainAim:
         result.update(armor_selection=lead.get('impact_selection',self.selection), armor_selection_at=self.selection_at)
         return self.project_solution(result, lead, now)
 
+    def _impact_pose(self,preparation,flight_time,*,final):
+        pose=impact_pose(preparation['motion'],preparation['firing_origin_km'],flight_time,final=final)
+        if preparation['target_kind']=='Battleship' and self.model.coarse_dimensions_only:
+            half=region_anchors(self.model.dimensions)['forward_waterline_belt'][2]
+            pose['half_anchor_km']=half*preparation['native_unit_km']/15
+        return pose
+
     def make_lead(self, preparation, flight_time, *, final=False, aim_part='upper_belt',reselect=False):
         self._require_current_target(preparation)
         state=preparation['motion']
@@ -337,7 +348,7 @@ class StructuredMainAim:
             return None
         selection=None
         if reselect and preparation.get('aim_selection_mode')=='auto':
-            pose=impact_pose(preparation['motion'],preparation['firing_origin_km'],flight_time,final=final)
+            pose=self._impact_pose(preparation,flight_time,final=final)
             selection=select_impact_region(preparation['target_kind'],pose,self.model.armor_selector,
                 previous_part=aim_part,coarse_dimensions_only=self.model.coarse_dimensions_only)
             aim_part=selection['selected_part']
@@ -437,7 +448,7 @@ class StructuredMainAim:
             if visibility['clear'] is not None:
                 conditions['game_curve_clear'] = visibility['clear']
         if lead.get('aim_selection_mode')=='auto':
-            pose=impact_pose(preparation['motion'],preparation['firing_origin_km'],flight_time,final=True)
+            pose=self._impact_pose(preparation,flight_time,final=True)
             allowed={p for group in candidate_groups(preparation['target_kind'],pose) for p in group}
             conditions['impact_region_consistent']=lead['aim_part'] in allowed
         if self.max_engagement_range_km is not None:

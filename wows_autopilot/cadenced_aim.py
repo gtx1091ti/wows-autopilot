@@ -66,8 +66,8 @@ class CadencedAim:
         # stroke. Keep the normal .8 s cadence everywhere else.
         if close_final and self.stroke and self.stroke['finished_at'] is not None and captured_at<self.stroke['finished_at']:
             return {'state':'waiting_post_stroke','next_review_at':self.next_review}
-        if now<self.next_review:return {'state':'native_lock_hold','next_review_at':self.next_review}
-        self.next_review=now+(.18 if close_final else self.interval)
+        if not close_final and now<self.next_review:return {'state':'native_lock_hold','next_review_at':self.next_review}
+        self.next_review=now+self.interval
         if hypot(*error)<=self.tolerance:return {'state':'inside_deadband','next_review_at':self.next_review}
         self.generation+=1;self.state='moving';self.decision_times.append(now)
         prior=vertical_prior_factor(range_native);ratio=self.vertical_ratio()
