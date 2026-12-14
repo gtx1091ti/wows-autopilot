@@ -2,6 +2,24 @@
 from .viewport_contract import ClientRect, validate_stage_client_mapping
 
 
+# 13699633 SmallModalWindow uses $EyeLevelVAligned in logical stage units.
+# Both exit dialogs share the anchor, never the button eligibility rules.
+_MEASURED_MODAL_CLIENTS = frozenset({
+    (1280,720), (1280,960), (1320,880), (1366,768), (1440,900),
+    (1536,864), (1600,900), (1920,1080),
+})
+
+
+def _exit_tile_top(stage_height, scale_y):
+    # Anchor 360 at 720, 900 at 2160. At 1080 the reference tile starts
+    # 135 UI units above the anchor (495 - 135 = 360). Do not extrapolate
+    # the client style beyond its endpoints; retain the old scan there.
+    if 720 <= stage_height <= 2160:
+        anchor = 360 + (stage_height - 720) * 3 / 8
+        return round((anchor - 135) * scale_y)
+    return round((stage_height / 2 - 180) * scale_y)
+
+
 def _layout(snapshot,binding,*,in_battle=False):
     if not snapshot or snapshot.get('in_battle') is not in_battle or not snapshot.get('changes'):
         return None
@@ -36,7 +54,8 @@ def _exit_shape(grab,snapshot,binding):
         sx=sy=1.
     else:
         return []
-    left,top=round(w/2+40*sx),round(h/2-180*sy)
+    left=round(w/2+40*sx)
+    top=_exit_tile_top(layout['stage_height_ui'] if layout else h,sy)
     width,height=round(240*sx),round(360*sy)
     if min(left,top)<0 or min(width,height)<1 or left+width>w or top+height>h:return []
     rect=ClientRect(left,top,width,height)
@@ -62,7 +81,7 @@ def measure_solo_exit(grab,snapshot,binding,*,now,build):
     from .continuation import review_terminal
     from .port_observation import inspect_continuation
     m=_layout(snapshot,binding,in_battle=True)
-    if (not m or (binding.width,binding.height,binding.dpi)!=(1920,1080,96)
+    if (not m or binding.dpi!=96 or (binding.width,binding.height) not in _MEASURED_MODAL_CLIENTS
             or m['ui_to_client_scale']!=1 or m['logical_size_rounded']):
         return None
     fields=snapshot['changes'][-1]['fields']

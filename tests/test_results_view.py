@@ -178,6 +178,76 @@ class ResultButtonTests(TestCase):
         self.assertIsNone(point())
 
     @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_exit_modal_follows_measured_eye_level_not_half_client_height(self):
+        # Shared SmallModalWindow label line from the VM's *game exit* prompt.
+        # Only the vertical shift is reused. Accent shape/title are synthetic
+        # and based on the separately observed 1080p spectator prompt.
+        from tools.leave_dead_battle import request_again
+        self.sample['in_battle']=True
+        fields=self.sample['changes'][-1]['fields']
+        fields.update(preBattle='empty',battle=True,ended=False,own=dict(alive=False,respawn=0))
+        manager=fields['windowManager']['rows'][0]['windows']
+        for w,h,label_y in ((1920,1080,542),(1600,900,474),(1280,720,407),(1366,768,425),
+                            (1280,960,497),(1320,880,467),(1440,900,474),(1536,864,461)):
+            with self.subTest(client=(w,h)):
+                self.binding.width,self.binding.height=w,h
+                fields['stage']['rows'][0].update(width=w,height=h,widthNotScaled=w,heightNotScaled=h,scale=1)
+                def panel(y):
+                    img=Image.new('RGB',(w,h))
+                    x,top=w//2+88,y-14
+                    img.paste((180,60,0),(x,top,x+129,top+31))
+                    for a in range(x+28,x+89,12):
+                        img.paste('white',(a,top+8,a+4,top+21))
+                    img.paste('black',(x+1,top+1,x+127,top+3))
+                    return img
+                img=panel(label_y)
+                def grab(rect):
+                    self.assertEqual(rect.box,(w//2+40,label_y-182,w//2+280,label_y+178))
+                    return img.crop(rect.box)
+                def measure(s):
+                    return measure_solo_exit(grab,s,self.binding,now=s['at'],build='13699633')
+                manager['top']='ConfirmExitGameModalWindow'
+                self.assertIsNone(measure(self.sample))
+                manager['top']='ConfirmExitBattleModalWindow'
+                second=dict(self.sample,seq=self.sample['seq']+1,at=self.sample['at']+.55)
+                click=Mock()
+                output=StringIO()
+                result=request_again(Mock(side_effect=AssertionError('unexpected OCR')),
+                    Mock(side_effect=[self.sample,second]),click,pause=lambda _:None,
+                    clock=lambda:second['at'],output=output,measure=measure,follow_quit=True)
+                self.assertEqual(result,'requested')
+                click.assert_called_once_with((w//2+148,label_y))
+                self.assertEqual(len(output.getvalue().splitlines()),1)
+                engine=Mock(return_value=([([[108,183]]*4,'继续战斗!',.97)],None))
+                self.assertEqual(scan_exit_again(grab,engine,self.sample,self.binding),
+                                 [('继续战斗',(w//2+148,label_y+1))])
+                if h!=1080:
+                    img=panel(h//2+2)
+                    self.assertIsNone(measure(self.sample))
+                    engine.reset_mock()
+                    self.assertEqual(scan_exit_again(grab,engine,self.sample,self.binding),[])
+                    engine.assert_not_called()
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_scaled_exit_uses_logical_anchor_and_requires_text(self):
+        self.sample['in_battle']=True
+        fields=self.sample['changes'][-1]['fields']
+        fields.update(preBattle='empty',battle=True,ended=False,own=dict(alive=False,respawn=0))
+        fields['windowManager']['rows'][0]['windows']['top']='ConfirmExitBattleModalWindow'
+        self.binding.width,self.binding.height=2400,1350
+        fields['stage']['rows'][0].update(width=1600,height=900,widthNotScaled=2400,heightNotScaled=1350,scale=1.5)
+        tile=Image.new('RGB',(360,540))
+        tile.paste((180,60,0),(72,252,265,298))
+        grab=Mock(return_value=tile)
+        self.assertIsNone(measure_solo_exit(grab,self.sample,self.binding,now=self.sample['at'],build='13699633'))
+        grab.assert_not_called()
+        engine=Mock(return_value=([([[108,183]]*4,'继续战斗!',.97)],None))
+        self.assertEqual(scan_exit_again(grab,engine,self.sample,self.binding),[('继续战斗',(1422,713))])
+        self.assertEqual(grab.call_args.args[0].box,(1260,439,1620,979))
+        engine.return_value=([([[108,183]]*4,'确认',.99)],None)
+        self.assertEqual(scan_exit_again(grab,engine,self.sample,self.binding),[])
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
     def test_recorded_exit_battle_button_separate_from_the_results_pair(self):
         self.sample['in_battle']=True
         fields=self.sample['changes'][-1]['fields']
