@@ -275,6 +275,7 @@ class Daemon:
         self.stop_keys = TaskStopKeys()
         self.last_play_state = None
         self.play_hwnd = None
+        self.play_pid = None
         self.outside_since = None
         self.task_started_at = 0.0
         threading.Thread(target=self.watch_stop_keys, daemon=True).start()
@@ -367,8 +368,22 @@ class Daemon:
         return dict(input=event['kind'], detail=event['detail'], seconds_ago=round(now - event['at'], 2),
                     phase=self.child_kind or ('port' if not state.get('in_battle') else 'battle'))
 
+    def read_heartbeat(self,reader):
+        """Reread a torn snapshot. Never authorize work from cached task state."""
+        for attempt,delay in enumerate((0.,.004,.012,.032)):
+            if delay:time.sleep(delay)
+            try:
+                value=reader()
+            except (OSError,json.JSONDecodeError,UnicodeError):
+                value=None
+            if value is not None:
+                if attempt:self.note('heartbeat_read_recovered',retries=attempt)
+                return value
+            if self.task is None:break
+        return None
+
     def state(self):
-        state = read_json(STATE)
+        state = self.read_heartbeat(lambda:read_json(STATE))
         if not isinstance(state, dict) or state.get('schema') != 3:
             return None
         age = time.time() - float(state.get('at') or 0)
@@ -583,7 +598,14 @@ class Daemon:
     def step(self):
         state = self.state()
         window = game_window()
+        if window is None and self.task is not None and self.play_hwnd is not None:
+            time.sleep(.012)
+            again=game_window()
+            if again==(self.play_hwnd,self.play_pid):
+                window=again
+                self.note('game_window_read_recovered')
         self.play_hwnd = window[0] if window else None
+        self.play_pid = window[1] if window else None
         self.finish_closing()
         if state:
             self.last_play_state=state
@@ -611,7 +633,8 @@ class Daemon:
             self.request_stop('no task')
             return state, window
         if state is None or window is None:
-            self.end_task('游戏已退出，任务结束')
+            self.note('client_evidence_lost',window_present=window is not None,heartbeat_present=state is not None)
+            self.end_task('游戏窗口不可用，任务结束' if window is None else '游戏心跳不可用，任务结束')
             return state, window
         intervention = self.outside_intervention(state)
         if intervention:

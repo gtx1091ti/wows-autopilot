@@ -133,9 +133,12 @@ class AutoTask(object):
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
                  'in_battle': self.in_battle, 'battle_seq': self.battle_seq,
                  'session': self.session, 'seq': self.seq, 'at': epoch(), 'error': self.error}
+        # Encode before truncating the live file. A failed conversion must not
+        # remove the previous heartbeat while the reader is polling.
+        payload = utils.jsonEncode(state)
         handle = open(self.root + '/auto-task.json', 'w')
         try:
-            handle.write(utils.jsonEncode(state))
+            handle.write(payload)
         finally:
             handle.close()
 
