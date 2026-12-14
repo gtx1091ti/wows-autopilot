@@ -30,7 +30,6 @@ class TargetAcquisitionTests(unittest.TestCase):
         reply=self.reply(960,540)
         reply['projection']['target_reference']=dict(state='observed',target_ui_id=7,target={'flags':1})
         self.acq.bind(('s',1,7),0.)
-        self.acq.scope_zoom_outs=2
         self.acq.observe(self.world,self.frame,7,reply,None,self.io,100.,0.)
         self.assertEqual(self.events,[('key','shift')])
 
@@ -107,34 +106,54 @@ class TargetAcquisitionTests(unittest.TestCase):
             self.acq.tick(self.io,n*.1)
         self.assertNotIn(('key','x'),self.events)
 
-    def test_scope_wide_oscillation_locks_once_from_wide_view(self):
-        self.acq.bind(('s',1,7),0.);self.acq.scope_zoom_outs=2
+    def hull(self,x=2200,y=540,clock=100.,seq=1):
+        reply=self.reply(x,y,clock,seq)
+        for name,dx,dy in [('bow',100,0),('stern',-100,0),('superstructure',0,-70),('waterline_belt',0,25)]:
+            reply['projection']['points'].append(dict(name=name,screen=dict(behindCamera=False,
+                position=dict(x=x+dx,y=y+dy))))
+        return reply
+
+    def lost_hull(self):
+        self.acq.observe(self.world,self.frame,7,self.hull(clock=99.),None,self.io,99.,-1.)
+        self.assertEqual(self.events,[('key','shift')])
+        self.events.clear()
         self.camera.update(isBinocular=False,frustumAngle=1.24)
-        self.target.screen_xy=(960.,540.)
-        self.acq.observe(self.world,self.frame,7,self.reply(962,541),None,self.io,100.,0.)
+        self.world.sequence+=1
+        self.frame.update(own_ship={'teamId':0},visible_ships=[dict(uiId=7,teamId=1,alive=1)])
+        self.frame['components']['visible_entities']={'7':{'target':{'flags':0}}}
+
+    def test_recover_centered_unlocked_target_only_after_new_lock_evidence(self):
+        self.lost_hull()
+        self.acq.observe(self.world,self.frame,7,self.reply(960,540),None,self.io,100.,0.)
         self.assertEqual(self.events,[('key','x')])
-        self.acq.observe(self.world,self.frame,7,self.reply(962,541,100.5,2),None,self.io,100.5,.5)
+        self.acq.observe(self.world,self.frame,7,self.reply(960,540,100.5,2),None,self.io,100.5,.5)
         self.assertEqual(self.events,[('key','x')])
         self.world.sequence+=1
-        self.acq.observe(self.world,self.frame,7,self.reply(962,541,100.6,3),
+        self.acq.observe(self.world,self.frame,7,self.reply(960,540,100.6,3),
                          NS(target_id=7,semantics_verified=True),self.io,100.6,.6)
         self.assertEqual(self.events,[('key','x'),('key','shift')])
 
-    def test_offscreen_scope_needs_two_different_frames_before_closing(self):
+    def test_single_missing_or_displaced_point_never_closes_scope(self):
         lock=NS(target_id=7,semantics_verified=True)
-        self.assertFalse(self.acq.observe(self.world,self.frame,7,self.reply(),lock,self.io,100.,0.))
-        self.assertFalse(self.acq.observe(self.world,self.frame,7,self.reply(clock=100.4),lock,self.io,100.4,.4))
+        for i in range(6):
+            t=i*.5
+            self.world.sequence+=1
+            reply=self.reply(clock=100+t)
+            if i%2:reply['projection']['points'][0].pop('screen')
+            self.acq.observe(self.world,self.frame,7,reply,lock,self.io,100+t,t)
         self.assertEqual(self.events,[])
-        self.world.sequence+=1
-        self.assertFalse(self.acq.observe(self.world,self.frame,7,self.reply(clock=100.5),lock,self.io,100.5,.5))
+        self.acq.observe(self.world,self.frame,7,self.hull(clock=103.),lock,self.io,103.,3.)
         self.assertEqual(self.events,[('key','shift')])
-        self.assertFalse(self.acq.zoom['desired'])
+
+    def test_visible_fragment_keeps_confirmed_lock_inside_scope(self):
+        lock=NS(target_id=7,semantics_verified=True)
+        for x,y in [(1980,540),(970,1110)]:
+            self.assertTrue(self.acq.observe(self.world,self.frame,7,self.hull(x,y),lock,self.io,100.,0.))
+        self.assertEqual(self.events,[])
 
     def test_kriti_missing_ack_cannot_reopen_scope_or_repeat_x(self):
         from wows_autopilot.target_acquisition import TargetLockTimeout
-        self.acq.bind(('s',1,7),0.)
-        self.acq.scope_zoom_outs=2
-        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        self.lost_hull()
         for i,t in enumerate([0.,.19,.5,1.]):
             self.world.sequence=556+i
             self.acq.observe(self.world,self.frame,7,self.reply(960,540,100+t,i),None,self.io,100+t,t)
@@ -159,29 +178,54 @@ class TargetAcquisitionTests(unittest.TestCase):
         self.target.distance_km=8.
         self.assertFalse(locked_target_in_view(self.world,self.frame,7))
 
-    def test_one_aim_frame_does_not_erase_failures_or_leak_to_new_contact(self):
-        for start in (0.,2.):
-            self.acq.reset()
-            self.camera['isBinocular']=True
-            for dt in (0.,.5):
-                t=start+dt
-                self.world.sequence+=1
-                self.acq.observe(self.world,self.frame,7,self.reply(clock=100+t),None,self.io,100+t,t)
-            self.camera['isBinocular']=False
-            self.acq.reconcile_view(self.camera,start+1.,self.world.sequence+1)
-        self.acq.reset();self.acq.bind(('s',1,7),4.)
-        self.assertEqual(self.acq.scope_zoom_outs,2)
-        self.acq.bind(('s',1,8),4.1)
-        self.assertEqual(self.acq.scope_zoom_outs,0)
-
-    def test_retry_stroke_cannot_open_scope_before_fresh_projection(self):
+    def test_same_framing_cannot_reopen_even_after_reset_but_target_switch_can(self):
         self.camera.update(isBinocular=False,frustumAngle=1.24)
-        self.acq.bind(('s',1,7),0.)
-        self.acq.scope_zoom_outs=1
+        self.acq.observe(self.world,self.frame,7,self.reply(960,540),None,self.io,100.,0.)
+        self.camera.update(isBinocular=True,frustumAngle=.138)
+        self.world.sequence+=1
+        self.acq.observe(self.world,self.frame,7,self.hull(clock=101.),None,self.io,101.,1.)
+        self.assertEqual(self.events,[('key','shift')]*2)
+        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        for t in (2.,3.,12.):
+            self.acq.reset()
+            self.world.sequence+=1
+            self.acq.observe(self.world,self.frame,7,self.reply(960,540,100+t),None,self.io,100+t,t)
+        self.assertEqual(self.events,[('key','shift')]*2)
+        reply=self.reply(960,540,113.);reply['context']=('s',1,8)
+        self.acq.observe(self.world,self.frame,8,reply,None,self.io,113.,13.)
+        self.assertEqual(self.events,[('key','shift')]*3)
+
+    def test_retry_stroke_cannot_open_scope_before_corrected_projection(self):
+        self.lost_hull()
         self.acq.observe(self.world,self.frame,7,self.reply(995,540),None,self.io,100.,0.)
         for i in range(1,65):self.acq.tick(self.io,i*.01)
         self.assertTrue(any(e[0]=='move' for e in self.events))
         self.assertFalse(any(e[0]=='key' for e in self.events))
+        lock=NS(target_id=7,semantics_verified=True)
+        self.acq.observe(self.world,self.frame,7,self.reply(960,540,100.7),lock,self.io,100.7,.7)
+        self.assertEqual(self.events[-1],('key','shift'))
+
+    def test_stroke_with_contradictory_observation_does_not_toggle(self):
+        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        self.acq.observe(self.world,self.frame,7,self.reply(1400),None,self.io,100.,0.)
+        for i in range(1,80):
+            t=i*.01
+            if i==32:self.acq.observe(self.world,self.frame,7,self.reply(1400,540,100+t,2),None,self.io,100+t,t)
+            self.acq.tick(self.io,t)
+        self.assertFalse(any(e[0]=='key' for e in self.events))
+        self.acq.observe(self.world,self.frame,7,self.reply(960,540,100.9,3),None,self.io,100.9,.9)
+        self.assertEqual(self.events[-1],('key','shift'))
+
+    def test_stroke_delayed_midpoint_sample_does_not_require_an_extra_frame(self):
+        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        self.acq.observe(self.world,self.frame,7,self.reply(1400),None,self.io,100.,0.)
+        for i in range(1,90):
+            t=i*.01
+            if i==19:
+                # This image was taken at start, before the cursor moved.
+                self.acq.observe(self.world,self.frame,7,self.reply(1400,540,100.001,2),None,self.io,100+t,t)
+            self.acq.tick(self.io,t)
+        self.assertEqual([e for e in self.events if e[0]=='key'],[('key','shift')])
 
     def test_wide_stroke_finishes_smoothly_then_opens_scope(self):
         self.camera.update(isBinocular=False,frustumAngle=1.24)

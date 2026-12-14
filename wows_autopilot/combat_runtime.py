@@ -10,7 +10,7 @@ from .world_state import WorldBuilder,component_rows
 from .moving_aim_request import ProjectionExchange
 from .tactical_worker import TacticalWorker
 from .target_acquisition import TargetLockTimeout,locked_target_in_view,target_in_view
-from .projection_geometry import project_native_point
+from .capture_projection import body_projection
 from .training_execution import ScopedTrainingInput, ObservationLeaseExpired
 from .observation_expiry import ObservationExpired
 from .windows_input import InputFocusUnavailable,OperatorTakeover
@@ -582,8 +582,16 @@ class CombatRuntime:
                 and self.lock.source_frame==self.world.sequence
                 and self.lock.context==self.world.source_session+'/'+str(self.world.battle_serial))
         scoped=camera.get('isBinocular') is True and not camera.get('isAnimating')
-        in_view=locked_target_in_view(self.world,self.frame,target_id) if scoped else False
-        locked=verified and in_view
+        # View bounds are for acquiring a different contact. Once the
+        # current contact is verified, a nameplate crossing the screen
+        # edge is not a lock change. A new target resets mode above.
+        continuing=self.mode=='aim'
+        in_view=None
+        if scoped and not continuing:
+            in_view=(locked_target_in_view(self.world,self.frame,target_id)
+                or (self.mode=='acquire' and getattr(self.acquisition,'visible_scope_sample',None)
+                    ==(target_context,self.world.sequence)))
+        locked=verified and scoped and (continuing or in_view)
         if (self.mode=='aim' and not locked and camera.get('isBinocular') is True
                 and (self.lock is None or verified)):
             # A missing/ambiguous HUD row must immediately invalidate input,
@@ -602,7 +610,9 @@ class CombatRuntime:
         desired_mode='aim' if locked else 'acquire'
         if desired_mode!=self.mode:
             self.exchange.pending=None;self.mode=desired_mode
-            if locked:self.acquisition.reset()
+            if locked:
+                if hasattr(self.acquisition,'confirm_scope'):self.acquisition.confirm_scope(target_context)
+                self.acquisition.reset()
             else:
                 self.actor.interrupt('acquiring global main target')
                 self.acquisition.reset();self.acquisition.bind(target_context,self.clock())
@@ -641,15 +651,12 @@ class CombatRuntime:
                 request_decision=current.get('projection_decision')
             else:request_decision=None
         else:
-            self.acquisition.tick(io,self.clock())
             structural_reply=reply if reply and reply['decision'].get('include_target_reference') else None
             observation=self.actor.core.prepare(self.world,self.frame,target_id,structural_reply,None,None,now_game,observe_only=True)
             body_decision=self.acquisition.decision(self.world,self.frame,target_id,now_game)
             body_reply=reply if reply and not structural_reply else None
-            if structural_reply and observation.get('measurement') is not None and body_decision is not None:
-                xy=project_native_point(observation['measurement'],body_decision['points']['body'],now_game,max_age=.25)
-                body_reply=dict(reply,projection={**reply['projection'],'points':[{'name':'body','screen':{
-                    'behindCamera':False,'position':dict(zip(('x','y'),xy))}}]})
+            if structural_reply:
+                body_reply=body_projection(reply,observation.get('measurement'),body_decision,now_game)
             if new_frame or reply is not None or self.exchange.pending is None:
                 try:
                     self.acquisition.observe(self.world,self.frame,target_id,body_reply,self.lock,io,now_game,self.clock())
@@ -660,6 +667,7 @@ class CombatRuntime:
                     self.events.append({'kind':'target_lock_deferred','target_id':target_id,'game_clock':now_game,
                         'retry_after_game_clock':self._lock_retry_after,'reason':str(error)})
                     return
+            self.acquisition.tick(io,self.clock())
             # The installed probe accepts at most six points. Use the calibrated
             # pose to project the body locally instead of requesting a seventh.
             request_decision=body_decision
@@ -957,10 +965,8 @@ class CombatRuntime:
             None,None,now_game,observe_only=True) if warmup else {})
         body=self.acquisition.decision(self.world,self.frame,target_id,now_game)
         body_reply=reply if reply and structural_reply is None else None
-        if structural_reply and observation.get('measurement') is not None and body is not None:
-            xy=project_native_point(observation['measurement'],body['points']['body'],now_game,max_age=.25)
-            body_reply=dict(reply,projection={'points':[{'name':'body','screen':{
-                'behindCamera':False,'position':dict(zip(('x','y'),xy))}}]})
+        if structural_reply:
+            body_reply=body_projection(reply,observation.get('measurement'),body,now_game)
         self.acquisition.observe_wide(self.world,self.frame,target_id,body_reply,io,now_game,self.clock())
         decision=body
         # Inactive tracking requests a single coarse camera point only.

@@ -2,16 +2,18 @@
 from math import hypot,isfinite,tan,pi
 
 def acquisition_view_action(binocular,behind_camera,screen_xy,stage_size,*,acquiring=True,
-                            wide_frustum_angle=None,binocular_frustum_angle=None):
-    """Switch FOV before trying to center an off-screen target in binoculars."""
+                            wide_frustum_angle=None,binocular_frustum_angle=None,
+                            cursor_range=None,target_range=None):
+    """Recommend a view from valid screen evidence, in logical stage units."""
     width,height=stage_size
     if width<=0 or height<=0:raise ValueError('invalid stage')
-    valid=screen_xy is not None and all(isfinite(v) for v in screen_xy)
+    valid=(isinstance(screen_xy,(tuple,list)) and len(screen_xy)==2
+           and all(type(v) in (int,float) and isfinite(v) for v in screen_xy))
     in_screen=valid and not behind_camera and 0<=screen_xy[0]<=width and 0<=screen_xy[1]<=height
     if not acquiring:return 'track_zoom' if binocular else 'zoom_in'
+    if behind_camera is True:return 'zoom_out' if binocular else 'turn_wide'
+    if behind_camera is not False or not valid:return 'wait_projection'
     if binocular:return 'track_zoom' if in_screen else 'zoom_out'
-    if behind_camera:return 'turn_wide'
-    if not valid:return 'wait_projection'
     # While zoom is settling, projected coordinates can be millions of
     # pixels off stage even when behindCamera is false. Recover yaw from
     # the ship bearing; do not turn a divergent projection into pitch.
@@ -25,11 +27,20 @@ def acquisition_view_action(binocular,behind_camera,screen_xy,stage_size,*,acqui
             binocular_frustum_angle/=aspect
         if not 0<wide_frustum_angle<pi:return 'turn_wide'
         ratio=tan(binocular_frustum_angle/2)/tan(wide_frustum_angle/2)
-        # Coarse capture needs only to keep the target inside the next FOV.
-        # Reserve 30% of its half-width/height for the zoom transition rather
-        # than fine-centering in wide mode and correcting again after zoom.
-        if abs(screen_xy[0]-width/2)<=width*.5*ratio*.7 and abs(screen_xy[1]-height/2)<=height*.5*ratio*.7:
-            return 'zoom_in'
+        # The game changes viewpoint as well as FOV. A far sea cursor
+        # magnifies vertical parallax for a nearer contact below centre.
+        # Use the depth ratio as a conservative uncertainty allowance,
+        # never as an instruction to move the mouse by that extra amount.
+        dy=screen_xy[1]-height/2
+        limit=height*.5*ratio*.7
+        if dy>0 and type(target_range) in (int,float) and isfinite(target_range) and target_range>0:
+            if type(cursor_range) in (int,float) and isfinite(cursor_range) and cursor_range>target_range:
+                limit*=target_range/cursor_range
+            elif cursor_range==-1:
+                # No sea intersection. Require optical centering instead.
+                limit=min(limit,height/540)
+        if abs(screen_xy[0]-width/2)<=width*.5*ratio*.7 and abs(dy)<=limit:return 'zoom_in'
+        return 'track_wide'
     if abs(screen_xy[0]-width/2)<=max(10,width*.015) and abs(screen_xy[1]-height/2)<=max(10,height*.02):return 'zoom_in'
     return 'track_wide'
 

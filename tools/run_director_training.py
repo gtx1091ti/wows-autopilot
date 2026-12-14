@@ -759,7 +759,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_operations.append(dict(event))
             if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred') or
                     (event.get('kind')=='acquisition' and event.get('route') in
-                     ('scope_outside','wide_lock_after_scope_oscillation'))):
+                     ('scope_outside','wide_reacquire_centered','zoom_in_after_wide_trajectory',
+                      'zoom_in','zoom_out'))):
                 display_operations.append(dict(event))
             if event.get('kind') in ('viewport_suspended','viewport_rebound','viewport_mapping_verified',
                                      'projection_viewport_mismatch'):

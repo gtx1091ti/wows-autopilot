@@ -171,6 +171,17 @@ class CombatRuntimeTests(unittest.TestCase):
             self.assertEqual(c.ticks,2)
             self.assertEqual(sum(e['kind']=='scope_confirmation_gap' for e in rt.events),1)
             self.assertEqual(len(c.executed_options),3)
+            # Keep tracking the same independently verified lock even if the
+            # nameplate remains beyond the viewport or disappears entirely.
+            for seq in range(4,10):
+                f,utc=self.frame(seq)
+                marker=f['components']['visible_entities']['7']['screenPosition']
+                if seq<7:marker['position']['x']=3500
+                else:marker.pop('position')
+                rt.step(f,None,io,now_utc=utc)
+                self.assertEqual(rt.mode,'aim')
+            self.assertEqual(c.ticks,8)
+            self.assertEqual(sum(e['kind']=='scope_confirmation_gap' for e in rt.events),1)
             acq.observe.assert_not_called()
         finally:rt.close(io)
 

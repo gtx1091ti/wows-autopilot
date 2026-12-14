@@ -1,11 +1,12 @@
 """Target-bound wide-view stroke -> scope -> verified lock, without re-centering."""
-from math import atan2,pi,radians,isfinite
+from math import atan,atan2,pi,radians,isfinite,tan
 from .world_state import component_rows
 from .camera_trajectory import CameraTrajectory
-from .camera_response import wide_mouse_counts,scope_pixels_per_count,frustum_for_stage
+from .camera_response import wide_focal,wide_mouse_counts,scope_pixels_per_count,frustum_for_stage
 from .screen_point_servo import acquisition_view_action
 from .coarse_aim_points import world_anchors
 from .impact_aim_policy import CLOSE_BATTLESHIP_KM
+from .capture_projection import hull_view,screen_xy,view_sample
 
 
 def observed_empty_lock(frame,target_id):
@@ -67,13 +68,15 @@ class TargetAcquisition:
         self.trajectory=CameraTrajectory(pixels_per_count=(1.,1.))
         self.zoom=None
         self.last_camera_frame=None
-        self._failure_context=None
-        self._scope_failures=[]
-        self._last_recovery_x=None
+        self._view_context=None
+        self._entry=None
+        self._miss=None
+        self._stroke_end=None
         self.reset()
 
     def reset(self):
         self.trajectory.halt();self.context=None;self.route=None
+        self._planned_entry=None
         self.started=None;self.x_sent=False;self.generation=0
         self.lock_wait_started=None
         self.released_foreign_lock_at=None
@@ -82,8 +85,8 @@ class TargetAcquisition:
         self.ready=False;self.events=[]
         self.wide_next_review=0.;self.last_watch_frame=None
         self.wide_body_observed_at=None
-        self.scope_zoom_outs=0;self.wide_x_sent=False
-        self.wide_x_at=None;self.wide_x_frame=None;self.outside_since=None
+        self.wide_x_at=None;self.wide_x_frame=None
+        self.visible_scope_sample=None
 
     def wide_mark_ready(self,world,frame,target_id,now_game):
         cameras=component_rows(frame,'camera')
@@ -95,24 +98,28 @@ class TargetAcquisition:
     def bind(self,context,now):
         if tuple(context)!=self.context:
             self.reset();self.context=tuple(context);self.started=now
-            # The runtime resets the stroke on the first verified aim frame.
-            # A single good frame must not erase repeated failures on this
-            # same contact. A different session, battle or ship starts clean.
-            if self.context!=self._failure_context:
-                self._failure_context=self.context
-                self._scope_failures=[]
-                self._last_recovery_x=None
-            self._scope_failures=[t for t in self._scope_failures if 0<=now-t<8.]
-            self.scope_zoom_outs=len(self._scope_failures)
+            # An executor reset is not evidence of a changed view.
+            if self.context!=self._view_context:
+                self._view_context=self.context
+                self._entry=self._miss=None
+
+    def confirm_scope(self,context):
+        """An actual handoff to a verified scoped target closes the capture attempt."""
+        self._view_context=tuple(context)
+        self._entry=self._miss=None
 
     def decision(self,world,frame,target_id,now):
         target=next((s for s in world.ships if s.entity_id==target_id),None)
         if target is None or target.parameter_id not in self.models or target.metric_xz_km is None or world.native_unit_km is None:return None
         if target.heading_degrees is None:return None
-        point=world_anchors(self.models[target.parameter_id].dimensions,
+        anchors=world_anchors(self.models[target.parameter_id].dimensions,
             (target.metric_xz_km[0]/world.native_unit_km,0.,target.metric_xz_km[1]/world.native_unit_km),
-            target.heading_degrees*pi/180,1/15)['upper_belt']
-        return {'target_id':target_id,'source_frame':world.sequence,'points':{'body':point},'issued_at_game_clock':now}
+            target.heading_degrees*pi/180,1/15)
+        points={'body':anchors['upper_belt']}
+        cameras=component_rows(frame,'camera')
+        if len(cameras)==1 and cameras[0].get('isBinocular') is True:
+            points.update((k,anchors[k]) for k in ('bow','stern','superstructure','waterline_belt'))
+        return {'target_id':target_id,'source_frame':world.sequence,'points':points,'issued_at_game_clock':now}
 
     def tick(self,io,now):
         previous=self.trajectory.key
@@ -123,12 +130,17 @@ class TargetAcquisition:
             return None
         if delta:
             io.aim_step(*delta);self.trajectory.committed(delta,now)
+            self._stroke_end=now
         if (self.trajectory.key is not None and self.trajectory.finished(now) and
             all(self.trajectory.sent[i]==round(self.trajectory.goal[i]) for i in (0,1))):
             self.trajectory.halt()
-            if self.route=='track_wide' and not self.scope_zoom_outs:
-                io.key_pulse('shift');self.zoom={'desired':True,'at':now,'frame':self.last_camera_frame}
-                self.events.append({'route':'zoom_in_after_wide_trajectory','monotonic':now})
+            if self.route=='track_wide' and self._planned_entry is not None:
+                self._entry=self._planned_entry
+                self._planned_entry=None
+                io.key_pulse('shift')
+                self.zoom={'desired':True,'at':now,'frame':self.last_camera_frame}
+                self.events.append(dict(route='zoom_in_after_wide_trajectory',monotonic=now,
+                                        frame=self.last_camera_frame,target_id=self.context[2],**self._entry))
             elif self.route=='scope_body_capture':
                 self.scope_body_captured=True
                 self.lock_wait_started=now
@@ -139,6 +151,93 @@ class TargetAcquisition:
         """Settle a sent zoom toggle from the current camera row, independent of whether acquisition steps run."""
         if self.zoom is None:return True
         return self._view_observed(camera,now,frame_id)
+
+    def _sample(self,world,frame,target_id,reply,camera,stage,captured):
+        if self._stroke_end is not None and captured<=self._stroke_end:return None
+        evidence=view_sample(frame,reply,camera,stage)
+        if evidence is None:return None
+        if evidence['target_range'] is None:
+            target=next((s for s in world.ships if s.entity_id==target_id),None)
+            evidence['target_range']=getattr(target,'distance_km',None)
+        return evidence
+
+    def _wide_route(self,xy,behind,camera,stage,evidence):
+        size=(stage['width'],stage['height'])
+        return acquisition_view_action(False,behind,xy,size,wide_frustum_angle=camera['frustumAngle'],
+            binocular_frustum_angle=frustum_for_stage(size,self.scope_angle),**evidence)
+
+    def _review_endpoint(self,world,frame,target_id,reply,camera,stage,captured,locked):
+        """Use observations arriving during motion; never pause a normal stroke for a new frame."""
+        if self.route!='track_wide' or self._miss is not None:return
+        stroke=self.trajectory
+        if captured<stroke.started:return
+        sample=view_sample(frame,reply,camera,stage)
+        if sample is None or camera.get('isBinocular'):
+            self._planned_entry=None
+            return
+        body=next((p.get('screen') or {} for p in reply['projection']['points'] if p.get('name')=='body'),{})
+        xy=screen_xy(body)
+        if xy is None:
+            self._planned_entry=None
+            return
+        if sample['target_range'] is None:
+            sample['target_range']=next((getattr(s,'distance_km',None) for s in world.ships
+                                         if s.entity_id==target_id),None)
+        size=(stage['width'],stage['height'])
+        focal=wide_focal(size,camera['frustumAngle'])
+        # Compare against counts at image capture, not at receipt. Counts
+        # sent after capture are already part of the remaining displacement.
+        sent=next((v for t,v in reversed(stroke.history) if t<=captured),(0,0))
+        angles=[atan((xy[i]-size[i]/2)/focal) -
+                (round(stroke.goal[i])-sent[i])*self.wide['axes'][axis]['radians_per_count']
+                for i,axis in enumerate(('x','y'))]
+        self._planned_entry=None
+        if any(abs(a)>=pi/2 for a in angles):return
+        predicted=[size[i]/2+focal*tan(a) for i,a in enumerate(angles)]
+        if self._wide_route(predicted,False,camera,stage,sample)=='zoom_in':
+            self._planned_entry=dict(x=predicted[0]/size[0]-.5,y=predicted[1]/size[1]-.5,
+                                     locked=locked,**sample)
+
+    def _reentry(self,entry,stage,camera,io,world,frame,target_id,now):
+        """A return to wide invalidates the old capture, not just its timestamp."""
+        miss=self._miss
+        size=stage['width'],stage['height']
+        def counts(row):
+            return wide_mouse_counts((row['x']*size[0],row['y']*size[1]),size,
+                                     camera['frustumAngle'],self.wide)
+        correction=counts(entry)
+        axis=miss['axis']
+        axes={'horizontal':(0,), 'vertical':(1,), 'behind':(0,1)}[axis]
+        last=miss['entry']
+        old=counts(last) if last is not None else None
+        if old is not None and axis!='behind':
+            i=axes[0]
+            # The observed magnification on the failed axis includes the
+            # actual change of camera pose. Reuse the normal 70% aperture.
+            if abs(round(old[i])) and abs(correction[i])*miss['excursion']<=abs(old[i])*.35:
+                return 'zoom_in'
+        if any(round(correction[i]) for i in axes):
+            # Correct the actual residual. Re-using the ordinary wide-view
+            # acceptance window here would recreate the failed framing.
+            return 'track_wide'
+        if not entry['locked'] and not miss['lock_attempted'] and observed_empty_lock(frame,target_id):
+            io.key_pulse('x')
+            miss['lock_attempted']=True
+            self.wide_x_at=now;self.wide_x_frame=world.sequence
+            self.events.append(dict(route='wide_reacquire_centered',target_id=target_id,
+                                    frame=world.sequence,monotonic=now))
+            return 'wait_projection'
+        if last is None or miss.get('corrected') or (entry['locked'] and not last['locked']):return 'zoom_in'
+        # A depth correction can resolve vertical parallax even without
+        # visible angular motion. A changed timestamp alone never qualifies.
+        if 1 in axes:
+            def depth_error(row):
+                a,b=row['cursor_range'],row['target_range']
+                if all(type(v) in (float,int) and isfinite(v) and v>0 for v in (a,b)):
+                    return abs(a/b-1)
+                return float('inf')
+            if depth_error(entry)<=.05<depth_error(last):return 'zoom_in'
+        return 'wait_projection'
 
     def _view_observed(self,camera,now,frame_id):
         self.last_camera_frame=frame_id
@@ -196,9 +295,12 @@ class TargetAcquisition:
             return False
         if now_monotonic<self.wide_next_review:return False
         self.wide_next_review=now_monotonic+.8
-        point=next(p for p in reply['projection']['points'] if p['name']=='body')
-        screen=point['screen'];xy=screen.get('position');xy=(xy['x'],xy['y']) if xy else None
-        if screen.get('behindCamera') is True or xy is None or not(0<=xy[0]<=stage['width'] and 0<=xy[1]<=stage['height']):
+        evidence=self._sample(world,frame,target_id,reply,camera,stage,captured)
+        if evidence is None:return False
+        screen=next((p.get('screen') or {} for p in reply['projection']['points'] if p.get('name')=='body'),{})
+        xy=screen_xy(screen)
+        if xy is None and screen.get('behindCamera') is not True:return False
+        if screen.get('behindCamera') is True or not(0<=xy[0]<=stage['width'] and 0<=xy[1]<=stage['height']):
             own=next(s for s in world.ships if s.own);target=next(s for s in world.ships if s.entity_id==target_id)
             yaw=(atan2(target.metric_xz_km[0]-own.metric_xz_km[0],target.metric_xz_km[1]-own.metric_xz_km[1])-camera['yaw']+pi)%(2*pi)-pi
             counts=(yaw/self.wide['axes']['x']['radians_per_count'],0.)
@@ -207,8 +309,7 @@ class TargetAcquisition:
             # While loading, settle the body inside the next scope's capture
             # window; otherwise a wide-view hold can leave all the centering
             # work until after the preaim window opens.
-            if acquisition_view_action(False,False,xy,(stage['width'],stage['height']),
-                    wide_frustum_angle=camera['frustumAngle'],binocular_frustum_angle=frustum_for_stage((stage['width'],stage['height']),self.scope_angle))=='zoom_in':
+            if self._wide_route(xy,False,camera,stage,evidence)=='zoom_in':
                 self.wide_body_observed_at=reply['projected_at_game_clock']
                 return False
             counts=wide_mouse_counts(error,(stage['width'],stage['height']),camera['frustumAngle'],self.wide)
@@ -224,6 +325,7 @@ class TargetAcquisition:
         if now_monotonic-self.started>20:raise TargetLockTimeout('target acquisition deadline exceeded')
         camera=component_rows(frame,'camera')[0];stage=component_rows(frame,'stage')[0]
         if camera.get('isAnimating'):
+            self._planned_entry=None
             self.wide_idle_since=None
             return False
         if camera.get('isTactical') or camera.get('observing'):raise ValueError('unsupported acquisition camera')
@@ -258,33 +360,48 @@ class TargetAcquisition:
         projected_lock=(reference.get('state')=='observed' and reference.get('target_ui_id')==target_id
                 and type(flags) is int and flags&1
                 and reply['projected_at_game_clock']>=frame.get('game_clock',0))
-        point=next(p for p in reply['projection']['points'] if p['name']=='body')
-        screen=point['screen'];xy=screen.get('position');xy=(xy['x'],xy['y']) if xy else None
         if self.trajectory.key is not None:
+            self._review_endpoint(world,frame,target_id,reply,camera,stage,captured,bool(held or projected_lock))
             self.trajectory.observe(self.trajectory.key,reply['projection_tick'],(0.,0.),captured,
                                     now_monotonic,calibrate=False)
             return False
-        route=acquisition_view_action(camera.get('isBinocular') is True,screen.get('behindCamera') is True,
-            xy,(stage['width'],stage['height']),wide_frustum_angle=camera.get('frustumAngle'),binocular_frustum_angle=frustum_for_stage((stage['width'],stage['height']),self.scope_angle))
-        if route=='zoom_in' and self.scope_zoom_outs and (
-                abs(xy[0]-stage['width']/2)>stage['width']*.006 or
-                abs(xy[1]-stage['height']/2)>stage['height']*.01):
-            # The ordinary wide-view capture envelope already failed here.
-            # Centre once more, then require fresh geometry before re-entry.
-            route='track_wide'
-        if route=='zoom_out':
-            # A transient off-stage projection during a zoom is not evidence
-            # of a new target. Confirm persistent misses on independent frames.
-            if self.outside_since is None:
-                self.outside_since=(world.sequence,now_monotonic)
-                self.events.append({'route':'scope_outside','frame':world.sequence,
-                    'target_id':target_id,'held':held,'projected_lock':bool(projected_lock),
-                    'xy':xy,'behind':screen.get('behindCamera')})
-            seq,stamp=self.outside_since
-            if world.sequence<=seq or now_monotonic-stamp<.25:return False
-            if self.scope_zoom_outs>=2:
-                raise TargetLockTimeout('repeated off-stage scope projection')
-        else:self.outside_since=None
+        sample=self._sample(world,frame,target_id,reply,camera,stage,captured)
+        if sample is None:return False
+        points=reply['projection']['points']
+        width,height=stage['width'],stage['height']
+        if camera['isBinocular']:
+            visibility,xy=hull_view(points,width,height)
+            if visibility=='unknown':return False
+            if visibility in ('visible','partial'):
+                self.visible_scope_sample=(self.context,world.sequence)
+                if held:
+                    self.confirm_scope(self.context)
+                    self.ready=True
+                    return True
+                route='track_zoom'
+            else:
+                # A single displaced marker or invalid sample cannot close the
+                # scope. All hull points must leave through the same edge.
+                if projected_lock and not held:return False
+                excursion=(abs(xy[0]/width-.5) if visibility=='horizontal' else
+                           abs(xy[1]/height-.5) if visibility=='vertical' else None)
+                self._miss=dict(axis=visibility,entry=self._entry,excursion=excursion,at=reply['projected_at_game_clock'],
+                                lock_attempted=False)
+                self.visible_scope_sample=None
+                self.scope_body_captured=False
+                self.events.append(dict(route='scope_outside',frame=world.sequence,target_id=target_id,
+                    held=held,xy=xy,axis=visibility,points=len(points),**sample))
+                route='zoom_out'
+        else:
+            screen=next((p.get('screen') or {} for p in points if p.get('name')=='body'),{})
+            xy=screen_xy(screen)
+            route=self._wide_route(xy,screen.get('behindCamera'),camera,stage,sample)
+            if route=='zoom_in':
+                entry=dict(x=xy[0]/width-.5,y=xy[1]/height-.5,locked=bool(held or projected_lock),**sample)
+                if self._miss is not None:
+                    if reply['projected_at_game_clock']<=self._miss['at']:return False
+                    route=self._reentry(entry,stage,camera,io,world,frame,target_id,now_monotonic)
+                if route=='zoom_in':self._entry=entry
         if route=='track_zoom':
             # Being somewhere inside the scope does not mean this NEW target
             # is near the reticle. One body capture lets automatic targeting
@@ -340,30 +457,14 @@ class TargetAcquisition:
                 self.events.append({'route':'confirm_scope_lock','monotonic':now_monotonic})
             elif elapsed>2.3:raise TargetLockTimeout('target lock not confirmed after scope capture')
             return False
-        # Battle 6 (20797-20802 s): at 1.7 km the scope saw the body off screen and zoomed out, the wide view saw
-        # it centred and zoomed in again, repeatedly, without ever pressing X. After two scope zoom-outs for the
-        # same target, lock once from the wide view (X picks the contact nearest the crosshair in any view).
-        if (route=='zoom_in' and self.scope_zoom_outs>=2 and not self.wide_x_sent and not held and not projected_lock
-                and camera.get('isBinocular') is False):
-            if self._last_recovery_x is not None and 0<=now_monotonic-self._last_recovery_x<8.:
-                raise TargetLockTimeout('unstable scope after wide lock retry')
-            io.key_pulse('x');self.wide_x_sent=True
-            self._last_recovery_x=now_monotonic
-            self.wide_x_at=now_monotonic;self.wide_x_frame=world.sequence
-            self.events.append({'route':'wide_lock_after_scope_oscillation','monotonic':now_monotonic,
-                'scope_zoom_outs':self.scope_zoom_outs,'target_id':target_id})
-            return False
         if route in ('zoom_in','zoom_out'):
             self.wide_idle_since=None
-            if route=='zoom_out':
-                self.scope_zoom_outs+=1
-                self._scope_failures.append(now_monotonic)
-                self.scope_body_captured=False
-                self.outside_since=None
             self.lock_wait_started=None;self.x_sent=False
             self.released_foreign_lock_at=None
             io.key_pulse('shift');self.zoom={'desired':route=='zoom_in','at':now_monotonic,'frame':world.sequence}
-            self.events.append({'route':route,'monotonic':now_monotonic});return False
+            self.events.append(dict(route=route,monotonic=now_monotonic,frame=world.sequence,
+                target_id=target_id,xy=xy,held=held,**sample))
+            return False
         if route=='wait_projection':return False
         self.wide_idle_since=None
         if route=='turn_wide':
@@ -376,8 +477,17 @@ class TargetAcquisition:
         elif route=='track_wide':
             error=(xy[0]-stage['width']/2,xy[1]-stage['height']/2)
             counts=wide_mouse_counts(error,(stage['width'],stage['height']),camera['frustumAngle'],self.wide)
+            if self._miss is not None:
+                # Re-entry still requires a post-stroke observation that the
+                # failed axis is actually centred to input resolution.
+                axis=self._miss['axis']
+                if ((axis!='vertical' and round(counts[0])) or
+                        (axis!='horizontal' and round(counts[1]))):
+                    self._miss['corrected']=True
         else:raise ValueError('unsupported acquisition route')
         self.route=route;self.generation+=1
+        self._planned_entry=(dict(x=0.,y=0.,locked=bool(held or projected_lock),**sample)
+                             if route=='track_wide' and self._miss is None else None)
         # Wide acquisition turns finish their planned stroke even if projections pause (live battle 14).
         self.trajectory.observe((self.context,self.generation),reply['projection_tick'],counts,captured,now_monotonic,calibrate=False,
             finish_planned=route in ('track_wide','turn_wide'))

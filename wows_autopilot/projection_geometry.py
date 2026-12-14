@@ -126,7 +126,7 @@ def reconstruct_target(projection,*,allow_wide=False):
         'gameplay_inputs':False,'weapon_release_authorized':False}
 
 
-def project_native_point(measurement,point_native,now_game_clock,*,max_age=.15):
+def project_native_point(measurement,point_native,now_game_clock,*,max_age=.15,allow_behind=False):
     """Project a decision's world point using one recent calibrated camera pose.
 
     This does not forecast, move the mouse, or compensate for native lock. The
@@ -144,5 +144,7 @@ def project_native_point(measurement,point_native,now_game_clock,*,max_age=.15):
         not all(np.isfinite(v).all() for v in (point,center,rotation,principal,np.array(focal))) or focal<=0):
         raise ValueError('invalid calibrated camera geometry')
     view=rotation@(point-center)
-    if view[2]<=0:raise ValueError('aim point behind calibrated camera')
+    if view[2]<=0:
+        if allow_behind:return None
+        raise ValueError('aim point behind calibrated camera')
     return (principal+focal*view[:2]/view[2]).tolist()
