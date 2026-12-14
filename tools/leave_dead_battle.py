@@ -61,7 +61,7 @@ def request_again(read, check, click, *, pause=time.sleep, clock=time.time, outp
         return 'unverified'
     result=_request_on_view(prior,read,check,click,pause,clock,output,measure)
     if (not follow_quit or prior.get('in_battle') is not True
-            or result not in ('no_unique_button','label_changed','view_changed')):
+            or result not in ('no_unique_button','label_changed','geometry_changed','view_changed')):
         return result
     # The game can remove ConfirmExitBattleModalWindow between observations.
     # Only an independently verified ResultsScreen from this same match can

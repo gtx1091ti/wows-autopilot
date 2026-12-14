@@ -159,6 +159,17 @@ class ResultsFlowTests(unittest.TestCase):
         self.read.assert_not_called()
         self.assertEqual(measure.call_count,2)
 
+    def test_disappearing_modal_pixels_before_quit_wait_for_an_independent_results_pair(self):
+        before=self.exit_view()
+        fading=dict(before,seq=274,at=before['at']+.55)
+        measure=Mock(side_effect=[(1108,542),None,(1582,1001),(1582,1001)])
+        checks=Mock(side_effect=[before,fading,None,self.first,self.second])
+        self.assertEqual(request_again(self.read,checks,self.clicked,follow_quit=True,
+            measure=measure,pause=lambda _:None,clock=lambda:self.now,output=self.log),'requested')
+        self.clicked.assert_called_once_with((1582,1001))
+        self.assertEqual(len(self.log.getvalue().splitlines()),1)
+        self.read.assert_not_called()
+
     def test_no_quit_handoff_to_other_session_or_battle_or_stale_view(self):
         before=self.exit_view()
         self.read.return_value=[]
