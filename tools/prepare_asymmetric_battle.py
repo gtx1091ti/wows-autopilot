@@ -17,6 +17,7 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from tools import run_director_training as host
 from wows_autopilot.asymmetric_battle_plan import EXPERIMENT,BUILD,bind_staged_plan,observed_battle_binding,observed_battle_identity
 from wows_autopilot.auto_hud_readiness import classify_hud_readiness
+from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.windows_input import WindowBinding,Win32Backend,InputFocusUnavailable
 from wows_autopilot.training_profile import ASYMMETRIC,training_profile_limits
 from wows_autopilot.world_state import WorldBuilder,component_rows
@@ -58,7 +59,10 @@ def stage(args):
     fields=host.read(ROOT/'sandbox/TelemetryProbe/fields.json')
     if not isinstance(fields,dict):raise ValueError('reviewed probe fields template unavailable')
     fields['wait_for_battle_shown']=True
-    paused=host.read(host.SOURCE/'paused-status.json') or {}
+    if args.deploy and (getattr(args,'auto_queue',False) or getattr(args,'take_over',False)):
+        paused=check_live_rearm(host.SOURCE,host.sha(ROOT/'sandbox/TelemetryProbe/Main.py'))
+    else:
+        paused=host.read(host.SOURCE/'paused-status.json') or {}
     if getattr(args,'take_over',False):fields.update(host.current_battle_fields(paused,capture))
     else:fields.update(host.next_battle_fields(paused,capture))
     fields.update(revision=capture,include_diagnostics=False,include_port_progress=False,inspect_ship_motion=False,

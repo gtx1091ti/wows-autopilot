@@ -32,7 +32,7 @@ def main(argv=None):
         if not 1<=args.queue_wait_seconds<=1800:raise ValueError('bounded prequeue wait required')
         if args.next_battle or args.take_over:
             from types import SimpleNamespace
-            staged=stage(SimpleNamespace(deploy=True,authorized_capture=True,take_over=args.take_over,seconds=1800 if args.seconds is None else args.seconds,
+            staged=stage(SimpleNamespace(deploy=True,authorized_capture=True,take_over=args.take_over,auto_queue=args.auto_queue,seconds=1800 if args.seconds is None else args.seconds,
                 shots=200 if args.shots is None else args.shots,fire_mode=args.fire_mode or 'salvo',no_secondary=False,no_consumables=False))
             print('Take over running battle:' if args.take_over else 'Next asymmetric battle:',staged['capture_id'],
                 'current_battle_poll' if args.take_over else staged['probe_activation'],flush=True)

@@ -6,6 +6,7 @@ sys.path.insert(0,str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import survey_action
 from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.viewport_contract import image_content_rect
 
 
@@ -276,14 +277,11 @@ def run(capture,source):
         if os.environ.get('WOWS_AUTO_TASK')=='1' and (ROOT/'output/auto-task-stop.json').exists():
             raise RuntimeError('auto task stop requested')
         fields=json.loads((source/'fields.json').read_bytes())
+        paused=check_live_rearm(source,plan['source_sha256'],capture=capture,fields=fields)
         try:used=json.loads((source/'capture-used.json').read_bytes())
         except FileNotFoundError:
             # A fresh, paused guest installation has never consumed any capture.
-            marker=fields.get('arm_next_battle') or {}
-            paused=json.loads((source/'paused-status.json').read_bytes())
-            if (marker.get('capture_id')!=capture or marker.get('previous_capture_id') is not None or
-                not paused.get('session') or marker.get('previous_session')!=paused['session'] or
-                paused.get('state')!='paused' or paused.get('capture_limits')):raise
+            if paused.get('capture_limits'):raise
             used={}
         if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
             raise ValueError('stage changed, paused, or already entered battle')

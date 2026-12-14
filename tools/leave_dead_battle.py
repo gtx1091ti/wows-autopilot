@@ -7,6 +7,7 @@ action. The calling daemon verifies a new battle independently.
 """
 import argparse
 import ctypes as C
+import hashlib
 from datetime import datetime, timezone
 import json
 import os
@@ -23,6 +24,7 @@ from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.runtime_paths import probe_directory
+from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.results_view import scan_results, scan_exit_again
 
 NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
@@ -95,6 +97,10 @@ def main():
     engine = RapidOCR(use_angle_cls=False)
     steps = []
     flow = PortFlow.installed(probe_directory())
+    def verify_reentry():
+        if os.environ.get('WOWS_AUTO_TASK')=='1':
+            digest=hashlib.sha256((ROOT/'sandbox/TelemetryProbe/Main.py').read_bytes()).hexdigest()
+            check_live_rearm(probe_directory(),digest)
     initial_battle = None
     latest = None
 
@@ -179,6 +185,7 @@ def main():
             review=review_results if args.results_only is not None else review_terminal
             serial=args.results_only if args.results_only is not None else initial_battle
             if review(current,serial=serial,now=time.time(),build=flow.build):
+                verify_reentry()
                 return current[0]
             return None
         def click_again(point):
@@ -225,6 +232,7 @@ def main():
             return 2
         guard()
         if NEXT.search(choice[0]):
+            verify_reentry()
             print(request_record(latest,time.time()),flush=True)
         io.click(choice[1])
         result['clicked'] = choice[0]
