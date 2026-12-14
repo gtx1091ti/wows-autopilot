@@ -131,6 +131,35 @@ class MarkerReviewTests(unittest.TestCase):
         self.assertEqual(self.summary.read_text(),'previous')
         self.events.onBattleShown.assert_not_called()
 
+    def test_opt_in_live_output_clears_when_mouse_deactivates(self):
+        token='a'*32
+        (self.root/'live-id').write_text(token)
+        a=self.start()
+        path=self.root/'marker-live.json'
+        initial=json.loads(path.read_bytes())
+        self.assertIsNone(initial['ui'])
+        self.assertEqual(initial['run'],token)
+        self.mouse.active=True
+        self.t=20.
+        a.tick()
+        current=json.loads(path.read_bytes())
+        self.assertEqual(current['start'],20)
+        self.assertEqual(current['ui']['stage'],[1920,1080])
+        self.assertGreater(current['seq'],initial['seq'])
+        self.t+=.02
+        self.mouse.active=False
+        a.tick()
+        self.assertIsNone(json.loads(path.read_bytes())['ui'])
+        a.finish()
+        self.assertIsNone(json.loads(path.read_bytes())['t'])
+
+    def test_no_live_output_without_opt_in_id(self):
+        a=self.start()
+        self.mouse.active=True
+        a.tick()
+        a.finish()
+        self.assertFalse((self.root/'marker-live.json').exists())
+
     def test_only_relative_marker_observations_of_visible_live_ships(self):
         a=self.start()
         for ident in (5,6,7):

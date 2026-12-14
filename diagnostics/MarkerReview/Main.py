@@ -59,6 +59,8 @@ def inspect_ui(mouse):
     w, h = prop(stage, 'width'), prop(stage, 'height')
     x, y = prop(mouse, 'x'), prop(mouse, 'y')
     result = dict(over_gui=flag(prop(mouse, 'overGUI')), nearest=[])
+    if number(w) and number(h):
+        result['stage'] = [w, h]
     for name in ('selectedMouseHandler', 'closestMouseHandler', 'lookMouseHandler'):
         rows = collection(name)
         # None means unavailable. [] is a readable collection with no visible match.
@@ -104,13 +106,38 @@ class Review(object):
         self.episode = None
         self.start = None
         self.next_tick = 0.
+        self.live_id = None
+        self.serial = 0
         self.counters = dict(errors=0, unavailable=0, idle=0, active=0)
         if not utils.isFile(self.root+'enabled') or utils.isFile(self.root+'marker-summary.json'):
             return
+        if utils.isFile(self.root+'live-id'):
+            source = open(self.root+'live-id', 'r')
+            try:
+                token = source.read(34).strip()
+            finally:
+                source.close()
+            if len(token) == 32 and all(c in '0123456789abcdef' for c in token):
+                self.live_id = token
+                self.publish(None, None)
         events.onBattleShown(self.enter)
         events.onBattleQuit(self.finish)
         events.onBattleEnd(self.finish)
         self.save('ready')
+
+    def publish(self, now, ui):
+        if self.live_id is None:
+            return
+        self.serial += 1
+        data = utils.jsonEncode(dict(schema=1, run=self.live_id, seq=self.serial,
+                                    start=self.episode, t=now, ui=ui))
+        if len(data) > 2048:
+            return
+        handle = open(self.root+'marker-live.json', 'w')
+        try:
+            handle.write(data)
+        finally:
+            handle.close()
 
     def save(self, state):
         payload = dict(state=state, schema=1, read_only=True, counters=self.counters,
@@ -154,12 +181,15 @@ class Review(object):
                 if self.episode is not None:
                     self.rows.append(dict(t=now, active=False))
                     self.episode = None
+                    self.publish(now, None)
                 return
             self.counters['active'] += 1
             if self.episode is None:
                 self.episode = now
             if now-self.episode <= .36:
-                self.rows.append(dict(t=now, active=True, ui=inspect_ui(mouse)))
+                ui = inspect_ui(mouse)
+                self.rows.append(dict(t=now, active=True, ui=ui))
+                self.publish(now, ui)
         except Exception:
             self.counters['errors'] += 1
             self.next_tick = utils.getTimeFromGameStart() + 1.
@@ -175,6 +205,7 @@ class Review(object):
             callbacks.cancel(self.handle)
             self.handle = None
         self.save('finished')
+        self.publish(None, None)
 
 
 instance = Review()

@@ -667,13 +667,15 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 self._wait(duration)
         self._action(perform)
 
-    def click(self, position=None, ctrl=False, duration=.04, *, before_press=None):
+    def click(self, position=None, ctrl=False, duration=.04, *, before_press=None, marker_feedback=None):
         """Run an optional nonblocking deadline check immediately before down.
 
         The check follows focus validation and any cursor/modifier waits. It
         must raise to reject input and must not perform I/O or wait itself.
         """
         if not .01<=duration<=.5:raise ValueError('click duration out of range')
+        if marker_feedback is not None and (not ctrl or position is None or not .04<=duration<=.145):
+            raise ValueError('feedback requires a bounded Ctrl marker click')
         if before_press is not None and not callable(before_press):raise ValueError('click check must be callable')
         if position is not None and (len(position) != 2 or any(not isinstance(v, (float, int)) for v in position)):
             raise ValueError('invalid click position')
@@ -688,7 +690,18 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 # The original before_press freshness gate is still required.
                 self._wait(CTRL_HOVER_MS / 1000. if ctrl else .02)
             self._down('mouse', 'left', before_press)
-            self._wait(duration)
+            if marker_feedback is None:
+                self._wait(duration)
+            else:
+                down=self.clock()
+                self._wait(duration)
+                # Only release timing changes. A reader cannot authorize a
+                # press, repeat a click or extend a hold past the deadline.
+                while self.clock()<down+.145 and marker_feedback.pending():
+                    remaining=down+.145-self.clock()
+                    if remaining<=0:break
+                    self._wait(min(.007,remaining))
+                marker_feedback.hold_ms=round((self.clock()-down)*1000,2)
             if ctrl:
                 # Do not release Ctrl and LMB in the same guest tick. In case
                 # of interruption _action still releases every outstanding key.

@@ -669,17 +669,24 @@ class ScopedTrainingInput:
                                                    cursor_at_point=matched if type(matched) is bool else None,
                                                    source_sequence=self.gate.world.sequence))
         try:
-            self.raw.click(position,ctrl=True,duration=duration,before_press=check_press)
+            factory=getattr(self.raw,'marker_feedback_factory',None)
+            feedback=factory(self.gate,permit['action']['target_id']) if factory else None
+            if feedback is None:
+                self.raw.click(position,ctrl=True,duration=duration,before_press=check_press)
+            else:
+                self.raw.click(position,ctrl=True,duration=duration,before_press=check_press,marker_feedback=feedback)
         except Exception as error:
             receipt.update(input_confirmed=False,input_error=str(error),retry_same_permit_allowed=False,
                            input_outcome_unverified=bool(receipt['prepress_checks']) and not isinstance(error,InputPreconditionRejected))
             raise
         receipt['input_confirmed']=True
         sample=receipt['prepress_checks'][-1]
-        self.gate.recorded_input('secondary_lock',secondary_target_id=permit['action']['target_id'],point=list(position),
+        event=self.gate.recorded_input('secondary_lock',secondary_target_id=permit['action']['target_id'],point=list(position),
                                  cursor_at_point=sample['cursor_at_point'],
                                  hover_ms=CTRL_HOVER_MS,requested_hold_ms=round(1000*duration,2),
                                  screen_age_ms=round(1000*sample['screen_age_seconds'],2))
+        if feedback is not None:
+            event.update(hold_ms=feedback.hold_ms,hover_state=feedback.status,hover_reads=feedback.samples)
         return receipt
 
     def click(self, position=None, ctrl=False, duration=.04, *, before_press=None):
