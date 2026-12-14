@@ -136,7 +136,11 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
         from wows_autopilot.port_preparation import choice_point
         region={'open_modes':(.53,0,.74,.115),'choose_asymmetric':(0,.21,1,.82),
                 'choose_ship':(0,.76,1,1)}[phase]
-        point=choice_point(phase,labels(region),width,height)
+        rows=labels(region)
+        point=choice_point(phase,rows,width,height)
+        if phase=='open_modes' and point is None and original_height!=height and not any(
+                t in ('更改战斗模式','联合作战','随机战斗','人机战斗','训练战斗','排位战') for t,_ in rows):
+            point=choice_point(phase,labels(region,original=True),width,height)
         return (phase,client(point)) if point else ('unknown',None)
     def queue_buttons(rows):
         return [p for t,p in rows if t=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock,patch
 
 from tools.queue_asymmetric_port import process_port
+from tools.queue_asymmetric_port import classify
 from wows_autopilot.port_flow import PortFlow, WAIT
 from wows_autopilot.port_preparation import choice_point
 from wows_autopilot.ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF,supported_ship
@@ -125,6 +126,23 @@ class PreparePortTests(unittest.TestCase):
         self.assertIsNone(choose(a,a))
         self.assertIsNone(choose(('施里芬',(900,74))))
         self.assertIsNone(choose(('购买施里芬',(710,920))))
+
+    def test_preparation_regions_and_native_header_retry(self):
+        from PIL import Image
+        im=Image.new('RGB',(1920,1080),(40,70,90))
+        def labels(text,x,y):
+            return [([[x,y]]*4,text,.99)],None
+        original=Mock(side_effect=[([],None),labels('更改战斗模式',120,40)])
+        self.assertEqual(classify(im,original,phase='open_modes'),('open_modes',(1137,40)))
+        for phase,text,x,y in [('choose_ship','施里芬',750,190),('choose_ship','冯·祖克霍夫',750,190),
+                                ('choose_asymmetric','非对称战斗',1400,450)]:
+            with self.subTest(text=text):
+                hit=labels(text,x,y)
+                engine=Mock(return_value=hit)
+                action=classify(im,engine,phase=phase)
+                self.assertEqual(action[0],phase)
+                engine.return_value=(hit[0]*2,None)
+                self.assertEqual(classify(im,engine,phase=phase),WAIT)
 
     def test_matching_survey_closes_then_queue_without_loading_ocr(self):
         top=self.fields['windowManager']['rows'][0]['windows']
