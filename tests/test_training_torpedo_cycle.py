@@ -238,6 +238,32 @@ class TrainingCycleTests(unittest.TestCase):
         self.entities[self.target]['health']['value']=10500.
         self.assertTrue(can_enter(self.frame,self.plan,self.target))
 
+    def test_close_live_target_ignores_hp_floor_but_not_an_inflight_group(self):
+        entity=self.entities[self.target]
+        entity['screenPosition'].update(behindCamera=False,extended=False,position={'x':960,'y':480})
+        self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=0
+        for km,hp,expected in ((2.5,1,True),(2.499,9999,True),(2.5001,9999,False),
+                               (2.5001,10000,True),(.442,9837,True),(.304,0,False),
+                               (None,500,False),(True,500,False),(0,500,False)):
+            with self.subTest(km=km,hp=hp):
+                entity['distance']['distanceToShip']=km
+                entity['health']['value']=hp
+                self.assertIs(can_enter(self.frame,self.plan,self.target),expected)
+        entity['distance']['distanceToShip']=2.5
+        self.detail['runningTorpedoes']=1
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+        self.detail['runningTorpedoes']=0
+        self.detail['posture']={'forecast':{'feasible':False}}
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+
+    def test_active_slot_does_not_exit_only_because_close_target_dropped_below_floor(self):
+        self.align()
+        entity=self.entities[self.target]
+        entity['health']['value']=9999
+        entity['distance']['distanceToShip']=2.5
+        self.assertNotEqual(self.step(),'return')
+        self.assertNotEqual(self.cycle.reason,'target_low_hp')
+
     def test_running_salvo_bars_entry_but_not_its_second_launcher(self):
         self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=0
         self.entities[self.target]['screenPosition'].update(behindCamera=False,extended=False,position={'x':960,'y':480})

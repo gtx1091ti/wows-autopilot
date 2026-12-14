@@ -88,7 +88,7 @@ assert.equal(mixed.clearCount,3);
 assert.equal(createLineOfFire(null).torpedoSpread(lanes).clearCount,0);
 assert.throws(()=>shell.torpedoSpread([lanes[0],lanes[0]]),/distinct/);
 const {torpedoAttackCandidates}=require('../wows_autopilot/battle_director.js');
-const contact=(id,point)=>({id,...point,active:true,visible:true,kind:'Battleship'});
+const contact=(id,point)=>({id,...point,h:0,speed:0,active:true,visible:true,kind:'Battleship'});
 const contacts=[contact('behind_shore',shore.b),contact('clear',{x:shore.a.x-.01,n:shore.a.n}),
   {...contact('last_seen',shore.a),visible:false}, {...contact('cruiser',shore.a),kind:'Cruiser'},
   contact('out_of_range',{x:shore.a.x-5,n:shore.a.n})];

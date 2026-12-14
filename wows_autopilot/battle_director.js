@@ -253,14 +253,16 @@ function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId,
     // Training U (2026-12-13): dropping the review stopped the second launcher of the same salvo.
     // The review stays (the running salvo still needs it); only a new entry is barred.
     if(running)salvoInFlight.push({id:enemy.id,runningTorpedoes:running});
-    // User rule 2026-12-13: a nearly sunk hull (< 10 000 HP) is left to the guns.
-    if(Number.isFinite(enemy.hpAbsolute)&&enemy.hpAbsolute<TORPEDO_MIN_TARGET_HP)continue;
     const rangeKm=distance(own,enemy);
     if(!Number.isFinite(rangeKm) || rangeKm<=0 || rangeKm>4)continue;
     // Live packets carry an independent client distance. Missing live data
     // blocks admission; historical map-only fixtures omit the field entirely.
     if(Object.hasOwn(enemy,'observedRangeKm') &&
        !(Number.isFinite(enemy.observedRangeKm) && enemy.observedRangeKm>0 && enemy.observedRangeKm<=4))continue;
+    // The HUD range, not a separately rounded map distance, decides the HP exemption.
+    const hpRange=enemy.observedRangeKm??rangeKm;
+    if(Number.isFinite(enemy.hpAbsolute) && (enemy.hpAbsolute<=0 ||
+       (enemy.hpAbsolute<TORPEDO_MIN_TARGET_HP && hpRange>TORPEDO_HP_EXEMPT_KM)))continue;
     const currentCentreLine=torpedoWaterPath(field,own,enemy);
     const relative=signed(bearing(own,enemy)-own.h);
     const hasSide=rangeKm>0 && Number.isFinite(relative) && Math.abs(relative)>1e-8 && Math.abs(relative)<180-1e-8;
@@ -306,6 +308,7 @@ function oceanTrainingTorpedoField(map){
 // position, own intercept). Their shared bearing must lie inside both training arcs, so the hull is
 // turned by the smallest amount that makes that physically possible; the camera then aligns once.
 const TORPEDO_JOINT_ARC={near:27,far:148},TORPEDO_POSTURE_MARGIN=5,TORPEDO_MIN_TARGET_HP=10000,TORPEDO_STANCE_HOLD_S=4;
+const TORPEDO_HP_EXEMPT_KM=2.5;
 const TORPEDO_ARCS={0:[21,151],1:[21,151],2:[27,148],3:[27,148]};
 function torpedoPosture(own,review,preferSign=0){
   const paths=review.launcherPaths.filter(p=>p.track&&p.spread?.clearCount>0&&Number.isFinite(p.track.mapBearingDeg));

@@ -73,13 +73,18 @@ def forecast_blocked(review, holding=False):
     return forecast.get('feasible') is False
 
 
-MIN_TARGET_HP = 10000.   # user rule 2026-12-13: a nearly sunk hull is left to the guns
+MIN_TARGET_HP = 10000.
+HP_EXEMPT_KM = 2.5
 
 
 def target_low_hp(frame, target):
-    health = (frame['components']['visible_entities'].get(str(target)) or {}).get('health') or {}
-    value = health.get('value')
-    return type(value) in (int, float) and value < MIN_TARGET_HP
+    """Apply the same live HUD threshold on entry and while the slot is active."""
+    entity = frame['components']['visible_entities'].get(str(target)) or {}
+    value = (entity.get('health') or {}).get('value')
+    if type(value) not in (int, float) or value >= MIN_TARGET_HP:
+        return False
+    measured = (entity.get('distance') or {}).get('distanceToShip')
+    return not (value > 0 and type(measured) in (int, float) and 0 < measured <= HP_EXEMPT_KM)
 
 
 def evasive_order(proposal, target):
