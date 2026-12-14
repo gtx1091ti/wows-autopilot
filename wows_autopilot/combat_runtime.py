@@ -5,7 +5,7 @@ from threading import get_ident
 from math import isclose,isfinite,atan2,pi,radians
 from .torpedo_hud import current_torpedo_options
 from .torpedo_slot_exchange import TorpedoSlotExchange
-from .training_torpedo_cycle import TrainingTorpedoCycle, review_for, can_enter, evasive_order
+from .training_torpedo_cycle import TrainingTorpedoCycle, review_for, can_enter, helm_allowed
 from .world_state import WorldBuilder,component_rows
 from .moving_aim_request import ProjectionExchange
 from .tactical_worker import TacticalWorker
@@ -102,6 +102,7 @@ class CombatRuntime:
         self.training_gate=getattr(controller,'training_gate',None)
         self.helm_only=bool(self.training_gate and getattr(self.training_gate.scope,'allowed_actions',None)=={'navigation'})
         self.slot_trial=None
+        self._slot_recheck=None
         self.torpedo_cycle=None
         if self.training_gate and 'weapon_selection' in getattr(self.training_gate.scope,'allowed_actions',()):
             if not getattr(controller,'independent_controls',False):
@@ -426,11 +427,10 @@ class CombatRuntime:
                 # aiming stroke/final lead happens to finish. Dispatch revokes
                 # the final fire candidate without cancelling that stroke.
                 navigation_allowed_now=self.allow_navigation
-                # User rule 2026-12-13 (training S): while torpedo mode owns the view, ordinary helm
-                # orders wait (a rudder change turned launcher 3 away between its two clicks). Torpedo
-                # and terrain avoidance keep authority and are sent as usual.
+                # Keep steering the slot's own updated posture. Do not accept
+                # unrelated pursuit orders during a release or pending receipt.
                 if (navigation_allowed_now and self._torpedo_mode_active()
-                        and not evasive_order(proposal,torpedo_target)):
+                        and not helm_allowed(proposal,torpedo_target,self.torpedo_cycle)):
                     navigation_allowed_now=False
                     self.events.append({'kind':'helm_held_for_torpedo_mode','source_frame':world.sequence})
                 consumed=getattr(self.controller,'executed_frame',None)==self.identity
@@ -735,26 +735,42 @@ class CombatRuntime:
             return not trial.original_view_confirmed(self.frame or {})
         return trial.phase in ('waiting_torpedo','torpedo_selected','waiting_main')
 
+    def _slot_reentry_ready(self,proposal,target,detail):
+        """After a failed arc, require a fresh, consecutive pair of usable plans."""
+        prior=getattr(self,'_slot_recheck',None)
+        if not prior or prior[0]!=target:return True
+        seq=proposal.get('sourceSequence')
+        if seq!=self.world.sequence:return False
+        key=(detail.get('side'),tuple(sorted(detail.get('sideLaunchers') or ())))
+        self._slot_recheck=(target,seq,key,proposal['expiresAt'])
+        return prior[1]<seq and prior[2]==key and proposal['issuedAt']<=prior[3]
+
     def _advance_slot_trial(self,io,proposal,now_game):
         """Advance the selected training trial while navigation retains the helm."""
         trial=self.slot_trial
         if trial.phase in ('completed','operator_stop','context_changed'):
             return
         review=current_torpedo_options(self.frame,proposal,now_game)
-        if trial.phase=='idle' and not (review or {}).get('options'):
-            return
         # A cached or expired proposal cannot initiate a switch. Once switched,
         # returning to the prior shell only needs the currently accepted scope.
         target=self._torpedo_target(self.decision,proposal)
         if trial.phase=='idle':
-            if not any(item['target']==target for item in review['options']):
+            def invalidate_recheck():
+                previous=getattr(self,'_slot_recheck',None)
+                if previous and (proposal or {}).get('sourceSequence')==self.world.sequence:
+                    self._slot_recheck=(previous[0],self.world.sequence,None,None)
+            if not any(item['target']==target for item in (review or {}).get('options',())):
+                invalidate_recheck()
                 return
             cycle=getattr(self,'torpedo_cycle',None)
             if cycle is not None:
                 details=review_for(proposal,target)
                 if not can_enter(self.frame,proposal,target,now=now_game,world=self.world,
                                  clicks_left=self._torpedo_clicks_left()):
+                    invalidate_recheck()
                     return
+                if not self._slot_reentry_ready(proposal,target,details):return
+                self._slot_recheck=None
                 cycle.begin(details,now_game)
                 cycle.clicks_left=self._torpedo_clicks_left()
             self.actor.interrupt('training torpedo slot handoff')
@@ -790,6 +806,8 @@ class CombatRuntime:
             # User rule 2026-12-13: no retry timer. Re-entry is limited only by the entry legality
             # (can_enter, including the hull forecast under the current evasive or ordinary order).
             reason=getattr(self,'_torpedo_exit_reason',None)
+            if reason in ('lost_or_blocked','posture_forecast_blocked','cycle_timeout','uncertain_target_turn'):
+                self._slot_recheck=(trial.target,self.world.sequence,None,None)
             self.events.append(dict(kind='torpedo_mode_exit',source_frame=self.world.sequence,reason=reason))
             self._torpedo_exit_reason=None
             self.slot_trial=TorpedoSlotExchange()
@@ -802,7 +820,8 @@ class CombatRuntime:
         if not self.allow_navigation or decision is None or self.training_gate is None or not self.training_gate.current(decision):
             return
         proposal=((decision.get('foundation') or {}).get('proposal'))
-        if CombatRuntime._torpedo_mode_active(self) and not evasive_order(proposal,CombatRuntime._torpedo_target(self,decision,proposal)):
+        if CombatRuntime._torpedo_mode_active(self) and not helm_allowed(
+                proposal,CombatRuntime._torpedo_target(self,decision,proposal),self.torpedo_cycle):
             return
         if ((self.controller.executed_frame==self.identity and not getattr(self.controller,'independent_controls',False))
                 or self.world.jammed_axes or self.frame.get('visible_torpedoes')):

@@ -355,6 +355,13 @@ class FoundationReplayBridge:
             'navigationClearanceKnown':False,'mountBindingVerified':False,'modelScopeValidated':False}
         tube_ui=torpedo_ui_snapshot(frame,world.sequence,None)
         packet['readyTorpedoLaunchers']=tube_ui['ready_launchers']
+        if (tube_ui.get('selected_weapon') or {}).get('name')=='TORPEDO':
+            entities=(frame.get('components') or {}).get('visible_entities') or {}
+            marks=[]
+            for enemy in enemies:
+                flags=(entities.get(str(enemy['id']),{}).get('target') or {}).get('flags')
+                if type(flags) is int and flags&4:marks.append(str(enemy['id']))
+            if len(marks)==1:packet['torpedoViewTarget']=marks[0]
         packet['torpedoModuleOrigins']={}
         own_position=frame.get('own_ship',{}).get('position') or {}
         scale=getattr(world,'native_unit_km',None)
@@ -391,12 +398,13 @@ class FoundationReplayBridge:
         # Recompute eligibility immediately at the range boundary and when the
         # available racks change. Only contacts currently in range need rack updates.
         torpedo_status=(tuple(sorted(close_battleships)),tuple(sorted(packet['readyTorpedoLaunchers'])),
-                        packet['torpedoAmmoId']) if close_battleships else None
+                        packet['torpedoAmmoId'],packet.get('torpedoViewTarget')) if close_battleships else None
         signature=(tuple(sorted(e['id'] for e in enemies)),tuple(sorted(retired)),tuple(sorted(nearby)),
             motion.obstructed,physical_contact,torpedo_status,
             main_range,secondary_range,range_provenance['mainKnown'] if range_provenance else None,
             range_provenance['secondaryKnown'] if range_provenance else None)
-        refreshed=self.cached is None or clock-self.last_call>=self.interval or signature!=self.signature
+        refreshed=self.cached is None or clock-self.last_call>=self.interval or signature!=self.signature or bool(
+            close_battleships and packet.get('torpedoViewTarget') and self.cached.get('sourceSequence')!=world.sequence)
         if refreshed:
             self.cached=None
             proposal=self.worker.request(packet);self.calls+=1

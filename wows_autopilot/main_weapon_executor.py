@@ -229,12 +229,14 @@ class MainWeaponExecutor:
             self.attempts = 0
             self.context = context
             self.lease_expires_monotonic = None
-        # A previous projection can disprove a frozen near-field placement
-        # before its ordinary expiry. Only a new observation may replace it.
-        disproved=(self.pending is not None and
-                   0<self.pending['lead'].get('flight_time_s',float('inf'))<=BRIEF_FLIGHT_S and
-                   bool({'fresh_flight_time','motion_consistent','impact_region_consistent'}
-                        .intersection(self.waiting_reason or ())))
+        # A motion mismatch on the old frozen point already failed the release
+        # check. Replan on new evidence at any range, without interrupting
+        # the camera stroke or discarding a valid point on mere UI delay.
+        failed=set(self.waiting_reason or ())
+        disproved=self.pending is not None and (
+            bool(failed & {'motion_consistent','impact_region_consistent'}) or
+            ('fresh_flight_time' in failed and
+             0<self.pending['lead'].get('flight_time_s',float('inf'))<=BRIEF_FLIGHT_S))
         if self.pending and (disproved or now_game-self.pending['lead']['observed_at'] > 1.1):
             alignment_failures={'aim_error','hoop_ray','motion_consistent','impact_region_consistent',
                                 'complete_trajectory','trajectory'}

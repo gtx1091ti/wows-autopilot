@@ -43,6 +43,7 @@ check('fast same-side all-loading battery can open and return across three motio
 check('slow close-range coasting preserves defensive half battery instead of an impossible full round trip',()=>{
   const {planner,obs}=fixture({speed:4,gear:0,range:4.8,ready:108});obs.enemies[0].h=205;obs.enemies[0].speed=30;
   const out=apply(planner,obs);evidence.push({case:'slowclose',...brief(out)});
+  assert.equal(out.chosen.combo.gear,0,'a reload maneuver cannot raise a stopped telegraph');
   assert.equal(out.chosen.combo.reloadHull.kind,'defensive_hold');assert.equal(out.audit.activeAngle,32);
   assert.equal(out.audit.expectedFullShotAt,null);assert(out.chosen.shots>0);
 });

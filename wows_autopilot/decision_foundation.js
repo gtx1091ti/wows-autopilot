@@ -124,6 +124,7 @@ class DecisionFoundation{
     const validLaunchers=Array.isArray(launchers) && launchers.length>0 && launchers.length<=4 &&
       new Set(launchers).size===launchers.length && launchers.every(i=>Number.isInteger(i)&&i>=0&&i<=3);
     const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
+      torpedoViewTarget:packet.torpedoViewTarget??null,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
       secondaryRangeKnown:packet.ownWeaponRanges?.secondaryKnown!==false,
@@ -169,7 +170,7 @@ class DecisionFoundation{
     if(!Object.hasOwn(packet,'commitment'))vetoes.push('attack_sector_commitment_not_declared');
     return {schema:1,battleId:packet.battleId,sourceSequence:packet.sequence,issuedAt:now,expiresAt:now+2,
       status:'planning_proposal',strategy:decision.strategy,tactical:decision.combo,
-      execution:{fireTarget:target?.id||null,steeringProposal:planner.command(own,enemies,decision.combo,now,obs.applied),
+      execution:{fireTarget:target?.id||null,steeringProposal:planner.command(own,enemies,decision.steeringCombo||decision.combo,now,obs.applied),
         additionalRequirements:['fresh target lock and projection','actual turret readiness','projectile clearance','current maneuver lease','foreground and emergency gates']},
       diagnostics:{alternatives:decision.alternativeCount,forecastPressure:decision.forecast?.peak??null,
         enemyMotionQuality:visible.map(e=>({id:e.id,...e.motionEstimate})),

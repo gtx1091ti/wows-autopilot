@@ -70,7 +70,11 @@ def forecast_blocked(review, holding=False):
     if holding:
         samples = forecast.get('samples') or []
         return bool(samples) and samples[0].get('ok') is False
-    return forecast.get('feasible') is False
+    # Switching consumes part of the forecast. A grazing pose may already
+    # have left the arc when the HUD acknowledges the slot change.
+    margins=[s['arcMargin'] for s in (forecast.get('samples') or ())
+             if s.get('t',99)<=4 and type(s.get('arcMargin')) in (int,float)]
+    return forecast.get('feasible') is False or bool(margins and min(margins)<1.)
 
 
 MIN_TARGET_HP = 10000.
@@ -98,6 +102,23 @@ def evasive_order(proposal, target):
             or guard in ('observed_torpedo_path', 'restore_maneuvering_clearance'))
 
 
+def tracking_stance(proposal,target):
+    """Only the current slot owner's checked, same-side trajectory can steer it."""
+    hull=((proposal or {}).get('strategy') or {}).get('torpedoPostureHull') or {}
+    review=review_for(proposal,target) or {}
+    turn=hull.get('turnDeg')
+    return (target is not None and hull.get('target')==target and hull.get('tracking') is True
+            and not hull.get('crossSide') and type(turn) in (float,int) and abs(turn)<=5.
+            and not review.get('turnUncertain') and review.get('currentCentreLine')=='water'
+            and (review.get('posture') or {}).get('applied') is True)
+
+
+def helm_allowed(proposal,target,cycle):
+    if evasive_order(proposal,target):return True
+    return (cycle is not None and cycle.target==target and cycle.pending is None
+            and not cycle.reason and tracking_stance(proposal,target))
+
+
 def can_enter(frame, proposal, target, *, now=None, world=None, clicks_left=None):
     """Entry legality. Staying in torpedo mode uses the same checks frame by frame, so an attempt is
     admitted only when it can actually be completed now (user rule 2026-12-13: no retry timer)."""
@@ -112,7 +133,7 @@ def can_enter(frame, proposal, target, *, now=None, world=None, clicks_left=None
     # A salvo already in progress is not affected (Training U: its second launcher must still fire).
     if detail.get('runningTorpedoes') or detail.get('turnUncertain'):
         return False
-    # Entry needs the shared bearing to stay inside the arc for the next 6 s under the current order;
+    # Entry needs the shared bearing to stay inside the arc for the next 4 s under the current order;
     # staying only needs it now. The difference is the hysteresis that prevents in-out flapping.
     if forecast_blocked(detail):
         return False
@@ -451,10 +472,8 @@ class TrainingTorpedoCycle:
         review = review_for(proposal,self.target)
         if review and review.get('turnUncertain'):
             return self.finish('uncertain_target_turn')
-        if not review or not posture_allows(frame,review):
+        if not review or review.get('currentCentreLine')!='water' or not usable_paths(review):
             return self.finish('lost_or_blocked')
-        if forecast_blocked(review, holding=True):
-            return self.finish('posture_forecast_blocked')
         if target_low_hp(frame,self.target):
             return self.finish('target_low_hp')
         ready_now = set(hud['ready_launchers'])
@@ -463,6 +482,18 @@ class TrainingTorpedoCycle:
         elif (self.entry_launchers - set(self.reloaded)) - ready_now:
             # A launcher that was ready on entry and has not fired is no longer ready: damage or fault.
             return self.finish('launcher_fault')
+        outside=not posture_allows(frame,review)
+        if outside or forecast_blocked(review,holding=True):
+            forecast=(review.get('posture') or {}).get('forecast') or {}
+            samples=forecast.get('samples') or []
+            # The existing order is bringing the same side back into view.
+            # Do not click or toggle slots while waiting for a fresh HUD.
+            if (tracking_stance(proposal,self.target) and not evasive_order(proposal,self.target)
+                    and samples and samples[0].get('arcOnly') is True
+                    and any(s.get('ok') is True and 0<s.get('t',0)<self.deadline-now for s in samples)):
+                self.camera.halt()
+                return 'align_posture'
+            return self.finish('lost_or_blocked' if outside else 'posture_forecast_blocked')
         solution = firing_solution(frame,proposal,self.target,now,world)
         rows = (solution or {}).get('launchers') or []
         if not rows:

@@ -195,6 +195,45 @@ class TrainingCycleTests(unittest.TestCase):
         self.assertEqual(backend.events,[('mouse_down','left'),('mouse_up','left')])
         self.assertTrue(gate.reserve.return_value['input_confirmed'])
 
+    def test_retry_requires_independent_current_stance_samples_for_the_same_side(self):
+        from types import SimpleNamespace
+        from wows_autopilot.combat_runtime import CombatRuntime
+        rt=object.__new__(CombatRuntime)
+        rt._slot_recheck=('7',458,None,None)
+        def ready(seq,side='port',target='7'):
+            rt.world=SimpleNamespace(sequence=seq)
+            return rt._slot_reentry_ready({'sourceSequence':seq,'issuedAt':seq*.5,'expiresAt':seq*.5+2},target,{'side':side})
+        self.assertFalse(ready(461))
+        self.assertFalse(ready(461))
+        self.assertFalse(ready(466))
+        self.assertFalse(ready(467,'starboard'))
+        self.assertTrue(ready(469,'starboard'))
+        self.assertTrue(ready(469,target='8'))
+
+    def test_slot_tracks_only_its_own_stance_and_waits_for_receipt(self):
+        from wows_autopilot.training_torpedo_cycle import helm_allowed
+        self.align()
+        self.plan['strategy']['torpedoPostureHull']={'tracking':True,'target':self.target,'turnDeg':2.5}
+        self.detail['posture']={'applied':True,'forecast':{'feasible':False,'samples':[
+            {'t':0,'ok':False,'arcOnly':True},{'t':1.5,'ok':True}]}}
+        self.assertTrue(helm_allowed(self.plan,self.target,self.cycle))
+        self.assertFalse(helm_allowed(self.plan,'not-owner',self.cycle))
+        self.assertEqual(self.step(),'align_posture')
+        self.io.training_torpedo_click.assert_not_called()
+        self.cycle.pending=(self.now,self.now+1.)
+        self.assertFalse(helm_allowed(self.plan,self.target,self.cycle))
+        self.plan['strategy']['navigationGuard']={'reason':'restore_maneuvering_clearance'}
+        self.assertTrue(helm_allowed(self.plan,self.target,self.cycle))
+
+    def test_marginal_slot_window_is_not_an_entry_or_a_forced_exit(self):
+        from wows_autopilot.training_torpedo_cycle import forecast_blocked
+        self.detail['posture']={'forecast':{'feasible':True,'samples':[
+            {'t':0,'ok':True,'arcMargin':1.9},{'t':1,'ok':True,'arcMargin':.1}]}}
+        self.assertTrue(forecast_blocked(self.detail))
+        self.assertFalse(forecast_blocked(self.detail,holding=True))
+        self.detail['posture']['forecast']['samples'][1]['arcMargin']=2.
+        self.assertFalse(forecast_blocked(self.detail))
+
     def test_forecast_blocked_exits_and_blocks_entry(self):
         self.align()
         self.turn_view(-3)

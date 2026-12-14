@@ -278,6 +278,18 @@ class MainWeaponExecutorTests(unittest.TestCase):
         self.assertIsNotNone(self.actor.candidate)
         self.assertFalse(self.backend.events)
 
+    def test_midrange_motion_mismatch_disposes_only_the_disproved_point(self):
+        self.clock.now=.2
+        self.observe(1,flight=5.64)
+        self.assertIsNotNone(self.actor.pending)
+        self.actor.waiting_reason=['motion_consistent','aim_error']
+        self.assertIsNone(self.actor.synchronize(('s',1,7),100.32))
+        self.assertIsNone(self.actor.candidate)
+        self.clock.now=.33
+        self.observe(2,flight=5.64)
+        self.assertAlmostEqual(self.actor.pending['at'],100.33)
+        self.assertIsNone(self.actor.candidate)
+
     def test_brief_disproved_point_is_refreshed_without_waiting_a_full_second(self):
         self.clock.now=.2
         self.observe(1,flight=.91)

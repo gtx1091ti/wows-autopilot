@@ -30,6 +30,21 @@ def proposal(sequence,now,target=7,side=1):
 
 
 class MainFirePolicyTests(unittest.TestCase):
+    def test_defensive_posture_does_not_wait_for_last_reloading_mounts(self):
+        p=proposal(3,20.)
+        p['strategy']['postureTrim']={'target':'7','reason':'slow_hold'}
+        w=NS(source_session='s',battle_serial=1,sequence=3,game_clock=20.,own_id=1)
+        reload=dict(state='decoded_reload_observation',unit_semantics_verified=True,
+                    context=('s',1),own_id=1,source_frame=3,observed_at=20.,
+                    remaining_seconds_by_gun={512:1.,768:1.})
+        def check():
+            return MainFirePolicy().refresh(p,w,ui_for(3,20.,loaded=(0,256)),20.,
+                target_id=7,order_expires_at=21.,reload_observation=reload)
+        self.assertEqual(check()['reason'],'defensive_partial_ready')
+        self.assertTrue(check()['may_prepare_final'])
+        p['strategy']['postureTrim']['target']='8'
+        self.assertFalse(check()['may_prepare_final'])
+
     def refresh(self,p,now,sequence=1,*,target=7,ui=None,reload=None):
         world=NS(source_session='s',battle_serial=1,sequence=sequence,game_clock=now,own_id=1)
         return p.refresh(proposal(sequence,now,target),world,ui or ui_for(sequence,now),now,

@@ -106,6 +106,8 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
         'fire_lane_hold':strategy.get('fireLaneHold'),
         'watch_bearing':strategy.get('watchBearing'),
         'torpedo_mobility':strategy.get('torpedoMobility'),
+        'posture_trim':strategy.get('postureTrim'),
+        'torpedo_posture':strategy.get('torpedoPostureHull'),
         'torpedo_turn_holds':[r.get('id') for r in (strategy.get('torpedoTerrainReview') or [])
                               if isinstance(r,dict) and r.get('turnUncertain')],
         'battleship_trends':strategy.get('battleshipTrends',[]),

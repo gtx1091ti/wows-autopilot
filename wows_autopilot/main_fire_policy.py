@@ -90,12 +90,15 @@ class MainFirePolicy:
                 if (all(battery['rows'][i]['state_name']=='RELOAD' and battery['rows'][i].get('aim_ready_from_ui') is True for i in missing) and
                         all(number(v) and 0<=v<=120 for v in remaining)):
                     eta=max(remaining,default=0.)
-            brief=(eta is not None and 0<eta<=self.max_wait-wait_elapsed)
+            trim=(proposal.get('strategy') or {}).get('postureTrim') or {}
+            defensive=(trim.get('target')==str(target_id) and
+                       trim.get('reason') in ('slow_hold','slow_reduce_peak'))
+            brief=(not defensive and eta is not None and 0<eta<=self.max_wait-wait_elapsed)
             if brief:reason='bounded_wait_for_combined_salvo'
             else:
                 mode='opportunistic';minimum=1 if len(aimed)==1 else minimum_partial;allowed=True
                 blocked=any(battery['rows'][i].get('invalid') is True or battery['rows'][i].get('unreachable') is True for i in missing)
-                reason=('target_changed' if self.switched else 'current_alignment_unavailable' if blocked else
+                reason=('defensive_partial_ready' if defensive else 'target_changed' if self.switched else 'current_alignment_unavailable' if blocked else
                         'verified_reload_wait_exceeds_budget' if eta is not None and eta>self.max_wait else 'no_verified_imminent_combined_salvo' if eta is None else 'bounded_full_battery_wait_exhausted')
         elif valid:reason='insufficient_ready_aligned_barrels'
         signature=(key,side,mode,minimum,tuple(operational))

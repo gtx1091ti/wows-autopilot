@@ -1024,10 +1024,9 @@ class SustainedPlanner{
       if(focus&&angle>0&&angle<180&&inCommittedSector(relative,original.side))
         base={target:original.target,side:original.side,mode:'track',angle,gear:original.gear};
     }
-    // Wiggling needs steerage way. A slow telegraph that is not an explicit tactical slowdown (battleship
-    // crossfire floor) is raised to full for the cycle; the cycle is still validated against the slow plan.
-    const slowBase=base;
-    if(!legacyGate&&base.mode==='track'&&base.gear<RELOAD_CYCLE_MIN_GEAR&&!this.gearFloorReason)base={...base,gear:4};
+    // A slow or stopped engagement is deliberate. Never raise its telegraph
+    // just to enable a close/reopen program.
+    const defensiveOnly=!legacyGate&&base.gear<RELOAD_CYCLE_MIN_GEAR;
     const audit={enabled:this.reloadHullCycles,phase:'base_posture',baseAngle:base.angle??null,
       activeAngle:base.angle??null,target:base.target,side:base.side,candidateCount:0,
       enemyReloadKnown:false,weaponReleaseAuthorized:false,exactSafetyProven:false};
@@ -1048,7 +1047,6 @@ class SustainedPlanner{
     const unsupported=!this.reloadHullCycles?'reload_hull_cycles_disabled':base.mode!=='track'?'posture_mode_'+base.mode:
       !target?'target_not_visible':(!globalThis.__SIM_SALVO_ANGLE_STUDY||legacyGate)&&!allowedModes.includes(strategy.mode)?'strategy_mode_'+strategy.mode:
       !threateningBattleships.length?'no_battleship_in_range':
-      !legacyGate&&base.gear<RELOAD_CYCLE_MIN_GEAR?'tactical_slowdown_'+(this.gearFloorReason||'gear'):
       !inCommittedSector(signed(bearing(obs.own,target)-obs.own.h),base.side)?'target_outside_committed_sector':null;
     if(unsupported){
       cancel('current_engagement_does_not_support_reload_maneuver:'+unsupported);return {chosen:{...chosen,combo:original},audit};
@@ -1076,17 +1074,19 @@ class SustainedPlanner{
     if(retained){plans=[retained];timing=retained.timing;}
     else{
       this.reloadHullEpochReadyAt=reload.lastReadyAt;
-      timing=this.estimateReloadHullTimes(obs,base,branches[0]);
+      timing=defensiveOnly?{source:'hold_slow_telegraph',openSeconds:null,recoverSeconds:null}:
+        this.estimateReloadHullTimes(obs,base,branches[0]);
       // A failed turn estimate still admits a defensive partial-battery
       // comparison; it cannot manufacture a full-salvo opening.
       plans=hullCycle.makePrograms(obs,base,{...timing,
         openSeconds:timing.openSeconds??90,recoverSeconds:timing.recoverSeconds??90,
         navigationSeconds:this.navigationIntervalSeconds});
+      if(defensiveOnly)plans=plans.filter(p=>p.kind==='defensive_hold');
     }
     if(!plans.length){cancel('reload_round_trip_not_constructible');return {chosen:{...chosen,combo:original},audit};}
     const horizon=Math.min(this.horizon,Math.max(this.dt,plans[0].expiresAt-obs.now));
     const evaluate=combo=>branches.flatMap(f=>this.motionHypotheses.map(physics=>this.simulate(obs,combo,f,{physics,horizonSeconds:horizon})));
-    const baseVariants=evaluate(slowBase);
+    const baseVariants=evaluate(base);
     const defensivePlan={...plans[0],kind:'defensive_hold',openingAt:null,returnAt:null,
       phases:[{name:'defensive_partial',until:plans[0].expiresAt,angle:plans[0].defensiveAngle}]};
     const defensive=evaluate({...base,reloadHull:defensivePlan});
