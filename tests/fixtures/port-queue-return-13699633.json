@@ -1,0 +1,28 @@
+{
+  "source": "PortObserver cycle 22. Real UI changes relative to the client session. No new battle was shown.",
+  "build": "13699633",
+  "serial": 0,
+  "fields": {
+    "shipSelection": {"count":1,"state":"observed","rows":[{"isFitForBattleType":true,"currentShipId":4074714928}]},
+    "battleType": {"count":9,"state":"observed","rows":[{"status":0,"battleTypeGameParamId":4266503088,"denials":{"count":0},"selected":true,"type":"EventBattle"}]},
+    "port_routes": {"state":"observed","flags":{"profile":false,"management":false,"default_ship_preview":false,"battle_type_chooser_show":false,"balancer":false,"research":false,"collection_preview":false,"battle_type_chooser_hide":true,"exterior":false,"main":true,"custom_ship_preview":false,"port":true,"ship_preview":false}},
+    "active_ship": 4074714928,
+    "loginProgress": {"count":1,"state":"observed","rows":[{"isConnected":true,"doneLoading":true}]},
+    "surveyData": {"count":0,"state":"empty"},
+    "battleResultsStructured": {"count":0,"state":"empty"},
+    "gamefaceGlobalState": {"count":1,"state":"observed","rows":[{"gamefaceHasControl":false}]},
+    "webBrowserGlobalState": {"count":0,"state":"empty"},
+    "windowManager": {"count":1,"state":"observed","rows":[{"windows":{"count":6,"top":"ChatNotificationsPanel"}}]},
+    "division": "empty",
+    "preparing_for_battle": null
+  },
+  "columns": ["seq", "at", "port", "main", "balancer", "preparing_for_battle", "windows", "denials"],
+  "changes": [
+    [84,46.363,true,true,false,null,6,0],
+    [159,85.733,false,false,true,false,8,1],
+    [160,86.267,false,false,true,false,7,1],
+    [164,88.333,false,false,true,false,8,1],
+    [165,88.846,true,true,false,null,7,0],
+    [166,89.378,true,true,false,null,6,0]
+  ]
+}

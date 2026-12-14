@@ -33,6 +33,26 @@ class QueueReturnTests(TestCase):
     def feed(self,s):
         return self.monitor.observe(s,now=s['at']+.05,build='13699633')
 
+    def test_recorded_leave_queue_does_not_end_on_a_transient_return(self):
+        fixture=json.loads((Path(__file__).parent/'fixtures/port-queue-return-13699633.json').read_bytes())
+        self.monitor=QueueReturn.create(dict(session=0.,serial=0,seq=155,issued_at=85.))
+        for seq,at,port,main,balancer,preparing,windows,denials in fixture['changes']:
+            fields=deepcopy(fixture['fields'])
+            fields['port_routes']['flags'].update(port=port,main=main,balancer=balancer)
+            fields['preparing_for_battle']=preparing
+            fields['windowManager']['rows'][0]['windows']['count']=windows
+            fields['battleType']['rows'][0]['denials']['count']=denials
+            sample=dict(schema=1,session=0.,read_only=True,seq=seq,at=at,
+                        in_battle=False,battle_serial=fixture['serial'],
+                        changes=[dict(seq=seq,at=at,fields=fields)])
+            self.assertIsNone(self.feed(sample))
+        # State changes finish at 166. Simulate fresh heartbeats of that
+        # unchanged page and a duplicate read of the first one.
+        self.assertIsNone(self.feed(dict(sample,seq=167,at=at+.51)))
+        self.assertIsNone(self.feed(dict(sample,seq=167,at=at+.51)))
+        self.assertEqual(self.feed(dict(sample,seq=168,at=at+1.03)),
+                         dict(match_seq=164,dock_seq=166,confirmed_seq=168))
+
     def test_queue_then_three_independent_dock_samples(self):
         self.assertIsNone(self.feed(self.sample(12,'queue')))
         self.assertIsNone(self.feed(self.sample(14)))
