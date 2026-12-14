@@ -115,11 +115,19 @@ class PortFlow:
             status = self.pending.observe(current[0] if current else None,now=self.clock())
             self.report_once('return '+status)
             if status == 'pending':
-                return WAIT
-            if status != 'port_observed':
+                # A survey can open *after* the results window was dismissed.
+                # Keep the same deadline and return receipt. Only its own
+                # confirmed survey layer can be acted on during this wait.
+                if (current is None or current[1].get('reason') not in ('surveyData','survey_unknown')
+                        or current[0]['changes'][-1]['seq']<=self.pending.before['seq']
+                        or current[0]['changes'][-1]['at']<self.pending.issued_at):
+                    self.previous=None
+                    return WAIT
+            elif status != 'port_observed':
                 raise RuntimeError('port return '+status)
-            self.pending = None
-            self.previous = None
+            else:
+                self.pending = None
+                self.previous = None
         if current is None:
             self.report_once('waiting for current port heartbeat')
             self.previous = None
@@ -241,6 +249,11 @@ class PortFlow:
             signature+=(current[0]['changes'][-1]['seq'],step)
         if self.accepted != (signature,action):
             raise RuntimeError('port state changed before action')
+        if self.pending and action[0] in ('close_survey','dismiss_survey'):
+            if (not 0<=self.clock()-self.pending.issued_at<=10
+                    or current[0].get('battle_serial')!=self.pending.serial
+                    or disconnect_since(current[0],self.pending.before['seq'])):
+                raise RuntimeError('port return expired or changed before survey close')
         if action[0]=='close_survey' and not known_survey(current[0]):
             raise RuntimeError('survey changed before close')
         if action[0] in ('close_results','close_daily') and not self._can_return(current[0],current[1]['phase']):

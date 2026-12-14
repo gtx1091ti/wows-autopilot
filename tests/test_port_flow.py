@@ -690,6 +690,74 @@ class FlowTests(unittest.TestCase):
         self.io.click.assert_called_once()
         self.assertIsNone(self.flow.pending)
 
+    def publish_interposed_survey(self,n,*,known=True,serial=1):
+        self.publish_result(n,serial=serial)
+        data=json.loads(self.flow.path.read_bytes())
+        change=data['changes'][-1]
+        change.update(seq=326,at=change['at']+1.5)
+        fields=change['fields']
+        fields['windowManager']['rows'][0]['windows']['top']='InGameSurveyWindow'
+        fields['surveyData']=dict(state='observed',count=1,rows=[
+            dict(answered=False,satisfaction_prompt=known)])
+        self.flow.path.write_text(json.dumps(data))
+
+    def test_survey_arriving_during_return_keeps_the_original_receipt(self):
+        self.publish_result(323)
+        sequence=iter([324,325,326,327,328,329,335,340,341,342,343])
+        calls=[]
+        def advance(_):
+            n=next(sequence)
+            if 326<=n<335:self.publish_interposed_survey(n)
+            elif n<335:self.publish_result(n)
+            else:self.publish_result(n,screen=335 if n==335 else 340,port=n>=340)
+        def key(k,**kw):
+            kw['before_press']()
+            calls.append((k,self.flow.pending.before['seq']))
+        self.io.key_pulse.side_effect=key
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('test',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow,staged_return=True)
+        self.assertEqual(calls,[('escape',325),('escape',325)])
+        self.assertEqual([c.args[0] for c in self.visual.call_args_list],['port_candidate']*2)
+        self.io.click.assert_called_once()
+        self.assertIsNone(self.flow.pending)
+
+    def test_ambiguous_survey_during_return_allows_only_the_close_label(self):
+        def observe():
+            return self.flow.observe(self.visual,return_only=True,idle_close=True)
+        self.publish_result(323)
+        observe()
+        self.publish_result(324)
+        self.flow.guard(observe())
+        original=self.flow.pending
+        self.visual.return_value=('queue',(960,30))
+        for n in (326,327):
+            self.publish_interposed_survey(n,known=False)
+            self.assertEqual(observe(),WAIT)
+        self.visual.assert_called_once_with('survey')
+        self.visual.return_value=('dismiss_survey',(940,689))
+        self.publish_interposed_survey(328,known=False)
+        self.assertEqual(observe(),self.visual.return_value)
+        self.assertIs(self.flow.pending,original)
+        self.publish_interposed_survey(329,known=False,serial=2)
+        with self.assertRaisesRegex(RuntimeError,'context_changed'):observe()
+
+    def test_survey_close_cannot_extend_the_return_deadline(self):
+        def observe():
+            return self.flow.observe(self.visual,return_only=True,idle_close=True)
+        self.publish_result(323)
+        observe()
+        self.publish_result(324)
+        self.flow.guard(observe())
+        self.publish_interposed_survey(326)
+        observe()
+        self.publish_interposed_survey(327)
+        action=observe()
+        self.assertEqual(action,('close_survey',None))
+        self.flow.guard(action)
+        self.publish_interposed_survey(345)
+        with self.assertRaisesRegex(RuntimeError,'expired'):self.flow.recheck(action)
+        self.visual.assert_not_called()
+
     def test_port_return_does_not_accept_matchmaking_as_success(self):
         for n in (323,324):
             self.publish_result(n)
