@@ -45,6 +45,8 @@ def install_mod_files(base, *, backup_existing=True, control_mode=None):
     if mode not in ('internal','external'):raise ValueError('unknown control mode')
     files={'PnFMods/TelemetryProbe/Main.py':(src/'TelemetryProbe/Main.py').read_bytes(),
            'PnFMods/AutoTask/Main.py':(src/'AutoTask/Main.py').read_bytes()}
+    from wows_autopilot.key_settings import settings_files
+    files.update(settings_files(base))
     observer=src/'PortObserver/Main.py'
     if observer.is_file():
         files['PnFMods/PortObserver/Main.py']=observer.read_bytes()

@@ -262,7 +262,7 @@
 			</style>
 			<styleClass value="$TextDefault13NM"/>
 			<bind name="class" value="'$FontColorStrongBlueish'"/>
-			<bind name="text" value="'任务运行期间保持游戏窗口在前台并持有焦点。局外按 Insert 立即停止任务，需重新开始。'"/>
+			<bind name="text" value="'任务运行期间保持游戏窗口在前台并持有焦点。局外按 ' + (apData != null &amp;&amp; apData.toggleKey ? apData.toggleKey : 'Insert') + ' 立即停止任务，需重新开始。'"/>
 		</block>
 	</block>
 	<block>

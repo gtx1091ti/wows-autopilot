@@ -6,7 +6,7 @@ hotkey below, placed to the left of that indicator with the panel's 15 px group 
 client's own P indicator keeps its slot. It shows while automatic takeover is active:
   appear  0.35 s  icon Easing.elastic_out  {alpha 0, scale 2} -> {alpha 1, scale 1}; hotkey quad_out fade
   vanish  0.50 s  icon Easing.elastic_in   {alpha 1, scale 1} -> {alpha 0, scale 2}; hotkey elastic_in fade
-Insert, or a click on the visible icon, toggles between automatic and manual control.
+The configured key (default Insert), or a click on the visible icon, toggles between automatic and manual control.
 
 Display only: a per-pixel-alpha layered window that never activates (WS_EX_NOACTIVATE,
 MA_NOACTIVATE), sends no game input, and on any failure leaves the hotkey working without
@@ -21,9 +21,11 @@ import time
 from ctypes import wintypes as W
 from pathlib import Path
 
-TOGGLE_VK = 0x2D          # Insert: unbound in the default World of Warships layout
-TOGGLE_KEY_NAME = 'Insert'
-HOTKEY_LABEL = 'INS'
+from .operator_keys import Binding, DEFAULT_VK, cap, name
+
+TOGGLE_VK = DEFAULT_VK
+TOGGLE_KEY_NAME = name(DEFAULT_VK)
+HOTKEY_LABEL = cap(DEFAULT_VK)
 ART = Path(__file__).resolve().parents[1]/'assets/ui/13699633/gui/operator'
 
 # Client HUD geometry in 1920x1080 client pixels. Unbound constants: SLOT_SIZE 60,
@@ -91,7 +93,10 @@ class _Art:
         self.icon = Image.open(ART/'icon_auto_takeover.png').convert('RGBA')
         self.key_bg = Image.open(ART/'hotkey_background_white.png').convert('RGBA')
         self.font = ImageFont.truetype(str(ART/'Warhelios_Bold.ttf'), 14)
-        self.hotkey = self._hotkey(HOTKEY_LABEL)
+        self.set_key(DEFAULT_VK)
+
+    def set_key(self, vk):
+        self.hotkey = self._hotkey(cap(vk))
 
     def _hotkey(self, label):
         from PIL import ImageDraw
@@ -275,14 +280,14 @@ def _bgra(image):
 class OperatorControl:
     """Thread-safe auto/manual state, toggled by the hotkey or a click on the visible indicator."""
 
-    def __init__(self, game_hwnd, *, user=None, show_badge=True, toggle_vk=TOGGLE_VK, clock=time.monotonic):
+    def __init__(self, game_hwnd, *, user=None, show_badge=True, toggle_vk=TOGGLE_VK, binding_path=None, clock=time.monotonic):
         self.game_hwnd = int(game_hwnd) if game_hwnd else None
         self.user = user if user is not None else _user32()
-        self.show_badge, self.toggle_vk, self.clock = show_badge, toggle_vk, clock
+        self.show_badge, self.clock = show_badge, clock
+        self.binding = Binding(binding_path, toggle_vk, clock)
         self._lock = threading.Lock()
         self._manual = False
         self._manual_epoch = 0
-        self._key_down = False
         self._badge_hwnd = None
         self._icon_visible = False
         self.history = []
@@ -300,7 +305,8 @@ class OperatorControl:
             self._manual = not self._manual
             if self._manual:
                 self._manual_epoch += 1
-            self.history.append({'manual': self._manual, 'source': source, 'at': self.clock()})
+            self.history.append({'manual': self._manual, 'source': source, 'at': self.clock(),
+                                 'toggle_key': name(self.toggle_vk)})
             return self._manual
 
     def ownership(self):
@@ -323,12 +329,13 @@ class OperatorControl:
         foreground = int(foreground) if foreground else 0
         return foreground in {h for h in (self.game_hwnd, self._badge_hwnd) if h}
 
+    @property
+    def toggle_vk(self):
+        return self.binding.vk
+
     def poll_hotkey(self):
         """Edge-triggered toggle; ignored while another application has the foreground."""
-        down = bool(self.user.GetAsyncKeyState(self.toggle_vk) & 0x8000)
-        pressed = down and not self._key_down
-        self._key_down = down
-        if pressed and self._foreground_ok():
+        if self.binding.pressed(self.user) and self._foreground_ok():
             self.toggle('hotkey')
             return True
         return False
@@ -366,6 +373,7 @@ class OperatorControl:
         except Exception:
             pass
         art = _Art()
+        rendered_vk = DEFAULT_VK
         window = _LayeredWindow(self._click)
         self._badge_hwnd = int(window.hwnd)
         self.badge_state = 'shown'
@@ -378,6 +386,10 @@ class OperatorControl:
                     self.poll_hotkey()
                 except Exception:
                     pass
+                if rendered_vk != self.toggle_vk:
+                    rendered_vk = self.toggle_vk
+                    art.set_key(rendered_vk)
+                    last = None
                 target = not self.manual
                 if target != visible:
                     # Like the client's action="killAll": a toggle restarts the animation from its start.
@@ -410,4 +422,4 @@ class OperatorControl:
     def receipt(self):
         with self._lock:
             return {'manual': self._manual, 'toggles': list(self.history), 'badge': self.badge_state,
-                    'toggle_key': TOGGLE_KEY_NAME}
+                    'toggle_key': name(self.toggle_vk)}

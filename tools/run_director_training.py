@@ -343,7 +343,7 @@ def validate_frame(frame, capture, context=None, *, require_stopped=True):
     return identity
 
 
-# In a full match OperatorControl owns Insert. F12 and the daemon's stop
+# In a full match OperatorControl owns the takeover key. F12 and the daemon's stop
 # file still stop and release input. Standalone calibration keeps its own keys.
 AUTO_TASK_STOP = ROOT/'output/auto-task-stop.json'
 
@@ -1052,14 +1052,15 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         allow_transient_view_return=formal and os.environ.get('WOWS_AUTO_TASK')=='1',
                         resume_reader=(lambda:read(folder/'resume-input.json')) if formal else None,
                         activation_guard=guest_activation_guard if formal else None)
-                    # User 2026-12-13: a visible, clickable takeover badge and an Insert toggle between
+                    # User 2026-12-13: a visible, clickable takeover badge and a configurable toggle between
                     # automatic and manual control. Display only; it sends no game input.
                     if formal or args.full_battle:
                         try:
                             from wows_autopilot.operator_control import OperatorControl
-                            operator_control=OperatorControl(binding.hwnd).start()
+                            operator_control=OperatorControl(binding.hwnd,
+                                binding_path=SOURCE.parent/'AutoTask'/'auto-task.json').start()
                             raw_io.operator_control=operator_control
-                            emit({'kind':'operator_control_started','toggle_key':'Insert'})
+                            emit({'kind':'operator_control_started','toggle_key':operator_control.receipt()['toggle_key']})
                         except Exception as error:
                             emit({'kind':'operator_control_unavailable','error':str(error)[:200]})
                     if restore_secondary:

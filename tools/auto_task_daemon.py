@@ -10,11 +10,11 @@ for the port button and window. A task runs N battles (0 = unlimited):
   clicks "继续战斗！" on the post-battle screen / Escape menu, which queues the next battle without
   a port visit; the daemon then waits (up to the queue wait) for that battle and takes it over;
 * front-window guard (optional): while a task runs, the game window is kept foreground/focused;
-* Insert outside active play stops the task. F12 stays the hard stop;
+* The takeover key outside active play stops the task. F12 stays the hard stop;
 * outside a battle (port, queue, post-battle screens) any mouse click of the operator ("leave
   battle", or any other interactive place; input the system does not mark as injected) stops the
   task the same way (user 2026-12-13);
-  inside a battle Insert toggles control and always makes this the last match;
+  inside a battle the same key toggles control and always makes this the last match;
 * "login start": a fresh client session starts a task by itself; "exit when done": the client is
   closed after the last battle;
 * clean pipeline: after every controller run only the structured sandbox replay
@@ -285,7 +285,7 @@ class Daemon:
         self.last_status = None
         self.card_written = 0.0
         self.last_card = None
-        self.stop_keys = TaskStopKeys()
+        self.stop_keys = TaskStopKeys(STATE)
         self.last_play_state = None
         self.play_hwnd = None
         self.play_pid = None
@@ -308,7 +308,7 @@ class Daemon:
         print(json.dumps(event, ensure_ascii=False), flush=True)
 
     def outside_play(self):
-        # Read only on an Insert edge. The child named next_battle owns both
+        # Read only on a takeover edge. The child named next_battle owns both
         # the queue and the match, so its name alone cannot decide the phase.
         state=read_json(STATE)
         if (not isinstance(state,dict) or state.get('session')!=self.session
@@ -332,7 +332,7 @@ class Daemon:
         except (OSError,RuntimeError,ValueError,TypeError,KeyError):
             pass
         if self.play_hwnd is not None and user.GetForegroundWindow()!=self.play_hwnd:
-            return None  # A foreground editor's Insert is not a game takeover.
+            return None  # A foreground editor's keypress is not a game takeover.
         return False
 
     def watch_stop_keys(self):
@@ -344,12 +344,14 @@ class Daemon:
         key=self.stop_keys.consume()
         if not key:return
         self.pending_start=None
-        if key=='battle_insert' and self.task is not None:
+        if key=='battle_toggle':
+            if self.task is None:return
+            self.task.setdefault('stop_key',self.stop_keys.key_name)
             self.stop_after_battle('hotkey')
             return
-        result=('F12 硬急停：任务已停止' if key=='F12' else '已按 Insert 停止自动任务，请重新开始')
+        result=('F12 硬急停：任务已停止' if key=='F12' else '已按 %s 停止自动任务，请重新开始' % key)
         if self.task is not None:
-            intervention=dict(input='insert',phase=self.child_kind or 'port') if key=='Insert' else None
+            intervention=dict(input=key.lower(),phase=self.child_kind or 'port') if key!='F12' else None
             self.end_task(result,intervention=intervention)
         else:
             self.result=result
@@ -360,6 +362,7 @@ class Daemon:
         if self.task is None or self.task.get('stop_after_battle'):return
         # Keep the running controller and its input toggle alive. Only the
         # current task is shortened, never the user's saved task options.
+        self.task.setdefault('stop_key',self.stop_keys.key_name)
         self.task['stop_after_battle']=True
         self.task['exit_when_done']=False
         self.note('stop_after_battle',source=source)
@@ -491,7 +494,7 @@ class Daemon:
 
     def launch(self, kind):
         if self.task and self.task.get('stop_after_battle') and kind!='take_over':
-            self.end_task('已按 Insert，本局后停止自动任务')
+            self.end_task(f"已按 {self.task['stop_key']}，本局后停止自动任务")
             return
         STOP.unlink(missing_ok=True)
         WORK.mkdir(parents=True, exist_ok=True)
@@ -541,9 +544,13 @@ class Daemon:
                     control=summary.get('operator_control')
                     if kind in ('next_battle','take_over') and isinstance(control,dict):
                         toggles=control.get('toggles')
-                        if isinstance(toggles,list) and any(
-                                isinstance(t,dict) and t.get('source')=='hotkey' for t in toggles):
-                            self.stop_after_battle('controller_receipt')
+                        if isinstance(toggles,list):
+                            for toggle in toggles:
+                                if isinstance(toggle,dict) and toggle.get('source')=='hotkey':
+                                    if self.task and toggle.get('toggle_key'):
+                                        self.task.setdefault('stop_key', toggle['toggle_key'])
+                                    self.stop_after_battle('controller_receipt')
+                                    break
                 except ValueError:
                     pass
                 break
@@ -608,7 +615,7 @@ class Daemon:
             self.takeovers = MAX_TAKEOVERS_PER_BATTLE
             if self.task.get('stop_after_battle'):
                 self.dead_exit=None
-                self.end_task('已完成 %d 局，因局内按过 Insert，自动任务已停止' % self.task['completed'])
+                self.end_task('已完成 %d 局，因局内按过 %s，自动任务已停止' % (self.task['completed'],self.task['stop_key']))
                 return
             if state and self.battle_key == (state.get('session'),state.get('battle_seq')):
                 # onBattleQuit may already have fired while ResultsScreen is still on top.
@@ -618,7 +625,7 @@ class Daemon:
                               exit_game=self.task['exit_when_done'])
                 return
         if self.task.get('stop_after_battle'):
-            self.end_task('本局控制器已结束，因局内按过 Insert，不再自动接管或排队')
+            self.end_task('本局控制器已结束，因局内按过 %s，不再自动接管或排队' % self.task['stop_key'])
             return
         if code == 0 or graceful or completion in BATTLE_DONE:
             self.failures = 0
