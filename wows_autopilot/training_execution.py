@@ -678,7 +678,7 @@ class ScopedTrainingInput:
         sample=receipt['prepress_checks'][-1]
         self.gate.recorded_input('secondary_lock',secondary_target_id=permit['action']['target_id'],point=list(position),
                                  cursor_at_point=sample['cursor_at_point'],
-                                 hover_ms=CTRL_HOVER_MS,
+                                 hover_ms=CTRL_HOVER_MS,requested_hold_ms=round(1000*duration,2),
                                  screen_age_ms=round(1000*sample['screen_age_seconds'],2))
         return receipt
 

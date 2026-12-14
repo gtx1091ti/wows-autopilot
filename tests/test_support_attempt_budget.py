@@ -49,10 +49,33 @@ class SupportAttemptBudgetTests(unittest.TestCase):
         world.sequence+=1;event=support.update(world,frame,2.)[0]
         self.assertTrue(event['early_retry'])
         self.assertIsNone(proposal(2.))
-        self.assertEqual(proposal(2.5)['target_id'],2)
+        retry=proposal(2.5)
+        self.assertEqual(retry['target_id'],2)
+        self.assertEqual(support.marker_hold_seconds(retry,world,2.),.04)
+        world.sequence+=1
+        self.assertEqual(support.marker_hold_seconds(retry,world,2.5),.125)
+        self.assertEqual(support.marker_hold_seconds(dict(retry,target_id=3),world,2.5),.04)
+        self.assertEqual(support.marker_hold_seconds(retry,world,4.1),.04)
         target.secondary_priority=True
         world.sequence+=1;support.update(world,frame,2.6)
         self.assertIsNone(proposal(2.6))
+        self.assertEqual(support.marker_hold_seconds(retry,world,2.6),.04)
+
+    def test_timeout_or_next_battle_does_not_extend_click(self):
+        support,world,frame=self.fixture()
+        action=dict(kind='secondary_lock',target_id=2,camera_view='wide')
+        support.update(world,frame,0)
+        support.submitted(action,world,0)
+        world.sequence+=1
+        event,=support.update(world,frame,3.1)
+        self.assertFalse(event['confirmed'])
+        self.assertFalse(event['early_retry'])
+        world.sequence+=1
+        self.assertEqual(support.marker_hold_seconds(action,world,3.6),.04)
+        support.last_marker_miss=(2,world.sequence-1,3.1)
+        world.battle_serial+=1
+        support.update(world,frame,3.6)
+        self.assertIsNone(support.last_marker_miss)
 
     def test_failed_secondary_target_does_not_consume_another_targets_budget(self):
         support,world,frame=self.fixture();world.consumables=[]

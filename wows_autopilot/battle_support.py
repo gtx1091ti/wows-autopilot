@@ -16,6 +16,7 @@ class BattleSupport:
         if type(max_attempts_per_state) is not int or not 1<=max_attempts_per_state<=5:raise ValueError('bounded support attempts required')
         self.secondary_range=secondary_range;self.dwell=dwell;self.context=None
         self.pending={};self.suppressed_until={};self.confirmed_target=None;self.lock_since=0
+        self.last_marker_miss=None
         self.max_attempts_per_state=max_attempts_per_state;self.attempts={};self.attempt_expiry={}
         self.allowed_kinds=frozenset(('secondary_lock','consumable') if allowed_kinds is None else allowed_kinds)
         if not self.allowed_kinds<={'secondary_lock','consumable'}:raise ValueError('unknown support input kind')
@@ -26,9 +27,19 @@ class BattleSupport:
         if token in CONSUMABLES:return (token,self.consumables.get(CONSUMABLES[token][0],{}).get('num',0))
         return (token,target_id,view)
 
+    def marker_hold_seconds(self,action,world,now):
+        """Choose dwell for an already authorized click. Never schedule a retry."""
+        miss=self.last_marker_miss
+        if (miss is not None and self.context==(world.source_session,world.battle_serial)
+                and action['target_id']==miss[0] and world.sequence>miss[1]
+                and 0<=now-miss[2]<=SECONDARY_RETRY_SECONDS):
+            return .125
+        return .04
+
     def update(self,world,frame,now):
         context=(world.source_session,world.battle_serial)
         if context!=self.context:
+            self.last_marker_miss=None
             self.pending.clear();self.suppressed_until.clear();self.attempts.clear();self.attempt_expiry.clear();self.confirmed_target=None;self.context=context
         own=next(s for s in world.ships if s.own)
         self.consumables={v['icon']:v for v in world.consumables}
@@ -42,6 +53,8 @@ class BattleSupport:
         if target!=self.confirmed_target:
             self.confirmed_target=target;self.lock_since=now
             if target is not None:
+                if self.last_marker_miss and self.last_marker_miss[0]==target:
+                    self.last_marker_miss=None
                 for key in list(self.attempts):
                     if key[:2]==('secondary_lock',target):self.attempts.pop(key)
         for name,(icon,_) in CONSUMABLES.items():
@@ -74,6 +87,9 @@ class BattleSupport:
             if confirmed or negative or now-pending['time']>=3:
                 event={'action':action,'confirmed':confirmed,'sequence':world.sequence}
                 if action['kind']=='secondary_lock':
+                    # Two distinct negative samples are affirmative evidence.
+                    # A timeout, lost visibility or ambiguous receipt is not.
+                    self.last_marker_miss=(action['target_id'],world.sequence,now) if negative and not confirmed else None
                     event.update(negative_samples=pending.get('negatives',0),early_retry=negative,
                                  ack_elapsed_s=now-pending['time'])
                 if pending.get('consumable_binding'):event.update(consumable_confirmation=proof,effect_verified=False)
@@ -148,5 +164,6 @@ class BattleSupport:
         charges=self.consumables.get(CONSUMABLES[token][0],{}).get('num',0) if token in CONSUMABLES else 0
         self.attempts[attempt_key]=self.attempts.get(attempt_key,0)+1;self.attempt_expiry.pop(attempt_key,None)
         self.pending[token]={'action':action,'sequence':world.sequence,'time':now,'charges':charges,'attempt_key':attempt_key}
+        if token=='secondary_lock':self.last_marker_miss=None
         if action.get('kind')=='consumable' and action.get('consumable_binding'):
             self.pending[token]['consumable_binding']=deepcopy(action['consumable_binding'])

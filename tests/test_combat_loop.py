@@ -90,6 +90,24 @@ class CombatLoopTests(unittest.TestCase):
         decision=self.c.prepare(self.f,0,self.now)
         self.assertEqual(decision['auxiliary']['kind'],'secondary_lock')
 
+    def test_only_fresh_retry_after_two_explicit_negatives_extends_hold(self):
+        io=FakeInput()
+        io.click=lambda point,ctrl,duration:io.actions.append((ctrl,duration))
+        first=self.c.prepare(self.f,0,self.now)
+        self.c.execute(first,io,0)
+        target=first['auxiliary']['target_id']
+        self.f['components']['visible_entities'][str(target)]['target']['atbaPriorityTarget']=False
+        for now in (.5,1.,1.5):
+            self.f['sequence']+=1
+            self.f['game_clock']+=.5
+            decision=self.c.prepare(self.f,now,self.now)
+            if now<1.5:
+                self.assertIsNone(decision['auxiliary'])
+        self.assertEqual(decision['auxiliary']['target_id'],target)
+        self.c.execute(decision,io,1.5)
+        self.assertEqual(io.actions,[(True,.04),(True,.125)])
+        self.assertIsNone(self.c.support.last_marker_miss)
+
     def test_unconfirmed_consumable_is_not_repeated_or_reported_as_success(self):
         self.f['own_ship']['status']={'flooding':True}
         d=self.c.prepare(self.f,0,self.now);self.assertEqual(d['auxiliary']['name'],'damage_control')

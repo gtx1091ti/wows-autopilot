@@ -73,6 +73,7 @@ class SecondaryTrainingExecutionTests(unittest.TestCase):
             receipt=f.gate.input_events[-1]
             self.assertIs(receipt['cursor_at_point'],match)
             self.assertEqual(receipt['hover_ms'],35)
+            self.assertEqual(receipt['requested_hold_ms'],40)
             self.assertTrue(receipt['input_inserted'])
             self.assertNotIn('confirmed',receipt)
             self.assertAlmostEqual(receipt['screen_age_ms'],75)
@@ -185,6 +186,19 @@ class SecondaryTrainingExecutionTests(unittest.TestCase):
         f=self.fixture();self.authorize(f);f.clock.callback=f.raw.stop
         with self.assertRaisesRegex(RuntimeError,'input stopped'):f.io.click(f.action['point'],ctrl=True)
         self.assertTrue(f.raw.cancel.is_set());self.assertEqual(f.raw.held,[])
+        self.assertEqual(f.scope.budget['reserved']['secondary_locks'],1)
+
+    def test_extended_hold_interrupt_releases_both_keys_without_extra_input(self):
+        f=self.fixture();self.authorize(f)
+        start=f.clock.now
+        def interrupt():
+            if f.clock.now-start>=.15:f.raw.stop()
+        f.clock.callback=interrupt
+        with self.assertRaisesRegex(RuntimeError,'input stopped'):
+            f.io.click(f.action['point'],ctrl=True,duration=.125)
+        self.assertEqual(f.backend.events,[('key_down','ctrl'),('move_absolute',2000,950),
+            ('mouse_down','left'),('mouse_up','left'),('key_up','ctrl')])
+        self.assertEqual(f.raw.held,[])
         self.assertEqual(f.scope.budget['reserved']['secondary_locks'],1)
 
     def test_secondary_budget_is_bounded_and_not_refunded(self):

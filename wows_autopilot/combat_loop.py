@@ -718,7 +718,8 @@ class CombatLoop:
         try:
             if self.main_executor is not None and action['kind']=='camera_track':
                 self.main_executor.interrupt('other input owner: '+action['kind'])
-            if action['kind']=='secondary_lock':io.click(action['point'],ctrl=True,duration=.04)
+            if action['kind']=='secondary_lock':
+                io.click(action['point'],ctrl=True,duration=self.support.marker_hold_seconds(action,world,now))
             elif action['kind']=='camera_track':io.aim_step(*action['delta'])
             elif action['kind']=='navigation' and self.independent_controls and plan['navigation_validation'].get('authorized_axis_keys'):
                 retry=bool('w' in action['keys'] and current.telegraph==0 and self.feedback.departure_open
