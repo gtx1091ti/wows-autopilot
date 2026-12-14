@@ -4,6 +4,14 @@ from wows_autopilot.target_acquisition import TargetAcquisition
 
 
 class TargetAcquisitionTests(unittest.TestCase):
+    def test_rounded_scope_capture_keeps_logical_gain_on_both_axes(self):
+        stage=self.frame['components']['global']['stage'][0]['data']
+        stage.update(width=853,height=640,widthNotScaled=1280,heightNotScaled=960,scale=1.5)
+        self.camera['frustumAngle']=.138*3/4
+        self.acq.observe(self.world,self.frame,7,self.reply(506.5,340),None,self.io,100.,0.)
+        self.assertEqual(self.acq.route,'scope_body_capture')
+        self.assertEqual(self.acq.events[-1]['counts'],(135.,67.5))
+
     def test_confirmed_wide_lock_without_projection_cannot_wait_twenty_seconds(self):
         from wows_autopilot.target_acquisition import TargetLockTimeout
         self.camera.update(isBinocular=False,frustumAngle=1.24)

@@ -34,6 +34,37 @@ def synthetic_pose(w,h,*,angle,vertical):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_render_aspect_with_rounded_stage_and_original_zoom_guard(self):
+        ref=json.loads((ROOT/'output/scope-camera-response-reference.json').read_bytes())
+        recovered=0
+        for width,height in SIZES+((1280,960),(1440,900),(1320,880)):
+            if width/height>1.8:
+                continue
+            angle=.1380957507779712*width/height*9/16
+            for k in SCALES:
+                with self.subTest(client=(width,height),scale=k):
+                    size=round(width/k),round(height/k)
+                    stage=dict(width=size[0],height=size[1],widthNotScaled=width,heightNotScaled=height,scale=k)
+                    result=scope_pixels_per_count(size,angle,ref,stage_metadata=stage)
+                    try:
+                        previous=scope_pixels_per_count(size,angle,ref)
+                    except ValueError:
+                        recovered+=1
+                        self.assertEqual(result,tuple(g*size[1]/1080 for g in ref['pixels_per_count']))
+                    else:
+                        self.assertEqual(result,previous)
+                    with self.assertRaisesRegex(ValueError,'magnification'):
+                        scope_pixels_per_count(size,angle*1.01,ref,stage_metadata=stage)
+        self.assertEqual(recovered,20)
+
+    def test_rounded_aspect_needs_complete_consistent_metadata(self):
+        stage=dict(width=853,height=640,widthNotScaled=1280,heightNotScaled=960,scale=1.5)
+        ref=json.loads((ROOT/'output/scope-camera-response-reference.json').read_bytes())
+        for bad in ({'scale':True},{'scale':1.51},{'width':852},{'heightNotScaled':None},
+                    {'widthNotScaled':1280.01},{'heightNotScaled':959},{'scale':float('nan')}):
+            with self.subTest(bad=bad),self.assertRaisesRegex(ValueError,'magnification'):
+                scope_pixels_per_count((853,640),.10357181539848881,ref,stage_metadata=dict(stage,**bad))
+
     def test_reported_angles_after_live_window_changes(self):
         # Client 13699633. Unanimated HUD observations in a single session.
         # This checks the reported FOV encoding, not mouse sensitivity.

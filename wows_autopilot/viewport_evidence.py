@@ -5,7 +5,7 @@ from collections import deque
 import numpy as np
 
 from .projection_geometry import calibrate_camera
-from .viewport_contract import ClientRect
+from .viewport_contract import ClientRect, projection_stage_matches
 
 
 def _check(points, size, origin, angle, wide):
@@ -25,7 +25,7 @@ def _check(points, size, origin, angle, wide):
                 max_error_ui=float(pose['maximum_error_ui_pixels']))
 
 
-def compare_views(projection, client_size, content_rect):
+def compare_views(projection, client_size, content_rect, *, mapping=None):
     """Compare two centered view hypotheses with a full-client HUD.
 
     A consistent fit only establishes geometric compatibility. Even a unique
@@ -50,14 +50,19 @@ def compare_views(projection, client_size, content_rect):
     if not all(type(i) in (int,float) and isfinite(i) and i>0 for i in (sw,sh,k)):
         raise ValueError('invalid stage')
     if abs(sw*k-w)>.01 or abs(sh*k-h)>.01:
-        raise ValueError('comparison requires full-client HUD')
+        if not (mapping and mapping.get('logical_size_rounded') is True
+                and mapping.get('state')=='verified_stage_client_mapping'
+                and mapping.get('hud_rect_px')==(0,0,w,h)
+                and projection_stage_matches(stage,mapping)):
+            raise ValueError('comparison requires full-client HUD')
     angle=camera['frustumAngle']
     wide=not camera['isBinocular']
     points=projection['points']
     fits={'full':_check(points,(sw,sh),(0,0),angle,wide)}
     if (left,top,right,bottom)!=(0,0,w,h):
-        fits['content']=_check(points,(content_rect.width/k,content_rect.height/k),
-                               (left/k,top/k),angle,wide)
+        kx,ky=w/sw,h/sh
+        fits['content']=_check(points,(content_rect.width/kx,content_rect.height/ky),
+                               (left/kx,top/ky),angle,wide)
     matched=[name for name,row in fits.items() if row['consistent']]
     return dict(state=matched[0] if len(matched)==1 else ('ambiguous' if matched else 'inconsistent'),
                 fits=fits,mode='wide' if wide else 'scope',inputs_allowed=False)
@@ -89,9 +94,9 @@ class ViewportEvidence:
             if defer:
                 # Projection observations are immutable after publication. Do not
                 # hold the callback packet or run a geometry fit on the UI thread.
-                self.pending.append((dict(target_reference=ref,points=projection['points']),frame,w,h))
+                self.pending.append((dict(target_reference=ref,points=projection['points']),frame,w,h,mapping.copy()))
                 return None
-            return self._review(projection,frame,w,h)
+            return self._review(projection,frame,w,h,mapping)
         except (KeyError,IndexError,TypeError,ValueError):
             return None
 
@@ -101,12 +106,12 @@ class ViewportEvidence:
             if result is not None:yield result
 
     @staticmethod
-    def _review(projection,frame,w,h):
+    def _review(projection,frame,w,h,mapping):
         try:
             cw,ch=min(w,round(h*16/9)),min(h,round(w*9/16))
             if max(w-cw,h-ch)<16:cw,ch=w,h
             candidate=ClientRect((w-cw)//2,(h-ch)//2,cw,ch)
-            result=compare_views(projection,(w,h),candidate)
+            result=compare_views(projection,(w,h),candidate,mapping=mapping)
             ref=projection['target_reference']
             return dict(kind='viewport_projection_review',source_frame=frame,
                         reported_angle=ref['camera']['frustumAngle'],

@@ -12,6 +12,37 @@ from wows_autopilot.windows_input import WindowBinding
 ROOT=Path(__file__).resolve().parents[1]
 
 class RuntimeViewportTests(unittest.TestCase):
+    def test_first_binocular_observation_in_short_callback_uses_full_stage(self):
+        runtime,frame,ref=self.fixture((1280,960),(853,640,1.5))
+        short=copy.deepcopy(frame['components'])
+        short['global']['camera'][0]['data']['frustumAngle']=.10357181539848881
+        full=frame['components']['global']
+        full['stage'][0]['data'].update(widthNotScaled=1280,heightNotScaled=960)
+        full['camera'][0]['data']['isAnimating']=True
+        runtime.frame=frame
+        runtime.require_viewport_binding=True
+        runtime.map_calibrator=None
+        runtime._observe_viewport(frame)
+        self.assertIsNone(runtime._scope_response_signature)
+        reply={'source_frame':1,'own_weapon':{'components':short}}
+        runtime.exchange=NS(pending={'request':{}},accept=Mock(return_value=reply))
+        self.assertIs(runtime._accept_projection({},1),reply)
+        self.assertEqual(runtime.actor.cadence.trajectory.scale,tuple(g*640/1080 for g in ref['pixels_per_count']))
+
+    def test_rounded_scope_uses_verified_stage_and_keeps_cache(self):
+        runtime,frame,ref=self.fixture((1280,960),(853,640,1.5))
+        stage=frame['components']['global']['stage'][0]['data']
+        stage.update(widthNotScaled=1280,heightNotScaled=960)
+        frame['components']['global']['camera'][0]['data']['frustumAngle']=.10357181539848881
+        runtime._observe_viewport(frame)
+        self.assertEqual(runtime.actor.cadence.trajectory.scale,tuple(g*640/1080 for g in ref['pixels_per_count']))
+        frame['sequence']+=1
+        with patch('wows_autopilot.combat_runtime.scope_pixels_per_count',side_effect=AssertionError):
+            runtime._observe_viewport(frame)
+        stage['widthNotScaled']=1279
+        with self.assertRaisesRegex(ValueError,'unscaled'):
+            runtime._observe_viewport(frame)
+
     def fixture(self,client=(1920,1080),stage=(1920,1080,1)):
         reference=json.loads((ROOT/'output/scope-camera-response-reference.json').read_text())
         runtime=CombatRuntime.__new__(CombatRuntime)

@@ -8,6 +8,30 @@ from wows_autopilot.viewport_evidence import compare_views, ViewportEvidence
 
 
 class ViewEvidenceTests(unittest.TestCase):
+    def test_rounded_short_stage_requires_verified_full_mapping_at_capture_time(self):
+        projection,rect=self.embedded((1920,1200),wide=False)
+        stage=projection['target_reference']['stage']
+        client=(1920,1200)
+        # A non-integral scale makes 1920 x 1200 correspond to 1097 x 686.
+        stage.update(width=1097,height=686,scale=1.75)
+        for point in projection['points']:
+            pos=point['screen']['position']
+            pos.update(x=pos['x']*1097/1536,y=pos['y']*686/960)
+        with self.assertRaises(ValueError):
+            compare_views(projection,client,rect)
+        mapping=dict(client_width_px=1920,client_height_px=1200,hud_rect_px=(0,0,1920,1200),
+                     stage_width_ui=1097,stage_height_ui=686,ui_to_client_scale=1.75,
+                     state='verified_stage_client_mapping',logical_size_rounded=True)
+        reader=ViewportEvidence()
+        reader.observe(dict(projection=projection,source_frame=7),mapping,defer=True)
+        mapping['stage_width_ui']=1098
+        with self.assertRaises(ValueError):
+            compare_views(projection,client,rect,mapping=mapping)
+        result,=reader.drain()
+        self.assertEqual(result['source_frame'],7)
+        self.assertFalse(result['inputs_allowed'])
+        self.assertTrue(result['fits']['content']['consistent'])
+
     def embedded(self, client_size, *, wide):
         w,h=client_size
         k=1.25

@@ -34,11 +34,33 @@ def wide_mouse_counts(error_pixels,stage_size,frustum_angle,calibration):
     return tuple(result)
 
 
-def scope_pixels_per_count(stage_size,frustum_angle,reference):
+def _rounded_stage_matches(stage, size, angle, original, fov):
+    """A second aspect hypothesis only for independently known stage rounding."""
+    if not isinstance(stage,dict) or (stage.get('width'),stage.get('height'))!=tuple(size):
+        return False
+    w,h,k=(stage.get(key) for key in ('widthNotScaled','heightNotScaled','scale'))
+    if any(type(v) not in (float,int) or not isfinite(v) or v<=0 for v in (w,h,k)):
+        return False
+    if not float(w).is_integer() or not float(h).is_integer():
+        return False
+    rounded=False
+    for logical,physical in zip(size,(w,h)):
+        if abs(logical*k-physical)<=.01:
+            continue
+        if not float(logical).is_integer() or abs(logical-physical/k)>.5:
+            return False
+        rounded=True
+    # Same linear aspect encoding as the measured 4:3 and 16:10 views.
+    ratio=w*original[1]/(h*original[0])
+    return rounded and isclose(angle/ratio,fov,rel_tol=5e-5,abs_tol=1e-9)
+
+
+def scope_pixels_per_count(stage_size,frustum_angle,reference,*,stage_metadata=None):
     """Rescale a reviewed scope gain in UI units at the SAME magnification.
 
     This is a same-native-sensitivity transfer hypothesis, not a live viewport
-    calibration. Physical client/window pixels do not enter the calculation.
+    calibration. Unscaled dimensions can disambiguate a rounded logical
+    aspect, but gain is always calculated in logical units.
     Both axes use the horizontal-FOV focal length (square UI pixel model), so
     changing height alone moves the principal point, not the vertical gain.
     A different scope FOV may change native zoom sensitivity and is rejected.
@@ -61,6 +83,8 @@ def scope_pixels_per_count(stage_size,frustum_angle,reference):
         if isclose(scaled,fov,rel_tol=5e-5,abs_tol=1e-9):
             return tuple(g*stage_size[1]/original[1] for g in gains)
         if not isclose(frustum_angle,horizontal,rel_tol=5e-5,abs_tol=1e-9):
+            if _rounded_stage_matches(stage_metadata,stage_size,frustum_angle,original,fov):
+                return tuple(g*stage_size[1]/original[1] for g in gains)
             raise ValueError('scope FOV differs from reviewed magnification; native zoom sensitivity unknown')
     current_focal=stage_size[0]/(2*tan(frustum_angle/2))
     reference_focal=original[0]/(2*tan(fov/2))
