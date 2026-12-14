@@ -63,7 +63,7 @@ def stage(args):
     else:fields.update(host.next_battle_fields(paused,capture))
     fields.update(revision=capture,include_diagnostics=False,include_port_progress=False,inspect_ship_motion=False,
         enable_projection_queries=True,enable_fast_projection=True,include_projection_map_positions=True,
-        sample_own_positions_60hz=True,
+        sample_own_positions_60hz=True,enable_marker_feedback=not args.no_secondary,
         trace_limit=0,record_battle_journal=True,capture_feedback_events=True,capture_limits=plan['capture_limits'])
     path=ROOT/'output/asymmetric-battle-fields.json'
     path.write_text(json.dumps(fields,indent=2),encoding='utf8')

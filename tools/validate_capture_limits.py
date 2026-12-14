@@ -11,6 +11,7 @@ from test_battle_journal_probe import JournalProbeTests
 from test_projection_map_probe import ProjectionMapProbeTests
 from test_own_weapon_ranges import OwnRangeProbeTests
 from test_probe_feedback_events import ProbeFeedbackTests
+from test_marker_probe import MarkerProbeTests
 
 def main():
     names=[name for name in unittest.defaultTestLoader.getTestCaseNames(TelemetryProbeTests)
@@ -21,7 +22,7 @@ def main():
     suite.addTest(ProjectionProbeTests('test_fast_projection_does_not_resample_full_battle_and_honors_pause'))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(DirectMotionProbeTests))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FullBattleCaptureTests))
-    added_cases=(AsymmetricCaptureTests,JournalProbeTests,ProjectionMapProbeTests,OwnRangeProbeTests,ProbeFeedbackTests)
+    added_cases=(AsymmetricCaptureTests,JournalProbeTests,ProjectionMapProbeTests,OwnRangeProbeTests,ProbeFeedbackTests,MarkerProbeTests)
     for case in added_cases:suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(case))
     result=unittest.TextTestRunner(verbosity=1).run(suite)
     report={'source_sha256':hashlib.sha256((ROOT/'sandbox/TelemetryProbe/Main.py').read_bytes()).hexdigest(),

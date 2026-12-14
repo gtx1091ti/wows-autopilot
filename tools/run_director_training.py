@@ -610,6 +610,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     raw_io = BoundedInput(Win32Backend(binding, stop_on_escape=not (formal or args.full_battle)), independent_pulses=formal or args.torpedo_slot_trial or args.helm_only)
     viewport=ViewportRefresh(binding,capture) if formal else None
     raw_io.backend.watch_viewport=bool(viewport)
+    if formal and args.secondary:
+        from wows_autopilot.marker_feedback import MarkerFeedback
+        raw_io.marker_feedback_factory=lambda gate,target:MarkerFeedback(SOURCE/'marker-live.json',capture,gate,target)
     motion_bundle = None
     runtime = provider = scope = gate = actor = io = None
     context = None

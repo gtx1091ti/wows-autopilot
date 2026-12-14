@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from diagnostics.marker_feedback import MarkerFeedback
+from wows_autopilot.marker_feedback import MarkerFeedback
 from tests import test_secondary_training_execution as fixtures
 
 
@@ -14,7 +14,8 @@ class MarkerFeedbackTests(unittest.TestCase):
         self.path=Path(folder.name)/'live.json'
         self.f=fixtures.SecondaryTrainingExecutionTests().fixture()
         self.run='7'*32
-        self.idle=dict(schema=1,run=self.run,seq=1,ui=None)
+        self.idle=dict(schema=1,run=self.run,seq=1,ui=None,session=self.f.world.source_session,
+                       battle_serial=self.f.world.battle_serial)
         self.path.write_text(json.dumps(self.idle))
         self.ui=dict(geometry='observed',stage=[1920,1080],over_gui=False,
                      selectedMouseHandler=[],nearest=[dict(id=21,dx=.1,dy=-25.2)])
@@ -23,7 +24,7 @@ class MarkerFeedbackTests(unittest.TestCase):
     def test_only_current_activation_same_marker_and_stage_can_defer_release(self):
         reader=MarkerFeedback(self.path,self.run,self.f.gate,21)
         self.assertEqual(reader.evaluate(self.packet,100.115),'pending')
-        for fields in (dict(seq=1),dict(start=100.02),dict(t=100.04),dict(t=100.2),
+        for fields in (dict(seq=1),dict(session='old'),dict(battle_serial=10),dict(start=100.02),dict(t=100.04),dict(t=100.2),
                        dict(start=99),dict(ui=None)):
             self.assertNotEqual(reader.evaluate(dict(self.packet,**fields),100.115),'pending')
         for change in (dict(over_gui=True),dict(stage=[1440,900]),dict(nearest=[]),

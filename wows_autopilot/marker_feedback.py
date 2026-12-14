@@ -1,4 +1,4 @@
-"""Single-match experiment. A hover observation may extend one existing hold only."""
+"""Read-only UI feedback. A hover observation may extend one existing hold only."""
 import json
 from math import isfinite
 
@@ -29,18 +29,24 @@ class MarkerFeedback:
         stage = gate.frame['components']['global']['stage'][0]['data']
         self.stage = [stage['width'], stage['height']]
         packet = read_packet(path, run)
-        self.baseline = packet['seq'] if packet and packet.get('ui', False) is None else None
+        self.context = (gate.world.source_session, gate.world.battle_serial)
+        self.baseline = packet['seq'] if (packet and self.matches(packet) and packet.get('ui', False) is None
+                                          and packet.get('start') is None) else None
         self.armed = gate.times()['now_game']
         self.episode = None
         self.status = 'unobserved'
         self.samples = 0
 
+    def matches(self, packet):
+        return ((packet.get('session'),packet.get('battle_serial')) == self.context
+                and type(packet.get('battle_serial')) is int)
+
     def evaluate(self, packet, now):
-        if self.baseline is None or packet is None or packet['seq'] <= self.baseline:
+        if self.baseline is None or packet is None or not self.matches(packet) or packet['seq'] <= self.baseline:
             return 'unavailable'
         start, stamp, ui = packet.get('start'), packet.get('t'), packet.get('ui')
         # Same Ctrl episode, post-move data only. Never follow a new activation.
-        if not (_number(start) and _number(stamp) and self.armed-.020 <= start <= self.armed+.055
+        if not (_number(start) and _number(stamp) and self.armed-.020 <= start <= self.armed+.080
                 and start <= stamp and stamp >= self.armed+.04 and -.010 <= now-stamp <= .040
                 and self.armed <= now <= self.armed+.245):
             return 'stale'

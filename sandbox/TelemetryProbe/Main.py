@@ -17,6 +17,7 @@ MOTION_PROBE_ENABLED = [False]
 MOTION_PROBE_HISTORY = {}
 PROJECTION_ENABLED = [False]
 FAST_PROJECTION_ENABLED = [False]
+MARKER_FEEDBACK = [None]
 OWN_MOTION_ENABLED = [False]
 OWN_MOTION = {'next':None, 'last':None, 'rows':[], 'ticks':0, 'missed':0, 'errors':0}
 PROJECTION_MAP_POSITIONS_ENABLED = [False]
@@ -220,6 +221,11 @@ def refresh_field_config():
     MOTION_PROBE_ENABLED[0] = config.get('inspect_ship_motion') is True
     PROJECTION_ENABLED[0] = config.get('enable_projection_queries') is True
     FAST_PROJECTION_ENABLED[0] = config.get('enable_fast_projection') is True and PROJECTION_ENABLED[0]
+    if (config.get('enable_marker_feedback') is True and FAST_PROJECTION_ENABLED[0]
+            and (CAPTURE_LIMITS[0] or {}).get('purpose') == 'asymmetric_battle'):
+        MARKER_FEEDBACK[0] = dict(run=CAPTURE_LIMITS[0]['id'], seq=0, start=None, next=0., errors=0)
+    else:
+        MARKER_FEEDBACK[0] = None
     OWN_MOTION_ENABLED[0] = (config.get('sample_own_positions_60hz') is True and
         (CAPTURE_LIMITS[0] or {}).get('purpose') in ('asymmetric_battle','full_battle_training'))
     map_positions = config.get('include_projection_map_positions') is True and PROJECTION_ENABLED[0]
@@ -1139,6 +1145,75 @@ def fast_own_weapon_snapshot(projection, projection_tick):
     return result
 
 
+def marker_ui(mouse):
+    # Use only this callback's visible, living entities, never the full-frame cache.
+    c = constants.UiComponents
+    stages = dataHub.getEntityCollections('stage')
+    if not stages or len(stages) != 1:return None
+    stage = stages[0][c.stage]
+    x, y, w, h = mouse.x, mouse.y, stage.width, stage.height
+    if (mouse.overGUI not in (0, False) or not (0 <= x < w and 0 <= y < h)):
+        return None
+    selected = dataHub.getEntityCollections('selectedMouseHandler')
+    positions = dataHub.getEntityCollections('screenPosition')
+    ships = battle.getAllShips()
+    if (selected is None or len(selected)>1 or not positions or len(positions)>256
+            or not ships or len(ships)>64):
+        return None
+    visible = set(s.uiId for s in ships if s.isAlive() and type(s.uiId) in (int,long) and s.uiId>0)
+    if selected and selected[0].id not in visible:return None
+    near = []
+    for entity in positions:
+        if entity.id not in visible:continue
+        screen = entity[c.screenPosition]
+        if screen.behindCamera not in (0, False) or screen.extended not in (0, False):continue
+        u, v = screen.position.x, screen.position.y
+        if not (0<=u<w and 0<=v<h):continue
+        dx, dy = x-u, y-v
+        if abs(dx)<=6 and abs(dy+25)<=6:
+            near.append(dict(id=entity.id,dx=round(dx,2),dy=round(dy,2)))
+            if len(near)>3:return None
+    return dict(stage=[w,h],over_gui=False,geometry='observed',nearest=near,
+                selectedMouseHandler=[s.id for s in selected])
+
+
+def marker_tick(now):
+    state = MARKER_FEEDBACK[0]
+    if (not state or not ALIVE[0] or CAPTURE_STARTED[0] is None or TERMINAL_STARTED[0] is not None
+            or state['run'] != (CAPTURE_LIMITS[0] or {}).get('id') or now<state['next']):
+        return
+    try:
+        # One status check per fast projection interval at rest. While the UI
+        # cursor is active, observe at most 360 ms and overwrite a single slot.
+        state['next'] = now+.05
+        rows = dataHub.getEntityCollections('mouse')
+        if not rows or len(rows)!=1:return
+        mouse = rows[0][constants.UiComponents.mouse]
+        if mouse.active not in (0,1,False,True):return
+        ui = None
+        if mouse.active:
+            if state['start'] is None:state['start'] = now
+            if now-state['start']>.36:return
+            state['next'] = now+.009
+            ui = marker_ui(mouse)
+        elif state['start'] is None and state['seq']:
+            return
+        else:
+            state['start'] = None
+        state['seq'] += 1
+        if state['seq']>1024:
+            MARKER_FEEDBACK[0] = None
+            return
+        if capture_expired() or utils.isFile(ROOT+'/pause.json'):return
+        write_probe_json('marker-live.json',dict(schema=1,run=state['run'],seq=state['seq'],
+                         session=SESSION,battle_serial=BATTLE_SERIAL[0],start=state['start'],t=now,ui=ui))
+    except Exception:
+        # Optional UI evidence must never stop the main sampler.
+        state['errors'] += 1
+        state['next'] = now+.5
+        if state['errors']>=3:MARKER_FEEDBACK[0] = None
+
+
 def fast_projection_tick(now):
     if TERMINAL_STARTED[0] is not None:return
     if not FAST_PROJECTION_ENABLED[0] or CAPTURE_STARTED[0] is None:
@@ -1552,6 +1627,7 @@ def tick(*args):
         fast_projection_tick(now)
         if not ALIVE[0]:return
         if terminal_tick():return
+        if MARKER_FEEDBACK[0] is not None:marker_tick(now)
         if now >= LAST_TICK[0] and now - LAST_TICK[0] < .5:
             return
         LAST_TICK[0] = now
@@ -1884,6 +1960,7 @@ def idle_fields():
 
 
 def reset_capture_state():
+    MARKER_FEEDBACK[0] = None
     OWN_MOTION_ENABLED[0]=False
     take_motion_batch()
     OWN_MOTION.update(last=None,next=None)
