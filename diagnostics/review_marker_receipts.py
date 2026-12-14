@@ -9,6 +9,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wows_autopilot.sandbox_replay_codec import iter_frames
 
+# Nominal Ctrl tail after LMB up in BoundedInput.click. The replay records
+# completion, not individual transitions. This is a comparison window only.
+CTRL_TAIL_MS = 25
+
 
 def episodes(report):
     if (report.get('schema') != 1 or report.get('clock') != 'game_seconds'
@@ -53,21 +57,37 @@ def classify(group, target, end):
                 offsets.append(dict(ms=round(1000*(row['t']-end), 1),
                                     dx=item['dx'], dy=item['dy'],
                                     centered=item.get('centered'), radius=item.get('radius')))
+    if selected:
+        timing = ('before_tail' if selected[0] <= end-CTRL_TAIL_MS/1000
+                  else 'in_tail' if selected[0] <= end else 'after_end')
+    else:
+        timing = 'not_observed' if readable == len(group) else 'unknown'
     return dict(samples=len(group), offsets=offsets, selected_samples=len(selected) if readable else None,
+                first_hover=timing, readable_samples=readable,
                 other_samples=len(other) if readable else None,
                 first_selected_ms=round(1000*(selected[0]-end), 1) if selected else None,
                 gui_samples=sum(row['ui'].get('over_gui') is True for row in group))
 
 
-def review(frames, report):
-    groups = episodes(report)
+def review(frames, report=None):
+    groups = episodes(report) if report is not None else []
     attempts = []
-    pending = {}
+    receipts = {}
+    displays = {}
     seen = set()
     for frame in frames:
         for event in frame.get('operations', []):
             kind = event.get('kind')
-            if kind == 'secondary_lock' and event.get('input_inserted') is True:
+            seq = event.get('source_frame')
+            if kind in ('viewport_mapping_verified', 'viewport_suspended',
+                        'projection_viewport_mismatch', 'viewport_rebound'):
+                if type(seq) is int:
+                    keys = ('width', 'height') if kind == 'viewport_rebound' else ('client_width_px', 'client_height_px')
+                    size = tuple(event.get(k) for k in keys)
+                    valid = (kind in ('viewport_mapping_verified', 'viewport_rebound')
+                             and all(type(v) is int and v > 0 for v in size))
+                    displays[seq] = size if valid else None
+            elif kind == 'secondary_lock' and event.get('input_inserted') is True:
                 ident = event['secondary_target_id']
                 end = event['now_game']
                 seq = event['observed_sequence']
@@ -76,13 +96,36 @@ def review(frames, report):
                 seen.add((ident, seq, end))
                 item = dict(frame=seq, id=ident, end=end, os_cursor=event.get('cursor_at_point'),
                             age_ms=event.get('screen_age_ms'), acknowledged=None)
-                pending[ident] = item
                 attempts.append(item)
             elif kind == 'secondary_marker_receipt':
-                item = pending.get(event.get('target_id'))
-                if item and item['frame'] < event['source_frame'] <= item['frame']+8:
-                    item['acknowledged'] = event.get('confirmed')
-                    pending.pop(item['id'])
+                if type(event.get('confirmed')) is bool and type(seq) is int and type(event.get('target_id')) is int:
+                    key = (seq, event['target_id'])
+                    receipts.setdefault(key, set()).add(event['confirmed'])
+    # Compact frames can carry an older receipt after a same-frame retry.
+    # Join by source sequence, with receipts preceding any new input on it.
+    attempts.sort(key=lambda a: (a['frame'], a['end']))
+    pending = {}
+    queue = iter(attempts)
+    current = next(queue, None)
+    for (seq, ident), values in sorted(receipts.items()):
+        while current and current['frame'] < seq:
+            pending[current['id']] = current
+            current = next(queue, None)
+        item = pending.pop(ident, None)
+        if item and seq <= item['frame']+8 and len(values) == 1:
+            item.update(acknowledged=next(iter(values)), receipt_frame=seq)
+    by_client = {}
+    for row in attempts:
+        last = max((seq for seq in displays if seq <= row['frame']), default=None)
+        size = displays.get(last)
+        client = '%dx%d' % size if size else 'unknown'
+        row['client'] = client
+        counts = by_client.setdefault(client, dict(attempts=0, cursor_verified=0, cursor_unknown=0,
+                                                   confirmed=0, unconfirmed=0, missing=0))
+        counts['attempts'] += 1
+        counts['cursor_verified'] += int(row['os_cursor'] is True)
+        counts['cursor_unknown'] += int(type(row['os_cursor']) is not bool)
+        counts[{True:'confirmed', False:'unconfirmed', None:'missing'}[row['acknowledged']]] += 1
     # Match only one-to-one overlaps. An absent or ambiguous observation
     # supplies no information about the UI's hover state.
     matches = [[i for i, g in enumerate(groups) if row['end']-.30 <= g[-1]['t']
@@ -93,16 +136,18 @@ def review(frames, report):
             row.update(match='unique', **classify(groups[candidates[0]], row['id'], row['end']))
         else:
             row['match'] = 'ambiguous' if candidates else 'missing'
-    return dict(episodes=len(groups), counters=report.get('counters'), attempts=attempts)
+    return dict(episodes=len(groups), counters=report.get('counters') if report else None,
+                by_client=by_client, nominal_tail_ms=CTRL_TAIL_MS, attempts=attempts)
 
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('replay', type=Path)
-    p.add_argument('summary', type=Path)
+    p.add_argument('summary', type=Path, nargs='?', help='optional matching MarkerReview summary')
     p.add_argument('output', type=Path)
     args = p.parse_args()
-    result = review(iter_frames(args.replay, with_tracks=False), json.loads(args.summary.read_bytes()))
+    result = review(iter_frames(args.replay, with_tracks=False),
+                    json.loads(args.summary.read_bytes()) if args.summary else None)
     args.output.write_text(json.dumps(result, indent=2), encoding='utf8')
     print('episodes', result['episodes'], 'diagnostic', result['counters'])
     print('attempts', len(result['attempts']), 'joined', sum(a['match']=='unique' for a in result['attempts']))

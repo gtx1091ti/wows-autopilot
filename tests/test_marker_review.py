@@ -41,6 +41,46 @@ class ReceiptJoinTests(unittest.TestCase):
         self.assertEqual((a['match'],b['match']),('ambiguous','ambiguous'))
         self.assertNotIn('selected_samples',a)
 
+    def test_late_hover_is_not_proof_of_receipt(self):
+        for t, ids, expected in ((18.95, [5], 'before_tail'), (18.99, [5], 'in_tail'),
+                                 (19.01, [5], 'after_end'), (18.97, [], 'not_observed'),
+                                 (18.97, None, 'unknown')):
+            with self.subTest(t=t, ids=ids):
+                self.summary['rows'] = [dict(t=t, active=True, ui=dict(selectedMouseHandler=ids))]
+                row, = self.rows(self.clicked)
+                self.assertEqual(row['first_hover'], expected)
+                self.assertIsNone(row['acknowledged'])
+
+    def test_receipt_after_retry_in_compact_frame_matches_earlier_input(self):
+        retry = dict(self.clicked, observed_sequence=11, now_game=20.)
+        first, second = self.rows(self.clicked, retry, dict(self.ack, confirmed=False),
+                                  dict(self.ack, source_frame=12))
+        self.assertIs(first['acknowledged'], False)
+        self.assertIs(second['acknowledged'], True)
+        self.assertEqual(second['receipt_frame'], 12)
+
+    def test_conflicting_receipts_and_partial_observations_are_unknown(self):
+        self.summary['rows'] = [dict(t=18.94, active=True, ui=dict(selectedMouseHandler=[])),
+                                dict(t=18.95, active=True, ui={})]
+        row, = self.rows(self.clicked, self.ack, dict(self.ack, confirmed=False))
+        self.assertEqual(row['first_hover'], 'unknown')
+        self.assertIsNone(row['acknowledged'])
+
+    def test_client_is_bound_to_click_not_later_receipt_and_old_recordings_count_missing(self):
+        events = [
+            dict(kind='viewport_mapping_verified', source_frame=9, client_width_px=1600, client_height_px=900),
+            self.clicked, dict(kind='viewport_suspended', source_frame=11),
+            dict(self.clicked, observed_sequence=11, now_game=20., cursor_at_point=None),
+            dict(kind='viewport_rebound', source_frame=12, width=1280, height=960),
+            self.ack, dict(self.clicked, observed_sequence=13, now_game=21.)]
+        result = review([dict(operations=events)])
+        groups = result['by_client']
+        self.assertEqual(groups['1600x900']['confirmed'], 1)
+        self.assertEqual(groups['unknown']['cursor_unknown'], 1)
+        self.assertEqual(groups['1280x960']['missing'], 1)
+        self.assertEqual(groups['1280x960']['unconfirmed'], 0)
+        self.assertEqual(result['attempts'][0]['match'], 'missing')
+
     def test_bad_clock_rejected_and_missing_data_not_counted_as_negative(self):
         row,=self.rows(dict(self.clicked,now_game=50),dict(self.ack,source_frame=30))
         self.assertEqual(row['match'],'missing')
