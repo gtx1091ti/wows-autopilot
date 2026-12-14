@@ -84,7 +84,7 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
     image=image.resize((width,height),Image.Resampling.LANCZOS)
     def client(point):
         return rect.client_point(point,(width,height))
-    def labels(box,*,original=False,unfiltered=None):
+    def labels(box,*,original=False,unfiltered=None,card_center=None):
         x,y,r,b=box
         # Keep text proportions; the queue button is centred, ship panel right anchored.
         anchor=1 if x>=.75 else .5
@@ -93,6 +93,9 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
         right=min(width,int(width*anchor+(r-anchor)*span))
         if x==0 and r==1:left,right=0,width
         area=(left,int(y*height),right,int(b*height))
+        if card_center is not None:
+            cx,cy=card_center
+            area=(max(left,cx-164),max(area[1],cy-52),min(right,cx+164),min(area[3],cy+52))
         if original:
             actual=tuple(round(v*(original_width/width if i%2==0 else original_height/height))
                          for i,v in enumerate(area))
@@ -137,10 +140,26 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
         from wows_autopilot.port_preparation import choice_point, visible_ship_card
         region={'open_modes':(.53,0,.74,.115),'choose_asymmetric':(0,.21,1,.82),
                 'choose_ship':(0,.76,1,1)}[phase]
-        rows=labels(region)
         if phase=='choose_ship':
-            match=visible_ship_card(rows,width,height)
-            return (phase,client(match[1]),match[0]) if match else ('unknown',None)
+            raw=[]
+            rows=labels(region,unfiltered=raw)
+            candidate=visible_ship_card(raw,width,height)
+            # Count names before thresholding. A renamed clone can otherwise
+            # disappear at low confidence and leave a false unique match.
+            if candidate is None:return 'unknown',None
+            if visible_ship_card(rows,width,height)!=candidate:
+                # Re-read only the expected card label. No second
+                # full screen scan and no borrowing a different card's score.
+                x,y=candidate[1]
+                retry=[]
+                verified=labels(region,unfiltered=retry,card_center=(x,y))
+                match=visible_ship_card(verified,width,height)
+                if (not match or match!=visible_ship_card(retry,width,height) or match[0]!=candidate[0]
+                        or abs(match[1][0]-x)>12 or abs(match[1][1]-y)>12):
+                    return 'unknown',None
+                candidate=match
+            return phase,client(candidate[1]),candidate[0]
+        rows=labels(region)
         point=choice_point(phase,rows,width,height)
         if phase=='open_modes' and point is None and original_height!=height and not any(
                 t in ('更改战斗模式','联合作战','随机战斗','人机战斗','训练战斗','排位战') for t,_ in rows):

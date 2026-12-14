@@ -186,6 +186,29 @@ class PreparePortTests(unittest.TestCase):
                 engine.return_value=(hit[0]*2,None)
                 self.assertEqual(classify(im,engine,phase=phase),WAIT)
 
+    def test_duplicate_name_veto_includes_low_score_cards(self):
+        from PIL import Image
+        image=Image.new('RGB',(1440,900),(40,70,90))
+        rows=[([[x,175]]*4,t,s) for x,t,s in ((510,'施里芬',.74),
+              (1100,'冯·祖克霍夫',.84),(1800,'施里芬',.64))]
+        engine=Mock(return_value=(rows,None))
+        self.assertEqual(classify(image,engine,phase='choose_ship'),WAIT)
+        engine.assert_called_once()
+
+    def test_weak_card_only_accepts_same_ship_and_point_on_local_read(self):
+        from PIL import Image
+        image=Image.new('RGB',(1280,720),(40,70,90))
+        def row(x,name='冯·祖克霍夫',score=.84):
+            return ([[x,52]]*4,name,score)
+        first=[([[1320,190]]*4,'冯·祖克霍夫',.744)]
+        for second,expected in (([row(164)],('choose_ship',(660,642),VON_ZUCKERHOFF)),
+                                ([row(164,'施里芬')],WAIT),([row(190)],WAIT),
+                                ([row(164,score=.744)],WAIT),
+                                ([row(164),row(220,score=.744)],WAIT),([],WAIT)):
+            engine=Mock(side_effect=[(first,None),(second,None)])
+            self.assertEqual(classify(image,engine,phase='choose_ship'),expected)
+            self.assertEqual(engine.call_args.args[0].shape[:2],(104,328))
+
     def test_matching_survey_closes_then_queue_without_loading_ocr(self):
         top=self.fields['windowManager']['rows'][0]['windows']
         top['top']='InGameSurveyWindow'

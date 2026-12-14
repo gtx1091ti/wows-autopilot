@@ -8,7 +8,7 @@ using System.Web.Script.Serialization;
 
 internal static class Channel {
     internal const int Build = 13699633;
-    internal const string VersionText = "1.0.13";
+    internal const string VersionText = "1.0.14";
     internal class Pin { public string key, url; }
     internal class Envelope { public string signature, payload; }
     internal class Entry {
