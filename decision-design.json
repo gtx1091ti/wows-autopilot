@@ -1,0 +1,590 @@
+{
+  "status": "offline_design_with_bounded_live_training",
+  "computer_use": "user controls game; agent inputs prohibited until user returns control",
+  "scope": "施里芬/自由非对称日常完整循环；当前文档聚焦全局战斗决策，不缩减原目标",
+  "boundaries": {
+    "global_decision_inputs": [
+      "全局公制位置、航向、速度、时间戳",
+      "本舰推进和舵机状态",
+      "各舰武器、装甲和状态的已知部分",
+      "地形、友舰、可见鱼雷及不确定性"
+    ],
+    "weapon_execution_inputs": [
+      "战术指定目标",
+      "镜头和屏幕投影",
+      "当前武器射界、瞄准和装填反馈"
+    ],
+    "invariants": [
+      "镜头外但仍被侦测的敌人继续参与全局计算",
+      "镜头方向不能改变威胁集合或航行决策",
+      "操作成功必须由新观测确认",
+      "不会把未知状态填成零风险或已就绪"
+    ]
+  },
+  "knowledge_model": {
+    "categories": [
+      "observed",
+      "derived",
+      "estimated_interval",
+      "unknown"
+    ],
+    "required_provenance": [
+      "source",
+      "observed_game_clock",
+      "source_session",
+      "battle_id",
+      "confidence_or_bounds"
+    ],
+    "examples": {
+      "enemy_reload": "分炮塔射击、升级品与技能未知时使用区间；一次开火不代表全舰重装填",
+      "lost_contact": "最后已知状态与随时间扩大的不确定范围，不冒充当前精确位置",
+      "secondary_output": "水平名义射界只是上界，实际输出还需要遮挡、命中、穿透和损坏信息"
+    },
+    "hull_armor_geometry": {
+      "status": "offline_first_surface_model",
+      "ship_parameter_id": 4074714928,
+      "build": "13699633",
+      "triangle_count": 6217,
+      "report": "output/schlieffen-first-surface-angles.json",
+      "comparison_plot": "output/schlieffen-armor-angle-comparison.png",
+      "live_validated": false,
+      "runtime_risk_function_connected": false,
+      "first_surface_only": true,
+      "whole_ship_safe_angle_claim": false,
+      "remaining": [
+        "rotating turret geometry and occlusion",
+        "waterline and collision normal semantics",
+        "penetration, normalization, fuse and damage model",
+        "actual incoming aim and dispersion distribution"
+      ]
+    },
+    "last_seen_contact_memory": {
+      "implementation": "wows_autopilot/contact_memory.py",
+      "combat_loop_prepare_connected": true,
+      "report": "output/contact-memory-replay.json",
+      "live_verified": false,
+      "default_speed_cap_km_per_game_s": 0.15,
+      "position_margin_km": 0.05,
+      "bounds_are_provisional_assumptions": true,
+      "lost_contacts_can_be_weapon_targets": false,
+      "remaining": [
+        "real spotting loss and reacquisition evidence",
+        "ship-specific speed/turn bounds",
+        "known risk versus possible-risk priority",
+        "recovery deadline under growing uncertainty"
+      ]
+    }
+  },
+  "planning_levels": [
+    {
+      "level": "global_tactical_region",
+      "questions": [
+        "主要威胁来自哪些方向",
+        "当前区域能否持续输出",
+        "是否应换侧、拉距或脱离"
+      ],
+      "proposed_horizon_seconds": [
+        60,
+        120
+      ],
+      "replan": "每2至5秒或重大威胁事件触发",
+      "output": [
+        "交战区域与目标优先级",
+        "风险预算",
+        "退出方向及待验证余量"
+      ]
+    },
+    {
+      "level": "maneuver_program",
+      "questions": [
+        "整段操舵是否可执行",
+        "途中暴露与输出如何变化",
+        "结束时惯性及相对距离是否允许恢复"
+      ],
+      "proposed_horizon_seconds": [
+        10,
+        30
+      ],
+      "replan": "当前约0.5秒的新结构化观测到达时",
+      "output": [
+        "车钟和舵位操作序列",
+        "短期提交时长",
+        "有效预测边界",
+        "恢复条件"
+      ]
+    },
+    {
+      "level": "weapon_opportunity",
+      "questions": [
+        "哪个武器应攻击哪个目标",
+        "何时允许展开和发射",
+        "何时必须取消窗口"
+      ],
+      "output": [
+        "分别指定主炮、副炮、鱼雷目标",
+        "准备/锁定/条件发射意图",
+        "有效期与取消条件"
+      ]
+    }
+  ],
+  "candidate_families": [
+    "保持防御姿态持续输出",
+    "小幅调整以增加可用副炮",
+    "展开—条件齐射—反舵—回稳",
+    "减速、停车、倒车控距",
+    "改变接敌方向以削弱交叉火力",
+    "利用地形遮蔽和转移",
+    "威胁不可维持时脱离"
+  ],
+  "candidate_evaluation": {
+    "whole_trajectory": true,
+    "enemy_branches_required": [
+      "保持当前运动",
+      "向本舰接近",
+      "改变航向展开火力",
+      "具备鱼雷能力时的发射威胁"
+    ],
+    "reject_or_mark_inadmissible": [
+      "地形/舰体碰撞",
+      "预测鱼雷命中",
+      "配置定义的近距离严重侧面暴露",
+      "观测或模型上下文失效"
+    ],
+    "rank_remaining_by": [
+      "风险预算下的预计有效输出",
+      "优势状态可持续时间",
+      "恢复和退出余量",
+      "指令稳定性"
+    ],
+    "explicit_unknowns": [
+      "缺失装甲模型时不报告精确受伤概率",
+      "遮挡未知时不计为已确认输出",
+      "主炮进入射界不代表炮塔已瞄准并装填"
+    ],
+    "no_candidate_policy": [
+      "有时间则扩展搜索或调整战术目标",
+      "碰撞不可避免时减速并减少冲击",
+      "相互冲突的威胁需要减损比较，不能继续沿用进攻收益排序",
+      "输出搜索范围和残余风险，不宣称物理无解"
+    ],
+    "risk_priority": [
+      "terrain or ship collision",
+      "observed torpedo trajectory",
+      "currently tracked battleship broadside",
+      "near torpedo ship",
+      "requested own-steering recovery deadline",
+      "unobserved-region broadside possibility",
+      "position and conditional fire opportunity"
+    ],
+    "risk_priority_limits": "possible-region risk remains reported; steering recovery never proves an unseen enemy angle safe; weights/bounds need live validation"
+  },
+  "intent_contract": {
+    "identity": [
+      "battle_id",
+      "source_frame",
+      "generated_game_clock",
+      "expires_game_clock"
+    ],
+    "tactical_mode": [
+      "approach",
+      "maintain_advantage",
+      "open_fire_window",
+      "recover_angle",
+      "withdraw",
+      "minimize_loss"
+    ],
+    "movement": [
+      "control_program",
+      "commit_seconds",
+      "prediction_valid_until",
+      "recovery_conditions"
+    ],
+    "weapon_orders": [
+      "weapon_kind",
+      "target_id",
+      "purpose",
+      "action",
+      "release_guards",
+      "cancel_conditions"
+    ],
+    "global_risks": [
+      "considered_enemy_ids",
+      "hypothesis_results",
+      "unresolved_information",
+      "remaining_risk"
+    ],
+    "distinct_weapon_targets": true,
+    "camera_coordinates_allowed_in_global_intent": false,
+    "game_assisted_ballistic_feedback": {
+      "status": "design_only_not_live_validated",
+      "already_recorded": [
+        "aimAssist.collisionTime",
+        "aimAssist.distance"
+      ],
+      "prepared_but_not_deployed": [
+        "getSelectedAmmoId",
+        "getSelfHoopRanging.gunPos",
+        "getSelfHoopRanging.hitPos",
+        "getSelfHoopRanging.gunDir"
+      ],
+      "role": "本地模型给出近似交会点；游戏瞄准时间与落点反馈校正操作阶段的解",
+      "cycle": [
+        "全局决策选择目标和允许的射击窗口",
+        "由本地模型预测目标到达位置",
+        "操作层锁定目标并调整瞄准点",
+        "读取同一新帧的预计飞行时间、距离和落点",
+        "按敌舰更新后的运动重新计算提前量",
+        "在位置匹配和解稳定后重新核对全部释放条件"
+      ],
+      "binding_required": [
+        "battle_id",
+        "source_frame",
+        "observed_game_clock",
+        "selected_weapon",
+        "selected_ammo_id",
+        "locked_target_id",
+        "predicted_hit_position"
+      ],
+      "invariants": [
+        "游戏返回的飞行时间按游戏秒直接使用，不再次除以2.61或2.75",
+        "锁定目标不代表准星正指向它或它的预计位置",
+        "时间必须绑定实际瞄准落点，不能把近处海面的时间用于远处敌舰",
+        "地形导致落点变化或时间无效时拒绝沿用旧值",
+        "新的观测和全局风险变化可以取消开火窗口",
+        "飞行时间反馈不等于装填、射界、命中和穿透已确认"
+      ],
+      "thresholds_requiring_validation": [
+        "实际落点与候选交会点容差",
+        "连续观测稳定性",
+        "最大闭环调整次数和延迟预算"
+      ],
+      "offline_prototype": "wows_autopilot/aim_feedback.py",
+      "offline_report": "output/aim-feedback-design.json",
+      "latency_handling": "分别补偿镜头更新延迟和发射延迟；重复帧或过长观测间隔不能增加稳定计数",
+      "convergence_meaning": "仅二维预测落点与目标未来位置在连续观测中接近，不构成开火授权",
+      "structured_adapter": "wows_autopilot/main_fire_control.py",
+      "coordinator": "wows_autopilot/weapon_coordinator.py",
+      "historical_pipeline_report": "output/main-fire-pipeline-replay.json",
+      "coordinate_contract": "native_world_km_xz; query and target prediction keep separate observation timestamps",
+      "runtime_integration_complete": false,
+      "capture_inspector": {
+        "implementation": "wows_autopilot/fire_trial_validation.py",
+        "cli": "tools/inspect_fire_control_capture.py",
+        "synthetic_cli_check": "output/fire-trial-validator-check.json",
+        "review_only": true,
+        "automatic_semantic_promotion": false,
+        "live_capture_available": true
+      },
+      "first_live_capture": "output/live-fire-control-review.json",
+      "live_query_fields_observed": true,
+      "main_lock_live_verified": true,
+      "range_consistency_guard": "wows_autopilot/ranging_validation.py",
+      "main_lock_validation_scope": "current build Schlieffen training with one visible hostile",
+      "main_lock_validation": "assets/ui/13699633/main-lock-live-validation.json"
+    },
+    "weapon_order_protocol": {
+      "allocation": "主炮、副炮、鱼雷独立分配目标；近身威胁的副炮处理时间未知时主炮协助",
+      "attention_scheduling": "镜头服务待执行的武器操作；不改写全局目标分配",
+      "preparation": "未来窗口尚未开始或所需操舵未获全局确认时只准备",
+      "release_check": [
+        "对局与当前帧匹配",
+        "目标仍被侦测且存活",
+        "时间位于窗口内",
+        "射击解、弹药和炮座身份匹配",
+        "装填与瞄准反馈已确认",
+        "鱼雷友军路径已确认",
+        "需要操舵时计划身份仍匹配"
+      ],
+      "state_transition": [
+        "hold",
+        "prepare",
+        "release_when_confirmed",
+        "execution_feedback",
+        "confirm_or_replan"
+      ],
+      "prototype": "wows_autopilot/weapon_orders.py",
+      "runtime_connected": false,
+      "main_ui_observation": {
+        "decoder": "wows_autopilot/weapon_ui.py",
+        "schema": "assets/ui/13699633/weapon-ui-schema.json",
+        "report": "output/weapon-ui-replay.json",
+        "history_own_bound_frames": 716,
+        "state_constants_from_current_client_resources": true,
+        "main_lock_live_verified": true,
+        "model_mount_binding_verified": false,
+        "shot_event_live_verified": false,
+        "main_lock_validation_scope": "current build Schlieffen training with one visible hostile",
+        "main_lock_validation": "assets/ui/13699633/main-lock-live-validation.json"
+      }
+    },
+    "maneuver_main_window": {
+      "implementation": "wows_autopilot/maneuver_fire_window.py",
+      "report": "output/maneuver-main-window-evaluation.json",
+      "planner_connected": true,
+      "runtime_requests_connected": false,
+      "live_verified": false,
+      "conditional_opportunity_requires": [
+        "explicit target and ammo identity",
+        "readiness assumption with source",
+        "trajectory-specific shell path clearance",
+        "sustained horizontal access",
+        "return to exposure preference and settled rudder/yaw by deadline"
+      ],
+      "next_validation": [
+        "runtime last-seen uncertainty tracker",
+        "per-mount readiness and main-shot event decoder",
+        "actual aim and firing feedback",
+        "independent motion deviations and hostile maneuver branches",
+        "multiple maps and unattended match loop"
+      ],
+      "continuity_implementation": "wows_autopilot/maneuver_continuity.py",
+      "continuity_report": "output/maneuver-continuity-evaluation.json",
+      "absolute_deadlines_offline_tested": true,
+      "continuation_is_candidate_not_command": true,
+      "resolved_offline_counterexample": {
+        "case": "target_lost",
+        "check": "terminal_steering_settled",
+        "before": "output/uncertain-risk-priority-before.json",
+        "current": "output/maneuver-continuity-evaluation.json",
+        "live_verified": false
+      }
+    }
+  },
+  "validation": {
+    "integration_readiness_audit": "output/integration-readiness-audit.json",
+    "map_catalog": {
+      "file": "output/map-catalog.json",
+      "map_entries": 31,
+      "local_mode_variant_entries": 52,
+      "recorded_training_metrics": 2,
+      "reuse_key": [
+        "build",
+        "map",
+        "scenario",
+        "mode_parameter_id",
+        "battle_type"
+      ],
+      "terrain_chunk_bounds_are_battle_bounds": false,
+      "active_matchmaking_pool_verified": false,
+      "pending_readonly_helper": "ui.getLengthOnMiniMap",
+      "helper_output_units_verified": false
+    },
+    "current_suite": "output/decision-design-scenarios.json",
+    "scenario_count": 10,
+    "weapon_order_experiment": {
+      "report": "output/weapon-order-design.json",
+      "cases": 9,
+      "synthetic_only": true,
+      "game_inputs_sent": 0,
+      "missing_live_dependencies": [
+        "有效伤害和处理威胁时间模型",
+        "实时炮座/弹药状态适配",
+        "主炮与鱼雷射击解",
+        "全局操舵窗口确认"
+      ]
+    },
+    "ballistic_design_experiment": {
+      "report": "output/ballistic-design-evaluation.json",
+      "table": "output/schlieffen-main-ballistics.json",
+      "source": "本地弹药参数、ShipBuilder大气/阻力公式与wows-toolkit弹道分析",
+      "time_multiplier_candidates": [
+        2.61,
+        2.75
+      ],
+      "historical_unique_range_time_pairs": 2,
+      "historical_range_span_km": [
+        2.01,
+        2.06
+      ],
+      "mathematical_capabilities": [
+        "低弹道飞行时间查表",
+        "恒速移动目标炮弹交会",
+        "恒速鱼雷交会",
+        "发射延迟前的双方位移"
+      ],
+      "not_proven": [
+        "全射程游戏一致性",
+        "射击原点与高度",
+        "投影和实际瞄准",
+        "弹道地形碰撞",
+        "真实命中率与伤害"
+      ],
+      "live_firing_validated": false
+    },
+    "historical_fire_preparation": {
+      "report": "output/historical-fire-preparation.json",
+      "source_frames": [
+        595,
+        596,
+        597,
+        598,
+        599,
+        600
+      ],
+      "observed_artillery_modules": 4,
+      "main_hypotheses_per_module": 12,
+      "post_release_solver_uses_own_velocity": false,
+      "target_paths": "显式分段机动轨迹；分支范围不等于命中置信区间",
+      "output": "仅准备指令；弹药身份、装填、精确炮口、瞄准映射及遮挡未验证",
+      "pending_probe": "output/fire-control-probe-plan.json",
+      "probe_deployed": false,
+      "game_inputs_sent": 0
+    },
+    "exit_design_experiment": {
+      "report": "output/exit-design-evaluation.json",
+      "cases": 5,
+      "programs_per_case": 12,
+      "enemy_branches": [
+        "maintain",
+        "turn_port",
+        "turn_starboard",
+        "close_distance",
+        "lead_intercept",
+        "brake"
+      ],
+      "horizons_seconds": [
+        30,
+        90
+      ],
+      "meaning": "检验有限动作是否在明确假设下达到脱离条件；不满足不等于无法脱离",
+      "key_design_implication": "在进入近距离交火前预置可退出的航向、速度和转向状态；退出距离不是通用固定常数"
+    },
+    "current_validation_is": "合成场景中的设计检查，非实战或完整泛用性验收",
+    "must_add": [
+      "多分支敌舰运动下的稳定性",
+      "长短预测时域衔接",
+      "开火窗口与真实炮座状态",
+      "相互冲突危险的损失模型",
+      "多地图真实障碍与不同船体能力",
+      "独立实机与整局收益评估"
+    ]
+  },
+  "telemetry_sampling": {
+    "state": "auto_paused_after_projection_pair_trial",
+    "persistent_flag": "TelemetryProbe/pause.json",
+    "training_resume_authorized_by_user": true,
+    "renewal_requires_new_bounded_capture_id": true,
+    "evidence": "output/static-camera-projection-pair-review.json"
+  },
+  "daily_progress_structured": {
+    "schema": "assets/ui/13699633/daily-ui-schema.json",
+    "adapter": "wows_autopilot/daily_ui.py",
+    "report": "output/structured-daily-cycle-evaluation.json",
+    "daily_cycle_connected": true,
+    "live_port_components_verified": false,
+    "probe_port_capture_default_enabled": false,
+    "source_binding": "lootExp / prices[2] from current-build port UI",
+    "reset_boundary": "dropAt opaque token, not host date",
+    "capture_scope": "own account only; no container claim or opening",
+    "needs_live_validation": [
+      "component availability and same-entity binding",
+      "account identity and server reset transition",
+      "same-frame selected ship/mode and confirmed port phase",
+      "XP update ordering after battle"
+    ]
+  },
+  "locked_aim_semantics": {
+    "review": "assets/ui/13699633/ranging-semantics-live-validation.json",
+    "adapter": "wows_autopilot/ranging_semantics.py",
+    "coordinator_injection_supported": true,
+    "actual_firing_verified": false,
+    "saved_camera_auto_track_enabled": true,
+    "do_not_equate_ui_distance_with_corrected_hoop_range": true
+  },
+  "combat_weapon_preparation": {
+    "combat_loop_optional_coordinator_connected": true,
+    "input_adapter": "wows_autopilot/weapon_preparation_inputs.py",
+    "replay": "output/manual-aim-combat-replay.json",
+    "fresh_main_lock_reserves_camera": true,
+    "observation_does_not_consume_adjustment_budget": true,
+    "main_camera_actuator_connected": false,
+    "actual_main_firing_verified": false,
+    "agent_input_permission": "user retains computer control"
+  },
+  "camera_execution_architecture": {
+    "implementation": "wows_autopilot/camera_trajectory.py",
+    "runner": "tools/run_static_aim_lab.py",
+    "planning": "one timed base trajectory per target/part/view mode",
+    "execution": "independent high-frequency bounded mouse packets",
+    "calibration": "updates offset only; per observation 12 counts/axis, total 60 counts/axis; smooth correction application",
+    "observation_interval_seconds": 0.5,
+    "nominal_executor_max_hz": 120,
+    "timed_base_trajectory_restarted_by_observation": false,
+    "view_switching": "off-screen target -> zoom out -> coarse turn -> zoom in -> lock verification -> part positioning",
+    "source_mouse_response": "output/camera-response-calibration.json",
+    "simulation": "output/continuous-camera-execution-check.json",
+    "new_executor_live_verified": true,
+    "verification_scope": "stationary-target projected anchors; 25 target/part pairs across interrupted and resumed runs",
+    "operator_speed_and_smoothness_accepted": true,
+    "live_review": "output/static-camera-projection-pair-review.json",
+    "full_uninterrupted_round_verified": true,
+    "reverse_repeatability_verified": "15/25 points repeated; full second round not completed before capture limit",
+    "bounded_replan_live_verified": true
+  },
+  "current_fire_control_experiment": {
+    "targets": 5,
+    "parts": [
+      "superstructure",
+      "bow",
+      "stern",
+      "waterline_belt",
+      "upper_belt"
+    ],
+    "geometry_inputs": [
+      "ship length",
+      "deck height",
+      "waterline height"
+    ],
+    "settled_pairs": 25,
+    "maximum_projection_error_ui_pixels": 0.6297102876709572,
+    "camera_only_no_firing": true,
+    "next_unverified": [
+      "full repeated round beyond the 15 repeated points",
+      "moving-target prediction connected to the continuous executor",
+      "actual weapon impact or exact armor surface"
+    ],
+    "uninterrupted_round_points": 25,
+    "repeated_points": 15,
+    "projected_hoop_pairs_verified": 25
+  },
+  "target_motion_prediction": {
+    "estimator": "wows_autopilot/target_motion.py",
+    "history_window_game_seconds": 4,
+    "velocity_and_acceleration_units": "km/game-second and km/game-second squared",
+    "heading_unwrap": true,
+    "motion_models": [
+      "constant_velocity",
+      "constant_acceleration",
+      "constant_turn",
+      "accelerating_turn"
+    ],
+    "model_selection": "past 2-second forecast error; at least 8 scored forecasts; complex model requires >3 game metres improvement",
+    "turn_radius": "derived as speed/abs(turn rate), coordinated-turn hypothesis only",
+    "missing_or_lost_contacts_clear_history": true,
+    "coordinator_connected": true,
+    "future_five_part_anchors": "wows_autopilot/coarse_aim_points.py:predicted_anchors",
+    "historical_replay": "output/target-motion-replay-evaluation.json",
+    "moving_camera_runtime_connected": false,
+    "moving_target_live_accuracy_verified": false
+  },
+  "direct_motion_interface_survey": {
+    "status": "prepared_not_live_verified",
+    "interfaces": [
+      "visible/self Ship wrapper",
+      "visible vehicle component",
+      "visible mapPosition component",
+      "visible worldPosition component"
+    ],
+    "max_samples_per_ship": 12,
+    "min_interval_game_seconds": 2,
+    "max_ship_ids": 32,
+    "distinguishes": [
+      "not_exposed",
+      "returned_none",
+      "read_failed",
+      "value_unvalidated"
+    ],
+    "unit_verification_required_before_use": true,
+    "capture_id": "moving-aim-20261203T203717175666Z"
+  }
+}
