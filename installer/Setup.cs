@@ -43,7 +43,97 @@ internal static class Setup {
         var path=Path.Combine(game,"WoWSAutopilot","version.txt");
         return File.Exists(path)?File.ReadAllText(path).Trim():"";
     }
-    static void Run(string root,string args) {
+    // No elevated downloads, Python processes, HKCU writes or background services.
+    // The UAC worker can only provision missing locations under this game.
+    internal static bool Writable(string path) {
+        while(!Directory.Exists(path)) {
+            var parent=Directory.GetParent(path);
+            if(parent==null) throw new DirectoryNotFoundException(path);
+            path=parent.FullName;
+        }
+        try {
+            string probe=Path.Combine(path,".wows-write-"+Guid.NewGuid().ToString("N"));
+            using(new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)) {}
+            return true;
+        } catch(UnauthorizedAccessException) {return false;}
+    }
+    static string[] Locations(string game) {
+        return new []{Path.Combine(game,"WoWSAutopilot"),
+                      Path.Combine(game,"bin",Channel.Build.ToString(),"res_mods"),
+                      Path.Combine(game,@"replays\WoWSAutopilot")};
+    }
+    static void CheckLocal(string path) {
+        if(path.StartsWith(@"\\") || new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed)
+            throw new IOException("提权安装仅支持本地固定磁盘。");
+        for(var d=new DirectoryInfo(path); d!=null; d=d.Parent) {
+            try {
+                if((File.GetAttributes(d.FullName)&FileAttributes.ReparsePoint)!=0)
+                    throw new IOException("提权安装不支持链接或联接目录。");
+            } catch(DirectoryNotFoundException) {} catch(FileNotFoundException) {}
+        }
+    }
+    internal static int Prepare(string[] argv) {
+        if(argv.Length!=4 || argv[1]!="--prepare-folders") return 2;
+        try {
+            var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+            if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(
+                    System.Security.Principal.WindowsBuiltInRole.Administrator) ||
+                    identity.User.Value!=argv[3]) return 3;
+            string game=Path.GetFullPath(argv[2]);
+            CheckLocal(game);
+            if(Client(game)!=Channel.Build || Process.GetProcessesByName("WorldOfWarships64").Length>0) return 4;
+            var access=new System.Security.AccessControl.DirectorySecurity();
+            access.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                identity.User,System.Security.AccessControl.FileSystemRights.Modify,
+                System.Security.AccessControl.InheritanceFlags.ContainerInherit |
+                System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                System.Security.AccessControl.PropagationFlags.None,
+                System.Security.AccessControl.AccessControlType.Allow));
+            foreach(string path in Locations(game)) {
+                CheckLocal(path);
+                if(Directory.Exists(path)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                Directory.CreateDirectory(path,access);
+            }
+            return 0;
+        } catch(Exception) { return 5; }
+    }
+    internal static bool EnsureAccess(string game,Action<string,int> report) {
+        string[] dirs=Locations(game);
+        bool useContainer=!Writable(game);
+        if(!Array.TrueForAll(dirs,Writable)) {
+            foreach(string path in dirs) {
+                CheckLocal(path);
+                if(Directory.Exists(path) && !Writable(path))
+                    throw new IOException("现有目录不可写，安装器不会改动已有权限。请检查 "+path);
+            }
+            var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+            if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(
+                    System.Security.Principal.WindowsBuiltInRole.Administrator)) {
+                report("目录不可写，正在申请权限创建安装目录",81);
+                var start=new ProcessStartInfo(Application.ExecutablePath,
+                    "--prepare-folders \""+game+"\" "+identity.User.Value);
+                start.UseShellExecute=true;
+                start.Verb="runas";
+                start.WorkingDirectory=Environment.SystemDirectory;
+                try {
+                    using(var proc=Process.Start(start)) {
+                        proc.WaitForExit();
+                        if(proc.ExitCode!=0) throw new IOException("创建安装目录失败，请使用当前账户确认权限，或将游戏移至可写目录。");
+                    }
+                } catch(System.ComponentModel.Win32Exception ex) {
+                    if(ex.NativeErrorCode!=1223) throw;
+                    throw new IOException("已取消管理员授权，未替换安装文件。");
+                }
+            }
+            if(!Array.TrueForAll(dirs,Writable))
+                throw new IOException("现有目录仍不可写。请将游戏移至当前用户可写的目录。");
+        }
+        // A worker may also have provisioned an empty product directory
+        // while only the mods or replay path was protected.
+        return useContainer || (Directory.Exists(dirs[0]) && Directory.GetFileSystemEntries(dirs[0]).Length==0);
+    }
+    static void Run(string root,string args,bool inside=false) {
         var start=new ProcessStartInfo(Path.Combine(root,@".venv-runtime\Scripts\python.exe"),"-B portable_service.py "+args);
         start.WorkingDirectory=root;
         start.UseShellExecute=false;
@@ -51,6 +141,7 @@ internal static class Setup {
         start.RedirectStandardOutput=true;
         start.RedirectStandardError=true;
         start.EnvironmentVariables["PYTHONUTF8"]="1";
+        start.EnvironmentVariables["WOWS_INSTALL_INSIDE"]=inside?"1":"0";
         start.StandardErrorEncoding=Encoding.UTF8;
         using(var process=Process.Start(start)) {
             process.BeginOutputReadLine();
@@ -79,6 +170,7 @@ internal static class Setup {
         }
     }
     internal static string Apply(string game,string mode,Action<string,int> report) {
+        game=Path.GetFullPath(game);
         int build=Client(game);
         if(build<=0) throw new IOException("请选择包含 bin 文件夹的游戏根目录。");
         string root=Path.Combine(game,"WoWSAutopilot");
@@ -101,6 +193,7 @@ internal static class Setup {
         if(current!="" && new Version(current)>new Version(version)) throw new IOException("已安装更新版本，请使用检查更新。");
         if(!repair && current==version && File.Exists(Path.Combine(root,"portable_service.py"))) {
             report("正在校验本体并合并港口组件",65);
+            EnsureAccess(game,report);
             Run(root,"repair");
         } else {
             string tmp=Path.Combine(Path.GetTempPath(),"WoWS-"+Guid.NewGuid().ToString("N"));
@@ -124,8 +217,9 @@ internal static class Setup {
                         Unpack(input,stage,p=>report("正在展开安装文件  "+p+"%",55+p/4));
                     if(Installed(stage)!=version) throw new IOException("完整包版本不一致");
                 }
+                bool inside=EnsureAccess(game,report);
                 report("正在注册模组、启动沙盘和自动任务",83);
-                Run(Path.Combine(stage,"WoWSAutopilot"),"install \""+game+"\"");
+                Run(Path.Combine(stage,"WoWSAutopilot"),"install \""+game+"\"",inside);
             } finally {
                 try {Directory.Delete(tmp,true);} catch(IOException) { }
             }

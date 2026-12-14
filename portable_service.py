@@ -221,6 +221,49 @@ def move_idle_install(target, previous):
             time.sleep(.25)
 
 
+def install_inside(target):
+    """A protected game root cannot host staging or a sibling backup.
+    Move only entries in the dedicated product folder, on the same volume.
+    """
+    if not target.is_dir() or target.is_symlink() or target.is_junction():
+        raise ValueError('Expected a dedicated installation folder')
+    existing = (target/'portable_service.py').is_file()
+    if not existing and any(target.iterdir()):
+        raise FileExistsError(target)
+    backup_root = target/'install-backups'
+    if backup_root.is_symlink() or backup_root.is_junction():
+        raise ValueError('Invalid backup folder')
+    with tempfile.TemporaryDirectory(dir=target,prefix='.wows-stage-') as tmp:
+        work = Path(tmp)
+        stage = work/'new'
+        shutil.copytree(ROOT,stage,ignore=shutil.ignore_patterns('__pycache__'))
+        if (stage/'install-backups').exists():
+            raise ValueError('Unexpected backup in package')
+        if existing:
+            (target/'output').mkdir(exist_ok=True)
+            stop_for_update(target)
+        backup = backup_root/('version-'+str(time.time_ns()))
+        moved, installed = [], []
+        try:
+            if existing:
+                backup.mkdir(parents=True)
+                for item in list(target.iterdir()):
+                    if item not in (work,backup_root):
+                        move_idle_install(item,backup/item.name)
+                        moved.append(item.name)
+            for item in list(stage.iterdir()):
+                item.rename(target/item.name)
+                installed.append(item.name)
+            subprocess.run([target/PYTHON.relative_to(ROOT),'-B','portable_service.py','enable'],
+                           cwd=target, check=True)
+        except BaseException:
+            for name in reversed(installed):
+                move_idle_install(target/name,stage/name)
+            for name in reversed(moved):
+                (backup/name).rename(target/name)
+            raise
+
+
 def install(game):
     target = game/'WoWSAutopilot'
     print('Installing WoWS Autopilot in', target, flush=True)
@@ -231,6 +274,8 @@ def install(game):
         return
     if ROOT.is_relative_to(target) or target.is_relative_to(ROOT):
         raise ValueError('Extract the installer outside the installation directory')
+    if os.environ.pop('WOWS_INSTALL_INSIDE', None) == '1':
+        return install_inside(target)
     if target.exists():
         if target.is_symlink() or target.is_junction() or not (target/'portable_service.py').is_file():
             raise FileExistsError(target)

@@ -136,6 +136,11 @@ internal class MainWindow : Form {
     }
     [STAThread]
     static void Main() {
+        var argv=Environment.GetCommandLineArgs();
+        if(argv.Length>1 && argv[1]=="--prepare-folders") {
+            Environment.ExitCode=Setup.Prepare(argv);
+            return;
+        }
         using(var single=new Mutex(false,@"Local\WoWSAutopilotDeployment")) {
             try {if(!single.WaitOne(0)) return;} catch(AbandonedMutexException) {}
             Application.EnableVisualStyles();

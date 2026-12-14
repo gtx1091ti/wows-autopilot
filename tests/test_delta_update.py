@@ -48,6 +48,11 @@ using System;
 using System.IO;
 class Check {
     static int Main(string[] args) {
+        var game=Path.GetFullPath("game");
+        if(Setup.EnsureAccess(game,(message,pct)=>{throw new Exception("unexpected elevation");}))return 10;
+        if(Setup.Prepare(new[]{"no-arguments"})!=2)return 11;
+        if(Setup.Prepare(new[]{"exe","--prepare-folders",game,"wrong identity"})!=3)return 12;
+        if(Directory.GetFiles(game,".wows-write-*").Length!=0)return 13;
         var r=new Channel.Entry {bytes=1024,version="1.0.5"};
         var d=new Channel.Entry {bytes=10,version=r.version,from="1.0.4",sha256=new string('0',64),url="url"};
         r.deltas=new[]{d};
@@ -82,6 +87,32 @@ class Check {
                 bad.writestr(name,b'bad' if name.endswith('/new') else good.read(name))
         self.assertEqual(restore('bad.zip','corrupt'),3)
         self.assertEqual((self.d/'game/WoWSAutopilot/version.txt').read_bytes(),b'1.0.4')
+
+    @unittest.skipUnless(os.name=='nt','Windows installer')
+    def test_protected_root_install_update_and_rollback(self):
+        import portable_service as service
+        target=self.d/'game'/'WoWSAutopilot'
+        target.mkdir(parents=True)
+        source=self.d/'stage'
+        source.mkdir()
+        (source/'portable_service.py').write_text('service')
+        (source/'version.txt').write_text('old')
+        with patch.object(service,'ROOT',source),patch.object(service,'PYTHON',source/'python.exe'), \
+             patch.object(service,'stop_for_update') as stop,patch.object(service.subprocess,'run') as start:
+            service.install_inside(target)
+            stop.assert_not_called()
+            self.assertEqual((target/'version.txt').read_text(),'old')
+            (source/'version.txt').write_text('new')
+            start.side_effect=RuntimeError('failed activation')
+            with self.assertRaisesRegex(RuntimeError,'failed activation'):
+                service.install_inside(target)
+            self.assertEqual((target/'version.txt').read_text(),'old')
+            start.side_effect=None
+            service.install_inside(target)
+            stop.assert_called_with(target)
+            self.assertEqual((target/'version.txt').read_text(),'new')
+            self.assertEqual([p.read_text() for p in (target/'install-backups').glob('version-*/version.txt')],['old'])
+            self.assertEqual(list(target.parent.iterdir()),[target])
 
     @unittest.skipUnless(os.name=='nt','Windows installer')
     def test_failed_service_activation_restores_previous_tree(self):
