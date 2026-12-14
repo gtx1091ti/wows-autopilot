@@ -133,6 +133,12 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
         return re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t)
     def queue_buttons(rows):
         return [p for t,p in rows if t=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
+    if phase=='survey':
+        survey=survey_action(labels((.2,.25,.8,.98)))
+        if review is not None:review['survey']=survey[0] if survey else None
+        if survey and survey[0]=='dismiss_survey' and survey[1] is not None:
+            return 'dismiss_survey',client(survey[1])
+        return 'unknown',None
     if phase=='daily_rewards':
         # The left-arrow glyph sometimes becomes a leading 个. Only accept
         # this variant on the independently identified daily rewards screen.

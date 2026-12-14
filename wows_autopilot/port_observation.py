@@ -107,16 +107,20 @@ def inspect_port(snapshot, *, session, now, build):
                 top=top, denial_count=reasons, change_seq=last['seq'])
     if 'active_ship' in fields:
         info['active_ship']=fields['active_ship']
-        if type(info['active_ship']) is not int or info['active_ship'] != info['ship_id']:
-            return outcome('review', 'selection_sources_disagree')
     if top == 'EmptyWindowWithHideBelow':
         return outcome('transition', 'loading_overlay')
     for name, key in [('gamefaceGlobalState','gamefaceHasControl'),('webBrowserGlobalState','browserHasControl')]:
         if _one(fields, name).get(key) is True:
             return outcome('overlay', name)
     survey = fields.get('surveyData')
-    if not isinstance(survey, dict) or survey.get('state')!='empty' or survey.get('count')!=0:
+    if (top=='InGameSurveyWindow' or isinstance(survey,dict) and survey.get('state')=='observed'
+            and type(survey.get('count')) is int and survey['count']>0):
         return outcome('review', 'surveyData')
+    if (not isinstance(survey,dict) or survey.get('state')!='empty'
+            or type(survey.get('count')) is not int or survey['count']!=0):
+        return outcome('review', 'survey_unknown')
+    if 'active_ship' in info and (type(info['active_ship']) is not int or info['active_ship'] != info['ship_id']):
+        return outcome('review', 'selection_sources_disagree')
     visible_results=False
     results = fields.get('battleResultsStructured')
     if not isinstance(results,dict) or results.get('state')!='empty' or results.get('count')!=0:

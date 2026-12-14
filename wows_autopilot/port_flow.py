@@ -132,7 +132,13 @@ class PortFlow:
             return WAIT
         if previous[1]==sample['seq']:
             return None  # Repeated read of the same heartbeat. Not another observation.
-        if ((return_only and idle_close or staged_return) and not self.returned
+        if row['reason'] in ('surveyData','survey_unknown'):
+            # A visible return button can belong to the page behind a survey.
+            # No background action until the client reports the layer gone.
+            action=visual('survey')
+            if action[0]!='dismiss_survey' or action[1] is None:
+                return WAIT
+        elif ((return_only and idle_close or staged_return) and not self.returned
                 and self._can_return(sample,phase)):
             action=('close_results' if phase=='results' else 'close_daily',None)
         elif phase=='port_candidate' and return_only and 'active_ship' in row:

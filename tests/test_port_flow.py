@@ -472,6 +472,63 @@ class FlowTests(unittest.TestCase):
                                ([back,title,back],WAIT),([title,label('返回港口',1200,62)],WAIT)]:
             self.assertEqual(classify(image,Mock(return_value=(lines,None)),phase='daily_rewards'),expected)
 
+    def test_survey_owns_the_screen_even_if_ship_selection_is_changing(self):
+        header=Mock()
+        for mode in ('visible','top_only','unreadable','inconsistent_ship'):
+            for candidate in ('queue','clear_hover','return','daily_return','close_results','queue_header'):
+                self.visual.return_value=(candidate,(950,710))
+                for _ in range(2):
+                    data=self.solo_port()
+                    fields=data['changes'][-1]['fields']
+                    if mode=='top_only':
+                        fields['windowManager']['rows'][0]['windows']['top']='InGameSurveyWindow'
+                    elif mode=='unreadable':
+                        fields['surveyData']=dict(state='read_failed')
+                    else:
+                        fields['surveyData']=dict(state='observed',count=1,rows=[dict(answered=False)])
+                    if mode=='inconsistent_ship':fields['active_ship']=0
+                    self.flow.path.write_text(json.dumps(data))
+                    self.assertEqual(self.flow.observe(self.visual,staged_return=True,header=header),WAIT)
+                self.visual.assert_called_with('survey')
+        header.assert_not_called()
+        self.assertIsNone(self.flow.accepted)
+
+    def test_survey_recheck_rejects_dismissal_if_the_modal_disappears(self):
+        self.visual.return_value=('dismiss_survey',(965,710))
+        for _ in range(2):
+            self.publish('survey')
+            action=self.flow.observe(self.visual)
+        self.assertEqual(action,self.visual.return_value)
+        self.flow.guard(action)
+        self.publish()
+        with self.assertRaisesRegex(RuntimeError,'state changed'):self.flow.recheck(action)
+
+    def test_survey_panel_scan_never_uses_underlying_buttons_or_submission(self):
+        image=Image.new('RGB',(1920,1080))
+        def row(t,y):return ([[768,y]]*4,t,.99)
+        question=row('您对刚刚进行的这场战斗满意度如何？',100)
+        close=row('关闭',600)
+        for lines in ([row('返回港口',650)],[row('加入战斗',100)],[question,row('提交',600)],
+                      [close],[question,close,close]):
+            engine=Mock(return_value=(lines,None))
+            self.assertEqual(classify(image,engine,phase='survey'),WAIT)
+            engine.assert_called_once()
+        engine=Mock(return_value=([question,close],None))
+        self.assertEqual(classify(image,engine,phase='survey'),('dismiss_survey',(960,720)))
+        engine.assert_called_once()
+
+    def test_persistent_survey_only_closes_once_and_suppresses_the_port_behind_it(self):
+        self.publish('survey')
+        def advance(_):
+            self.now+=.5
+            if self.seq>318:raise AssertionError('unexpected loop')
+            self.publish('survey' if self.seq<309 else 'port')
+        self.visual.side_effect=lambda phase: ('dismiss_survey',(950,710)) if phase=='survey' else ('queue',(960,30))
+        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('trial',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow,staged_return=True)
+        self.assertEqual([call.args[0] for call in self.io.click.call_args_list],[(950,710),(960,30)])
+
     def test_terminal_observation_requires_matching_task_context(self):
         self.publish()
         s=json.loads(self.flow.path.read_bytes())
