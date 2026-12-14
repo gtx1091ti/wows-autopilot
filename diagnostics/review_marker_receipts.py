@@ -43,6 +43,7 @@ def classify(group, target, end):
     # The recorded insertion clock follows button release. Never assign
     # inferred clock offsets to individual key transitions.
     offsets, selected, other, readable = [], [], [], 0
+    aligned = []
     for row in group:
         ui = row['ui']
         ids = ui.get('selectedMouseHandler')
@@ -54,6 +55,11 @@ def classify(group, target, end):
                 other.append(row['t'])
         for item in ui.get('nearest', []):
             if item.get('id') == target:
+                # The UI can briefly retain the former handler before it
+                # processes the new cursor position. Report that separately.
+                if (ids == [target] and ui.get('over_gui') is False and ui.get('geometry') == 'observed'
+                        and abs(item['dx']) <= 6 and abs(item['dy']+25) <= 6):
+                    aligned.append(row['t'])
                 offsets.append(dict(ms=round(1000*(row['t']-end), 1),
                                     dx=item['dx'], dy=item['dy'],
                                     centered=item.get('centered'), radius=item.get('radius')))
@@ -66,6 +72,7 @@ def classify(group, target, end):
                 first_hover=timing, readable_samples=readable,
                 other_samples=len(other) if readable else None,
                 first_selected_ms=round(1000*(selected[0]-end), 1) if selected else None,
+                first_aligned_hover_ms=round(1000*(aligned[0]-end), 1) if aligned else None,
                 gui_samples=sum(row['ui'].get('over_gui') is True for row in group))
 
 

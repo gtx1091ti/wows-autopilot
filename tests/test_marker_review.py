@@ -41,6 +41,17 @@ class ReceiptJoinTests(unittest.TestCase):
         self.assertEqual((a['match'],b['match']),('ambiguous','ambiguous'))
         self.assertNotIn('selected_samples',a)
 
+    def test_prior_handler_without_matching_cursor_does_not_establish_aligned_hover(self):
+        ui=dict(self.active['ui'],over_gui=False,geometry='observed')
+        self.summary['rows']=[
+            dict(t=18.86,active=True,ui=dict(ui,nearest=[dict(id=5,dx=30,dy=-25)])),
+            dict(t=18.90,active=True,ui=dict(ui,selectedMouseHandler=[])),
+            dict(t=18.93,active=True,ui=dict(ui,over_gui=True)),
+            dict(t=18.97,active=True,ui=ui)]
+        row,=self.rows(self.clicked,self.ack)
+        self.assertEqual(row['first_selected_ms'],-140.)
+        self.assertEqual(row['first_aligned_hover_ms'],-30.)
+
     def test_late_hover_is_not_proof_of_receipt(self):
         for t, ids, expected in ((18.95, [5], 'before_tail'), (18.99, [5], 'in_tail'),
                                  (19.01, [5], 'after_end'), (18.97, [], 'not_observed'),
