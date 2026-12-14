@@ -12,6 +12,22 @@ from wows_autopilot.windows_input import WindowBinding
 ROOT=Path(__file__).resolve().parents[1]
 
 class RuntimeViewportTests(unittest.TestCase):
+    def test_near_native_aspect_cannot_hide_a_different_zoom(self):
+        for w,h,k in ((2253,1280,1.2),(3177,1805,1.5),(2561,1455,1.5),(1600,909,1)):
+            with self.subTest(client=(w,h),scale=k):
+                runtime,frame,ref=self.fixture((w,h),(round(w/k),round(h/k),k))
+                g=frame['components']['global']
+                g['stage'][0]['data'].update(widthNotScaled=w,heightNotScaled=h)
+                cam=g['camera'][0]['data']
+                actual=.1380957507779712*w/h*9/16
+                cam['frustumAngle']=actual*1.01
+                with self.assertRaisesRegex(ValueError,'magnification'):
+                    runtime._observe_viewport(frame)
+                self.assertIsNone(runtime._scope_response_signature)
+                cam['frustumAngle']=actual
+                runtime._observe_viewport(frame)
+                self.assertIsNotNone(runtime._scope_response_signature)
+
     def test_first_binocular_observation_in_short_callback_uses_full_stage(self):
         runtime,frame,ref=self.fixture((1280,960),(853,640,1.5))
         short=copy.deepcopy(frame['components'])

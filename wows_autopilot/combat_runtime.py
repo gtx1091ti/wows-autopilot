@@ -1115,7 +1115,7 @@ class CombatRuntime:
             if (previous is not None and stage==previous[0] and type(angle) in (int,float)
                     and angle==previous[1] and _scope_reference_key(reference)==self._verified_scope_reference):
                 return
-            if mapping.get('logical_size_rounded'):
+            if mapping.get('logical_size_rounded') or stage[0]*9!=stage[1]*16:
                 # A short projection can be the first stable binocular frame.
                 # It omits physical dimensions and cannot replace the verified HUD.
                 left,top,right,bottom=mapping['hud_rect_px']
