@@ -687,6 +687,10 @@ class ScopedTrainingInput:
                                  screen_age_ms=round(1000*sample['screen_age_seconds'],2))
         if feedback is not None:
             event.update(hold_ms=feedback.hold_ms,hover_state=feedback.status,hover_reads=feedback.samples)
+            if feedback.retry_reason:
+                event['hover_reread']=feedback.retry_reason
+            if feedback.failure:
+                event['hover_unavailable_reason']=feedback.failure
         return receipt
 
     def click(self, position=None, ctrl=False, duration=.04, *, before_press=None):

@@ -99,6 +99,11 @@ class ReceiptJoinTests(unittest.TestCase):
         self.summary['rows'].reverse()
         with self.assertRaises(ValueError):self.rows(self.clicked)
 
+    def test_read_diagnostics_are_not_receipts(self):
+        row,=self.rows(dict(self.clicked,hover_reread='empty',hover_unavailable_reason='context'))
+        self.assertEqual((row['hover_reread'],row['hover_unavailable_reason']),('empty','context'))
+        self.assertIsNone(row['acknowledged'])
+
     def test_port_reservation_is_independent_of_click_and_hover_feedback(self):
         reservation=dict(kind='port_queue_reservation', detector='solo_header', ocr_loaded=False)
         clicked=dict(self.clicked, hover_state='selected', hover_reads=3, requested_hold_ms=40, hold_ms=55.1)

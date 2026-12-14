@@ -1,4 +1,6 @@
 import json
+from io import BytesIO
+from unittest.mock import Mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -40,6 +42,47 @@ class MarkerFeedbackTests(unittest.TestCase):
             self.assertFalse(reader.pending())
             self.path.write_text(json.dumps(self.packet))
             self.assertEqual(reader.evaluate(self.packet,100.115),'unavailable')
+
+    def stream(self,*rows):
+        path=Mock()
+        path.open.side_effect=[BytesIO(x if isinstance(x,bytes) else json.dumps(x).encode()) for x in rows]
+        reader=MarkerFeedback(path,self.run,self.f.gate,21)
+        reader.gate=Mock()
+        reader.gate.times.return_value=dict(now_game=100.115)
+        return reader
+
+    def test_reopen_torn_sample_once_without_sleep_or_cached_pending(self):
+        for torn,reason in ((b'', 'empty'),(b'{"schema":1','decode')):
+            reader=self.stream(self.idle,torn,self.packet,torn)
+            start=self.f.clock.now
+            self.assertTrue(reader.pending())
+            self.assertEqual(reader.retry_reason,reason)
+            self.assertIsNone(reader.failure)
+            self.assertFalse(reader.pending())
+            self.assertEqual(reader.failure,reason)
+            self.assertEqual(reader.path.open.call_count,4)
+            self.assertEqual(self.f.clock.now,start)
+
+    def test_reread_cannot_cross_session_or_extend_expired_sample(self):
+        for change,expected in ((dict(session='old'),'unavailable'),(dict(t=99),'stale'),
+                                (dict(ui=dict(self.ui,selectedMouseHandler=[22])),'foreign')):
+            reader=self.stream(self.idle,b'',dict(self.packet,**change))
+            self.assertFalse(reader.pending())
+            self.assertEqual(reader.status,expected)
+
+    def test_no_retry_on_valid_but_unusable_observations(self):
+        for packet,failure in ((self.idle,'no_new_sample'), (dict(self.packet,run='wrong'),'schema_or_run'),
+                               (dict(self.packet,session=0),'context'),(b' '*2049,'oversize')):
+            reader=self.stream(self.idle,packet)
+            self.assertFalse(reader.pending())
+            self.assertEqual(reader.failure,failure)
+            self.assertIsNone(reader.retry_reason)
+
+    def test_torn_idle_baseline_never_adopts_active_packet(self):
+        reader=self.stream(b'',self.packet)
+        self.assertFalse(reader.pending())
+        self.assertEqual((reader.retry_reason,reader.failure),('empty','no_idle_baseline'))
+        self.assertEqual(reader.path.open.call_count,2)
 
     def execute(self,ready,stop=False):
         f=self.f

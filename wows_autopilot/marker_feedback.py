@@ -7,20 +7,26 @@ def _number(v):
     return type(v) in (int, float) and abs(v) < 1e7 and isfinite(v)
 
 
-def read_packet(path, run):
-    # The game writes one bounded snapshot in place. Never cache a partial read.
+def _read_packet(path, run):
     try:
         with path.open('rb') as handle:
             data = handle.read(2049)
-        if len(data) > 2048:
-            return None
+    except (OSError, ValueError):
+        return None, 'io'
+    if len(data) > 2048:
+        return None, 'oversize'
+    try:
         obj = json.loads(data)
-    except (OSError, ValueError, RecursionError):
-        return None
-    if (type(obj) is dict and obj.get('schema') == 1 and obj.get('run') == run
+    except (ValueError, RecursionError):
+        return None, 'decode' if data else 'empty'
+    if (type(obj) is dict and type(obj.get('schema')) is int and obj['schema'] == 1 and obj.get('run') == run
             and type(obj.get('seq')) is int and obj['seq'] > 0):
-        return obj
-    return None
+        return obj, None
+    return None, 'schema_or_run'
+
+
+def read_packet(path, run):
+    return _read_packet(path, run)[0]
 
 
 class MarkerFeedback:
@@ -28,14 +34,28 @@ class MarkerFeedback:
         self.path, self.run, self.gate, self.target = path, run, gate, target
         stage = gate.frame['components']['global']['stage'][0]['data']
         self.stage = [stage['width'], stage['height']]
-        packet = read_packet(path, run)
+        self.retry_reason = None
+        self.failure = None
+        packet = self._snapshot()
         self.context = (gate.world.source_session, gate.world.battle_serial)
         self.baseline = packet['seq'] if (packet and self.matches(packet) and packet.get('ui', False) is None
                                           and packet.get('start') is None) else None
+        if self.baseline is None and not self.failure:
+            self.failure = 'no_idle_baseline'
         self.armed = gate.times()['now_game']
         self.episode = None
         self.status = 'unobserved'
         self.samples = 0
+
+    def _snapshot(self):
+        # The producer truncates the file before writing. One immediate re-open
+        # per gesture, never a sleep or fallback to the previous UI snapshot.
+        packet, reason = _read_packet(self.path, self.run)
+        if reason in ('empty', 'decode') and self.retry_reason is None:
+            self.retry_reason = reason
+            packet, reason = _read_packet(self.path, self.run)
+        self.failure = reason
+        return packet
 
     def matches(self, packet):
         return ((packet.get('session'),packet.get('battle_serial')) == self.context
@@ -69,7 +89,10 @@ class MarkerFeedback:
         return 'selected' if ids else 'pending'
 
     def pending(self):
-        packet = read_packet(self.path, self.run)
+        packet = self._snapshot() if self.baseline is not None else None
         self.samples += 1
         self.status = self.evaluate(packet, self.gate.times()['now_game'])
+        if self.status == 'unavailable' and not self.failure:
+            self.failure = ('context' if not self.matches(packet) else
+                            'no_new_sample' if packet['seq'] <= self.baseline else 'handler')
         return self.status == 'pending'

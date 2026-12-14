@@ -110,7 +110,8 @@ def review(frames, report=None):
                 seen.add((ident, seq, end))
                 item = dict(frame=seq, id=ident, end=end, os_cursor=event.get('cursor_at_point'),
                             age_ms=event.get('screen_age_ms'), acknowledged=None)
-                for key in ('hover_state', 'hover_reads', 'requested_hold_ms', 'hold_ms'):
+                for key in ('hover_state', 'hover_reads', 'requested_hold_ms', 'hold_ms',
+                            'hover_reread', 'hover_unavailable_reason'):
                     if key in event:
                         item[key] = event[key]
                 attempts.append(item)
