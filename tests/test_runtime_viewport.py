@@ -20,7 +20,9 @@ class RuntimeViewportTests(unittest.TestCase):
                 g['stage'][0]['data'].update(widthNotScaled=w,heightNotScaled=h)
                 cam=g['camera'][0]['data']
                 actual=.1380957507779712*w/h*9/16
-                cam['frustumAngle']=actual*1.01
+                cam.update(isBinocular=False,frustumAngle=1.2411229967823516*w/h*9/16)
+                runtime._observe_viewport(frame)
+                cam.update(isBinocular=True,frustumAngle=actual*1.01)
                 with self.assertRaisesRegex(ValueError,'magnification'):
                     runtime._observe_viewport(frame)
                 self.assertIsNone(runtime._scope_response_signature)

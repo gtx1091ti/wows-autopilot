@@ -55,7 +55,7 @@ def _rounded_stage_matches(stage, size, angle, original, fov):
     return rounded and isclose(angle/ratio,fov,rel_tol=5e-5,abs_tol=1e-9)
 
 
-def scope_pixels_per_count(stage_size,frustum_angle,reference,*,stage_metadata=None):
+def scope_pixels_per_count(stage_size,frustum_angle,reference,*,stage_metadata=None,observed_wide_fov=None):
     """Rescale a reviewed scope gain in UI units at the SAME magnification.
 
     This is a same-native-sensitivity transfer hypothesis, not a live viewport
@@ -86,21 +86,12 @@ def scope_pixels_per_count(stage_size,frustum_angle,reference,*,stage_metadata=N
             if _rounded_stage_matches(stage_metadata,stage_size,frustum_angle,original,fov):
                 return tuple(g*stage_size[1]/original[1] for g in gains)
             raise ValueError('scope FOV differs from reviewed magnification; native zoom sensitivity unknown')
-    elif (isinstance(stage_metadata,dict) and reference.get('build')=='13699633'
-          and stage_size[0]*original[1]!=stage_size[1]*original[0]):
-        # A zoom change can cancel the aspect change and imitate the 16:9
-        # reference. The measured client encodes FOV with the viewport aspect.
-        # Retain near-native layouts consistent with independent half-pixel
-        # rounding on each dimension (e.g. 1366x768). Bare calibration calls
-        # without verified display metadata retain the fixed-FOV model.
-        w,h=(stage_metadata.get(k) for k in ('widthNotScaled','heightNotScaled'))
-        if positive(w) and positive(h):
-            aspect=original[0]/original[1]
-            if (abs(w-h*aspect)>.5*(1+aspect)
-                    and not isclose(frustum_angle*h*aspect/w,fov,rel_tol=5e-5,abs_tol=1e-9)
-                    and not isclose(frustum_angle*stage_size[1]*aspect/stage_size[0],fov,
-                                    rel_tol=5e-5,abs_tol=1e-9)):
-                raise ValueError('scope FOV differs from reviewed magnification for the bound client')
+    elif positive(observed_wide_fov) and reference.get('build')=='13699633':
+        # A zoom change can cancel an aspect change. Only disambiguate
+        # when this viewport has independently shown linear FOV encoding.
+        expected=fov*observed_wide_fov/(40*pi/180*REFERENCE_ASPECT)
+        if not isclose(frustum_angle,expected,rel_tol=5e-5,abs_tol=1e-9):
+            raise ValueError('scope FOV differs from reviewed magnification for the bound client')
     current_focal=stage_size[0]/(2*tan(frustum_angle/2))
     reference_focal=original[0]/(2*tan(fov/2))
     ratio=current_focal/reference_focal

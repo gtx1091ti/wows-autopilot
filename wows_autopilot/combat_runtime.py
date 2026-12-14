@@ -135,6 +135,7 @@ class CombatRuntime:
         self.map_calibration=None;self._pending_map_proof=None
         self.require_viewport_binding=require_viewport_binding
         self.viewport_mapping=None;self._viewport_signature=None;self._scope_response_signature=None
+        self._verified_wide_fov=None
         self.viewport_evidence=ViewportEvidence()
         self._waiting_for_new_lease=False
         self._discard_through_sequence=-1
@@ -1051,6 +1052,7 @@ class CombatRuntime:
         self._lock_retry_after=0.
         self.viewport_mapping=None
         self._viewport_signature=self._scope_response_signature=None
+        self._verified_wide_fov=None
         self._verified_scope_reference=None
         self.viewport_evidence.reset_viewport()
 
@@ -1115,13 +1117,16 @@ class CombatRuntime:
             if (previous is not None and stage==previous[0] and type(angle) in (int,float)
                     and angle==previous[1] and _scope_reference_key(reference)==self._verified_scope_reference):
                 return
-            if mapping.get('logical_size_rounded') or stage[0]*9!=stage[1]*16:
+            wide=getattr(self,'_verified_wide_fov',None)
+            if mapping.get('logical_size_rounded'):
                 # A short projection can be the first stable binocular frame.
                 # It omits physical dimensions and cannot replace the verified HUD.
                 left,top,right,bottom=mapping['hud_rect_px']
                 metadata=dict(width=stage[0],height=stage[1],scale=mapping['ui_to_client_scale'],
                               widthNotScaled=right-left,heightNotScaled=bottom-top)
-                scale=scope_pixels_per_count(stage,angle,reference,stage_metadata=metadata)
+                scale=scope_pixels_per_count(stage,angle,reference,stage_metadata=metadata,observed_wide_fov=wide)
+            elif wide:
+                scale=scope_pixels_per_count(stage,angle,reference,observed_wide_fov=wide)
             else:
                 scale=scope_pixels_per_count(stage,angle,reference)
             response=(stage,angle,scale)
@@ -1140,6 +1145,18 @@ class CombatRuntime:
                 self.events.append({'kind':'scope_response_reference_applied','source_frame':frame.get('sequence'),
                     'stage_ui':stage,'frustum_angle':camera['frustumAngle'],'pixels_per_count':scale,
                     'physical_client_size_used_as_gain':False,'new_window_response_live_verified':False})
+        elif (getattr(self,'_verified_wide_fov',None) is None and self._scope_response_signature is None
+              and camera.get('isBinocular') is False and camera.get('isAnimating') is False
+              and not camera.get('observing') and not camera.get('isTactical')):
+            # Establish the encoding once per binding, including short samples.
+            # False means indistinguishable or unknown, not a new sensitivity.
+            width,height=mapping['client_width_px'],mapping['client_height_px']
+            angle=camera.get('frustumAngle')
+            self._verified_wide_fov=False
+            if (width*9!=height*16 and type(angle) in (int,float)
+                    and isclose(angle,radians(40)*width/height,rel_tol=5e-5,abs_tol=1e-9)
+                    and not isclose(angle,radians(40)*16/9,rel_tol=1e-4,abs_tol=1e-9)):
+                self._verified_wide_fov=angle
 
     def drain_events(self):
         events,self.events=self.events,[]
