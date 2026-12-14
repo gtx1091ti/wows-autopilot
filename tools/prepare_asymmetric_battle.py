@@ -17,6 +17,7 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from tools import run_director_training as host
 from wows_autopilot.asymmetric_battle_plan import EXPERIMENT,BUILD,bind_staged_plan,observed_battle_binding,observed_battle_identity
 from wows_autopilot.auto_hud_readiness import classify_hud_readiness
+from wows_autopilot.battle_status import publish_waiting
 from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.windows_input import WindowBinding,Win32Backend,InputFocusUnavailable
 from wows_autopilot.training_profile import ASYMMETRIC,training_profile_limits
@@ -89,7 +90,9 @@ def stage(args):
         host.validate_installed_sources(plan)
     target=ROOT/'output/asymmetric-battle-staged-plan.json'
     target.write_text(json.dumps(plan,ensure_ascii=False,indent=2),encoding='utf8')
-    if args.deploy:(host.SOURCE/'pause.json').unlink()
+    if args.deploy:
+        (host.SOURCE/'pause.json').unlink()
+        publish_waiting(ROOT/'output/live-battle-status.json',capture)
     return {'capture_id':capture,'deployed':args.deploy,'stage':'capture_staged','plan':str(target),
             'game_inputs_sent':0,'battle_binding':None,'execution_authorized':False,
             'probe_activation':'next_battle_event' if paused.get('event_rearm_protocol')==1 else 'load_updated_probe_once'}

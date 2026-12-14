@@ -137,6 +137,23 @@ def publish_status(path,value):
     temporary.replace(path)
 
 
+def publish_waiting(path,capture,*,cancelled=False):
+    """Replace the previous match's display while awaiting a new bound HUD."""
+    try:
+        if cancelled:
+            current=json.loads(Path(path).read_bytes())
+            if (not isinstance(current,dict) or current.get('capture_id')!=capture
+                    or current.get('state')!='waiting'):
+                return
+        value=dict(capture_id=capture,state='ended' if cancelled else 'waiting',
+                   updated_utc=datetime.now(timezone.utc).isoformat(),display_only=True)
+        if cancelled:value['completion']='cancelled_before_start'
+        publish_status(path,value)
+    except (ValueError,OSError):
+        # Status publication cannot stop or restart a staged task.
+        pass
+
+
 from .capture_zones import capture_zones
 
 

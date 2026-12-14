@@ -692,6 +692,7 @@ function liveStateText(d){
   if(d.state==='running'&&d.input_handoff)return [d.input_handoff.reason==='own_ship_destroyed'?'本舰已沉没 · 继续记录':'观察视角 · 已释放键鼠','live'];
   if(d.state==='running')return age>3?['数据已过期 · '+fmt(age,' 秒',0),'stale']:['实时','live'];
   if(d.state==='waiting')return ['等待战斗数据',''];
+  if(d.completion==='cancelled_before_start')return ['已取消 · 未进入战斗','ended'];
   if(d.completion==='stopped_on_guard_or_failure')return ['自动控制已停止 · '+(d.failure_reason||'见本局记录'),'stopped'];
   return ['已结束 · '+(d.completion||d.state),'ended'];
 }
@@ -782,7 +783,7 @@ async function refresh(){
     if(S.mode==='live'){
       const r=await fetch('/status',{cache:'no-store'}),d=await r.json(),key=d.capture_id+':'+d.source_frame+':'+d.state+':'+d.updated_utc;
       if(S.mode==='live'&&key!==S.lastKey){
-        if(S.history.length&&S.history.at(-1).capture_id!==d.capture_id){S.history.length=0;S.captureStart=null}
+        if(S.history.length&&(S.history.at(-1).capture_id!==d.capture_id||S.history.at(-1).state==='waiting')){S.history.length=0;S.captureStart=null}
         if(S.history.length)S.history[S.history.length-1]=slim(S.history.at(-1));
         S.history.push(d);if(S.history.length>2400)S.history.shift();S.lastKey=key;
         if(S.captureStart==null&&typeof d.game_clock==='number')S.captureStart=d.game_clock;

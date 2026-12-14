@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.run_director_training import SOURCE
+from wows_autopilot.battle_status import publish_waiting
 
 def write_json(path,value):
     with NamedTemporaryFile('w',encoding='utf8',dir=path.parent,delete=False) as f:
@@ -55,6 +56,7 @@ def cancel(identity,root=ROOT,source=SOURCE):
     plan=read(path)
     if plan.get('capture_id')!=identity:raise ValueError('staged plan replaced')
     plan['status']='cancelled_before_start';write_json(path,plan)
+    publish_waiting(root/'output/live-battle-status.json',identity,cancelled=True)
     return record
 
 if __name__=='__main__':

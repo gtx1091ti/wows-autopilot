@@ -2,6 +2,7 @@
 import json,tempfile,unittest
 from pathlib import Path
 from tools.cancel_unstarted_asymmetric import cancel
+from wows_autopilot.battle_status import publish_status, publish_waiting
 class CancelTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
@@ -21,6 +22,33 @@ class CancelTests(unittest.TestCase):
         self.write(self.source/'capture-used.json',{'id':self.id})
         with self.assertRaises(ValueError):cancel(self.id,self.root,self.source)
         self.assertFalse((self.folder/'preflight-cancelled.json').exists())
+
+    def test_stage_change_removes_old_map_and_counts_until_the_first_bound_frame(self):
+        path=self.root/'output/live-battle-status.json'
+        publish_status(path,dict(state='ended',capture_id='prior',source_frame=641,
+                                 sandbox={'ships':[1]},decision_totals={'accepted':625}))
+        publish_waiting(path,self.id)
+        waiting=json.loads(path.read_bytes())
+        self.assertEqual(waiting['state'],'waiting')
+        self.assertEqual(waiting['capture_id'],self.id)
+        self.assertTrue(waiting['display_only'])
+        for key in ('source_frame','sandbox','decision_totals','operations','input_handoff'):
+            self.assertNotIn(key,waiting)
+        self.assertFalse(path.with_suffix('.pending').exists())
+        cancel(self.id,self.root,self.source)
+        self.assertEqual(json.loads(path.read_bytes())['completion'],'cancelled_before_start')
+
+    def test_cancellation_cannot_overwrite_running_or_other_display(self):
+        path=self.root/'output/live-battle-status.json'
+        for status in (dict(state='waiting',capture_id='different'),
+                       dict(state='running',capture_id=self.id,source_frame=1)):
+            publish_status(path,status)
+            cancel(self.id,self.root,self.source)
+            self.assertEqual(json.loads(path.read_bytes()),status)
+
+    def test_waiting_display_failure_is_nonfatal(self):
+        publish_waiting(self.root/'absent/live-battle-status.json',self.id)
+        self.assertFalse((self.root/'absent').exists())
         self.assertFalse((self.source/'pause.json').exists())
 
     def test_first_load_receipt_must_match_both_session_and_source(self):
