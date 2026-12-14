@@ -153,12 +153,17 @@ def source_hashes():
 
 
 def port_reservation_summary(folder,capture):
-    """Only the port worker's branch and import state, never a click receipt."""
+    """Keep the detector and any automatically selected ship, never a click receipt."""
     data=read(folder/'port-queue-attempt.json')
     if (not isinstance(data,dict) or data.get('capture_id')!=capture or data.get('state')!='reserved'
             or data.get('detector') not in ('solo_header','ocr') or type(data.get('ocr_loaded')) is not bool):
         return None
-    return dict(kind='port_queue_reservation',detector=data['detector'],ocr_loaded=data['ocr_loaded'])
+    result=dict(kind='port_queue_reservation',detector=data['detector'],ocr_loaded=data['ocr_loaded'])
+    if 'selected_ship_id' in data:
+        from wows_autopilot.ship_identity import supported_ship
+        if not supported_ship(data['selected_ship_id']):return None
+        result['selected_ship_id']=data['selected_ship_id']
+    return result
 
 
 def finalize_with_outcome(folder, summary_path):

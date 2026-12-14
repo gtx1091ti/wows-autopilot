@@ -1,6 +1,20 @@
 """Choose a visible ship card or mode only in the verified solo dock."""
 from .port_observation import _one, chooser_hidden
-from .ship_identity import supported_ship
+from .ship_identity import PORT_SHIPS, supported_ship
+
+
+def visible_ship_card(rows, width, height):
+    """Bind the exact supported name to the point, even if a carousel reorders."""
+    for ship,preferred in PORT_SHIPS.items():
+        points=[]
+        for name,point in rows:
+            label=name.replace('・','·')
+            if label[:1] in ('Ⅹ','X'):label=label[1:]
+            if label==preferred and .02*width<point[0]<.98*width and .78*height<point[1]<.985*height:
+                points.append(point)
+        if points:
+            return (ship,points[0]) if len(points)==1 else None
+    return None
 
 
 def preparation_step(snapshot, row, opened):
@@ -56,12 +70,8 @@ def choice_point(step, rows, width, height):
         points=[p for name,p in rows if name=='非对称战斗' and .05*width<p[0]<.95*width
                 and .23*height<p[1]<.80*height]
     elif step=='choose_ship':
-        from .ship_identity import PORT_SHIPS
-        points=[]
-        for preferred in PORT_SHIPS.values():
-            points=[p for name,p in rows if name.replace('・','·').removeprefix('Ⅹ').removeprefix('X')==preferred
-                    and .02*width<p[0]<.98*width and .78*height<p[1]<.985*height]
-            if points:break
+        match=visible_ship_card(rows,width,height)
+        return match[1] if match else None
     else:
         return None
     return points[0] if len(points)==1 else None

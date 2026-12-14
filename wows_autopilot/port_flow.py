@@ -6,6 +6,7 @@ import time
 from .port_observation import disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes, known_survey
 from .port_button import solo_dock
 from .port_preparation import preparation_step
+from .ship_identity import supported_ship
 
 
 WAIT = ('unknown', None)
@@ -28,6 +29,7 @@ class PortFlow:
         self.prepare = prepare
         self.prepared = set()
         self.opened_modes = None
+        self.requested_ship = None
         self.returned = False
         self.last_report = None
 
@@ -127,6 +129,16 @@ class PortFlow:
         self.report_once(phase+' '+row['reason'])
         if phase == 'battle':
             raise RuntimeError('port task already in battle')
+        if self.requested_ship is not None:
+            expected,seq,serial=self.requested_ship
+            if sample.get('battle_serial')!=serial or disconnect_since(sample,seq):
+                raise RuntimeError('port context changed after ship selection')
+            if row['reason'] not in ('surveyData','survey_unknown') and (
+                    sample['changes'][-1]['seq']<=seq or row.get('ship_id')!=expected
+                    or row.get('active_ship')!=expected or row.get('mode_id')!=4266503088):
+                self.previous=None
+                self.report_once('waiting for the selected ship and mode')
+                return WAIT
         if self.survey_request is not None:
             seq,serial=self.survey_request
             if sample.get('battle_serial')!=serial or disconnect_since(sample,seq):
@@ -169,6 +181,8 @@ class PortFlow:
             if step in self.prepared:return WAIT
             action=visual(step)
             if action[0]!=step or action[1] is None:return WAIT
+            if step=='choose_ship' and (len(action)!=3 or not supported_ship(action[2])):
+                return WAIT
         elif row['reason'] in ('surveyData','survey_unknown'):
             # A visible return button can belong to the page behind a survey.
             # No background action until the client reports the layer gone.
@@ -246,6 +260,8 @@ class PortFlow:
             self.prepared.add(action[0])
             if action[0]=='open_modes':
                 self.opened_modes=(current[0]['seq'],current[1]['ship_id'],current[1]['mode_id'])
+            if action[0]=='choose_ship':
+                self.requested_ship=(action[2],current[0]['seq'],current[0].get('battle_serial'))
             self.previous=None
         if action[0]=='dismiss_survey':
             self.survey_request=current[0]['seq'],current[0].get('battle_serial')

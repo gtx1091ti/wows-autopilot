@@ -28,7 +28,8 @@ class PreparePortTests(unittest.TestCase):
         self.flags.update(battle_type_chooser_show=False,battle_type_chooser_hide=True)
         self.mode=self.fields['battleType']['rows'][0]
         self.points={'open_modes':(1150,41),'choose_asymmetric':(1440,657),'choose_ship':(1304,941)}
-        self.visual=Mock(side_effect=lambda phase:(phase,self.points[phase]))
+        self.visual=Mock(side_effect=lambda phase:(phase,self.points[phase],VON_ZUCKERHOFF)
+                         if phase=='choose_ship' else (phase,self.points[phase]))
         self.head=Mock(return_value=(960,30))
         self.publish()
 
@@ -76,6 +77,7 @@ class PreparePortTests(unittest.TestCase):
                          staged_return=True,header=self.head)
         self.assertEqual(clicked,[*self.points.values(),(960,30)])
         self.assertTrue(receipt.exists())
+        self.assertEqual(json.loads(receipt.read_bytes())['selected_ship_id'],VON_ZUCKERHOFF)
         self.assertEqual(self.head.call_count,2)
 
     def observe(self):
@@ -114,6 +116,44 @@ class PreparePortTests(unittest.TestCase):
         self.assertEqual(self.observe(),WAIT)
         self.head.assert_not_called()
 
+    def test_other_supported_ship_cannot_acknowledge_selection(self):
+        self.ship(123)
+        self.publish()
+        self.observe()
+        self.publish(False)
+        action=self.observe()
+        self.assertEqual(action[2],VON_ZUCKERHOFF)
+        self.flow.guard(action)
+        self.flow.recheck(action)
+        self.ship(SCHLIEFFEN)
+        self.publish()
+        self.assertEqual(self.observe(),WAIT)
+        self.publish(False)
+        self.assertEqual(self.observe(),WAIT)
+        self.head.assert_not_called()
+        self.ship(VON_ZUCKERHOFF)
+        self.publish()
+        self.assertEqual(self.observe(),WAIT)
+        self.publish(False)
+        self.assertEqual(self.observe(),('queue_header',(960,30)))
+
+    def test_card_needs_stable_name_even_if_pixel_position_is_unchanged(self):
+        self.ship(123)
+        self.publish()
+        self.assertEqual(self.observe(),WAIT)
+        point=self.points['choose_ship']
+        self.visual.side_effect=[('choose_ship',point),('choose_ship',point,SCHLIEFFEN),
+                                 ('choose_ship',point,VON_ZUCKERHOFF)]
+        self.publish(False)
+        self.assertEqual(self.observe(),WAIT)
+        self.publish(False)
+        first=self.observe()
+        self.publish(False)
+        second=self.observe()
+        self.assertNotEqual(first,second)
+        with self.assertRaises(RuntimeError):self.flow.guard(first)
+        self.assertIsNone(self.flow.requested_ship)
+
     def test_alias_identity_and_unique_visible_labels(self):
         self.assertTrue(supported_ship(SCHLIEFFEN))
         self.assertTrue(supported_ship(VON_ZUCKERHOFF))
@@ -141,6 +181,8 @@ class PreparePortTests(unittest.TestCase):
                 engine=Mock(return_value=hit)
                 action=classify(im,engine,phase=phase)
                 self.assertEqual(action[0],phase)
+                if phase=='choose_ship':
+                    self.assertEqual(action[2],SCHLIEFFEN if text=='施里芬' else VON_ZUCKERHOFF)
                 engine.return_value=(hit[0]*2,None)
                 self.assertEqual(classify(im,engine,phase=phase),WAIT)
 

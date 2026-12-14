@@ -115,6 +115,30 @@ class QueueReturnTests(TestCase):
                                 now=s['at']+.1,monotonic=30)
             self.assertEqual(result,'returned_to_port' if s['seq']==15 else 'waiting')
 
+    def test_valid_but_different_ship_in_battle_rejects_the_queue_receipt(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            folder=root/'evidence/telemetry/trials/asymmetric-battle-test'
+            folder.mkdir(parents=True)
+            (root/'evidence/live-window.json').write_text('{}')
+            (root/'stage.json').write_text(json.dumps(dict(stage='capture_staged',capture_id=folder.name,deployed=True)))
+            (folder/'port-queue-attempt.json').write_text(json.dumps(dict(
+                state='reserved',capture_id=folder.name,selected_ship_id=3319740208)))
+            (root/'snapshot.json').write_text(json.dumps(dict(session='session',battle_serial=1,sequence=9,
+                battle_started=True,probe_sampling={'capture_limits':{'id':folder.name}})))
+            hud=dict(ready=True,marker={'own_parameter_id':4074714928})
+            with patch.object(prepare,'ROOT',root),patch.object(prepare.host,'SOURCE',root), \
+                    patch.object(prepare.host,'validate_installed_sources'),patch.object(prepare,'WindowBinding'), \
+                    patch.object(prepare,'Win32Backend') as backend,patch.object(prepare,'load_default_static_maps'), \
+                    patch.object(prepare,'component_rows',return_value=[{}]),patch.object(prepare,'staged_hud',return_value=hud), \
+                    patch.object(prepare,'bind_frame') as bind:
+                backend.return_value.after_client_reload.return_value=backend.return_value
+                backend.return_value.assert_target=Mock()
+                with self.assertRaisesRegex(ValueError,'selected ship card'):
+                    prepare.await_binding(root/'stage.json',1)
+                bind.assert_not_called()
+                backend.return_value.assert_target.assert_not_called()
+
     def test_staged_preflight_return_never_binds_or_sends_input(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)

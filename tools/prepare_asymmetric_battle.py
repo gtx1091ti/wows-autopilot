@@ -20,6 +20,7 @@ from wows_autopilot.auto_hud_readiness import classify_hud_readiness
 from wows_autopilot.battle_status import publish_waiting
 from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.ship_identity import supported_ship
 from wows_autopilot.queue_return import QueueReturn, QueueReturned
 from wows_autopilot.windows_input import WindowBinding,Win32Backend,InputFocusUnavailable
 from wows_autopilot.training_profile import ASYMMETRIC,training_profile_limits
@@ -199,6 +200,12 @@ def await_binding(staged_path,timeout):
         hud=staged_hud(plan,f,window,now)
         if not hud['ready']:
             reason=hud['reason'];note(reason);continue
+        if (isinstance(attempt,dict) and attempt.get('capture_id')==plan['capture_id']
+                and attempt.get('state')=='reserved' and 'selected_ship_id' in attempt):
+            expected=attempt['selected_ship_id']
+            if not supported_ship(expected) or hud['marker'].get('own_parameter_id')!=expected:
+                note('queued_ship_identity_mismatch')
+                raise ValueError('battle HUD differs from the selected ship card')
         # Live 2026-12-09: a focus loss during the countdown ended the runner. Binding sends no input;
         # wait for the foreground (the deadline and F12 stop still apply).
         try:backend.assert_target()

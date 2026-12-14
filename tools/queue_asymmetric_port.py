@@ -133,10 +133,13 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
     def ship_label(t):
         return re.fullmatch(r'(?:X|Ⅹ|10)?(?:施里芬|冯[·・]?祖克霍夫)',t)
     if phase in ('open_modes','choose_asymmetric','choose_ship'):
-        from wows_autopilot.port_preparation import choice_point
+        from wows_autopilot.port_preparation import choice_point, visible_ship_card
         region={'open_modes':(.53,0,.74,.115),'choose_asymmetric':(0,.21,1,.82),
                 'choose_ship':(0,.76,1,1)}[phase]
         rows=labels(region)
+        if phase=='choose_ship':
+            match=visible_ship_card(rows,width,height)
+            return (phase,client(match[1]),match[0]) if match else ('unknown',None)
         point=choice_point(phase,rows,width,height)
         if phase=='open_modes' and point is None and original_height!=height and not any(
                 t in ('更改战斗模式','联合作战','随机战斗','人机战斗','训练战斗','排位战') for t,_ in rows):
@@ -374,7 +377,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                 action=observe()
             if time.monotonic()>=deadline:break
             if action==previous and action[0]!='unknown':
-                kind,point=action
+                kind,point=action[:2]
                 before_press=check
                 if flow is not None:
                     check()
@@ -425,7 +428,10 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     reservation=dict(capture_id=capture,point=point,state='reserved',
                                      detector='solo_header' if kind=='queue_header' else 'ocr',
                                      ocr_loaded='rapidocr_onnxruntime' in sys.modules)
-                    if flow is not None:reservation['origin']=queue_origin(origin,time.time())
+                    if flow is not None:
+                        reservation['origin']=queue_origin(origin,time.time())
+                        if flow.requested_ship:
+                            reservation['selected_ship_id']=flow.requested_ship[0]
                     with receipt.open('x',encoding='utf8') as fp:json.dump(reservation,fp)
                     io.click(point,before_press=before_press)
                     return

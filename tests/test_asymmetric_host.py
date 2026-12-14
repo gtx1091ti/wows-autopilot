@@ -48,6 +48,18 @@ class ReplayReceiptTests(unittest.TestCase):
                 self.assertEqual(host.port_reservation_summary(folder,'trial'),
                                  dict(kind='port_queue_reservation',detector='solo_header',ocr_loaded=loaded))
 
+    def test_selected_card_id_survives_replay_compaction_only_when_supported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            path=folder/'port-queue-attempt.json'
+            for value in (4074714928,3319740208,3330225968,'3319740208'):
+                path.write_text(json.dumps(dict(state='reserved',capture_id='a',selected_ship_id=value,
+                                                detector='solo_header',ocr_loaded=True)))
+                result=host.port_reservation_summary(folder,'a')
+                if value in (4074714928,3319740208):
+                    self.assertEqual(result['selected_ship_id'],value)
+                else:self.assertIsNone(result)
+
     def test_partial_input_receipt_keeps_the_original_status_and_sequence(self):
         for kind in ('shot_input_deferred','shot_input_deferred_for_focus','shot_input_failed'):
             event=dict(kind=kind,number=4,input_inserted=False,input_error='private path',
