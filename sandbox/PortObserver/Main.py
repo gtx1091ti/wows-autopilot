@@ -69,8 +69,9 @@ def port_routes(hub, cc):
         for entity in entities:
             route = entity[key]
             name = route.name
-            if name not in ('balancer', 'port', 'ship_preview', 'default_ship_preview',
-                            'collection_preview', 'research'):
+            if name not in ('balancer', 'port', 'main', 'ship_preview', 'default_ship_preview',
+                            'collection_preview', 'custom_ship_preview', 'research', 'management',
+                            'exterior', 'profile', 'battle_type_chooser_show', 'battle_type_chooser_hide'):
                 continue
             if name in flags:
                 return {'state': 'ambiguous'}

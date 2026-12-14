@@ -6,6 +6,33 @@ def _number(value):
     return type(value) in (int, float) and isfinite(value)
 
 
+CHOOSER_ROUTES=('battle_type_chooser_show','battle_type_chooser_hide')
+SUBPAGES=('custom_ship_preview','management','exterior','profile')
+
+
+def _route_veto(flags):
+    if not isinstance(flags,dict) or any(type(v) is not bool for v in flags.values()):
+        return 'transition','route_uncertain'
+    if flags.get('balancer') is True:
+        return 'transition','matchmaking_route'
+    # The selector leaves port, main and ChatNotificationsPanel active.
+    # In the stable dock SHOW is false and HIDE stays true.
+    if flags.get('battle_type_chooser_show'):
+        return 'overlay','mode_chooser'
+    if any(flags.get(k) for k in ('ship_preview','default_ship_preview','collection_preview','research',*SUBPAGES)):
+        return 'overlay','preview_route'
+    if flags.get('port') is True:
+        if flags.get('main') is False:
+            return 'transition','outside_main_dock'
+        if any(k in flags for k in CHOOSER_ROUTES) and not chooser_hidden(flags):
+            return 'transition','route_uncertain'
+    return None
+
+
+def chooser_hidden(flags):
+    return flags.get('battle_type_chooser_show') is False and flags.get('battle_type_chooser_hide') is True
+
+
 def _one(fields, name, *, selected=False):
     entry = fields.get(name)
     if not isinstance(entry, dict) or entry.get('state') != 'observed':
@@ -66,13 +93,8 @@ def inspect_port(snapshot, *, session, now, build):
             return outcome('transition','route_uncertain')
         if status=='observed':
             flags=routes.get('flags')
-            if not isinstance(flags,dict) or any(type(v) is not bool for v in flags.values()):
-                return outcome('transition','route_uncertain')
-            if flags.get('balancer') is True:
-                return outcome('transition','matchmaking_route')
-            if any(flags.get(k) is True for k in ('ship_preview','default_ship_preview',
-                                                   'collection_preview','research')):
-                return outcome('overlay','preview_route')
+            veto=_route_veto(flags)
+            if veto:return outcome(*veto)
             # In the live guest the chat layer stayed on top for eight
             # seconds between leaving matchmaking and the loading window.
             if flags.get('port') is False and top=='ChatNotificationsPanel':
@@ -210,7 +232,7 @@ def verified_routes(snapshot, *, port):
     routes=snapshot['changes'][-1]['fields'].get('port_routes') or {}
     if not isinstance(routes,dict) or routes.get('state')!='observed':return False
     flags=routes.get('flags')
-    return (isinstance(flags,dict) and flags.get('port') is port and
+    return (_route_veto(flags) is None and flags.get('port') is port and
             all(flags.get(k) is False for k in ('balancer','research','ship_preview',
                                                 'default_ship_preview','collection_preview')))
 

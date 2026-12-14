@@ -1,5 +1,5 @@
 """Read-only dock header measurements for build 13699633. No click authority."""
-from .port_observation import inspect_port, verified_routes
+from .port_observation import chooser_hidden, inspect_port, verified_routes
 from .viewport_contract import ClientRect, validate_stage_client_mapping
 
 
@@ -30,9 +30,11 @@ def header_region(sample,binding,*,now,build):
 
 def solo_dock(sample):
     """DefaultDock can replace StartBattleButtonBig with a group-ready control."""
-    return (type(sample.get('battle_serial')) is int and sample['battle_serial']>=0
-            and verified_routes(sample,port=True)
-            and sample['changes'][-1]['fields'].get('division')=='empty')
+    if type(sample.get('battle_serial')) is not int or sample['battle_serial']<0 or not verified_routes(sample,port=True):
+        return False
+    fields=sample['changes'][-1]['fields']
+    flags=fields['port_routes']['flags']
+    return flags.get('main') is True and chooser_hidden(flags) and fields.get('division')=='empty'
 
 
 def measure_header(tile,rect):

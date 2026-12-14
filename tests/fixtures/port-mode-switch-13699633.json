@@ -1,0 +1,30 @@
+{
+  "build": "13699633",
+  "source": "PortObserver, 2026-12-14, relative seconds. Last eight consecutive changes after opening the mode chooser.",
+  "serial": 0,
+  "fields": {
+    "shipSelection": {"count":1,"state":"observed","rows":[{"isFitForBattleType":true,"currentShipId":4074714928}]},
+    "battleType": {"count":9,"state":"observed","rows":[{"status":0,"battleTypeGameParamId":4266503088,"denials":{"count":0},"selected":true,"type":"EventBattle"}]},
+    "port_routes": {"state":"observed","flags":{"profile":false,"management":false,"default_ship_preview":false,"battle_type_chooser_show":true,"balancer":false,"research":false,"collection_preview":false,"battle_type_chooser_hide":false,"exterior":false,"main":true,"custom_ship_preview":false,"port":true,"ship_preview":false}},
+    "active_ship": 4074714928,
+    "loginProgress": {"count":1,"state":"observed","rows":[{"isConnected":true,"doneLoading":true}]},
+    "surveyData": {"count":0,"state":"empty"},
+    "battleResultsStructured": {"count":0,"state":"empty"},
+    "gamefaceGlobalState": {"count":1,"state":"observed","rows":[{"gamefaceHasControl":false}]},
+    "webBrowserGlobalState": {"count":0,"state":"empty"},
+    "windowManager": {"count":1,"state":"observed","rows":[{"windows":{"count":6,"top":"ChatNotificationsPanel"}}]},
+    "stage": {"count":1,"state":"observed","rows":[{"width":1920,"widthNotScaled":1920,"scale":1,"heightNotScaled":1080,"height":1080}]},
+    "division": "empty"
+  },
+  "columns": ["seq", "at", "battle_type_chooser_show", "battle_type_chooser_hide", "type", "battleTypeGameParamId", "window_count"],
+  "changes": [
+    [469,248.448,true,false,"EventBattle",4266503088,6],
+    [592,313.273,false,true,"EventBattle",4266503088,6],
+    [668,353.392,true,false,"EventBattle",4266503088,6],
+    [681,360.276,true,false,"CooperativeBattle",0,7],
+    [682,360.806,false,true,"CooperativeBattle",0,6],
+    [727,384.525,true,false,"CooperativeBattle",0,6],
+    [737,389.753,true,false,"EventBattle",4266503088,7],
+    [738,390.282,false,true,"EventBattle",4266503088,6]
+  ]
+}

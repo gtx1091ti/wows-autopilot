@@ -106,7 +106,7 @@ class PortObserverTests(unittest.TestCase):
         self.groups['route']=[{27:NS(name=name,isActive=flag)} for name,flag in
                               [('main',True),('balancer',False),('port',True),('private',True)]]
         data=self.read()['changes'][-1]['fields']['port_routes']
-        self.assertEqual(data,{'state':'observed','flags':{'balancer':False,'port':True}})
+        self.assertEqual(data,{'state':'observed','flags':{'main':True,'balancer':False,'port':True}})
         self.groups['route'].append({27:NS(name='balancer',isActive=True)})
         self.clock+=1.
         self.assertEqual(self.read()['changes'][-1]['fields']['port_routes']['state'],'ambiguous')

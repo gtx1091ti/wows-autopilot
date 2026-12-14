@@ -44,6 +44,10 @@ class PortFlow:
             session=datetime.fromisoformat(state['session']).replace(tzinfo=timezone.utc).timestamp()
             if abs(session-sample['session'])>5 or state.get('battle_seq')!=sample.get('battle_serial'):
                 return None
+            if row['phase']=='offline':return '等待重新连接'
+            if row['reason']=='mode_chooser':return '等待关闭模式选择页'
+            if row['reason'] in ('preview_route','outside_main_dock'):return '等待返回港口主页'
+            if row['phase']=='other_selection':return '等待选择施里芬和非对称战斗'
             if row.get('phase')!='transition':return None
             return {'matchmaking_route':'正在匹配','between_routes':'等待页面切换',
                     'awaiting_window_change':'等待页面切换','battle_loading':'正在加载战斗',

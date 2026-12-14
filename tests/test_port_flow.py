@@ -47,7 +47,8 @@ class FlowTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'port state changed'):self.flow.recheck(action)
 
     def test_active_matchmaker_and_preview_routes_veto_visual_actions(self):
-        for name in ('balancer','ship_preview','default_ship_preview','collection_preview','research'):
+        for name in ('balancer','ship_preview','default_ship_preview','custom_ship_preview','collection_preview',
+                     'research','management','exterior','profile','battle_type_chooser_show'):
             for _ in range(2):
                 self.publish(routes=dict(state='observed',flags={name:True}))
                 self.assertEqual(self.flow.observe(self.visual),WAIT)
@@ -59,6 +60,87 @@ class FlowTests(unittest.TestCase):
         self.visual.assert_called_once()
         self.publish(routes=dict(state='observed',flags={'balancer':True}))
         with self.assertRaises(RuntimeError):self.flow.recheck(result)
+
+    def test_live_mode_switch_vetoes_geometry_and_ocr_until_closed(self):
+        fixture=json.loads((Path(__file__).parent/'fixtures/port-mode-switch-13699633.json').read_bytes())
+        header=Mock(return_value=(960,30))
+        phases=[]
+        held=None
+        for seq,at,show,hide,mode,mode_id,windows in fixture['changes']:
+            fields=deepcopy(fixture['fields'])
+            fields['port_routes']['flags'].update(battle_type_chooser_show=show,battle_type_chooser_hide=hide)
+            fields['battleType']['rows'][0].update(type=mode,battleTypeGameParamId=mode_id)
+            fields['windowManager']['rows'][0]['windows']['count']=windows
+            self.now=at
+            sample=dict(schema=1,session=0.,at=at,seq=seq,in_battle=False,battle_serial=0,read_only=True,
+                        changes=[dict(seq=seq,at=at,fields=fields)])
+            def publish():
+                self.flow.path.write_text(json.dumps(sample))
+                self.flow.task.write_text(json.dumps(dict(schema=3,at=self.now,in_battle=False,
+                    battle_seq=0,session='1970-01-01 00:00:00')))
+            publish()
+            if seq==668:
+                with self.assertRaisesRegex(RuntimeError,'port state changed'):
+                    self.flow.recheck(held)
+            phases.append(self.flow.read()[1]['phase'])
+            label=PortFlow.queue_label(self.source,json.loads(self.flow.task.read_bytes()),clock=lambda:self.now)
+            self.assertEqual(label,'等待关闭模式选择页' if show else
+                             '等待选择施里芬和非对称战斗' if mode=='CooperativeBattle' else None)
+            self.assertEqual(self.flow.observe(self.visual,staged_return=True,header=header),WAIT)
+            if seq in (592,738):
+                # Replay an independent heartbeat on the unchanged open dock.
+                sample.update(seq=seq+1,at=at+.5)
+                self.now=at+.5
+                publish()
+                held=self.flow.observe(self.visual,staged_return=True,header=header)
+                self.assertEqual(held,('queue_header',(960,30)))
+                self.flow.guard(held)
+        self.assertEqual(phases,['overlay','port_candidate','overlay','overlay',
+                                 'other_selection','overlay','overlay','port_candidate'])
+        self.assertEqual(header.call_count,2)
+        self.visual.assert_not_called()
+
+    def test_incomplete_modes_and_subpages_cannot_use_the_header(self):
+        header=Mock(return_value=(960,30))
+        for bad in (dict(main=False),dict(battle_type_chooser_hide=False),
+                    dict(battle_type_chooser_hide=True,battle_type_chooser_show=True),
+                    dict(battle_type_chooser_show=None),dict(management=True),dict(exterior=True)):
+            for _ in range(2):
+                self.solo_port(**bad)
+                self.assertEqual(self.flow.observe(self.visual,staged_return=True,header=header),WAIT)
+        self.visual.assert_not_called()
+        for _ in range(2):
+            data=self.solo_port()
+            flags=data['changes'][-1]['fields']['port_routes']['flags']
+            del flags['battle_type_chooser_hide'],flags['battle_type_chooser_show'],flags['main']
+            self.flow.path.write_text(json.dumps(data))
+            action=self.flow.observe(self.visual,staged_return=True,header=header)
+        header.assert_not_called()
+        self.assertEqual(action,('queue',(960,30)))
+
+    def test_disconnect_invalidates_previous_click_and_reconnect_needs_fresh_reads(self):
+        header=Mock(return_value=(960,30))
+        def observe():
+            return self.flow.observe(self.visual,staged_return=True,header=header)
+        self.solo_port()
+        self.assertEqual(observe(),WAIT)
+        self.solo_port()
+        action=observe()
+        self.assertEqual(action,('queue_header',(960,30)))
+        data=self.solo_port()
+        data['changes'][-1]['fields']['loginProgress']['rows'][0].update(isConnected=False,doneLoading=False)
+        self.flow.path.write_text(json.dumps(data))
+        with self.assertRaises(RuntimeError):self.flow.recheck(action)
+        self.assertEqual(observe(),WAIT)
+        self.assertEqual(PortFlow.queue_label(self.source,json.loads(self.flow.task.read_bytes()),clock=lambda:self.now),
+                         '等待重新连接')
+        self.solo_port()
+        self.assertEqual(observe(),WAIT)
+        self.assertIsNone(observe())
+        self.solo_port()
+        self.assertEqual(observe(),action)
+        self.assertEqual(header.call_count,2)
+        self.visual.assert_not_called()
 
     def test_uncertain_route_flags_do_not_issue_commands(self):
         for route in (dict(state='ambiguous'),dict(state='overflow'),
@@ -140,7 +222,8 @@ class FlowTests(unittest.TestCase):
 
     def publish_dock(self,phase='daily',*,serial=0,change=None,**flags):
         routes=dict(port=True,balancer=False,ship_preview=False,default_ship_preview=False,
-                    collection_preview=False,research=False)
+                    collection_preview=False,research=False,battle_type_chooser_show=False,
+                    battle_type_chooser_hide=True,main=True)
         self.publish(phase,routes=dict(state='observed',flags=dict(routes,**flags)),change=change)
         for path,key in ((self.flow.path,'battle_serial'),(self.flow.task,'battle_seq')):
             path.write_text(json.dumps(dict(json.loads(path.read_bytes()),**{key:serial})))
