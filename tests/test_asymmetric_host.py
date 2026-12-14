@@ -24,6 +24,20 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 class ReplayReceiptTests(unittest.TestCase):
+    def test_port_reservation_never_infers_ocr_from_location_or_claims_a_click(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            path=folder/'port-queue-attempt.json'
+            attempt=dict(capture_id='trial',point=[720,30],state='reserved')
+            for obj in (attempt,dict(attempt,detector='solo_header',ocr_loaded=0),
+                        dict(attempt,detector='ocr',ocr_loaded=True,capture_id='other')):
+                path.write_text(json.dumps(obj))
+                self.assertIsNone(host.port_reservation_summary(folder,'trial'))
+            for loaded in (True,False):
+                path.write_text(json.dumps(dict(attempt,detector='solo_header',ocr_loaded=loaded)))
+                self.assertEqual(host.port_reservation_summary(folder,'trial'),
+                                 dict(kind='port_queue_reservation',detector='solo_header',ocr_loaded=loaded))
+
     def test_partial_input_receipt_keeps_the_original_status_and_sequence(self):
         for kind in ('shot_input_deferred','shot_input_deferred_for_focus','shot_input_failed'):
             event=dict(kind=kind,number=4,input_inserted=False,input_error='private path',

@@ -397,7 +397,10 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     if kind=='queue_header' and not (staged_return and flow and header):
                         raise RuntimeError('unbound header observation')
                     # Reserve before mouse-down: an ambiguous click cannot be repeated on retry.
-                    with receipt.open('x',encoding='utf8') as fp:json.dump({'capture_id':capture,'point':point,'state':'reserved'},fp)
+                    reservation=dict(capture_id=capture,point=point,state='reserved',
+                                     detector='solo_header' if kind=='queue_header' else 'ocr',
+                                     ocr_loaded='rapidocr_onnxruntime' in sys.modules)
+                    with receipt.open('x',encoding='utf8') as fp:json.dump(reservation,fp)
                     io.click(point,before_press=before_press)
                     return
                 elif kind=='return' and not returned:

@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
+import sys
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -120,6 +121,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.visual.call_count,2)
         self.assertEqual(self.io.click.call_count,1)
         self.assertEqual(json.loads(self.receipt.read_bytes())['state'],'reserved')
+        self.assertEqual(json.loads(self.receipt.read_bytes())['detector'],'ocr')
 
     def test_daily_to_port_requires_receipt_and_cannot_send_twice(self):
         self.publish('daily')
@@ -181,7 +183,60 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(header.call_count,2)
         self.visual.assert_not_called()
         self.io.click.assert_called_once()
-        self.assertEqual(json.loads(self.receipt.read_bytes())['point'],[960,30])
+        info=json.loads(self.receipt.read_bytes())
+        self.assertEqual(info['point'],[960,30])
+        self.assertEqual(info['detector'],'solo_header')
+        self.assertIs(type(info['ocr_loaded']),bool)
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires vision packages')
+    def test_staged_worker_handles_measured_dock_without_importing_ocr(self):
+        from tools import queue_asymmetric_port as worker
+        from wows_autopilot.windows_input import WindowBinding
+        from dataclasses import asdict
+        root=self.root/'runtime'
+        trial=root/'evidence/telemetry/trials/abc'
+        trial.mkdir(parents=True)
+        (root/'output').mkdir()
+        def write(path,**kw):
+            path.write_text(json.dumps(kw))
+        digest='a'*64
+        write(root/'output/asymmetric-battle-staged-plan.json',capture_id='abc',deployed=True,source_sha256=digest)
+        session='1970-01-01 00:00:00'
+        write(self.source/'paused-status.json',session=session,state='paused',event_rearm_protocol=1,
+              loaded_source_sha256=digest,sampling_callback_registered=False)
+        write(self.source/'fields.json',revision='abc',enable_event_rearm=True,capture_limits={'id':'abc'},
+              arm_next_battle=dict(previous_session=session,previous_capture_id=None,capture_id='abc'))
+        binding=WindowBinding(1,2,'WorldOfWarships64.exe',1440,900,96,'physical_client_pixels')
+        write(root/'evidence/live-window.json',**asdict(binding))
+        self.solo_port(width=1440,height=900)
+        def advance(_):
+            self.now+=.5
+            if self.seq>308:raise AssertionError('unexpected retries')
+            self.solo_port(width=1440,height=900)
+        def grab(_,rect):
+            self.assertEqual(rect.box,(600,0,840,72))
+            tile=Image.new('RGB',(240,72))
+            tile.paste((180,60,0),(46,7,195,54))
+            for x in (72,97,122,147):
+                tile.paste('white',(x,19,x+6,41))
+                tile.paste('white',(x,19,x+20,23))
+            return tile
+        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
+        with patch.object(worker,'ROOT',root),patch.object(worker,'read_client',side_effect=grab) as capture, \
+                patch.object(worker.PortFlow,'installed',return_value=self.flow), \
+                patch('wows_autopilot.windows_input.Win32Backend') as backend, \
+                patch('wows_autopilot.windows_input.MenuInput',return_value=self.io), \
+                patch('time.sleep',side_effect=advance),patch('time.time',side_effect=lambda:self.now), \
+                patch.dict(sys.modules):
+            sys.modules.pop('rapidocr_onnxruntime',None)
+            backend.return_value.after_client_reload.return_value.binding=binding
+            worker.run('abc',self.source)
+            self.assertNotIn('rapidocr_onnxruntime',sys.modules)
+        self.assertEqual(capture.call_count,2)
+        self.io.click.assert_called_once()
+        record=json.loads((trial/'port-queue-attempt.json').read_bytes())
+        self.assertEqual(record,dict(state='reserved',point=[720,30],detector='solo_header',
+                                     ocr_loaded=False,capture_id='abc'))
 
     def test_group_unknown_and_route_conflict_cannot_authorize_geometry(self):
         header=Mock(return_value=(960,30))

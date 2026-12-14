@@ -141,6 +141,15 @@ def source_hashes():
     return {name: sha(ROOT/name) for name in sorted(names)}
 
 
+def port_reservation_summary(folder,capture):
+    """Only the port worker's branch and import state, never a click receipt."""
+    data=read(folder/'port-queue-attempt.json')
+    if (not isinstance(data,dict) or data.get('capture_id')!=capture or data.get('state')!='reserved'
+            or data.get('detector') not in ('solo_header','ocr') or type(data.get('ocr_loaded')) is not bool):
+        return None
+    return dict(kind='port_queue_reservation',detector=data['detector'],ocr_loaded=data['ocr_loaded'])
+
+
 def finalize_with_outcome(folder, summary_path):
     """An optional result report must never prevent raw evidence finalization."""
     from wows_autopilot.battle_outcome import write_outcome
@@ -664,6 +673,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         if formal:
             from wows_autopilot.capture_zones import LiveZones
             sandbox_display.live_zones=LiveZones(Path(binding.executable).parents[3]/'replays')
+            reservation=port_reservation_summary(folder,capture)
+            if reservation:display_operations.append(reservation)
         pending_ui_receipts=[]
         def record_sandbox(world,frame,*,force=False):
             decision=runtime.decision if runtime is not None and runtime.decision else {}
