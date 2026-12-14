@@ -518,6 +518,30 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(classify(image,engine,phase='survey'),('dismiss_survey',(960,720)))
         engine.assert_called_once()
 
+    def test_survey_weak_duplicate_still_blocks_both_port_paths(self):
+        image=Image.new('RGB',(1280,960))
+        rows=[([[576,y]]*4,t,score) for t,y,score in (
+            ('您对刚刚进行的这场战斗满意度如何？',100,.99),('关闭',600,.66),('关闭',820,.54))]
+        for phase in ('survey','port_candidate'):
+            engine=Mock(side_effect=([([],None)]*3 if phase!='survey' else [])+[(rows,None)])
+            self.assertEqual(classify(image,engine,phase=phase),WAIT)
+            self.assertEqual(engine.call_count,1 if phase=='survey' else 4)
+
+    def test_survey_native_retry_needs_complete_unique_matching_pair(self):
+        image=Image.new('RGB',(1280,960))
+        def row(t,x,y,s=.99):return ([[x,y]]*4,t,s)
+        question='您对刚刚进行的这场战斗满意度如何？'
+        scaled=[row(question,576,100),row('关闭',576,600,.595)]
+        question_native=row(question,384,67)
+        close=row('关闭',384,400)
+        for raw,expected in (([question_native,close],('dismiss_survey',(640,640))),
+                             ([close],WAIT),([question_native,row('关闭',300,400)],WAIT),
+                             ([question_native,close,row('关闭',384,500,.54)],WAIT),
+                             ([question_native,row('关闭',384,400,.595)],WAIT)):
+            engine=Mock(side_effect=[(scaled,None),(raw,None)])
+            self.assertEqual(classify(image,engine,phase='survey'),expected)
+            self.assertEqual(engine.call_count,2)
+
     def test_persistent_survey_only_closes_once_and_suppresses_the_port_behind_it(self):
         self.publish('survey')
         def advance(_):

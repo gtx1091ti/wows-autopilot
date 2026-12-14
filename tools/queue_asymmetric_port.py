@@ -84,7 +84,7 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
     image=image.resize((width,height),Image.Resampling.LANCZOS)
     def client(point):
         return rect.client_point(point,(width,height))
-    def labels(box,*,original=False):
+    def labels(box,*,original=False,unfiltered=None):
         x,y,r,b=box
         # Keep text proportions; the queue button is centred, ship panel right anchored.
         anchor=1 if x>=.75 else .5
@@ -122,13 +122,14 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
             if observations is not None and re.search(
                     r'战斗|港口|登录|连接|返回|继续|关闭|奖励|确认|领取|活动|结算|对称|施里|导航仪|跳过|重新|战绩|取消|退出|服务器|胜利|失败|战败|平局',text):
                 observations.append(dict(text=text[:32],score=round(confidence,3),area=box))
-            if confidence<.90:continue
+            if confidence<.90 and unfiltered is None:continue
             x,y=(sum(p[i] for p in quad)/4 for i in (0,1))
             if original:
                 xy=(round((actual[0]+x)*width/original_width),round((actual[1]+y)*height/original_height))
             else:
                 xy=(area[0]+round(x),area[1]+round(y))
-            result.append((text,xy))
+            if unfiltered is not None:unfiltered.append((text,xy))
+            if confidence>=.90:result.append((text,xy))
         return result
     def ship_label(t):
         return re.fullmatch(r'(?:X|Ⅹ|10)?(?:施里芬|冯[·・]?祖克霍夫)',t)
@@ -147,8 +148,27 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
         return (phase,client(point)) if point else ('unknown',None)
     def queue_buttons(rows):
         return [p for t,p in rows if t=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
+    def survey_panel():
+        area=(.2,.25,.8,.98)
+        raw=[]
+        panel=labels(area,unfiltered=raw)
+        candidate=survey_action(raw)
+        # A second close label remains a veto even if its score is low.
+        if not candidate or candidate[0]!='dismiss_survey':
+            return panel,candidate
+        if survey_action(panel)==candidate:
+            return panel,candidate
+        # Scaling can blur short labels. Require the entire pair independently
+        # at native resolution, with the same unique close position.
+        if original_height!=height and original_height<=2160:
+            native_raw=[]
+            verified=survey_action(labels(area,original=True,unfiltered=native_raw))
+            if (verified and verified[0]=='dismiss_survey' and survey_action(native_raw)==verified
+                    and max(abs(a-b) for a,b in zip(verified[1],candidate[1]))<=12):
+                return panel,verified
+        return panel,('unknown',None)
     if phase=='survey':
-        survey=survey_action(labels((.2,.25,.8,.98)))
+        _,survey=survey_panel()
         if review is not None:review['survey']=survey[0] if survey else None
         if survey and survey[0]=='dismiss_survey' and survey[1] is not None:
             return 'dismiss_survey',client(survey[1])
@@ -168,8 +188,7 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
         ships=labels((.82,.05,1,.16))
     buttons=queue_buttons(bar)
     # A survey can cover the results or leave the port buttons visible behind it.
-    panel=labels((.2,.25,.8,.98))
-    survey=survey_action(panel)
+    panel,survey=survey_panel()
     if review is not None:
         review.update(local_buttons=len(buttons),local_mode=any(t=='非对称战斗' for t,_ in bar),
                       local_ship=any(ship_label(t) for t,_ in ships),survey=survey[0] if survey else None)

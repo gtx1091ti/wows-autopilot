@@ -19,7 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wows_autopilot.vision import character_mean_score
-from wows_autopilot.post_battle_survey import SurveyDismissal
+from wows_autopilot.post_battle_survey import SurveyDismissal, survey_action
 from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
@@ -217,14 +217,17 @@ def main():
         if image.size != (rect.width, rect.height):
             image = image.crop(rect.box)
         data, _ = ocr(np.asarray(image.convert('RGB'))[:, :, ::-1].copy())
-        lines = []
+        lines, unfiltered = [], []
         for quad, raw, score in data or ():
-            if character_mean_score(raw, score) < (.90 if args.results_only is not None else .85):
-                continue
             text = re.sub(r'\s+', '', raw)
             center = tuple(sum(p[i] for p in quad)/4 for i in (0,1))
             if 0 <= center[0] < image.width and 0 <= center[1] < image.height:
-                lines.append((text, rect.client_point(center, image.size)))
+                row = text, rect.client_point(center, image.size)
+                unfiltered.append(row)
+                if character_mean_score(raw, score) >= (.90 if args.results_only is not None else .85):
+                    lines.append(row)
+        if survey_action(unfiltered) != survey_action(lines):
+            raise RuntimeError('ambiguous survey before confidence filtering')
         steps.append({'step': name, 'lines': [t for t, _ in lines], 'observation': observe_phase()})
         return lines
 
