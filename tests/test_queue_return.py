@@ -89,6 +89,23 @@ class QueueReturnTests(TestCase):
         self.assertIsNone(QueueReturn.create(dict(self.origin,seq=True)))
         self.assertIsNone(QueueReturn.create(None))
 
+    def test_reconnection_is_not_a_queue_cancellation(self):
+        for case in ('direct','between_polls','evicted','before_issue'):
+            with self.subTest(case=case):
+                self.monitor=QueueReturn.create(self.origin)
+                self.feed(self.sample(12,'queue'))
+                offline=self.sample(13)
+                offline['changes'][0]['fields']['loginProgress']['rows'][0]['isConnected']=False
+                if case=='direct':self.feed(offline)
+                dock=self.sample(14)
+                if case=='between_polls':dock['changes'][:0]=offline['changes']
+                if case=='evicted':dock['last_disconnect_seq']=13
+                if case=='before_issue':dock['last_disconnect_seq']=9
+                self.assertIsNone(self.feed(dock))
+                self.assertIsNone(self.feed(self.sample(15,change=14)))
+                result=self.feed(self.sample(16,change=14))
+                self.assertEqual(result is not None,case=='before_issue')
+
     def test_direct_continuation_stops_when_matching_returns_to_port(self):
         request=Continuation(('client',1),99.,self.sample(10),800)
         flow=Mock(build='13699633')

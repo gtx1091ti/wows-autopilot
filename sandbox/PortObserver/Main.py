@@ -140,6 +140,12 @@ def sample(hub, cc, terminal=False):
                 if name == 'battleType' and part.selected is False:
                     continue
                 row = extract(part, keys)
+                if name == 'loginProgress':
+                    # A numeric 0/1 compares equal to False/True in Python.
+                    # Never suppress a later typed login change as a duplicate.
+                    for key_name in keys:
+                        if type(row[key_name]) is not bool:
+                            row[key_name] = None
                 if name == 'windowManager':
                     row['windows'] = summary(part, 'windowQueue', True)
                 if name == 'battleType':
@@ -166,6 +172,14 @@ def own_lifecycle(hub, cc):
     return {'alive': alive, 'respawn': respawn}
 
 
+def single_row(fields, name):
+    entry = fields.get(name, {})
+    rows = entry.get('rows', [])
+    if entry.get('state') == 'observed' and entry.get('count') == 1 and len(rows) == 1:
+        return rows[0]
+    return {}
+
+
 class Observer(object):
     def __init__(self):
         self.session = stamp()
@@ -178,6 +192,10 @@ class Observer(object):
         self.next_at = 0.
         self.last = None
         self.history = []
+        self.incidents = []
+        self.connected = None
+        self.survey = None
+        self.last_disconnect_seq = 0
         self.ui_events = []
         self.event_count = 0
         self.sfm = False
@@ -205,6 +223,36 @@ class Observer(object):
         self.transitions = (self.transitions + [dict(kind=kind, serial=self.serial, at=stamp())])[-12:]
         self.next_at = 0.
 
+    def incident(self, kind, at):
+        # Session-local evidence only. No window text, question, answer or identifiers.
+        self.incidents = (self.incidents + [dict(kind=kind, seq=self.seq, at=at,
+                                                serial=self.serial, in_battle=self.battle)])[-8:]
+
+    def note_changes(self, fields, at):
+        login = single_row(fields, 'loginProgress')
+        if login.get('isConnected') is True and login.get('doneLoading') is True:
+            if self.connected is False:
+                self.incident('connection_restored', at)
+            self.connected = True
+        elif login.get('isConnected') is False and self.connected is True:
+            self.connected = False
+            self.last_disconnect_seq = self.seq
+            self.incident('connection_lost', at)
+        survey = fields.get('surveyData', {})
+        top = single_row(fields, 'windowManager').get('windows', {}).get('top')
+        if top == 'InGameSurveyWindow':
+            kind = 'survey_window'
+        elif survey.get('state') == 'observed' and survey.get('count', 0) > 0:
+            kind = 'survey_entity_only'
+        elif (survey.get('state') == 'empty' and survey.get('count') == 0
+              and isinstance(top, (str, unicode)) and top):
+            kind = None
+        else:
+            return
+        if kind != self.survey:
+            self.survey = kind
+            self.incident(kind or 'survey_clear', at)
+
     def on_ui_event(self, name, *args):
         # Do not inspect event payloads, controls, chat, or key presses.
         if not self.alive or self.battle or not isinstance(name, (str, unicode)):
@@ -223,6 +271,7 @@ class Observer(object):
             return
         self.last = None
         self.history = []
+        self.survey = None
         self.battle = True
         self.serial += 1
         self.ended = False
@@ -267,13 +316,29 @@ class Observer(object):
             at = stamp()
             self.seq += 1
             if snapshot != self.last:
+                if not self.battle or 'surveyData' in snapshot:
+                    self.note_changes(snapshot, at)
                 self.history = (self.history + [dict(at=at, seq=self.seq, fields=snapshot)])[-8:]
                 self.last = snapshot
             payload = dict(schema=1, session=self.session, at=at, seq=self.seq, in_battle=self.battle,
                            battle_serial=self.serial, transitions=self.transitions,
                            changes=self.history, read_only=True, public_methods=self.methods,
                            sfm_subscribed=self.sfm, sfm_count=self.event_count, ui_events=self.ui_events)
+            if self.last_disconnect_seq:
+                payload['last_disconnect_seq'] = self.last_disconnect_seq
+            if self.incidents:
+                payload['ui_incidents'] = self.incidents
             encoded = utils.jsonEncode(payload)
+            # The host reads at most 64 KiB. Drop optional evidence before
+            # trimming the oldest changes, never truncate the active record.
+            while len(encoded.encode('utf-8') if isinstance(encoded, unicode) else encoded) > 65536:
+                if 'ui_incidents' in payload:
+                    del payload['ui_incidents']
+                elif len(payload['changes']) > 1:
+                    payload['changes'] = payload['changes'][1:]
+                else:
+                    break
+                encoded = utils.jsonEncode(payload)
             handle = open(self.path, 'w')
             try:
                 handle.write(encoded)

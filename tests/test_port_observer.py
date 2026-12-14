@@ -27,6 +27,11 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(self.receipt.observe(self.after,now=self.after['at']),'port_observed')
         self.assertEqual(self.receipt.observe(self.after,now=self.after['at']+20),'port_observed')
 
+    def test_skipped_disconnect_blocks_a_return_receipt(self):
+        sample=dict(self.first,last_disconnect_seq=self.first['seq'])
+        self.assertEqual(self.receipt.observe(sample,now=sample['at']),'context_changed')
+        self.assertEqual(self.receipt.observe(self.after,now=self.after['at']),'context_changed')
+
     def test_old_receipt_is_never_reused_after_restart(self):
         self.assertEqual(self.receipt.observe(dict(self.first,session=1),now=self.first['at']),'session_changed')
         self.assertEqual(self.receipt.observe(self.after,now=self.after['at']),'session_changed')
@@ -174,6 +179,57 @@ class PortObserverTests(unittest.TestCase):
         self.groups['shipSelection']=[]
         self.clock=1
         self.assertEqual(self.read()['changes'][-1]['fields']['shipSelection']['state'],'empty')
+
+    def test_connection_changes_ignore_startup_gaps_and_survive_history_reset(self):
+        def login(connected,ready):
+            self.clock+=1
+            self.groups['loginProgress']=[{5:NS(isConnected=connected,doneLoading=ready)}]
+            return self.read()
+        for state in ((False,False),(True,False),(False,False),(True,True),(0,False)):
+            self.assertNotIn('ui_incidents',login(*state))
+        lost=login(False,False)
+        for state in ((False,False),(None,None),(True,False)):
+            self.assertEqual(login(*state)['ui_incidents'],lost['ui_incidents'])
+        restored=login(True,True)
+        self.assertEqual([x['kind'] for x in restored['ui_incidents']],['connection_lost','connection_restored'])
+        self.instance.enter()
+        current=self.read()
+        self.assertEqual(current['last_disconnect_seq'],lost['seq'])
+        self.assertEqual(current['ui_incidents'],restored['ui_incidents'])
+        self.assertEqual(len(current['changes']),1)
+
+    def test_survey_entity_is_not_a_visible_window_or_proof_of_dismissal(self):
+        def update(top,rows):
+            self.clock+=1
+            self.groups.update(windowManager=[{3:NS(windowQueue=[top])}],surveyData=rows)
+            return self.read().get('ui_incidents',[])
+        rows=[{4:NS(type=3,answered=False,answers=['private'])}]
+        self.assertEqual(update('ChatNotificationsPanel',[]),[])
+        update('ChatNotificationsPanel',rows)
+        shown=update('InGameSurveyWindow',[])
+        self.assertEqual(update('unrelated',None),shown)
+        self.assertEqual(update(None,[]),shown)
+        cleared=update('ChatNotificationsPanel',[])
+        self.assertEqual([x['kind'] for x in cleared],['survey_entity_only','survey_window','survey_clear'])
+        self.assertEqual(set(cleared[-1]),{'at','kind','seq','serial','in_battle'})
+        for _ in range(10):
+            update('InGameSurveyWindow',rows)
+            seen=update('ChatNotificationsPanel',[])
+        self.assertEqual(len(seen),8)
+        self.assertEqual([p.name for p in self.file.parent.iterdir()],[self.file.name])
+
+    def test_large_payload_drops_diagnostics_before_current_heartbeat(self):
+        self.groups['windowManager']=[{3:NS(windowQueue=['InGameSurveyWindow'])}]
+        self.read()
+        self.clock+=1
+        self.groups['windowManager']=[{3:NS(windowQueue=['ChatNotificationsPanel'])}]
+        # Leave enough room for the latest fields by themselves.
+        self.instance.methods={'dock':['a'*63700]}
+        current=self.read()
+        self.assertLessEqual(self.file.stat().st_size,65536)
+        self.assertNotIn('ui_incidents',current)
+        self.assertEqual(current['seq'],2)
+        self.assertEqual(current['changes'][-1]['seq'],2)
 
     def test_heartbeat_bounded_history_and_battle_suspension(self):
         self.read()

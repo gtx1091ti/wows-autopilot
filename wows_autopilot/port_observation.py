@@ -46,6 +46,28 @@ def _one(fields, name, *, selected=False):
     return rows[0]
 
 
+def disconnect_since(snapshot, seq):
+    """Veto a receipt across an observed disconnect, including between polls.
+
+    Call only after the heartbeat and observer session have been validated.
+    Older observers have only the bounded change history.
+    """
+    last = snapshot.get('last_disconnect_seq', 0)
+    if type(last) is not int or last < 0 or last > seq:
+        return True
+    changes = snapshot.get('changes')
+    if not isinstance(changes, list) or len(changes)>8:
+        return True
+    for change in changes:
+        if not isinstance(change, dict):
+            continue
+        index, fields = change.get('seq'), change.get('fields')
+        if (type(index) is int and seq < index <= snapshot['seq'] and isinstance(fields, dict)
+                and _one(fields, 'loginProgress').get('isConnected') is False):
+            return True
+    return False
+
+
 def inspect_port(snapshot, *, session, now, build):
     """Classify one heartbeat. Older change timestamps are normal in a static port."""
     info = {'phase': 'unknown', 'inputs_allowed': False}
@@ -283,7 +305,8 @@ class PortReturnReceipt:
             return 'pending'
         self.last_seq=row['seq']
         self.last_at=snapshot['at']
-        if snapshot.get('battle_serial')!=self.serial or row['reason']=='matchmaking_route':
+        if (snapshot.get('battle_serial')!=self.serial or row['reason']=='matchmaking_route'
+                or disconnect_since(snapshot,self.before['seq'])):
             self.result='context_changed'
             return self.result
         if row['phase'] in ('offline','battle','other_selection') or row['reason']=='selection_sources_disagree':

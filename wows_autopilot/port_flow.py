@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import json
 import time
 
-from .port_observation import inspect_port, inspect_continuation, PortReturnReceipt, verified_routes
+from .port_observation import disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes
 from .port_button import solo_dock
 
 
@@ -22,6 +22,7 @@ class PortFlow:
         self.accepted = None
         self.last_seq = 0
         self.pending = None
+        self.survey_request = None
         self.returned = False
         self.last_report = None
 
@@ -121,6 +122,21 @@ class PortFlow:
         self.report_once(phase+' '+row['reason'])
         if phase == 'battle':
             raise RuntimeError('port task already in battle')
+        if self.survey_request is not None:
+            seq,serial=self.survey_request
+            if sample.get('battle_serial')!=serial or disconnect_since(sample,seq):
+                raise RuntimeError('port context changed after survey close request')
+            # Do not keep loading OCR while the same modal is closing. Only
+            # a later heartbeat with an explicit empty survey and readable
+            # foreground may start the normal independent checks again.
+            survey=sample['changes'][-1]['fields'].get('surveyData')
+            if (sample['seq']<=seq or not isinstance(survey,dict) or survey.get('state')!='empty'
+                    or type(survey.get('count')) is not int or survey['count']!=0
+                    or not isinstance(row.get('top'),str) or not row['top']
+                    or row['top']=='InGameSurveyWindow' or phase in ('loading','transition','offline','overlay')):
+                self.previous=None
+                return WAIT
+            self.survey_request=None
         signature = self.signature(row),sample.get('battle_serial')
         previous = self.previous
         self.previous = signature,sample['seq']
@@ -189,6 +205,9 @@ class PortFlow:
 
     def guard(self, action):
         current=self.recheck(action)
+        if action[0]=='dismiss_survey':
+            self.survey_request=current[0]['seq'],current[0].get('battle_serial')
+            self.previous=None
         if action[0] in ('daily_return','close_daily','close_results'):
             if self.returned:
                 raise RuntimeError('already requested port return')

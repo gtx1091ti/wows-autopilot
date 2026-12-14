@@ -529,6 +529,32 @@ class FlowTests(unittest.TestCase):
         with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
             process_port('trial',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow,staged_return=True)
         self.assertEqual([call.args[0] for call in self.io.click.call_args_list],[(950,710),(960,30)])
+        self.assertEqual([c.args[0] for c in self.visual.call_args_list].count('survey'),2)
+
+    def test_unreadable_survey_after_close_cannot_expose_header_or_reuse_request(self):
+        self.visual.return_value=('dismiss_survey',(950,710))
+        for _ in range(2):
+            self.publish('survey')
+            action=self.flow.observe(self.visual)
+        self.flow.guard(action)
+        self.flow.recheck(action)
+        self.visual.reset_mock()
+        header=Mock()
+        for _ in range(3):
+            self.publish()
+            sample=json.loads(self.flow.path.read_bytes())
+            sample['changes'][-1]['fields']['surveyData']=dict(state='read_failed')
+            self.flow.path.write_text(json.dumps(sample))
+            self.assertEqual(self.flow.observe(self.visual,staged_return=True,header=header),WAIT)
+        self.visual.assert_not_called()
+        header.assert_not_called()
+        self.publish()
+        sample=json.loads(self.flow.path.read_bytes())
+        sample['last_disconnect_seq']=sample['seq']-1
+        self.flow.path.write_text(json.dumps(sample))
+        with self.assertRaisesRegex(RuntimeError,'context changed'):
+            self.flow.observe(self.visual,staged_return=True,header=header)
+        header.assert_not_called()
 
     def test_terminal_observation_requires_matching_task_context(self):
         self.publish()

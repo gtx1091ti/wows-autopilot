@@ -2,7 +2,7 @@
 from math import isfinite
 
 from .port_button import solo_dock
-from .port_observation import inspect_port
+from .port_observation import disconnect_since, inspect_port
 
 
 class QueueReturned(Exception):
@@ -50,7 +50,10 @@ class QueueReturn:
         if sample['seq']<=self.last_seq or sample['at']<=self.last_at:return None
         self.last_seq,self.last_at=sample['seq'],sample['at']
         change=sample['changes'][-1]
-        if row['reason']=='battle_loading' or change['fields'].get('preparing_for_battle') is True:
+        # A reconnect can land on the idle dock too. Do not turn this into
+        # proof of cancellation. A subsequent actual battle can still bind.
+        if (disconnect_since(sample,self.origin['seq']) or row['reason']=='battle_loading'
+                or change['fields'].get('preparing_for_battle') is True):
             self.finished=True
             return None
         if (row['reason']=='matchmaking_route' and change['seq']>self.origin['seq']
