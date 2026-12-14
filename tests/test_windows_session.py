@@ -1,4 +1,5 @@
 import os
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -15,13 +16,33 @@ class SessionTests(unittest.TestCase):
 
     def test_other_session_does_not_receive_launch_requests(self):
         with patch.object(sessions, 'session_of', return_value=2):
-            for name in ('WorldOfWarships64.exe', 'wgc.exe'):
+            for name in ('WorldOfWarships64.exe', 'wgc.exe', 'wgc_api.exe', 'WorldOfWarships.exe'):
                 with self.assertRaisesRegex(RuntimeError, 'another Windows session'):
                     sessions.local_game_running(f'"{name}","43","Console","1","1,200 K"')
                 with self.assertRaisesRegex(RuntimeError, 'unavailable'):
                     sessions.local_game_running(f'"{name}","43"')
             self.assertFalse(sessions.local_game_running('"wgc.exe","2","","2","1 K"'))
             self.assertTrue(sessions.local_game_running('"WorldOfWarships64.exe","7","","2","1 K"'))
+
+    def test_process_list_is_checked_even_after_finding_local_client(self):
+        with patch.object(sessions, 'session_of', return_value=4):
+            local = '"WorldOfWarships64.exe","28456","","4","1 K"\n'
+            self.assertEqual(sessions.local_game_pid(local), 28456)
+            with self.assertRaisesRegex(RuntimeError, 'another Windows session'):
+                sessions.local_game_pid(local + '"wgc.exe","11684","","2","1 K"')
+            with self.assertRaisesRegex(RuntimeError, 'multiple local'):
+                sessions.local_game_pid(local + local.replace('28456', '28457'))
+            for pid in ('0', '', 'NaN'):
+                with self.assertRaisesRegex(RuntimeError, 'PID'):
+                    sessions.local_game_pid(local.replace('28456', pid))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process birth time')
+    def test_process_creation_timestamp_is_in_unix_nanoseconds(self):
+        started = sessions.process_start_ns(os.getpid())
+        self.assertLessEqual(started, time.time_ns())
+        self.assertLess(time.time_ns() - started, 24 * 3600 * 10**9)
+        self.assertEqual(started, sessions.process_start_ns(os.getpid()))
+        self.assertIsNone(sessions.process_start_ns(0))
 
     @unittest.skipUnless(os.name == 'nt', 'Windows shutdown guard')
     def test_delayed_exit_drops_stale_or_foreign_window(self):

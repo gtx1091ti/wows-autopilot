@@ -63,7 +63,7 @@ internal static class Setup {
             }
         }
     }
-    static void Unpack(Stream source,string folder,Action<int> advance) {
+    internal static void Unpack(Stream source,string folder,Action<int> advance) {
         using(var zip=new ZipArchive(source,ZipArchiveMode.Read)) {
             int i=0, previous=-1;
             long total=0;

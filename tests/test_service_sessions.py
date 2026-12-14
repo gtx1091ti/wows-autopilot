@@ -1,0 +1,146 @@
+"""Windows session boundaries with synthetic mod heartbeats, no desktop input."""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows service')
+class ServiceSessions(unittest.TestCase):
+    def setUp(self):
+        from tools import auto_task_daemon as daemon
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.state = self.root/'auto-task.json'
+        self.card = self.root/'auto-task-daemon.json'
+        self.status = self.root/'status.json'
+        self.born = time.time_ns() - 2_000_000_000
+        self.window = Mock(return_value=(13, 77))
+        self.pid_start = Mock(return_value=self.born)
+        self.sole = Mock(return_value=True)
+        self.clock = Mock(return_value=0.)
+        self.daemon = daemon
+        stack.enter_context(patch.multiple(daemon, STATE=self.state, CARD=self.card, STATUS=self.status,
+                                          game_window=self.window, sole_client=self.sole,
+                                          bound_game_window=Mock(return_value=True),
+                                          process_start_ns=self.pid_start, user=Mock()))
+        # Do not register the intervention watcher or input listeners.
+        with patch.object(daemon.threading, 'Thread'), patch.object(daemon, 'OperatorInput'):
+            self.service = daemon.Daemon()
+        stack.enter_context(patch.object(daemon.time, 'monotonic', self.clock))
+        self.service.start_task = Mock()
+
+    def heartbeat(self, session='game-A', token=15, login=False, halt=0):
+        self.state.write_text(json.dumps(dict(session=session, schema=3, at=time.time(), uptime=8,
+                                              run_token=token, halt_token=halt, login_start=login)))
+
+    def step(self, now):
+        self.clock.return_value = now
+        self.service.publish(*self.service.step())
+
+    def test_without_local_window_does_not_consume_foreign_start_or_write_card(self):
+        self.window.return_value = None
+        self.heartbeat(login=True)
+        self.step(0)
+        self.heartbeat(token=16, login=True)
+        self.step(3)
+        self.assertIsNone(self.service.run_seen)
+        self.assertIsNone(self.service.pending_start)
+        self.assertFalse(self.card.exists())
+        self.assertIsNone(json.loads(self.status.read_bytes())['mod_state'])
+        self.window.return_value = (13, 77)
+        self.heartbeat(session='local', token=5)
+        self.step(5)
+        self.step(7)
+        self.service.start_task.assert_not_called()
+
+    def test_new_client_ignores_recent_old_files_even_with_the_same_pid(self):
+        self.heartbeat(login=True)
+        self.step(0)
+        self.assertIsNotNone(self.service.pending_start)
+        self.pid_start.return_value = self.state.stat().st_mtime_ns + 1
+        self.step(2)
+        self.assertIsNone(self.service.pending_start)
+        self.assertIsNone(self.service.session)
+        self.service.start_task.assert_not_called()
+
+    def test_session_change_rebaselines_persistent_tokens(self):
+        self.heartbeat()
+        self.step(0)
+        self.heartbeat(token=17)
+        self.step(1)
+        self.heartbeat(session='game-B', token=8)
+        self.step(3)
+        self.step(4)
+        self.service.start_task.assert_not_called()
+        self.heartbeat(session='game-B', token=9)
+        self.step(5)
+        self.step(7)
+        self.service.start_task.assert_called_once()
+        self.assertEqual(self.service.start_task.call_args.args[1], 'window')
+
+    def test_collision_at_dispatch_drops_pending_request(self):
+        self.heartbeat(login=True)
+        self.step(0)
+        self.sole.return_value = False
+        self.step(2)
+        self.sole.return_value = True
+        self.step(4)
+        self.service.start_task.assert_not_called()
+
+    def test_local_login_start_and_explicit_stop(self):
+        self.heartbeat(login=True)
+        self.step(0)
+        self.step(2)
+        self.service.start_task.assert_called_once()
+        self.assertEqual(self.service.start_task.call_args.args[1], 'login')
+        self.heartbeat(token=20, login=True)
+        self.step(3)
+        self.heartbeat(token=20, login=True, halt=1)
+        self.step(3.5)
+        self.step(5)
+        self.service.start_task.assert_called_once()
+
+    def test_conflicting_writers_never_attach(self):
+        self.sole.return_value = False
+        self.heartbeat(login=True)
+        self.step(0)
+        self.step(4)
+        self.assertFalse(self.card.exists())
+        self.service.start_task.assert_not_called()
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows byte-range locks')
+class PortableWriter(unittest.TestCase):
+    def test_duplicate_logon_preserves_log_and_solver_lock(self):
+        import msvcrt
+        import portable_service as service
+        with tempfile.TemporaryDirectory() as temp, patch.object(service, 'ROOT', Path(temp)):
+            out = Path(temp)/'output'
+            out.mkdir()
+            lock = out/'service.lock'
+            log = out/'portable-service.log'
+            lock.write_bytes(b'{}')
+
+            def owner(*args, **kwargs):
+                kwargs['stdout'].write(b'first login')
+                kwargs['stdout'].flush()
+                with lock.open('a+b') as solver:
+                    msvcrt.locking(solver.fileno(), msvcrt.LK_NBLCK, 1)
+                    self.assertEqual(service.start(), 0)
+                    self.assertEqual(log.read_bytes(), b'first login')
+                return 0
+
+            with patch.object(service.subprocess, 'call', side_effect=owner) as run:
+                self.assertEqual(service.start(), 0)
+                run.assert_called_once()
+                self.assertEqual(lock.read_bytes(), b'{}')
+                run.side_effect = None
+                run.return_value = 0
+                self.assertEqual(service.start(), 0)
+                self.assertEqual(run.call_count, 2)

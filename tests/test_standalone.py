@@ -74,10 +74,14 @@ class DistributionTests(unittest.TestCase):
             status.write_text('{"daemon_pid": 55}')
             os.utime(status,(100,100))
             with patch.object(portable_service,'STATUS',status), \
+                    patch('wows_autopilot.windows_session.local_process',return_value=True) as local, \
                     patch('tools.auto_task_daemon.process_path',return_value=str(portable_service.PYTHON)) as path, \
                     patch('urllib.request.urlopen',return_value=BytesIO(b'[]')):
                 self.assertTrue(portable_service.ready())
                 self.assertFalse(portable_service.ready(101))
+                local.return_value = False
+                self.assertFalse(portable_service.ready())
+                local.return_value = True
                 path.return_value = str(Path(folder)/'other.exe')
                 self.assertFalse(portable_service.ready())
 

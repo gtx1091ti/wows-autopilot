@@ -30,9 +30,26 @@ def enabled(key):
 
 
 def start():
+    import errno
+    import msvcrt
+    # Both logons execute the same HKCU Run entry. Reserve the log writer
+    # before opening portable-service.log with 'wb'. solver.py and the updater
+    # lock one byte at EOF. This adjacent byte is only for the wrapper.
+    (ROOT/'output').mkdir(exist_ok=True)
+    with (ROOT/'output/service.lock').open('a+b') as handle:
+        handle.seek(1, os.SEEK_END)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EDEADLK):
+                return 0
+            raise
+        return _start_owner()
+
+
+def _start_owner():
     import traceback
     from wows_autopilot.error_log import record
-    (ROOT/'output').mkdir(exist_ok=True)
     path = ROOT/'output/portable-service.log'
     try:
         with path.open('wb') as log:
@@ -109,6 +126,9 @@ def ready(since=0):
         # An idle port produces no status changes. Match the actual runtime
         # executable so an old status or a reused PID cannot claim readiness.
         from tools.auto_task_daemon import process_path
+        from wows_autopilot.windows_session import local_process
+        if not local_process(pid):
+            return False
         executable = process_path(pid)
         if not executable or Path(executable) != PYTHON:
             return False

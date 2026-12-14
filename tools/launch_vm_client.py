@@ -63,25 +63,48 @@ def start_point(labels,w,h):
 
 
 def idle():
+    from wows_autopilot.windows_session import local_process
     if Path.cwd().resolve()!=ROOT.resolve():raise RuntimeError('requires the installed runtime directory')
     status=json.loads((ROOT/'output/auto-task-status.json').read_bytes())
+    # A second Windows logon shares the installation, including the daemon's
+    # idle status. It must not treat the console's controller as its own.
+    owner = status.get('daemon_pid')
+    if type(owner) is not int or owner <= 0 or not local_process(owner):
+        raise RuntimeError('no solver daemon in this Windows session')
     if (status.get('task') or status.get('run_pid') or (ROOT/'output/auto-task-stop.json').exists()
             or user.GetAsyncKeyState(0x7b)&0x8000 or user.GetAsyncKeyState(0x1b)&0x8000):
         raise RuntimeError('busy or stopped')
 
 
 def running():
-    from wows_autopilot.windows_session import local_game_running
+    """Return the only local client PID, even before its first visible window."""
+    from wows_autopilot.windows_session import local_game_pid
     listing = subprocess.check_output(['tasklist', '/fo', 'csv', '/nh'],
                                       creationflags=subprocess.CREATE_NO_WINDOW)
-    return local_game_running(listing.decode('mbcs', errors='replace'))
+    return local_game_pid(listing.decode('mbcs', errors='replace'))
+
+
+def check_display_report(game, pid, started_ns):
+    """A crashed client can remain alive with its error dialog in the foreground."""
+    signature = b'Interface::enumerateDevices: No fullscreen display modes were detected!'
+    for report in (game/'Reports').glob(f'{pid}_*/WorldOfWarships64-*.crash'):
+        try:
+            if report.stat().st_mtime_ns < started_ns:
+                continue
+            with report.open('rb') as stream:
+                if signature in stream.read(8192):
+                    raise RuntimeError(f'client {pid}: D3D11 display enumeration failed '
+                                       '(no fullscreen display modes), port was not loaded')
+        except OSError:
+            continue  # The monitor may still be writing the report.
 
 
 def run():
     idle()
-    if running():
+    pid = running()
+    if pid:
         print('already running')
-        return
+        return pid
     # Same entry point as the installed ASIA desktop shortcut.
     subprocess.Popen([str(GAME/'wgc_api.exe'),'--open'],cwd=GAME)
     engine=RapidOCR(use_angle_cls=False)
@@ -89,7 +112,8 @@ def run():
     prior=None
     while time.monotonic()<deadline:
         idle()
-        if running():return
+        pid = running()
+        if pid:return pid
         try:
             b,labels=inspect(engine)
         except RuntimeError as exc:
@@ -129,34 +153,53 @@ def run():
     if n==1:user.SendInput(1,C.byref(pair[1]),C.sizeof(INPUT))
     print('World of Warships ASIA Play click',n)
     if n!=2:raise RuntimeError('incomplete click')
-    for i in range(100):
-        if game_window():
-            print('game window',game_window())
-            return
-        time.sleep(1)
-    raise TimeoutError('game window not observed')
+    deadline = time.monotonic() + 100
+    while time.monotonic() < deadline:
+        idle()
+        pid = running()
+        if pid:
+            return pid
+        time.sleep(.5)
+    raise TimeoutError('game process not observed after WGC Play')
 
 
-def ensure_port():
-    from tools.queue_asymmetric_port import return_only
+def ensure_port(pid):
+    from wows_autopilot.windows_session import current_json, process_start_ns, local_process
+    started_ns = process_start_ns(pid)
+    if started_ns is None or not local_process(pid):
+        raise RuntimeError('launched client not available in this Windows session')
+
+    def check_binding(window):
+        idle()
+        if (running() != pid or process_start_ns(pid) != started_ns or
+                game_window() != window or user.GetForegroundWindow() != window[0]):
+            raise RuntimeError('client changed during port binding')
+        check_display_report(GAME, pid, started_ns)
+
     runtime=ROOT/'.venv-runtime/Scripts/python.exe'
     deadline=time.monotonic()+150
     while time.monotonic()<deadline:
         idle()
-        status=json.loads((ROOT/'output/auto-task-status.json').read_bytes())
+        check_display_report(GAME, pid, started_ns)
+        if process_start_ns(pid) != started_ns:
+            raise RuntimeError('client exited or changed before port confirmation')
         try:
-            mod=json.loads((PROBE.parent/'AutoTask/auto-task.json').read_bytes())
-            probe=json.loads((PROBE/'paused-status.json').read_bytes())
+            mod=current_json(PROBE.parent/'AutoTask/auto-task.json', started_ns)
+            probe=current_json(PROBE/'paused-status.json', started_ns)
         except (ValueError,OSError):
             time.sleep(.5)
             continue
         if 0<=time.time()-mod.get('at',0)<=10:
             if mod.get('in_battle') is True:raise RuntimeError('active battle')
             window=game_window()
-            if (mod.get('in_battle') is False and window and window[0]==user.GetForegroundWindow()
+            if (mod.get('in_battle') is False and window and window[1]==pid
+                    and window[0]==user.GetForegroundWindow()
                     and probe.get('state')=='paused' and (PROBE/'pause.json').exists()):
+                from tools.queue_asymmetric_port import return_only
+                check_binding(window)
                 subprocess.run([str(runtime),'tools/bind_foreground_game.py'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
                 subprocess.run([str(runtime),'tools/vm_runtime.py','verify','--client'],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+                check_binding(window)
                 return_only(PROBE,timeout=90)
                 return
         time.sleep(.5)
@@ -169,6 +212,5 @@ if __name__=='__main__':
     parser.parse_args()
     configure_guest()
     with physical_client_coordinates(user):
-        run()
-        ensure_port()
+        ensure_port(run())
 

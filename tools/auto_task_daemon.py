@@ -46,7 +46,8 @@ from wows_autopilot.operator_presence import OperatorInput, TaskStopKeys
 from wows_autopilot.error_log import record
 from wows_autopilot.continuation import Continuation, review_results
 from wows_autopilot.port_flow import PortFlow
-from wows_autopilot.windows_session import console_session, local_process
+from wows_autopilot.windows_session import (console_session, current_json, local_game_pid,
+                                           local_process, process_start_ns)
 
 STATE = build_directory() / 'res_mods/PnFMods/AutoTask/auto-task.json'
 CARD = STATE.with_name('auto-task-daemon.json')
@@ -136,6 +137,17 @@ def game_window():
         return True
     user.EnumWindows(EnumProc(visit), 0)
     return found[0] if found else None
+
+
+def sole_client(pid):
+    """Only one game may be producing events in the shared mod directory."""
+    try:
+        data = subprocess.check_output(
+            ['tasklist', '/fi', 'IMAGENAME eq WorldOfWarships64.exe', '/fo', 'csv', '/nh'],
+            creationflags=subprocess.CREATE_NO_WINDOW, timeout=3)
+        return local_game_pid(data.decode('mbcs', errors='replace')) == pid
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return False
 
 
 def bound_game_window(window):
@@ -255,6 +267,7 @@ class Daemon:
         self.run_seen = None
         self.halt_seen = None
         self.session = None
+        self.client = None
         self.pending_start = None
         self.battle_key = None
         self.continuation = self.continuation_flow = None
@@ -382,12 +395,39 @@ class Daemon:
             if self.task is None:break
         return None
 
-    def state(self):
-        state = self.read_heartbeat(lambda:read_json(STATE))
-        if not isinstance(state, dict) or state.get('schema') != 3:
+    def state(self, window):
+        # The mod shares files and preference tokens across Windows logons.
+        # Never arm a later local window from an unowned login or button press.
+        if not window:
+            self.pending_start = None
+            return None
+        pid = window[1]
+        born = process_start_ns(pid)
+        if born is None:
+            self.pending_start = None
+            return None
+        identity = (pid, born)
+        if self.client != identity:
+            self.pending_start = None
+            self.end_task('游戏进程已更换，任务结束')
+            if not sole_client(pid):
+                return None
+            self.client = identity
+            self.run_seen = self.halt_seen = self.session = None
+        try:
+            state = self.read_heartbeat(lambda:current_json(STATE, born))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(state,dict) or state.get('schema') != 3 or not state.get('session'):
             return None
         age = time.time() - float(state.get('at') or 0)
-        return dict(state, age=age) if -5 <= age <= FRESH_SECONDS else None
+        if not -5 <= age <= FRESH_SECONDS:
+            self.pending_start = None
+            return None
+        if self.session and state['session'] != self.session and not sole_client(pid):
+            self.pending_start = None
+            return None
+        return dict(state, age=age)
 
     # ---- task lifecycle ----------------------------------------------------------------------
     def start_task(self, state, origin):
@@ -607,7 +647,6 @@ class Daemon:
 
     # ---- main step ---------------------------------------------------------------------------
     def step(self):
-        state = self.state()
         window = game_window()
         if window is None and self.task is not None and self.play_hwnd is not None:
             time.sleep(.012)
@@ -617,17 +656,19 @@ class Daemon:
                 self.note('game_window_read_recovered')
         self.play_hwnd = window[0] if window else None
         self.play_pid = window[1] if window else None
+        state = self.state(window)
         self.finish_closing()
         if state:
             self.last_play_state=state
             run, halt = state.get('run_token', 0), state.get('halt_token', 0)
-            if self.run_seen is None or state.get('session')!=self.session:
-                # A new mod instance resets its external command counters. A
-                # reset is not a command, even after switching control modes.
+            if state['session'] != self.session:
                 self.pending_start = None
-                if self.session is not None and state.get('session')!=self.session:
+                if self.session is not None:
                     self.end_task('游戏会话已更换，任务结束')
+                self.session = state['session']
                 self.run_seen, self.halt_seen = run, halt
+                if state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS:
+                    self.pending_start = (time.monotonic() + 1.0, 'login')
             if run != self.run_seen:
                 self.run_seen = run
                 self.pending_start = (time.monotonic() + 1.0, 'window')  # let the saved settings land first
@@ -635,15 +676,13 @@ class Daemon:
                 self.halt_seen = halt
                 self.pending_start = None
                 self.end_task('已在窗口中停止任务')
-            if state.get('session') != self.session:
-                self.session = state.get('session')
-                if state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS and self.task is None:
-                    self.pending_start = (time.monotonic() + 1.0, 'login')
         self.consume_stop_key()
         if self.child is not None:
             self.reap(state)
         if self.pending_start and time.monotonic() >= self.pending_start[0] and state and window and self.task is None:
-            self.start_task(state, self.pending_start[1])
+            if (self.child is None and sole_client(window[1]) and bound_game_window(window)
+                    and self.client == (window[1], process_start_ns(window[1]))):
+                self.start_task(state, self.pending_start[1])
             self.pending_start = None
         if self.task is None:
             self.request_stop('no task')
@@ -749,7 +788,7 @@ class Daemon:
         if 'game_pid' in card:
             card_key=(text,card['session'],card['battle_seq'],card['game_pid'],
                       card['pending'],card['run_token'],card['halt_token'])
-        if card_key != self.last_card or time.monotonic() - self.card_written > 2:
+        if state and window and (card_key != self.last_card or time.monotonic() - self.card_written > 2):
             try:
                 write_json(CARD, card, ascii_only=True)  # decoded by the client's Python 2
                 self.card_written, self.last_card = time.monotonic(), card_key
