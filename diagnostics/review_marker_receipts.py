@@ -1,4 +1,4 @@
-"""Compare a one-match UI diagnostic with the matching compact replay, offline."""
+"""Read one compact replay's port and marker evidence, optionally joining a UI sample."""
 import argparse
 from collections import Counter
 import json
@@ -81,12 +81,19 @@ def review(frames, report=None):
     attempts = []
     receipts = {}
     displays = {}
+    reservations = set()
     seen = set()
     for frame in frames:
         for event in frame.get('operations', []):
             kind = event.get('kind')
             seq = event.get('source_frame')
-            if kind in ('viewport_mapping_verified', 'viewport_suspended',
+            if kind == 'port_queue_reservation':
+                detector, loaded = event.get('detector'), event.get('ocr_loaded')
+                if detector in ('solo_header', 'ocr') and type(loaded) is bool:
+                    reservations.add((detector, loaded))
+                else:
+                    reservations.add(None)
+            elif kind in ('viewport_mapping_verified', 'viewport_suspended',
                         'projection_viewport_mismatch', 'viewport_rebound'):
                 if type(seq) is int:
                     keys = ('width', 'height') if kind == 'viewport_rebound' else ('client_width_px', 'client_height_px')
@@ -103,6 +110,9 @@ def review(frames, report=None):
                 seen.add((ident, seq, end))
                 item = dict(frame=seq, id=ident, end=end, os_cursor=event.get('cursor_at_point'),
                             age_ms=event.get('screen_age_ms'), acknowledged=None)
+                for key in ('hover_state', 'hover_reads', 'requested_hold_ms', 'hold_ms'):
+                    if key in event:
+                        item[key] = event[key]
                 attempts.append(item)
             elif kind == 'secondary_marker_receipt':
                 if type(event.get('confirmed')) is bool and type(seq) is int and type(event.get('target_id')) is int:
@@ -143,7 +153,13 @@ def review(frames, report=None):
             row.update(match='unique', **classify(groups[candidates[0]], row['id'], row['end']))
         else:
             row['match'] = 'ambiguous' if candidates else 'missing'
-    return dict(episodes=len(groups), counters=report.get('counters') if report else None,
+    # Old replays, takeovers and conflicting receipts cannot attest to an OCR-free queue.
+    reservation = None
+    if len(reservations) == 1 and None not in reservations:
+        detector, loaded = next(iter(reservations))
+        reservation = dict(detector=detector, ocr_loaded=loaded)
+    return dict(port_queue_reservation=reservation,
+                episodes=len(groups), counters=report.get('counters') if report else None,
                 by_client=by_client, nominal_tail_ms=CTRL_TAIL_MS, attempts=attempts)
 
 

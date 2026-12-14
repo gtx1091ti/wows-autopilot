@@ -99,6 +99,20 @@ class ReceiptJoinTests(unittest.TestCase):
         self.summary['rows'].reverse()
         with self.assertRaises(ValueError):self.rows(self.clicked)
 
+    def test_port_reservation_is_independent_of_click_and_hover_feedback(self):
+        reservation=dict(kind='port_queue_reservation', detector='solo_header', ocr_loaded=False)
+        clicked=dict(self.clicked, hover_state='selected', hover_reads=3, requested_hold_ms=40, hold_ms=55.1)
+        def audit(*ops):
+            return review([dict(operations=ops)])
+        data=audit(reservation,clicked,reservation)
+        self.assertEqual(data['port_queue_reservation'],dict(detector='solo_header',ocr_loaded=False))
+        row,=data['attempts']
+        self.assertEqual((row['hover_state'],row['hold_ms']),('selected',55.1))
+        self.assertIsNone(row['acknowledged'])
+        self.assertIsNone(audit(clicked)['port_queue_reservation'])
+        self.assertIsNone(audit(reservation,dict(reservation,ocr_loaded=True))['port_queue_reservation'])
+        self.assertIsNone(audit(dict(reservation,ocr_loaded=0))['port_queue_reservation'])
+
 
 class MarkerReviewTests(unittest.TestCase):
     def setUp(self):
