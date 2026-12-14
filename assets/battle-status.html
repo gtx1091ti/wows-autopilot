@@ -690,6 +690,9 @@ function setState(text,cls){$('state').textContent=text;$('state-pill').classNam
 function liveStateText(d){
   const age=(Date.now()-Date.parse(d.updated_utc))/1000;
   if(d.state==='running'&&d.input_handoff)return [d.input_handoff.reason==='own_ship_destroyed'?'本舰已沉没 · 继续记录':'观察视角 · 已释放键鼠','live'];
+  const issue=d.last_runtime_issue;
+  if(d.state==='running'&&age<=3&&issue?.streak>=3&&issue.accepted===d.decision_totals?.accepted)
+    return ['决策连续异常 · '+issue.streak+' 次 · 请接管','stopped'];
   if(d.state==='running')return age>3?['数据已过期 · '+fmt(age,' 秒',0),'stale']:['实时','live'];
   if(d.state==='waiting')return ['等待战斗数据',''];
   if(d.completion==='cancelled_before_start')return ['已取消 · 未进入战斗','ended'];

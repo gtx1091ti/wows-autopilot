@@ -44,13 +44,16 @@ class DecisionFoundation{
     if(String(model.build)!==String(catalog.build))throw Error('own model/catalog build mismatch');
     this.model=model;this.catalog=catalog;this.context=null;this.sequence=null;this.lastClock=null;this.memory=new Map();this.planner=null;this.mapSignature=null;
   }
-  prepare(packet,now){
-    finite(now,'now');if(packet.schema!==1||String(packet.build)!==String(this.catalog.build))throw Error('packet schema/build mismatch');
+  validateShipIdentity(packet){
     if(typeof packet.battleId!=='string'||!packet.battleId)throw Error('battle identity required');
     if(packet.ownParameterId!==4074714928 && packet.ownParameterId!==3319740208)
       throw Error('own Schlieffen model identity mismatch');
     if(this.context===packet.battleId && this.ownParameterId!==packet.ownParameterId)
       throw Error('own ship identity changed within battle');
+  }
+  prepare(packet,now){
+    finite(now,'now');if(packet.schema!==1||String(packet.build)!==String(this.catalog.build))throw Error('packet schema/build mismatch');
+    this.validateShipIdentity(packet);
     if(!Number.isInteger(packet.sequence)||packet.sequence<0)throw Error('ordered sequence required');
     const clock=finite(packet.gameClock,'game clock');
     if(now-clock<0||now-clock>.75)throw Error('observation expired or future');

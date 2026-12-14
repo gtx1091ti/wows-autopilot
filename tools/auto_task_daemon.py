@@ -485,12 +485,17 @@ class Daemon:
             record(ROOT,'child_log_read',traceback.format_exc(),run=kind,code=code)
             text = ''
         completion = None
+        no_decisions = False
         for line in reversed(text.splitlines()):
             if line.startswith('{') and '"completion"' in line:
                 try:
                     summary = json.loads(line)
                     if not isinstance(summary,dict):continue
                     completion = summary.get('completion')
+                    no_decisions = (kind in ('next_battle','take_over') and
+                                    summary.get('accepted_decisions')==0 and
+                                    type(summary.get('recovered_errors')) is int and
+                                    summary['recovered_errors']>=3)
                     # A brief press can be sampled by the battle process
                     # between two daemon polls. Honor its final receipt too.
                     control=summary.get('operator_control')
@@ -537,6 +542,9 @@ class Daemon:
             return
         if 'F12 emergency stop' in tail:
             self.end_task('F12 硬急停：任务已停止')
+            return
+        if no_decisions:
+            self.end_task('本局决策连续异常且未接管，已停止后续排队，请检查异常日志')
             return
         if kind == 'next_battle' and completion == 'matchmaking_returned':
             self.end_task('匹配后已回到港口，任务已停止，未重复排队')

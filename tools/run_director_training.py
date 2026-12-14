@@ -84,6 +84,17 @@ SOURCES = (
 )
 
 
+def report_runtime_failure(event, capture, accepted):
+    """Persist the first failure and sparse repeats even in replay-only runs."""
+    from wows_autopilot.error_log import record
+    total=event.get('total',0)
+    if type(total) is not int or total<=0 or total & (total-1):
+        return
+    record(ROOT,'runtime_error_recovered',
+           str(event.get('error',''))+'\n'+str(event.get('traceback','')),
+           capture=capture,source_frame=event.get('source_frame'),accepted=accepted,total=total)
+
+
 def compact_ui_receipt(event):
     """Retain UI acknowledgments separately from successful input insertion."""
     kind=event.get('kind')
@@ -727,6 +738,11 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         def emit(event):
             events.write(json.dumps(event, ensure_ascii=False)+'\n')
             events.flush()
+            if event.get('kind')=='runtime_error_recovered':
+                accepted=getattr(runtime,'accepted_decisions',0)
+                report_runtime_failure(event,capture,accepted)
+                display_state['last_runtime_issue']={k:event.get(k) for k in ('type','streak','total','source_frame')}
+                display_state['last_runtime_issue']['accepted']=accepted
             if event.get('kind')=='viewport_projection_review':
                 display_operations.append(dict(event))
             if event.get('kind') in ('viewport_suspended','viewport_rebound','viewport_mapping_verified',
@@ -1279,6 +1295,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         'main_battery_policy':plan.get('main_battery_policy','legacy_full_battery'),
         'scope_budget': scope.budget if scope else None, 'scope_input_reservations': gate.receipts if gate else [],
         'accepted_decisions': runtime.accepted_decisions if runtime else 0,
+        'recovered_errors':getattr(runtime,'recovered_errors',0),
         'expired_decisions': runtime.discarded_decisions if runtime else 0,
         'viewport_discarded_jobs':getattr(runtime,'viewport_discarded_jobs',0),
         'projection_replies': runtime.projections if runtime else 0,

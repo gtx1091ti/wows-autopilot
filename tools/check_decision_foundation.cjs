@@ -16,6 +16,33 @@ function packet(clock=100,sequence=1,battleId='offline-1'){
 }
 let checks=0;const check=f=>{f();checks++;};
 check(()=>{
+  // Exercise the real adapter as well as its base class. It seeds context
+  // before calling super.prepare, even on the first observation.
+  const {DirectorFoundation}=require('./director_training_worker.cjs');
+  const {loadSurfaceShipCatalog}=require('../wows_autopilot/surface_ship_catalog.js');
+  const adapter=new DirectorFoundation(model,loadSurfaceShipCatalog());
+  function input(id,session,seq){
+    const p=packet(100+seq,seq,session);
+    p.ownParameterId=id;
+    p.visibleEnemies=[];
+    p.publicMap={...p.map,mapName:'test',source:'synthetic fixture',obstacles:[],searchWaypoints:[{x:0,n:5}]};
+    return p;
+  }
+  for(const id of [4074714928,3319740208,4074714928]){
+    const session=String(id);
+    assert.throws(()=>adapter.prepare(input(3330225968,session,1),101),/identity mismatch/);
+    const first=adapter.prepare(input(id,session,1),101);
+    assert.equal(first.status,'planning_proposal');
+    assert.equal(adapter.ownParameterId,id);
+    assert.throws(()=>adapter.prepare(input(id===4074714928?3319740208:4074714928,session,2),102),
+                  /identity changed/);
+    assert.equal(adapter.sequence,1);
+    assert.equal(adapter.prepare(input(id,session,2),102).sourceSequence,2);
+  }
+});
+// The portable verifier must never generate fixtures or start a game.
+if(process.argv.includes('--director-smoke'))process.exit(0);
+check(()=>{
   const a=new DecisionFoundation(model,catalog),p=packet();
   p.ownParameterId=3319740208;
   a.prepare(p,100);

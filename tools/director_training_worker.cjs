@@ -242,6 +242,8 @@ class DirectorFoundation extends DecisionFoundation {
   }
   prepare(packet, now) {
     if (Object.hasOwn(packet,'forcedTrainingRoute')) throw Error('forced route is reserved for the island training host');
+    // Validate before seeding a new context or touching existing per-battle state.
+    this.validateShipIdentity(packet);
     const map = validateMap(packet.publicMap, packet), signature = JSON.stringify(map);
     const allies = packet.visibleAllies || [];
     if (!Array.isArray(allies) || allies.length > 64 || allies.some(a =>
@@ -259,6 +261,7 @@ class DirectorFoundation extends DecisionFoundation {
       // planner factory. This contained seam seeds its clean battle context so
       // prepare() uses the actual director while retaining every validator.
       this.context = packet.battleId;
+      this.ownParameterId = packet.ownParameterId;
       this.sequence = -1;
       this.lastClock = -Infinity;
       this.memory = new Map();

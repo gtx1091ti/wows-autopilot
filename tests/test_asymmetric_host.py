@@ -24,6 +24,16 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 class ReplayReceiptTests(unittest.TestCase):
+    def test_runtime_error_trace_has_bounded_repeats(self):
+        with patch('wows_autopilot.error_log.record') as record:
+            for n in range(1,1025):
+                host.report_runtime_failure(dict(total=n,source_frame=n,error='simulated',
+                                                 traceback='example traceback'),'fixture',0)
+            self.assertEqual(record.call_count,11)
+            self.assertEqual(record.call_args_list[0].kwargs['source_frame'],1)
+            self.assertEqual(record.call_args_list[-1].kwargs['total'],1024)
+            self.assertIn('example traceback',record.call_args.args[2])
+
     def test_port_reservation_never_infers_ocr_from_location_or_claims_a_click(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)

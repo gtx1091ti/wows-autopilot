@@ -15,6 +15,26 @@ def sample(at, seq, serial, phase):
 
 
 class ContinuationTests(unittest.TestCase):
+    @unittest.skipUnless(os.name=='nt','Windows service')
+    def test_repeated_zero_decision_failures_do_not_count_or_start_another_match(self):
+        from tools import auto_task_daemon as daemon
+        with (TemporaryDirectory() as folder,patch.object(daemon,'STOP',Path(folder)/'stop'),
+              patch.object(daemon.threading,'Thread'),patch.object(daemon,'OperatorInput')):
+            d=daemon.Daemon()
+            d.note=Mock()
+            d.start_task(dict(count=3),'window')
+            original=d.task
+            d.child_kind='next_battle'
+            d.child=Mock(pid=500)
+            d.child.poll.return_value=0
+            d.child_log=Path(folder)/'idle.log'
+            d.child_log.write_text('{"completion":"battle_inactive_outcome_unverified",'
+                                   '"accepted_decisions":0,"recovered_errors":155}',encoding='utf8')
+            d.reap(dict(session='s',battle_seq=1,in_battle=False))
+            self.assertIsNone(d.task)
+            self.assertEqual(original['completed'],0)
+            self.assertIn('未接管',d.result)
+
     def setUp(self):
         self.key=('task-A',4)
         self.state=dict(session='task-A',battle_seq=5,in_battle=True,at=105.)

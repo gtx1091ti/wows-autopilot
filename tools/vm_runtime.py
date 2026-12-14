@@ -77,7 +77,9 @@ def verify(client):
     load_main_pipeline(ROOT,max_shots=1,max_engagement_range_km=16,require_fast_weapon=True)
     load_default_static_maps()
     from wows_autopilot.alpha_capsule import AlphaCapsule  # exercise Numba import
-    subprocess.run(['node','-e',"require('./tools/director_training_worker.cjs').loadSecondaryBundle();require('./wows_autopilot/surface_ship_catalog.js').loadSurfaceShipCatalog()"],
+    # The adapter constructor loads both resources. Also verify that the
+    # first real prepare() call accepts each supported identity before use.
+    subprocess.run(['node','tools/check_decision_foundation.cjs','--director-smoke'],
                    cwd=ROOT,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if client:
         probe=probe_directory()
