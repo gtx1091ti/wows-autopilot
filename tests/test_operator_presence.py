@@ -243,9 +243,18 @@ class TaskHotkeyTests(unittest.TestCase):
         d=self.daemon
         self.state.update(in_battle=True,battle_seq=3)
         d.play_hwnd=123
-        with mock.patch.object(self.module.user,'GetForegroundWindow',return_value=456):
+        flow=mock.Mock()
+        flow.read.return_value=({'battle_serial':3},{'phase':'alive'})
+        for observer in (None,flow):
+            self.installed.return_value=observer
+            self.poll()
+            with mock.patch.object(self.module.user,'GetForegroundWindow',return_value=456):
+                self.poll(0x2D)
+            self.assertFalse(d.task['stop_after_battle'])
+        self.poll()
+        with mock.patch.object(self.module.user,'GetForegroundWindow',return_value=123):
             self.poll(0x2D)
-        self.assertFalse(d.task['stop_after_battle'])
+        self.assertTrue(d.task['stop_after_battle'])
 
     def test_no_controller_restart_after_intervention_and_failure(self):
         d=self.daemon

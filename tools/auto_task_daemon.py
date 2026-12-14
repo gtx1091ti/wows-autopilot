@@ -312,8 +312,9 @@ class Daemon:
         try:
             flow=PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
             current=flow.read(terminal=True) if flow else None
-            if current and current[0].get('battle_serial')==key[1]:
-                return current[1].get('phase') in ('sunk','battle_ended')
+            if (current and current[0].get('battle_serial')==key[1]
+                    and current[1].get('phase') in ('sunk','battle_ended')):
+                return True
         except (OSError,RuntimeError,ValueError,TypeError,KeyError):
             pass
         if self.play_hwnd is not None and user.GetForegroundWindow()!=self.play_hwnd:
