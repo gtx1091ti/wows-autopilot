@@ -8,7 +8,8 @@ from unittest.mock import Mock
 
 from PIL import Image
 
-from wows_autopilot.results_view import button_regions, check_pair, scan_buttons, scan_results, scan_exit_again
+from wows_autopilot.results_view import (button_regions, check_pair, scan_buttons, scan_results, scan_exit_again,
+                                         measure_solo_result)
 
 
 class ResultButtonTests(TestCase):
@@ -20,6 +21,44 @@ class ResultButtonTests(TestCase):
         self.regions=button_regions(data,self.binding)
         self.labels=[('继续战斗！',(1578,1000)),('回到港口',(960,1000))]
         self.rects=[[45,41,146,31,3937]]
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_measured_solo_result_requires_both_controls_and_matching_dock_state(self):
+        fields=self.sample['changes'][-1]['fields']
+        fields.update(division='empty',port_routes=dict(state='observed',flags=dict(port=False,balancer=False,
+                      research=False,ship_preview=False,default_ship_preview=False,collection_preview=False)))
+        def detect():
+            return measure_solo_result(lambda rect:again if rect.left>self.binding.width/2 else back,
+                                       self.sample,self.binding,now=self.sample['at'],build='13699633')
+        for width,height,x,y in [(1920,1080,1582,1001),(1440,900,1213,848)]:
+            self.binding.width,self.binding.height=width,height
+            fields['stage']['rows'][0].update(width=width,height=height,widthNotScaled=width,heightNotScaled=height)
+            again=Image.new('RGB',(220,70))
+            left=37 if width==1920 else 38
+            again.paste((180,60,0),(left,20,left+146,51))
+            back=Image.new('RGB',(220,70))
+            back.paste((70,70,70),(26,20,194,51))
+            self.assertIsNone(detect())
+            for im,start,end in ((again,73,137),(back,81,138)):
+                for k in (start,start+13,start+26,start+39,end-4):
+                    im.paste('white',(k,28,k+4,41))
+                im.paste('white',(start+4,28,start+13,31))
+            self.assertEqual(detect(),(x,y))
+            fields['division']='unknown'
+            self.assertIsNone(detect())
+            fields['division']='empty'
+            fields['port_routes']['flags']['balancer']=True
+            self.assertIsNone(detect())
+            fields['port_routes']['flags']['balancer']=False
+            back.paste('black',(0,0,40,70))
+            self.assertIsNone(detect())
+
+    def test_unverified_solo_state_and_exit_modal_do_not_even_capture(self):
+        grab=Mock()
+        for battle in (False,True):
+            sample=dict(self.sample,in_battle=battle)
+            self.assertIsNone(measure_solo_result(grab,sample,self.binding,now=sample['at'],build='13699633'))
+        grab.assert_not_called()
 
     def test_measured_positions_require_the_two_distinct_controls(self):
         self.assertEqual([r.box for r in self.regions],[(1464,944,1700,1038),(840,944,1080,1038)])

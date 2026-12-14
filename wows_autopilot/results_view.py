@@ -74,6 +74,53 @@ def button_regions(snapshot,binding):
     return ClientRect(1464,944,236,94),ClientRect(840,944,240,94)
 
 
+def measure_solo_result(grab,snapshot,binding,*,now,build):
+    """Two measured solo ResultsScreen layouts. Never applies to the exit modal."""
+    from .continuation import review_results
+    from .port_observation import inspect_continuation, verified_routes
+    m=_layout(snapshot,binding)
+    if not m or m['ui_to_client_scale']!=1 or m['logical_size_rounded']:
+        return None
+    layout={(1440,900):(1212,847),(1920,1080):(1582,1000)}
+    center=layout.get((binding.width,binding.height))
+    if (not center or not verified_routes(snapshot,port=False)
+            or snapshot['changes'][-1]['fields'].get('division')!='empty'):
+        return None
+    view=inspect_continuation(snapshot,session=snapshot.get('session'),now=now,build=build)
+    if not review_results((snapshot,view),serial=snapshot.get('battle_serial'),now=now,build=build):
+        return None
+    import cv2
+    import numpy as np
+    cx,cy=center
+    point=None
+    for again,x in ((True,cx),(False,binding.width//2)):
+        rect=ClientRect(x-110,cy-35,220,70)
+        tile=grab(rect)
+        if tile is None or tile.size!=(220,70):return None
+        rgb=np.asarray(tile.convert('RGB'))
+        mask=cv2.inRange(rgb,(140,35,0),(245,115,50))
+        boxes=[b for b in cv2.connectedComponentsWithStats(mask)[2][1:].tolist() if b[4]>=200]
+        if again:
+            if len(boxes)!=1:return None
+            left,top,w,h,area=boxes[0]
+            if (abs(left-37)>2 or abs(top-20)>2 or abs(w-146)>1 or abs(h-31)>1
+                    or not .78<=area/(w*h)<=.94):
+                return None
+            point=rect.client_point((left+w/2,top+h/2),tile.size)
+        else:
+            if boxes:return None
+            # Independent 168-unit return control on the same horizontal row.
+            profile=np.mean(rgb[21:49],axis=0)
+            edges=np.abs(np.diff(profile,axis=0)).mean(axis=1)
+            if min(edges[24:28].max(),edges[191:195].max())<16:return None
+        ink=cv2.inRange(rgb[23:47,55:165],(185,185,160),(255,255,255))
+        ix,iy,iw,ih=cv2.boundingRect(ink)
+        if (abs(ix-(18 if again else 26))>3 or abs(iy-5)>2 or abs(iw-(64 if again else 57))>3
+                or abs(ih-13)>2 or not 235<=cv2.countNonZero(ink)<=370):
+            return None
+    return point
+
+
 def scan_results(grab,engine,snapshot,binding):
     """On other displays locate the physical button before OCR of two small tiles.
 

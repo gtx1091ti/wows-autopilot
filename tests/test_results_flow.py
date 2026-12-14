@@ -96,6 +96,34 @@ class ResultsFlowTests(unittest.TestCase):
         self.clicked.assert_not_called()
         self.assertEqual(self.log.getvalue(),'')
 
+    def test_stable_solo_geometry_uses_two_snapshots_without_ocr(self):
+        point=(1582,1001)
+        measure=Mock(return_value=point)
+        result=request_again(self.read,Mock(side_effect=[self.first,self.second]),self.clicked,
+                             measure=measure,pause=lambda _:None,clock=lambda:self.now,output=self.log)
+        self.assertEqual(result,'requested')
+        self.assertEqual([call.args[0]['seq'] for call in measure.call_args_list],[323,324])
+        self.clicked.assert_called_once_with(point)
+        self.read.assert_not_called()
+        self.assertIsNotNone(Continuation.from_log(self.log.getvalue(),('client',1),100))
+
+    def test_geometry_change_never_borrows_an_ocr_confirmation(self):
+        result=request_again(self.read,Mock(side_effect=[self.first,self.second]),self.clicked,
+                             measure=Mock(side_effect=[(1582,1001),None]),
+                             pause=lambda _:None,clock=lambda:self.now,output=self.log)
+        self.assertEqual(result,'geometry_changed')
+        self.clicked.assert_not_called()
+        self.read.assert_not_called()
+        self.assertEqual(self.log.getvalue(),'')
+
+    def test_missing_geometry_keeps_both_label_checks(self):
+        result=request_again(self.read,Mock(side_effect=[self.first,self.second]),self.clicked,
+                             measure=Mock(return_value=None),pause=lambda _:None,
+                             clock=lambda:self.now,output=self.log)
+        self.assertEqual(result,'requested')
+        self.assertEqual(self.read.call_count,2)
+        self.clicked.assert_called_once_with(self.button[1])
+
     def test_attempt_written_before_input_exception(self):
         self.clicked.side_effect=RuntimeError('transport')
         with self.assertRaisesRegex(RuntimeError,'transport'):self.act()

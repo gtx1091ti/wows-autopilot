@@ -25,7 +25,7 @@ from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.runtime_paths import probe_directory
 from wows_autopilot.probe_readiness import check_live_rearm
-from wows_autopilot.results_view import scan_results, scan_exit_again
+from wows_autopilot.results_view import measure_solo_result, scan_results, scan_exit_again
 
 NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
 LEAVE = re.compile(r'^(?:返回港口|回到港口|离开战斗|退出战斗)$')
@@ -53,30 +53,36 @@ def open_spectator_menu(check,press,*,pause=time.sleep):
     return True
 
 
-def request_again(read, check, click, *, pause=time.sleep, clock=time.time, output=None):
+def request_again(read, check, click, *, pause=time.sleep, clock=time.time, output=None, measure=None):
     """A results button gets one attempt, only with a stable, current screen."""
     prior=check()
     if not prior:
         return 'unverified'
-    first=unique_label(read('results'), NEXT)
-    if first is None:
-        return 'no_unique_button'
+    point=measure(prior) if measure and prior.get('in_battle') is False else None
+    if point is None:
+        first=unique_label(read('results'), NEXT)
+        if first is None:
+            return 'no_unique_button'
     pause(.55)
-    second=unique_label(read('results-confirm'), NEXT)
-    if second!=first:
+    if point is None and unique_label(read('results-confirm'), NEXT)!=first:
         return 'label_changed'
     current=check()
     if (not current or current['seq']<=prior['seq'] or current['at']<=prior['at']
             or current['changes'][-1]['seq']!=prior['changes'][-1]['seq']
             or current['session']!=prior['session'] or current['battle_serial']!=prior['battle_serial']):
         return 'view_changed'
+    if point is not None:
+        if current.get('in_battle') is not False or measure(current)!=point:
+            return 'geometry_changed'
+    else:
+        point=first[1]
     stamp=clock()
     if not 0<=stamp-current['at']<=1.5:
         return 'stale'
     # Reserve before input: a helper failure during a click must not authorize
     # another attempt. Only the next battle's event is evidence of success.
     print(request_record(current,stamp),file=output,flush=True)
-    click(first[1])
+    click(point)
     return 'requested'
 
 
@@ -87,14 +93,19 @@ def main():
     args = parser.parse_args()
     import numpy as np
     from PIL import ImageGrab
-    from rapidocr_onnxruntime import RapidOCR
     from wows_autopilot.windows_input import MenuInput, Win32Backend, WindowBinding, POINT, physical_client_coordinates
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     folder = args.evidence or ROOT / 'output/auto-task' / ('dead-exit-' + stamp)
     folder.mkdir(parents=True, exist_ok=True)
     backend = Win32Backend(WindowBinding(**json.loads((ROOT / 'evidence/live-window.json').read_bytes()))).after_client_reload()
     io = MenuInput(backend)
-    engine = RapidOCR(use_angle_cls=False)
+    engine = None
+    def ocr(image):
+        nonlocal engine
+        if engine is None:
+            from rapidocr_onnxruntime import RapidOCR
+            engine=RapidOCR(use_angle_cls=False)
+        return engine(image)
     steps = []
     flow = PortFlow.installed(probe_directory())
     def verify_reentry():
@@ -121,24 +132,30 @@ def main():
             initial_battle = serial
         return row
 
+    def grab(rect):
+        io.check()
+        with physical_client_coordinates(backend.user):
+            origin=POINT(rect.left,rect.top)
+            if not backend.user.ClientToScreen(backend.binding.hwnd,C.byref(origin)):
+                raise RuntimeError('button origin unavailable')
+            tile=ImageGrab.grab(bbox=(origin.x,origin.y,origin.x+rect.width,origin.y+rect.height),
+                                all_screens=True)
+            io.check()
+            return tile
+
+    def measure(snapshot):
+        point=measure_solo_result(grab,snapshot,backend.binding,now=time.time(),build=flow.build)
+        steps.append(dict(step='result_geometry',matched=point is not None,seq=snapshot['seq']))
+        return point
+
     def read_screen(name):
         io.check()
         point = POINT(0, 0)
         bound = backend.binding
         if args.results_only is not None or (flow is not None and name in ('results','results-confirm')):
-            def grab(rect):
-                io.check()
-                with physical_client_coordinates(backend.user):
-                    origin=POINT(rect.left,rect.top)
-                    if not backend.user.ClientToScreen(bound.hwnd,C.byref(origin)):
-                        raise RuntimeError('button origin unavailable')
-                    tile=ImageGrab.grab(bbox=(origin.x,origin.y,origin.x+rect.width,origin.y+rect.height),
-                                        all_screens=True)
-                    io.check()
-                    return tile
             modal=latest is not None and latest.get('in_battle') is True
             scan=scan_exit_again if modal else scan_results
-            lines=scan(grab,engine,latest,bound)
+            lines=scan(grab,ocr,latest,bound)
             steps.append(dict(step=name,button_pair=bool(lines) if not modal else None,
                               spectator_button=bool(lines) if modal else None,observation=observe_phase()))
             return lines
@@ -150,7 +167,7 @@ def main():
         rect = image_content_rect(image)
         if image.size != (rect.width, rect.height):
             image = image.crop(rect.box)
-        data, _ = engine(np.asarray(image.convert('RGB'))[:, :, ::-1].copy())
+        data, _ = ocr(np.asarray(image.convert('RGB'))[:, :, ::-1].copy())
         lines = []
         for quad, raw, score in data or ():
             if character_mean_score(raw, score) < (.90 if args.results_only is not None else .85):
@@ -198,7 +215,7 @@ def main():
             io.click(point,before_press=recheck)
             result['cursor_verified_input_inserted']=True
         if args.results_only is not None:
-            result['state']=request_again(read_screen,check_screen,click_again)
+            result['state']=request_again(read_screen,check_screen,click_again,measure=measure)
             result['next_battle']=result['state']=='requested'
             return 0 if result['next_battle'] else 2
         if flow is not None:
@@ -209,7 +226,7 @@ def main():
                 return None
             if not check_screen():
                 result['escape_pressed']=open_spectator_menu(spectator,io.key_pulse)
-            result['state']=request_again(read_screen,check_screen,click_again)
+            result['state']=request_again(read_screen,check_screen,click_again,measure=measure)
             result['next_battle']=result['state']=='requested'
             if (not result['next_battle'] and result['escape_pressed'] and
                     check_screen() and latest.get('in_battle') is True):
@@ -249,6 +266,7 @@ def main():
         return 0
     finally:
         io.release_all()
+        result['ocr_loaded']='rapidocr_onnxruntime' in sys.modules
         result['steps'] = steps
         (folder / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
         print(json.dumps(result, ensure_ascii=False), flush=True)
