@@ -1,5 +1,6 @@
 """Recorded ROI measurements and synthetic crops only. No desktop access."""
 from importlib.util import find_spec
+from io import StringIO
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -58,6 +59,66 @@ class ResultButtonTests(TestCase):
         for battle in (False,True):
             sample=dict(self.sample,in_battle=battle)
             self.assertIsNone(measure_solo_result(grab,sample,self.binding,now=sample['at'],build='13699633'))
+        grab.assert_not_called()
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_recorded_panel_offsets_reach_replay_request_without_ocr(self):
+        from tools.leave_dead_battle import request_again
+        fields=self.sample['changes'][-1]['fields']
+        fields.update(division='empty',port_routes=dict(state='observed',flags=dict(port=False,balancer=False,
+                      research=False,ship_preview=False,default_ship_preview=False,collection_preview=False)))
+        # Measured upper left of the accent control, synthetic title and back button.
+        for w,h,x,y in ((1280,720,1018,679),(1366,768,1084,720),(1280,960,1018,883),
+                        (1320,880,1048,815),(1536,864,1214,802),(1600,900,1263,832),
+                        (1440,900,1140,832),(1920,1080,1509,985)):
+            with self.subTest(client=(w,h)):
+                self.binding.width,self.binding.height=w,h
+                stage=fields['stage']['rows'][0]
+                stage.update(width=w,height=h,widthNotScaled=w,heightNotScaled=h,scale=1)
+                img=Image.new('RGB',(w,h))
+                img.paste((180,60,0),(x,y,x+146,y+31))
+                img.paste((70,70,70),(w//2-84,y,w//2+84,y+31))
+                for start,end in ((x+36,x+100),(w//2-29,w//2+28)):
+                    for k in (start,start+13,start+26,start+39,end-4):
+                        img.paste('white',(k,y+8,k+4,y+21))
+                    img.paste('white',(start+4,y+8,start+13,y+11))
+                def grab(r):
+                    self.assertTrue(0<=r.left<r.box[2]<=w and 0<=r.top<r.box[3]<=h)
+                    self.assertEqual(r.width,220)
+                    self.assertLessEqual(r.height,70)
+                    return img.crop(r.box)
+                def measure(s):
+                    return measure_solo_result(grab,s,self.binding,now=s['at'],build='13699633')
+                next_sample=dict(self.sample,seq=self.sample['seq']+1,at=self.sample['at']+.55)
+                def request(pause):
+                    read=Mock(side_effect=AssertionError('unexpected OCR'))
+                    check=Mock(side_effect=[self.sample,next_sample])
+                    output=StringIO()
+                    click=Mock()
+                    result=request_again(read,check,click,pause=pause,clock=lambda:next_sample['at'],
+                                         output=output,measure=measure)
+                    return result,click,output.getvalue()
+                result,click,record=request(lambda _:None)
+                self.assertEqual(result,'requested')
+                click.assert_called_once()
+                px,py=click.call_args.args[0]
+                self.assertEqual(px,x+73)
+                self.assertLessEqual(abs(py-y-15.5),.5)
+                self.assertEqual(len(record.splitlines()),1)
+                # Losing the second control between heartbeats must cancel before reservation.
+                result,click,record=request(lambda _:img.paste('black',(w//2-100,y,w//2+100,y+31)))
+                self.assertEqual((result,record),('geometry_changed',''))
+                click.assert_not_called()
+
+    def test_unmeasured_scaled_and_unrequested_results_use_no_shortcut(self):
+        fields=self.sample['changes'][-1]['fields']
+        fields.update(division='empty',port_routes=dict(state='observed',flags=dict(port=False,balancer=False,
+                      research=False,ship_preview=False,default_ship_preview=False,collection_preview=False)))
+        grab=Mock()
+        for w,h,s in ((1600,900,1.25),(1680,720,1),(1300,900,1),(1280,721,1),(2560,1440,1)):
+            self.binding.width,self.binding.height=w,h
+            fields['stage']['rows'][0].update(width=w/s,height=h/s,widthNotScaled=w,heightNotScaled=h,scale=s)
+            self.assertIsNone(measure_solo_result(grab,self.sample,self.binding,now=self.sample['at'],build='13699633'))
         grab.assert_not_called()
 
     def test_measured_positions_require_the_two_distinct_controls(self):

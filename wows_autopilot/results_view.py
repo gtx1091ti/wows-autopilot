@@ -114,15 +114,23 @@ def button_regions(snapshot,binding):
     return ClientRect(1464,944,236,94),ClientRect(840,944,240,94)
 
 
+# Build 13699633, 100% UI. Centres of search tiles only. The two controls
+# keep their pixel sizes while their row and column anchors move independently.
+_SOLO_RESULT_REGIONS = {
+    (1280,720):(1091,694), (1280,960):(1091,898), (1320,880):(1121,830),
+    (1366,768):(1157,735), (1440,900):(1212,847), (1536,864):(1287,817),
+    (1600,900):(1336,847), (1920,1080):(1582,1000),
+}
+
+
 def measure_solo_result(grab,snapshot,binding,*,now,build):
-    """Two measured solo ResultsScreen layouts. Never applies to the exit modal."""
+    """Only measured solo ResultsScreen layouts. Never applies to the exit modal."""
     from .continuation import review_results
     from .port_observation import inspect_continuation, verified_routes
     m=_layout(snapshot,binding)
     if not m or m['ui_to_client_scale']!=1 or m['logical_size_rounded']:
         return None
-    layout={(1440,900):(1212,847),(1920,1080):(1582,1000)}
-    center=layout.get((binding.width,binding.height))
+    center=_SOLO_RESULT_REGIONS.get((binding.width,binding.height))
     if (not center or not verified_routes(snapshot,port=False)
             or snapshot['changes'][-1]['fields'].get('division')!='empty'):
         return None
@@ -132,21 +140,26 @@ def measure_solo_result(grab,snapshot,binding,*,now,build):
     import cv2
     import numpy as np
     cx,cy=center
+    # At 720p/768p the last pixels of the background are off screen.
+    # Keep the full controls and their inner checks at native resolution.
+    top=cy-35
+    height=min(70,binding.height-top)
+    if top<0 or height<54:return None
     point=None
     for again,x in ((True,cx),(False,binding.width//2)):
-        rect=ClientRect(x-110,cy-35,220,70)
+        rect=ClientRect(x-110,cy-35,220,height)
         tile=grab(rect)
-        if tile is None or tile.size!=(220,70):return None
+        if tile is None or tile.size!=(rect.width,rect.height):return None
         rgb=np.asarray(tile.convert('RGB'))
         mask=cv2.inRange(rgb,(140,35,0),(245,115,50))
         boxes=[b for b in cv2.connectedComponentsWithStats(mask)[2][1:].tolist() if b[4]>=200]
         if again:
             if len(boxes)!=1:return None
-            left,top,w,h,area=boxes[0]
-            if (abs(left-37)>2 or abs(top-20)>2 or abs(w-146)>1 or abs(h-31)>1
+            left,y,w,h,area=boxes[0]
+            if (abs(left-37)>2 or abs(y-20)>2 or abs(w-146)>1 or abs(h-31)>1
                     or not .78<=area/(w*h)<=.94):
                 return None
-            point=rect.client_point((left+w/2,top+h/2),tile.size)
+            point=rect.client_point((left+w/2,y+h/2),tile.size)
         else:
             if boxes:return None
             # Independent 168-unit return control on the same horizontal row.
