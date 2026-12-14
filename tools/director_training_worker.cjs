@@ -446,6 +446,14 @@ if (require.main === module) {
       const request = JSON.parse(line);
       const bundle=request.packet.sharedMotion||null,signature=JSON.stringify(bundle);
       if(requireShared&&!bundle)throw Error('formal director requires shared motion bundle');
+      // A variant keeps its own entity ID but uses the reviewed parent profile.
+      // Check on every observation, including a new battle on an existing worker.
+      if(bundle){
+        const p=request.packet;
+        const modelId=p.build==='13699633' && p.ownParameterId===3319740208 ? 4074714928 : p.ownParameterId;
+        if(bundle.schema!==1 || bundle.identity?.ship_parameter_id!==modelId || bundle.identity?.build!==p.build)
+          throw Error('motion model/ship/build mismatch');
+      }
       if(request.packet.retryProxySequence!==undefined){
         if(!adapter?.testTerrainField||proxyRestarted||request.packet.navigationTerrain?.source!=='proxy'||
            request.packet.retryProxySequence!==lastSequence||request.packet.sequence!==lastSequence||
@@ -453,7 +461,6 @@ if (require.main === module) {
         adapter=null;proxyRestarted=true;
       }
       if(!adapter){
-        if(bundle&&(bundle.schema!==1||bundle.identity.ship_parameter_id!==request.packet.ownParameterId||bundle.identity.build!==request.packet.build))throw Error('motion model/ship/build mismatch');
         const configured=bundle?{...model,motion:{...bundle.parameters,turning_radius_km:bundle.kinematics.turning_radius_km,yaw_tau:bundle.kinematics.yaw_tau_s},sharedMotion:bundle}:model;
         adapter=new DirectorFoundation(configured,catalog);
         adapter.testTerrainField=process.argv.includes('--offline-terrain-field');

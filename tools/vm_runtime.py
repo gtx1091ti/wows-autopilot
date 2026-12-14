@@ -79,7 +79,8 @@ def verify(client):
     from wows_autopilot.alpha_capsule import AlphaCapsule  # exercise Numba import
     # The adapter constructor loads both resources. Also verify that the
     # first real prepare() call accepts each supported identity before use.
-    subprocess.run(['node','tools/check_decision_foundation.cjs','--director-smoke'],
+    subprocess.run(['node','tools/check_decision_foundation.cjs','--director-smoke','--shared-bundle-stdin'],
+                   input=json.dumps(bundle,allow_nan=False).encode('utf8'),
                    cwd=ROOT,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if client:
         probe=probe_directory()

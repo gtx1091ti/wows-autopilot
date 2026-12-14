@@ -39,6 +39,34 @@ check(()=>{
     assert.equal(adapter.sequence,1);
     assert.equal(adapter.prepare(input(id,session,2),102).sourceSequence,2);
   }
+  if(process.argv.includes('--shared-bundle-stdin')){
+    const bundle=JSON.parse(fs.readFileSync(0,'utf8'));
+    const {spawnSync}=require('node:child_process');
+    function request(id,session,seq,modelBundle=bundle){
+      const p=input(id,session,seq);
+      p.sharedMotion=modelBundle;
+      Object.assign(p.own,{enginePreviousGear:p.own.gear,courseSlip:0,turnDrag:0,cruising:false});
+      return JSON.stringify({packet:p,now:p.gameClock});
+    }
+    const bad=structuredClone(bundle);
+    bad.identity.build='unknown';
+    const lines=[
+      request(3319740208,'first',1,bad),
+      request(3319740208,'first',1),
+      request(4074714928,'first',2),
+      request(3319740208,'first',2),
+      request(4074714928,'second',1),
+      request(3330225968,'third',1),
+    ];
+    const run=spawnSync(process.execPath,[require.resolve('./director_training_worker.cjs'),'--require-shared-motion'],
+      {input:lines.join('\n')+'\n',encoding:'utf8',maxBuffer:4*1024*1024,timeout:15000,windowsHide:true});
+    if(run.error)throw run.error;
+    assert.equal(run.status,0,run.stderr);
+    const replies=run.stdout.trim().split('\n').map(line=>JSON.parse(line));
+    assert.deepEqual(replies.map(r=>r.status),['observation_rejected','planning_proposal','observation_rejected',
+      'planning_proposal','planning_proposal','observation_rejected'],replies.map(r=>r.error||r.status).join('; '));
+    assert.match(replies[2].error,/identity changed/);
+  }
 });
 // The portable verifier must never generate fixtures or start a game.
 if(process.argv.includes('--director-smoke'))process.exit(0);
