@@ -53,11 +53,34 @@ def open_spectator_menu(check,press,*,pause=time.sleep):
     return True
 
 
-def request_again(read, check, click, *, pause=time.sleep, clock=time.time, output=None, measure=None):
-    """A results button gets one attempt, only with a stable, current screen."""
+def request_again(read, check, click, *, pause=time.sleep, clock=time.time, output=None, measure=None,
+                  follow_quit=False):
+    """At most one reservation, including a spectator-to-results transition."""
     prior=check()
     if not prior:
         return 'unverified'
+    result=_request_on_view(prior,read,check,click,pause,clock,output,measure)
+    if (not follow_quit or prior.get('in_battle') is not True
+            or result not in ('no_unique_button','label_changed','view_changed')):
+        return result
+    # The game can remove ConfirmExitBattleModalWindow between observations.
+    # Only an independently verified ResultsScreen from this same match can
+    # replace it. Never reuse the old panel's pixels, point or pending intent.
+    for _ in range(4):
+        pause(.35)
+        current=check()
+        if not current:continue
+        if current.get('session')!=prior['session'] or current.get('battle_serial')!=prior['battle_serial']:
+            return 'view_changed'
+        if current.get('in_battle') is not False:continue
+        if (current['seq']<=prior['seq'] or current['at']<=prior['at']
+                or current['changes'][-1]['seq']<=prior['seq']):
+            return 'view_changed'
+        return _request_on_view(current,read,check,click,pause,clock,output,measure)
+    return result
+
+
+def _request_on_view(prior,read,check,click,pause,clock,output,measure):
     point=measure(prior) if measure and prior.get('in_battle') is False else None
     if point is None:
         first=unique_label(read('results'), NEXT)
@@ -68,6 +91,7 @@ def request_again(read, check, click, *, pause=time.sleep, clock=time.time, outp
         return 'label_changed'
     current=check()
     if (not current or current['seq']<=prior['seq'] or current['at']<=prior['at']
+            or current.get('in_battle') is not prior.get('in_battle')
             or current['changes'][-1]['seq']!=prior['changes'][-1]['seq']
             or current['session']!=prior['session'] or current['battle_serial']!=prior['battle_serial']):
         return 'view_changed'
@@ -179,12 +203,12 @@ def main():
         steps.append({'step': name, 'lines': [t for t, _ in lines], 'observation': observe_phase()})
         return lines
 
-    def guard():
+    def guard(*,allow_missing=False):
         # Automatic task stopped (an operator interaction outside the battle, user 2026-12-13).
         if os.environ.get('WOWS_AUTO_TASK') == '1' and (ROOT / 'output/auto-task-stop.json').exists():
             raise RuntimeError('auto task stop requested')
         phase = observe_phase()
-        if flow is not None and phase is None:
+        if flow is not None and phase is None and not allow_missing:
             raise RuntimeError('missing fresh terminal heartbeat')
         if phase and phase.get('phase') in ('alive','respawning','port_candidate','daily_rewards'):
             raise RuntimeError('exit no longer applicable: '+phase['phase'])
@@ -197,7 +221,9 @@ def main():
     result = {'clicked': None, 'confirmed': None, 'next_battle': False, 'escape_pressed': False}
     try:
         def check_screen():
-            current=guard()
+            # A partial heartbeat during the window change cannot authorize
+            # anything. Let the bounded observer see a subsequent fresh one.
+            current=guard(allow_missing=True)
             if current is None:return None
             review=review_results if args.results_only is not None else review_terminal
             serial=args.results_only if args.results_only is not None else initial_battle
@@ -226,7 +252,7 @@ def main():
                 return None
             if not check_screen():
                 result['escape_pressed']=open_spectator_menu(spectator,io.key_pulse)
-            result['state']=request_again(read_screen,check_screen,click_again,measure=measure)
+            result['state']=request_again(read_screen,check_screen,click_again,measure=measure,follow_quit=True)
             result['next_battle']=result['state']=='requested'
             if (not result['next_battle'] and result['escape_pressed'] and
                     check_screen() and latest.get('in_battle') is True):

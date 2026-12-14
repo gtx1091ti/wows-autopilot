@@ -107,6 +107,66 @@ class ResultsFlowTests(unittest.TestCase):
         self.read.assert_not_called()
         self.assertIsNotNone(Continuation.from_log(self.log.getvalue(),('client',1),100))
 
+    def exit_view(self):
+        # Cycle 19: exit modal at 273, quit at 276, then a normal results
+        # window. Reuse the independent results fixture for the last two reads.
+        before=deepcopy(self.first)
+        before.update(seq=273,in_battle=True,at=self.first['at']-1.5,transitions=[])
+        before['changes'][-1].update(seq=273,at=before['at'])
+        fields=before['changes'][-1]['fields']
+        fields.update(battle=True,ended=False,own=dict(alive=False,respawn=0))
+        fields['windowManager']['rows'][0]['windows']['top']='ConfirmExitBattleModalWindow'
+        return before
+
+    def test_quit_before_spectator_button_appears_rechecks_both_result_observations(self):
+        before=self.exit_view()
+        self.assertTrue(review_terminal(self.state(before),serial=1,now=before['at'],build='13699633'))
+        self.read.return_value=[]
+        check=Mock(side_effect=[before,None,self.first,self.second])
+        measure=Mock(return_value=(1582,1001))
+        result=request_again(self.read,check,self.clicked,follow_quit=True,measure=measure,
+                             clock=lambda:self.now,pause=lambda _:None,output=self.log)
+        self.assertEqual(result,'requested')
+        self.read.assert_called_once_with('results')
+        self.assertEqual([call.args[0]['seq'] for call in measure.call_args_list],[323,324])
+        self.clicked.assert_called_once_with((1582,1001))
+        self.assertEqual(len(self.log.getvalue().splitlines()),1)
+        continuation=Continuation.from_log(self.log.getvalue(),('client',1),100)
+        self.assertIs(continuation.before['in_battle'],False)
+        self.assertEqual(continuation.before['seq'],324)
+
+    def test_no_quit_handoff_to_other_session_or_battle_or_stale_view(self):
+        before=self.exit_view()
+        self.read.return_value=[]
+        for change in (dict(session=10.),dict(battle_serial=2),dict(seq=273),dict(at=before['at'])):
+            check=Mock(side_effect=[before,dict(self.first,**change)])
+            self.assertEqual(request_again(self.read,check,self.clicked,follow_quit=True,
+                clock=lambda:self.now,pause=lambda _:None,output=self.log),'view_changed')
+        self.assertEqual(self.log.getvalue(),'')
+        self.clicked.assert_not_called()
+
+    def test_spectator_poll_is_bounded_and_does_not_retry_the_same_scene(self):
+        before=self.exit_view()
+        self.read.return_value=[]
+        check=Mock(return_value=before)
+        result=request_again(self.read,check,self.clicked,follow_quit=True,
+                             clock=lambda:self.now,pause=lambda _:None,output=self.log)
+        self.assertEqual(result,'no_unique_button')
+        self.assertEqual(check.call_count,5)
+        self.read.assert_called_once()
+        self.clicked.assert_not_called()
+
+    def test_interrupted_spectator_press_never_reopens_the_request(self):
+        before=self.exit_view()
+        self.clicked.side_effect=RuntimeError('transport')
+        check=Mock(side_effect=[before,dict(before,seq=274,at=before['at']+.5),self.first])
+        with self.assertRaisesRegex(RuntimeError,'transport'):
+            request_again(self.read,check,self.clicked,follow_quit=True,clock=lambda:before['at']+.6,
+                          pause=lambda _:None,output=self.log)
+        self.assertEqual(check.call_count,2)
+        self.clicked.assert_called_once()
+        self.assertEqual(len(self.log.getvalue().splitlines()),1)
+
     def test_geometry_change_never_borrows_an_ocr_confirmation(self):
         result=request_again(self.read,Mock(side_effect=[self.first,self.second]),self.clicked,
                              measure=Mock(side_effect=[(1582,1001),None]),
