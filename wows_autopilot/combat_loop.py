@@ -34,6 +34,7 @@ from .platform_fallback import authorize_ranked_terrain_choice
 from .main_reload_observation import decode_main_reload
 from .static_map_dimensions import load_default_static_maps
 from .own_weapon_ranges import decode_own_weapon_ranges
+from .ship_identity import profile_matches
 
 def sent_rudder_forecast(model,validation,expected,sent_game):
     return sent_helm_forecast(model,validation,[('rudder',expected,sent_game)],sent_game)
@@ -104,6 +105,7 @@ class CombatLoop:
         self.verify_loadout=verify_loadout;self.builder=WorldBuilder(map_dimensions=declared_arena,
             static_maps=load_default_static_maps());self.context=None
         self.loadout_status = None
+        self.observed_ship_parameter = None
         self.dynamics=motion_model
         self.params=motion_model.parameters if motion_model is not None else MotionParameters(**profile['parameters'])
         self.motion=MotionObserver(self.params,arena['width_km'],arena['height_km'],allow_moving_start=use_live_weapon_ranges,dynamics=motion_model)
@@ -193,9 +195,15 @@ class CombatLoop:
         if self.verify_loadout:
             own = frame['own_ship']
             binding = own.get('parameter_binding') or {}
-            if binding.get('parameter_id') != self.profile['ship_parameter_id']:
+            parameter = binding.get('parameter_id')
+            if not profile_matches(parameter, self.profile['ship_parameter_id'], self.profile['build']):
                 raise ValueError('wrong ship')
+            if self.observed_ship_parameter is not None and self.observed_ship_parameter != parameter:
+                raise ValueError('own ship identity changed within battle')
+            self.observed_ship_parameter = parameter
             self.loadout_status = describe_loadout(own.get('loadout'), self.profile)
+            self.loadout_status.update(ship_parameter_id=parameter,
+                                       profile_parameter_id=self.profile['ship_parameter_id'])
         key=(world.source_session,world.battle_serial)
         if self.context is not None and key!=self.context:raise ValueError('battle changed while controller active')
         self.context=key

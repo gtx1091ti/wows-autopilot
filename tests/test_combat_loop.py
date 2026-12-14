@@ -64,6 +64,24 @@ class CombatLoopTests(unittest.TestCase):
                 self.assertIn('navigation', decision)
                 self.assertEqual(tuple(self.c.loadout_status[k] for k in reference), expected)
 
+    def test_zuckerhoff_model_is_shared_but_distinct_ship_cannot_replace_it_mid_battle(self):
+        from wows_autopilot.ship_identity import VON_ZUCKERHOFF, SCHLIEFFEN, profile_matches
+        self.c.verify_loadout=True
+        for ship in [self.f['own_ship']]+[s for s in self.f['visible_ships'] if s['uiId']==self.f['own_ship']['uiId']]:
+            ship['parameter_binding']={'parameter_id':VON_ZUCKERHOFF}
+        decision=self.c.prepare(self.f,0,self.now)
+        self.assertEqual(next(s for s in decision['world'].ships if s.own).parameter_id,VON_ZUCKERHOFF)
+        self.assertEqual(self.c.loadout_status['ship_parameter_id'],VON_ZUCKERHOFF)
+        self.assertEqual(self.c.loadout_status['profile_parameter_id'],SCHLIEFFEN)
+        self.f['own_ship']['parameter_binding']['parameter_id']=SCHLIEFFEN
+        self.f['sequence']+=1
+        self.f['game_clock']+=.5
+        with self.assertRaisesRegex(ValueError,'identity changed'):
+            self.c.prepare(self.f,.5,self.now)
+        self.assertFalse(profile_matches(3330225968,SCHLIEFFEN,'13699633'))
+        self.assertFalse(profile_matches(VON_ZUCKERHOFF,SCHLIEFFEN,'unreviewed'))
+        self.assertFalse(profile_matches(float(VON_ZUCKERHOFF),SCHLIEFFEN,'13699633'))
+
     def test_wrong_or_unidentified_ship_is_still_rejected(self):
         self.c.verify_loadout = True
         for binding in ({'parameter_id': 123}, {}):

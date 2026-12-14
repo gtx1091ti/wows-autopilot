@@ -7,3 +7,10 @@ PORT_SHIPS = {SCHLIEFFEN: '施里芬', VON_ZUCKERHOFF: '冯·祖克霍夫'}
 
 def supported_ship(parameter):
     return type(parameter) is int and parameter in PORT_SHIPS
+
+
+def profile_matches(observed, reference, build):
+    """The model is shared. The observed ship ID must not be rewritten."""
+    if type(observed) is not int or type(reference) is not int:
+        return False
+    return observed==reference or (build=='13699633' and reference==SCHLIEFFEN and observed==VON_ZUCKERHOFF)
