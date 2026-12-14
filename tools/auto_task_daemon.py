@@ -737,8 +737,10 @@ class Daemon:
                         game_pid=window[1],daemon_pid=os.getpid(),
                         pending=self.pending_start is not None,
                         run_token=self.run_seen,halt_token=self.halt_seen)
-        card_key=(text,card.get('session'),card.get('battle_seq'),card.get('game_pid'),
-                  card.get('pending'),card.get('run_token'),card.get('halt_token'))
+        card_key=text
+        if 'game_pid' in card:
+            card_key=(text,card['session'],card['battle_seq'],card['game_pid'],
+                      card['pending'],card['run_token'],card['halt_token'])
         if card_key != self.last_card or time.monotonic() - self.card_written > 2:
             try:
                 write_json(CARD, card, ascii_only=True)  # decoded by the client's Python 2
