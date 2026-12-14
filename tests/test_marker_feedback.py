@@ -84,6 +84,30 @@ class MarkerFeedbackTests(unittest.TestCase):
         self.assertEqual((reader.retry_reason,reader.failure),('empty','no_idle_baseline'))
         self.assertEqual(reader.path.open.call_count,2)
 
+    def test_unknown_ui_is_not_an_episode_change_or_a_retry(self):
+        for rejected in (None, 'arbitrary text', [], True, 'x'*1000):
+            reader=self.stream(self.idle,dict(self.packet,ui=rejected))
+            self.assertFalse(reader.pending())
+            self.assertEqual((reader.status,reader.failure),('unavailable','ui_missing'))
+            self.assertIsNone(reader.retry_reason)
+        reader=self.stream(self.idle,self.packet,dict(self.packet,seq=3,start=100.02,ui='over_gui'))
+        self.assertTrue(reader.pending())
+        self.assertFalse(reader.pending())
+        self.assertEqual(reader.status,'changed')
+        self.assertIsNone(reader.failure)
+
+    def test_rejection_does_not_wait_or_issue_extra_input(self):
+        f=self.f
+        f.raw.marker_feedback_factory=lambda gate,target:MarkerFeedback(self.path,self.run,gate,target)
+        f.clock.callback=lambda:self.path.write_text(json.dumps(dict(self.packet,ui='over_gui')))
+        fixtures.SecondaryTrainingExecutionTests().authorize(f)
+        f.io.click(f.action['point'],ctrl=True)
+        event=f.gate.input_events[-1]
+        self.assertEqual((event['hold_ms'],event['hover_reads'],event['hover_state'],
+                          event['hover_unavailable_reason']),(40,1,'unavailable','over_gui'))
+        self.assertEqual(f.backend.events.count(('mouse_down','left')),1)
+        self.assertEqual(f.raw.held,[])
+
     def execute(self,ready,stop=False):
         f=self.f
         start=f.clock.now

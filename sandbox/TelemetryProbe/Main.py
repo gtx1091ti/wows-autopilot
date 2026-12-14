@@ -1147,21 +1147,23 @@ def fast_own_weapon_snapshot(projection, projection_tick):
 
 def marker_ui(mouse):
     # Use only this callback's visible, living entities, never the full-frame cache.
+    # Return a short reason on rejection, never partial or stale UI data.
     c = constants.UiComponents
     stages = dataHub.getEntityCollections('stage')
-    if not stages or len(stages) != 1:return None
+    if not stages or len(stages) != 1:return 'stage_missing'
     stage = stages[0][c.stage]
     x, y, w, h = mouse.x, mouse.y, stage.width, stage.height
-    if (mouse.overGUI not in (0, False) or not (0 <= x < w and 0 <= y < h)):
-        return None
+    if mouse.overGUI not in (0, False):return 'over_gui' if mouse.overGUI in (1, True) else 'gui_unknown'
+    if not (0 <= x < w and 0 <= y < h):return 'outside_stage'
     selected = dataHub.getEntityCollections('selectedMouseHandler')
     positions = dataHub.getEntityCollections('screenPosition')
     ships = battle.getAllShips()
-    if (selected is None or len(selected)>1 or not positions or len(positions)>256
-            or not ships or len(ships)>64):
-        return None
+    if selected is None:return 'handler_missing'
+    if len(selected)>1:return 'handler_ambiguous'
+    if not positions or len(positions)>256:return 'positions_unavailable'
+    if not ships or len(ships)>64:return 'ships_unavailable'
     visible = set(s.uiId for s in ships if s.isAlive() and type(s.uiId) in (int,long) and s.uiId>0)
-    if selected and selected[0].id not in visible:return None
+    if selected and selected[0].id not in visible:return 'handler_not_visible'
     near = []
     for entity in positions:
         if entity.id not in visible:continue
@@ -1172,7 +1174,7 @@ def marker_ui(mouse):
         dx, dy = x-u, y-v
         if abs(dx)<=6 and abs(dy+25)<=6:
             near.append(dict(id=entity.id,dx=round(dx,2),dy=round(dy,2)))
-            if len(near)>3:return None
+            if len(near)>3:return 'markers_ambiguous'
     return dict(stage=[w,h],over_gui=False,geometry='observed',nearest=near,
                 selectedMouseHandler=[s.id for s in selected])
 

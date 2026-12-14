@@ -3,6 +3,13 @@ import json
 from math import isfinite
 
 
+_UI_REJECTIONS = frozenset((
+    'stage_missing', 'over_gui', 'gui_unknown', 'outside_stage', 'handler_missing',
+    'handler_ambiguous', 'positions_unavailable', 'ships_unavailable',
+    'handler_not_visible', 'markers_ambiguous',
+))
+
+
 def _number(v):
     return type(v) in (int, float) and abs(v) < 1e7 and isfinite(v)
 
@@ -72,8 +79,13 @@ class MarkerFeedback:
             return 'stale'
         if self.episode is None:
             self.episode = start
-        if start != self.episode or type(ui) is not dict:
+        if start != self.episode:
             return 'changed'
+        if type(ui) is not dict:
+            # Previous clients used null for every rejection. Never copy
+            # unrecognised values from a feedback file into a replay.
+            self.failure = ui if type(ui) is str and ui in _UI_REJECTIONS else 'ui_missing'
+            return 'unavailable'
         if (ui.get('geometry') != 'observed' or ui.get('stage') != self.stage
                 or ui.get('over_gui') is not False or type(ui.get('nearest')) is not list):
             return 'blocked'

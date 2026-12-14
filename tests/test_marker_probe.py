@@ -59,6 +59,38 @@ class MarkerProbeTests(unittest.TestCase):
         self.assertEqual(final,self.path.read_bytes())
         self.assertEqual(s['MARKER_FEEDBACK'][0]['errors'],0)
 
+    def test_rejected_observations_publish_only_a_bounded_reason(self):
+        for reason in ('stage_missing','over_gui','gui_unknown','outside_stage','handler_missing',
+                       'handler_ambiguous','positions_unavailable','ships_unavailable',
+                       'handler_not_visible','markers_ambiguous'):
+            with self.subTest(reason=reason):
+                s=self.load()
+                gate=NS(world=NS(source_session=s['SESSION'],battle_serial=s['BATTLE_SERIAL'][0]),
+                        frame=dict(components={'global':{'stage':[dict(data=dict(width=1920,height=1080))]}}),
+                        times=lambda:dict(now_game=100.))
+                reader=MarkerFeedback(self.path,'pilot',gate,21)
+                self.mouse.active=True
+                if reason=='stage_missing':self.groups['stage']=[]
+                if reason=='over_gui':self.mouse.overGUI=True
+                if reason=='gui_unknown':self.mouse.overGUI=None
+                if reason=='outside_stage':self.mouse.x=1920
+                if reason=='handler_missing':self.groups['selectedMouseHandler']=None
+                if reason=='handler_ambiguous':self.groups['selectedMouseHandler']=[self.marker]*2
+                if reason=='positions_unavailable':self.groups['screenPosition']=[]
+                if reason=='ships_unavailable':s['battle'].getAllShips=lambda:[]
+                if reason=='handler_not_visible':self.groups['selectedMouseHandler']=[NS(id=99221344)]
+                if reason=='markers_ambiguous':self.groups['screenPosition']=[self.marker]*4
+                s['marker_tick'](100.06)
+                data=self.path.read_bytes()
+                self.assertEqual(json.loads(data)['ui'],reason)
+                self.assertNotIn(b'99221344',data)
+                self.assertLess(len(data),2048)
+                gate.times=lambda:dict(now_game=100.07)
+                self.assertFalse(reader.pending())
+                self.assertEqual((reader.status,reader.failure,reader.samples),('unavailable',reason,1))
+                self.assertIsNone(reader.retry_reason)
+                self.assertEqual(s['MARKER_FEEDBACK'][0]['errors'],0)
+
     def test_disabled_or_non_formal_does_not_collect(self):
         for enabled,purpose in ((False,'asymmetric_battle'),(True,'field_capture')):
             s=self.load(enabled,purpose)
