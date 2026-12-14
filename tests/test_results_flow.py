@@ -187,9 +187,35 @@ class ResultsFlowTests(unittest.TestCase):
         result=request_again(self.read,check,self.clicked,follow_quit=True,
                              clock=lambda:self.now,pause=lambda _:None,output=self.log)
         self.assertEqual(result,'no_unique_button')
-        self.assertEqual(check.call_count,5)
+        self.assertEqual(check.call_count,7)
         self.read.assert_called_once()
         self.clicked.assert_not_called()
+
+    def test_quit_gap_and_late_result_animation_never_reuse_a_pre_animation_read(self):
+        base=self.first['at']
+        now=[base-.70]
+        def pause(seconds):now[0]+=seconds
+        def check():
+            if now[0]<base-.001:return None
+            return dict(self.first,at=now[0],seq=323+round((now[0]-base)/.55))
+        ready=Mock(side_effect=lambda s: (1582,1001) if s['at']>=base+2.49 else None)
+        result=request_again(self.read,check,self.clicked,follow_quit=True,measure=ready,
+                             clock=lambda:now[0],pause=pause,output=self.log)
+        self.assertEqual(result,'requested')
+        self.assertEqual([c.args[0]['seq'] for c in ready.call_args_list][-2:],[328,329])
+        self.clicked.assert_called_once_with((1582,1001))
+        self.read.assert_not_called()
+
+    def test_unstable_new_result_window_during_animation_cannot_click(self):
+        changed=deepcopy(self.second)
+        changed['changes'][-1]['seq']+=1
+        result=request_again(self.read,Mock(side_effect=[self.first,changed]),self.clicked,
+                             follow_quit=True,measure=Mock(return_value=None),
+                             clock=lambda:self.now,pause=lambda _:None,output=self.log)
+        self.assertEqual(result,'view_changed')
+        self.clicked.assert_not_called()
+        self.read.assert_not_called()
+        self.assertFalse(self.log.getvalue())
 
     def test_interrupted_spectator_press_never_reopens_the_request(self):
         before=self.exit_view()

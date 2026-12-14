@@ -57,16 +57,23 @@ def request_again(read, check, click, *, pause=time.sleep, clock=time.time, outp
                   follow_quit=False):
     """At most one reservation, including a spectator-to-results transition."""
     prior=check()
+    if not prior and follow_quit:
+        # The modal may already be gone before the first button scan. The
+        # caller's check still enforces the original session and battle.
+        for _ in range(6):
+            pause(.35)
+            prior=check()
+            if prior:break
     if not prior:
         return 'unverified'
-    result=_request_on_view(prior,read,check,click,pause,clock,output,measure)
+    result=_request_on_view(prior,read,check,click,pause,clock,output,measure,follow_quit)
     if (not follow_quit or prior.get('in_battle') is not True
             or result not in ('no_unique_button','label_changed','geometry_changed','view_changed')):
         return result
     # The game can remove ConfirmExitBattleModalWindow between observations.
     # Only an independently verified ResultsScreen from this same match can
     # replace it. Never reuse the old panel's pixels, point or pending intent.
-    for _ in range(4):
+    for _ in range(6):
         pause(.35)
         current=check()
         if not current:continue
@@ -76,12 +83,27 @@ def request_again(read, check, click, *, pause=time.sleep, clock=time.time, outp
         if (current['seq']<=prior['seq'] or current['at']<=prior['at']
                 or current['changes'][-1]['seq']<=prior['seq']):
             return 'view_changed'
-        return _request_on_view(current,read,check,click,pause,clock,output,measure)
+        return _request_on_view(current,read,check,click,pause,clock,output,measure,True)
     return result
 
 
-def _request_on_view(prior,read,check,click,pause,clock,output,measure):
+def _request_on_view(prior,read,check,click,pause,clock,output,measure,follow_quit):
     point=measure(prior) if measure else None
+    if follow_quit and point is None and measure and prior.get('in_battle') is False:
+        # Build 13699633 ResultsScreen IDS_AGAIN starts at 2.2 s and fades
+        # in for .3 s. Never treat that time estimate as proof of visibility.
+        change=prior['changes'][-1]
+        for _ in range(5):
+            if not 0<=clock()-change['at']<2.5:break
+            pause(.55)
+            fresh=check()
+            if (not fresh or fresh['session']!=prior['session'] or fresh['battle_serial']!=prior['battle_serial']
+                    or fresh.get('in_battle') is not False or fresh['changes'][-1]['seq']!=change['seq']):
+                return 'view_changed'
+            if fresh['seq']<=prior['seq'] or fresh['at']<=prior['at']:continue
+            prior=fresh
+            point=measure(prior)
+            if point is not None:break
     if point is None:
         first=unique_label(read('results'), NEXT)
         if first is None:
@@ -249,7 +271,7 @@ def main():
             return 0 if result['next_battle'] else 2
         if flow is not None:
             def spectator():
-                current=guard()
+                current=guard(allow_missing=True)
                 if review_open_exit(current,serial=initial_battle,now=time.time(),build=flow.build):
                     return current[0]
                 return None
