@@ -7,10 +7,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 from PIL import Image
 
 from tools.queue_asymmetric_port import classify, locate_port_button, port_reader, process_port
 from wows_autopilot.port_flow import PortFlow, WAIT
+from wows_autopilot.port_button import header_region, measure_header
 
 
 class FlowTests(unittest.TestCase):
@@ -133,6 +135,163 @@ class FlowTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.io.click.call_args_list],[(42,90),(900,30)])
         self.assertTrue(self.flow.returned)
         self.assertIsNone(self.flow.pending)
+
+    def publish_dock(self,phase='daily',*,serial=0,change=None,**flags):
+        routes=dict(port=True,balancer=False,ship_preview=False,default_ship_preview=False,
+                    collection_preview=False,research=False)
+        self.publish(phase,routes=dict(state='observed',flags=dict(routes,**flags)),change=change)
+        for path,key in ((self.flow.path,'battle_serial'),(self.flow.task,'battle_seq')):
+            path.write_text(json.dumps(dict(json.loads(path.read_bytes()),**{key:serial})))
+
+    def test_verified_daily_escape_does_not_require_ocr_for_idle_return(self):
+        self.publish_dock()
+        returned=Mock(side_effect=lambda before:before())
+        def advance(_):
+            self.now+=.5
+            if returned.called:self.publish_dock('port',change=dict(seq=304,at=151.5))
+            else:self.publish_dock()
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port(None,None,self.io,Mock(),Mock(),self.visual,flow=self.flow,
+                         return_only=True,close_results=returned)
+        returned.assert_called_once()
+        self.visual.assert_not_called()
+        self.io.click.assert_not_called()
+        self.assertIsNone(self.flow.pending)
+
+    def solo_port(self,*,division='empty',width=1920,height=1080,scale=1,**routes):
+        self.publish_dock('port',**routes)
+        sample=json.loads(self.flow.path.read_bytes())
+        stage=dict(width=round(width/scale),height=round(height/scale),scale=scale,
+                   widthNotScaled=width,heightNotScaled=height)
+        sample['changes'][-1]['fields'].update(division=division,stage=dict(
+            state='observed',count=1,rows=[stage]))
+        self.flow.path.write_text(json.dumps(sample))
+        return sample
+
+    def test_solo_dock_requires_two_geometry_observations_and_no_ocr(self):
+        self.solo_port()
+        header=Mock(return_value=(960,30))
+        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
+        def advance(_):
+            self.now+=.5
+            self.solo_port()
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('trial',self.receipt,self.io,Mock(),Mock(),self.visual,
+                         flow=self.flow,staged_return=True,header=header)
+        self.assertEqual(header.call_count,2)
+        self.visual.assert_not_called()
+        self.io.click.assert_called_once()
+        self.assertEqual(json.loads(self.receipt.read_bytes())['point'],[960,30])
+
+    def test_group_unknown_and_route_conflict_cannot_authorize_geometry(self):
+        header=Mock(return_value=(960,30))
+        for division in ('unknown','present',None):
+            for _ in range(2):
+                self.solo_port(division=division)
+                self.assertNotEqual(self.flow.observe(self.visual,staged_return=True,header=header)[0],'queue_header')
+        for _ in range(2):
+            self.solo_port(balancer=True)
+            self.assertEqual(self.flow.observe(self.visual,staged_return=True,header=header),WAIT)
+        header.assert_not_called()
+        for _ in range(2):
+            self.solo_port()
+            action=self.flow.observe(self.visual,staged_return=True,header=header)
+        self.assertEqual(action,('queue_header',(960,30)))
+        self.solo_port(division='present')
+        with self.assertRaises(RuntimeError):self.flow.recheck(action)
+
+    def test_header_and_ocr_cannot_be_combined_to_make_a_pair(self):
+        self.solo_port()
+        header=Mock(side_effect=[(960,30),None,None])
+        def advance(_):
+            self.now+=.5
+            self.solo_port()
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('trial',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow,
+                         staged_return=True,header=header)
+        self.assertEqual(self.visual.call_count,2)
+        self.assertEqual(header.call_count,3)
+        self.io.click.assert_called_once()
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires vision packages')
+    def test_header_is_centered_in_ui_units_not_a_fraction_of_the_screen(self):
+        tile=Image.new('RGB',(240,72))
+        tile.paste((180,60,0),(46,7,195,54))
+        for x in (72,97,122,147):
+            tile.paste('white',(x,19,x+6,41))
+            tile.paste('white',(x,19,x+20,23))
+        for width,height,scale in ((1280,960,1),(1600,900,1),(1920,1080,1.25),(2880,1620,1.5),
+                                   (1366,768,1.25),(3840,2160,2),(7680,4320,4)):
+            with self.subTest(client=(width,height,scale)):
+                s=self.solo_port(width=width,height=height,scale=scale)
+                b=SimpleNamespace(width=width,height=height,dpi=96,coordinate_space='physical_client_pixels')
+                rect=header_region(s,b,now=self.now,build='13699633')
+                measured=measure_header(tile.resize((rect.width,rect.height)),rect)
+                self.assertIsNotNone(measured)
+                x,y=measured['center_px']
+                self.assertLessEqual(abs(x-width/2),scale+1)
+                self.assertLessEqual(abs(y-30*scale),scale+1)
+                b.width+=10
+                self.assertIsNone(header_region(s,b,now=self.now,build='13699633'))
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires vision packages')
+    def test_color_or_stale_stage_alone_cannot_supply_a_position(self):
+        s=self.solo_port()
+        b=SimpleNamespace(width=1920,height=1080,dpi=96,coordinate_space='physical_client_pixels')
+        rect=header_region(s,b,now=self.now,build='13699633')
+        self.assertIsNone(header_region(s,b,now=self.now+3,build='13699633'))
+        for box in ((46,7,195,54),(46,7,142,38),(5,7,154,54)):
+            im=Image.new('RGB',(240,72))
+            im.paste((180,60,0),box)
+            self.assertIsNone(measure_header(im,rect))
+        self.assertIsNone(measure_header(Image.new('RGB',(240,70)),rect))
+
+    def test_auto_queue_first_closes_daily_then_rechecks_dock_and_queue(self):
+        self.publish_dock()
+        self.io.key_pulse.side_effect=lambda key,**kw:kw['before_press']()
+        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
+        def advance(_):
+            self.now+=.5
+            if self.io.key_pulse.called:self.publish_dock('port',change=dict(seq=304,at=151.5))
+            else:self.publish_dock()
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('trial',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow,
+                         staged_return=True)
+        self.assertEqual([c.args[0] for c in self.io.key_pulse.call_args_list],['escape'])
+        self.assertEqual([c.args[0] for c in self.visual.call_args_list],['port_candidate']*2)
+        self.io.click.assert_called_once()
+        self.assertEqual(json.loads(self.receipt.read_bytes())['capture_id'],'trial')
+
+    def test_daily_return_rejects_routes_or_serial_change_and_never_retries(self):
+        for _ in range(2):
+            self.publish_dock()
+            action=self.flow.observe(self.visual,staged_return=True)
+        self.assertEqual(action,('close_daily',None))
+        self.flow.guard(action)
+        self.now+=.5
+        self.publish_dock(balancer=True)
+        with self.assertRaises(RuntimeError):self.flow.recheck(action)
+        with self.assertRaisesRegex(RuntimeError,'context_changed'):
+            self.flow.observe(self.visual,staged_return=True)
+        self.visual.assert_not_called()
+        self.flow=PortFlow.installed(self.source,clock=lambda:self.now)
+        for _ in range(2):
+            self.publish_dock()
+            action=self.flow.observe(self.visual,staged_return=True)
+        self.publish_dock(serial=1)
+        with self.assertRaises(RuntimeError):self.flow.guard(action)
+
+    def test_daily_does_not_assume_active_port_after_escape(self):
+        for _ in range(2):
+            self.publish_dock()
+            action=self.flow.observe(self.visual,staged_return=True)
+        self.flow.guard(action)
+        for _ in range(3):
+            self.now+=.5
+            self.publish_dock('port',change=dict(seq=303,at=150.5),port=False)
+            self.assertEqual(self.flow.observe(self.visual,staged_return=True),WAIT)
+        self.assertIsNotNone(self.flow.pending)
+        self.visual.assert_not_called()
 
     def test_persistent_daily_overlay_never_repeats(self):
         self.publish('daily')
@@ -293,6 +452,21 @@ class FlowTests(unittest.TestCase):
         self.assertIsNone(self.flow.pending)
         self.visual.assert_not_called()
         self.io.click.assert_not_called()
+
+    def test_staged_result_return_uses_key_then_verifies_port_button_separately(self):
+        self.publish_result(323)
+        self.io.key_pulse.side_effect=lambda key,**kw:kw['before_press']()
+        sequence=iter([324,325,326,335,340,341,342,343,344,345])
+        def advance(_):
+            n=next(sequence)
+            if n<335:self.publish_result(n)
+            else:self.publish_result(n,screen=335 if n==335 else 340,port=n>=340)
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+            process_port('test',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow,staged_return=True)
+        self.assertEqual([c.args[0] for c in self.io.key_pulse.call_args_list],['escape'])
+        self.assertEqual([c.args[0] for c in self.visual.call_args_list],['port_candidate']*2)
+        self.io.click.assert_called_once()
+        self.assertIsNone(self.flow.pending)
 
     def test_port_return_does_not_accept_matchmaking_as_success(self):
         for n in (323,324):

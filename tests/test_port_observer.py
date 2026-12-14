@@ -114,6 +114,20 @@ class PortObserverTests(unittest.TestCase):
         self.clock+=1.
         self.assertEqual(self.read()['changes'][-1]['fields']['port_routes']['state'],'overflow')
 
+    def test_group_presence_never_exports_members_or_treats_missing_as_solo(self):
+        read=self.mod['sample']
+        self.assertEqual(read(self.hub,self.cc)['division'],'unknown')
+        self.cc.division=29
+        self.cc.preBattle=30
+        self.groups.update(division=None,preBattle=[dict(private='not exported')])
+        self.assertEqual(read(self.hub,self.cc)['division'],'unknown')
+        self.groups['division']=[]
+        self.assertEqual(read(self.hub,self.cc)['division'],'empty')
+        terminal=read(self.hub,self.cc,True)
+        self.assertEqual(terminal['preBattle'],'present')
+        self.assertNotIn('division',terminal)
+        self.assertNotIn('not exported',json.dumps(terminal))
+
     def test_subscription_keeps_no_input_details_and_reads_the_documented_getter(self):
         callback=self.env['events'].onSFMEvent.call_args.args[0]
         callback('KeyDown',{'key':'private'})

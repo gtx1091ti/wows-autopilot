@@ -83,6 +83,15 @@ def port_routes(hub, cc):
 
 def sample(hub, cc, terminal=False):
     out = {}
+    # DefaultDock/ResultsScreen branch on division, the spectator dialog on
+    # preBattle. Retain only empty/present, never members or player details.
+    name = 'preBattle' if terminal else 'division'
+    try:
+        getattr(cc, name)
+        group = hub.getEntityCollections(name)
+        out[name] = 'unknown' if group is None else ('present' if len(group) else 'empty')
+    except Exception:
+        out[name] = 'unknown'
     if not terminal:
         out['port_routes'] = port_routes(hub, cc)
     for name, keys in (

@@ -4,6 +4,7 @@ import json
 import time
 
 from .port_observation import inspect_port, inspect_continuation, PortReturnReceipt, verified_routes
+from .port_button import solo_dock
 
 
 WAIT = ('unknown', None)
@@ -95,7 +96,7 @@ class PortFlow:
     def signature(row):
         return tuple(row.get(k) for k in ('phase','reason','change_seq','ship_id','active_ship','mode_id','top'))
 
-    def observe(self, visual, *, return_only=False, idle_close=False):
+    def observe(self, visual, *, return_only=False, idle_close=False, staged_return=False, header=None):
         self.accepted = None
         current = self.read()
         if self.pending:
@@ -116,7 +117,7 @@ class PortFlow:
         self.report_once(phase+' '+row['reason'])
         if phase == 'battle':
             raise RuntimeError('port task already in battle')
-        signature = self.signature(row)
+        signature = self.signature(row),sample.get('battle_serial')
         previous = self.previous
         self.previous = signature,sample['seq']
         if phase in ('loading','transition','offline','overlay','other_selection'):
@@ -127,15 +128,21 @@ class PortFlow:
             return WAIT
         if previous[1]==sample['seq']:
             return None  # Repeated read of the same heartbeat. Not another observation.
-        if (return_only and idle_close and phase=='results' and verified_routes(sample,port=False)
-                and self._closable_result(sample)):
-            action=('close_results',None)
+        if ((return_only and idle_close or staged_return) and not self.returned
+                and self._can_return(sample,phase)):
+            action=('close_results' if phase=='results' else 'close_daily',None)
         elif phase=='port_candidate' and return_only and 'active_ship' in row:
             # The return-only owner cannot queue. Two independent matching
             # heartbeats suffice to end observation without instantiating OCR.
             action = ('port_verified',None)
         else:
-            action = visual(phase)
+            point=None
+            if phase=='port_candidate' and staged_return and header is not None and solo_dock(sample):
+                point=header(sample)
+            # Distinct action types cannot lend one another a second observation.
+            action = ('queue_header',point) if point is not None else visual(phase)
+            if action[0]=='queue_header' and point is None:
+                return WAIT
             if action[0] in ('queue','clear_hover') and phase!='port_candidate':
                 return WAIT
             if action[0]=='daily_return' and (phase!='daily_rewards' or self.returned):
@@ -149,26 +156,35 @@ class PortFlow:
         self.accepted = signature,action
         return action
 
-    def _closable_result(self,sample):
-        view=inspect_continuation(sample,session=self.session,now=self.clock(),build=self.build)
-        return view.get('phase')=='results' and view.get('warning_mask')==0
+    def _can_return(self,sample,phase):
+        if phase=='daily_rewards':
+            # The observed Almanacs overlay may cover an active dock. No
+            # shortcut when matchmaking or a preview route is uncertain.
+            return (type(sample.get('battle_serial')) is int and sample['battle_serial']>=0
+                    and (verified_routes(sample,port=True) or verified_routes(sample,port=False)))
+        if phase=='results' and verified_routes(sample,port=False):
+            view=inspect_continuation(sample,session=self.session,now=self.clock(),build=self.build)
+            return view.get('phase')=='results' and view.get('warning_mask')==0
+        return False
 
     def recheck(self, action):
         current = self.read()
-        if current is None or self.accepted != (self.signature(current[1]),action):
+        if current is None or self.accepted != ((self.signature(current[1]),current[0].get('battle_serial')),action):
             raise RuntimeError('port state changed before action')
-        if action[0]=='close_results' and (not verified_routes(current[0],port=False)
-                or not self._closable_result(current[0])):
-            raise RuntimeError('result state changed before close')
+        if action[0] in ('close_results','close_daily') and not self._can_return(current[0],current[1]['phase']):
+            raise RuntimeError('return state changed before close')
+        if action[0]=='queue_header' and not solo_dock(current[0]):
+            raise RuntimeError('dock route or division changed before queue')
         return current
 
     def guard(self, action):
         current=self.recheck(action)
-        if action[0] in ('daily_return','close_results'):
+        if action[0] in ('daily_return','close_daily','close_results'):
             if self.returned:
                 raise RuntimeError('already requested port return')
             self.pending = PortReturnReceipt(current[0],session=self.session,
                                               issued_at=self.clock(),build=self.build,
-                                              origin='results' if action[0]=='close_results' else 'daily_rewards')
+                                              origin='results' if action[0]=='close_results' else 'daily_rewards',
+                                              require_routes=action[0]!='daily_return')
             self.returned = True
             self.previous = None

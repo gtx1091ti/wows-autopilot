@@ -6,6 +6,7 @@ sys.path.insert(0,str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import survey_action
 from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.port_button import header_region, measure_header
 from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.viewport_contract import image_content_rect
 
@@ -207,13 +208,19 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
     return 'unknown',None
 
 
-def read_client(backend):
+def read_client(backend,rect=None):
     from PIL import ImageGrab
     from wows_autopilot.windows_input import POINT,physical_client_coordinates
-    point=POINT(0,0);bound=backend.binding
+    bound=backend.binding
+    if rect is None:
+        point=POINT(0,0);width,height=bound.width,bound.height
+    else:
+        if rect.box[2]>bound.width or rect.box[3]>bound.height:
+            raise ValueError('header outside current client')
+        point=POINT(rect.left,rect.top);width,height=rect.width,rect.height
     with physical_client_coordinates(backend.user):
         if not backend.user.ClientToScreen(bound.hwnd,C.byref(point)):raise RuntimeError('window origin unavailable')
-        return ImageGrab.grab(bbox=(point.x,point.y,point.x+bound.width,point.y+bound.height),all_screens=True)
+        return ImageGrab.grab(bbox=(point.x,point.y,point.x+width,point.y+height),all_screens=True)
 
 
 def diagnose():
@@ -286,8 +293,17 @@ def run(capture,source):
         if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
             raise ValueError('stage changed, paused, or already entered battle')
     flow=PortFlow.installed(source,report=stage)
+    def header(sample):
+        rect=header_region(sample,backend.binding,now=time.time(),build=flow.build)
+        if rect is None:return None
+        check()
+        measured=measure_header(read_client(backend,rect),rect)
+        check()
+        if measured is not None:
+            stage('verified solo dock header geometry')
+            return measured['center_px']
     return process_port(capture,receipt,io,backend,check,port_reader(backend,check,stage),flow=flow,
-                        timeout=90 if flow else 30)
+                        staged_return=flow is not None,header=header if flow else None,timeout=90 if flow else 30)
 
 
 def return_only(source,*,timeout=30):
@@ -307,7 +323,7 @@ def return_only(source,*,timeout=30):
     def stage(name):
         print('[port]',name,flush=True,file=sys.stderr)
     def close_results(before_press):
-        # Only this idle, non-queue helper owns the return shortcut.
+        # This helper cannot own a staged queue.
         if os.environ.get('WOWS_AUTO_TASK')=='1':
             raise RuntimeError('cannot request idle close during automatic task')
         check()
@@ -318,14 +334,18 @@ def return_only(source,*,timeout=30):
     print(json.dumps(dict(verified_port=True,queue_clicks=0)))
 
 
-def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None,close_results=None):
+def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None,
+                 close_results=None,staged_return=False,header=None):
     if not 0<timeout<=90:raise ValueError('bounded port wait required')
+    if staged_return and (not capture or receipt is None or flow is None or return_only or close_results is not None):
+        raise ValueError('staged return requires a bound queue owner')
     previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
             if flow is not None:
                 check()
-                action=flow.observe(observe,return_only=return_only,idle_close=close_results is not None)
+                action=flow.observe(observe,return_only=return_only,idle_close=close_results is not None,
+                                    staged_return=staged_return,header=header)
                 if action is None:
                     time.sleep(.1)
                     continue
@@ -345,10 +365,15 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     def before_press():
                         check()
                         flow.recheck(action)
-                if kind=='close_results':
-                    if not return_only or flow is None or close_results is None or returned or capture is not None:
-                        raise RuntimeError('result dismissal requires idle port return')
-                    close_results(before_press)
+                if kind in ('close_results','close_daily'):
+                    if flow is None or returned:
+                        raise RuntimeError('unverified or duplicate return request')
+                    if staged_return:
+                        io.key_pulse('escape',duration=.06,before_press=before_press)
+                    elif return_only and close_results is not None and capture is None:
+                        close_results(before_press)
+                    else:
+                        raise RuntimeError('missing port return owner')
                     returned=True;previous=None;time.sleep(.5);continue
                 elif kind=='clear_hover':
                     if not hover_cleared:
@@ -365,10 +390,12 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                 elif kind=='daily_return' and flow is not None:
                     io.click(point,before_press=before_press)
                     previous=None;time.sleep(.5);continue
-                elif kind=='queue':
+                elif kind in ('queue','queue_header'):
                     if return_only:
                         check()
                         return
+                    if kind=='queue_header' and not (staged_return and flow and header):
+                        raise RuntimeError('unbound header observation')
                     # Reserve before mouse-down: an ambiguous click cannot be repeated on retry.
                     with receipt.open('x',encoding='utf8') as fp:json.dump({'capture_id':capture,'point':point,'state':'reserved'},fp)
                     io.click(point,before_press=before_press)
