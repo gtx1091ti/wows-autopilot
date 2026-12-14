@@ -28,7 +28,7 @@ from wows_autopilot.training_profile import SHORT,FULL,ASYMMETRIC,training_profi
 from wows_autopilot.main_factory import load_main_pipeline
 from wows_autopilot.training_execution import TrainingExecutionGate
 from wows_autopilot.training_scope import BoundedTrainingScope
-from wows_autopilot.windows_input import BoundedInput, Win32Backend, WindowBinding,InputFocusUnavailable,ViewportChanged
+from wows_autopilot.windows_input import BoundedInput, Win32Backend, WindowBinding,InputFocusUnavailable,ViewportChanged,OperatorTakeover
 from wows_autopilot.viewport_contract import ViewportRefresh
 from wows_autopilot.world_state import component_rows, WorldBuilder
 from wows_autopilot.control_rollout import MotionParameters
@@ -639,6 +639,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     lifecycle_hold = False
     operator_control = None
     operator_hold = False
+    operator_epoch = 0
     manual_through = -1
     terminal_pair_wait_started = None
     training_exit_required = False
@@ -1003,6 +1004,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         try:
                             from wows_autopilot.operator_control import OperatorControl
                             operator_control=OperatorControl(binding.hwnd).start()
+                            raw_io.operator_control=operator_control
                             emit({'kind':'operator_control_started','toggle_key':'Insert'})
                         except Exception as error:
                             emit({'kind':'operator_control_unavailable','error':str(error)[:200]})
@@ -1020,7 +1022,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     # Pipeline setup may consume a significant fraction of one
                     # sample. Fetch a new frame before the first runtime step.
                     continue
-                if restore_secondary and frame['sequence']>restore_sequence and not operator_hold and not (operator_control and operator_control.manual):
+                if (restore_secondary and frame['sequence']>restore_sequence and not operator_hold
+                        and (not operator_control or operator_control.ownership()==(False,operator_epoch))):
                     # Use a second fresh, bound observation. A toggle is never
                     # retried on a delayed ACK; navigation continues independently.
                     latest=classify_hud_readiness(plan,frame,binding,datetime.now(timezone.utc))
@@ -1028,7 +1031,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         restore_secondary=False
                         if latest['marker'].get('secondary_restore_pending') and time.monotonic()-active_start<5:
                             restore_sent=frame['sequence']
-                            raw_io.key_pulse('p')
+                            try:raw_io.key_pulse('p')
+                            except OperatorTakeover:continue
                             emit(dict(kind='secondary_restore_requested',source_frame=restore_sent))
                     elif time.monotonic()-active_start>=5:
                         restore_secondary=False
@@ -1045,7 +1049,11 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     lifecycle=transition_guard.observe(transition_world,frame,
                         now_game=transition_world.game_clock+transition_world.age_seconds+transition_now-transition_anchor_mono,
                         now_monotonic=transition_now)
-                    if operator_control is not None and operator_control.manual:
+                    manual,epoch=operator_control.ownership() if operator_control is not None else (False,0)
+                    if manual or epoch!=operator_epoch:
+                        # A complete manual/auto pair between host iterations
+                        # still invalidates the previous input epoch.
+                        operator_epoch=epoch
                         # Manual control: keep observing and recording, send nothing.
                         if not operator_hold:
                             runtime.pause_for_operator(io)
@@ -1062,6 +1070,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         if not runtime.resume_from_operator(frame['sequence'],manual_through):
                             runtime.observe_own_motion(transition_world)
                             time.sleep(.01);continue
+                        raw_io.operator_epoch=operator_epoch
                         emit({'kind':'operator_auto_control_resumed','source_frame':frame['sequence'],
                               'game_clock':frame['game_clock']})
                         operator_hold=False
@@ -1116,6 +1125,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         completion = ('requested_shot_events_finished' if all(s.get('input_sequence_complete') for s in actor.shots)
                                       else 'fire_attempt_budget_consumed_with_incomplete_input')
                         break
+                except OperatorTakeover:
+                    # The next iteration drains old work before rearming.
+                    io.release_all()
+                    continue
                 except Exception as battle_error:
                     # feedback.md 33: inside a live battle only operator stop, a revoked scope or a closed runtime
                     # ends the run. Any other failure discards the current decision and the loop continues.

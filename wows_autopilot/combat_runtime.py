@@ -13,7 +13,7 @@ from .target_acquisition import TargetLockTimeout,locked_target_in_view,target_i
 from .projection_geometry import project_native_point
 from .training_execution import ScopedTrainingInput, ObservationLeaseExpired
 from .observation_expiry import ObservationExpired
-from .windows_input import InputFocusUnavailable
+from .windows_input import InputFocusUnavailable,OperatorTakeover
 from .weapon_ui import decode_main_ui
 from .main_reload_observation import decode_main_reload
 from .map_projection_calibration import MapProjectionCalibrator
@@ -183,6 +183,9 @@ class CombatRuntime:
     def step(self,frame,projection_packet,io,*,now_utc=None):
         try:
             return self._step(frame,projection_packet,io,now_utc=now_utc)
+        except OperatorTakeover:
+            io.release_all()
+            self.events.append({'kind':'manual_input_blocked','source_frame':self.world.sequence if self.world else None})
         except InputFocusUnavailable:
             self._transient_view=False
             self._normal_view_count=0

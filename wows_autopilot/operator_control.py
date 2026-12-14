@@ -14,6 +14,7 @@ stopping the battle runner. While the operator holds manual control the runner k
 and recording but sends nothing.
 """
 import ctypes as C
+from contextlib import contextmanager
 import math
 import threading
 import time
@@ -280,6 +281,7 @@ class OperatorControl:
         self.show_badge, self.toggle_vk, self.clock = show_badge, toggle_vk, clock
         self._lock = threading.Lock()
         self._manual = False
+        self._manual_epoch = 0
         self._key_down = False
         self._badge_hwnd = None
         self._icon_visible = False
@@ -296,8 +298,20 @@ class OperatorControl:
     def toggle(self, source):
         with self._lock:
             self._manual = not self._manual
+            if self._manual:
+                self._manual_epoch += 1
             self.history.append({'manual': self._manual, 'source': source, 'at': self.clock()})
             return self._manual
+
+    def ownership(self):
+        with self._lock:
+            return self._manual, self._manual_epoch
+
+    @contextmanager
+    def automatic_permit(self, epoch):
+        """Serialize one native event with a change of owner. Never span a dwell."""
+        with self._lock:
+            yield not self._manual and epoch == self._manual_epoch
 
     def _click(self):
         # Like the client's own indicator, only the visible icon is clickable.

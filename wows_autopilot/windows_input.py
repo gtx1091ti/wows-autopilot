@@ -65,6 +65,10 @@ class InputFocusUnavailable(RuntimeError):
     """The window exists but is not the foreground input recipient."""
 
 
+class OperatorTakeover(InputFocusUnavailable):
+    """A new manual interval invalidates every old input, even after a quick toggle back."""
+
+
 class ViewportChanged(InputFocusUnavailable):
     """Transient input hold. The caller must verify new HUD observations."""
     def __init__(self, candidate):
@@ -419,6 +423,8 @@ are always attempted even after focus loss to avoid leaving a modifier held.
         # Only the existing owner performs key-down. The timer owns key-up
         # for latched helm and consumable keys, never a mouse/modifier action.
         self.independent_pulses = independent_pulses
+        self.operator_control = None
+        self.operator_epoch = 0
         self._pulse_condition = threading.Condition()
         self._pulse_deadlines = {}
         self._release_thread = None
@@ -447,6 +453,8 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 while self._pulse_deadlines:
                     self._release_due()
                     if not self._pulse_deadlines or self.cancel.is_set():
+                        break
+                    if self.operator_control is not None and self.operator_control.ownership()!=(False,self.operator_epoch):
                         break
                     try:
                         self.backend.assert_target()
@@ -547,6 +555,16 @@ are always attempted even after focus loss to avoid leaving a modifier held.
         finally:
             self.lock.release()
 
+    def _send_active(self, event, *values):
+        # Key-up and mouse-up deliberately bypass this gate. Never append a
+        # held key before checking ownership: it could belong to the operator.
+        control=self.operator_control
+        with (control.automatic_permit(self.operator_epoch) if control is not None else nullcontext(True)) as allowed:
+            if not allowed:raise OperatorTakeover('manual input owner changed')
+            if event in ('key_down','mouse_down'):
+                self.held.append((event[:-5],values[0]))
+            self.backend.send(event,*values)
+
     def _down(self, kind, value, before_send=None):
         self.check()
         if before_send is not None:
@@ -560,14 +578,14 @@ are always attempted even after focus loss to avoid leaving a modifier held.
             # Validation callbacks must not be able to stop the owner or lose
             # focus and then return into an unchecked native mouse-down.
             self.check()
-        # Track before attempting injection: even an exception may mean partial success.
-        self.held.append((kind, value))
-        self.backend.send(kind + '_down', value)
+        self._send_active(kind + '_down', value)
 
     def _wait(self, duration):
         deadline = self.clock() + duration
         while self.clock() < deadline:
             self.check()
+            if self.operator_control is not None and self.operator_control.ownership()!=(False,self.operator_epoch):
+                raise OperatorTakeover('manual input owner changed')
             self.sleep(min(.01, max(0, deadline - self.clock())))
 
     def release_all(self):
@@ -665,7 +683,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 self._wait(.04)  # game must enter cursor mode before the absolute move
             if position is not None:
                 self.check()
-                self.backend.send('move_absolute', *position)
+                self._send_active('move_absolute', *position)
                 # Give the guest a second frame to consume the marker hover.
                 # The original before_press freshness gate is still required.
                 self._wait(CTRL_HOVER_MS / 1000. if ctrl else .02)
@@ -711,12 +729,17 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 self._wait(.04)
             if position is not None:
                 self.check()
-                self.backend.send('move_absolute', *position)
+                self._send_active('move_absolute', *position)
                 self._wait(.02)
             for index in range(count):
                 down_confirmed = False
                 try:
-                    self._down('mouse', 'left', check_press)
+                    try:
+                        self._down('mouse', 'left', check_press)
+                    except OperatorTakeover:
+                        # A revoked permit cannot have reached SendInput.
+                        receipt['mouse_down_attempts']=receipt['mouse_downs_confirmed']
+                        raise
                     down_confirmed = True
                     receipt['mouse_downs_confirmed'] += 1
                     self._wait(duration)
@@ -751,7 +774,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
     def aim_step(self, dx, dy):
         if not all(isinstance(v, int) and -80 <= v <= 80 for v in (dx, dy)):
             raise ValueError('aim step must be an integer within +/-80')
-        self._action(lambda: self.backend.send('move_relative', dx, dy))
+        self._action(lambda: self._send_active('move_relative', dx, dy))
 
     def close_window_shortcut(self):
         def perform():
@@ -775,7 +798,7 @@ class MenuInput(BoundedInput):
         position=tuple(position)
 
         def perform():
-            self.backend.send('move_absolute',*position)
+            self._send_active('move_absolute',*position)
             deadline=self.clock()+.25
             while not self.backend.menu_cursor_matches(position):
                 if self.clock()>=deadline:

@@ -1,7 +1,9 @@
 import ctypes
+import threading
 import unittest
 
-from wows_autopilot.windows_input import BoundedInput, MenuInput, INPUT, absolute_coordinates
+from wows_autopilot.windows_input import BoundedInput, MenuInput, INPUT, OperatorTakeover, absolute_coordinates
+from wows_autopilot.operator_control import OperatorControl
 
 
 class FakeBackend:
@@ -32,6 +34,72 @@ class Clock:
 
 
 class NativeInputTests(unittest.TestCase):
+    def controlled(self):
+        io,backend,clock=self.make()
+        io.operator_control=OperatorControl(123,user=object(),show_badge=False,clock=lambda:clock.now)
+        return io,backend,clock
+
+    def test_insert_after_preparation_rejects_key_and_stale_epoch(self):
+        io,backend,_=self.controlled()
+        switch=io.operator_control
+        with self.assertRaises(OperatorTakeover):
+            io.key_pulse('e',before_press=lambda:switch.toggle('hotkey'))
+        self.assertEqual(backend.events,[])
+        self.assertFalse(io.cancel.is_set())
+        self.assertEqual(io.held,[])
+        switch.toggle('hotkey')
+        for action in (lambda:io.aim_step(6,0),lambda:io.click((3,4)),lambda:io.key_pulse('q')):
+            with self.assertRaises(OperatorTakeover):action()
+        self.assertEqual(backend.events,[])
+        io.operator_epoch=switch.ownership()[1]
+        io.key_pulse('q')
+        self.assertEqual(backend.events,[('key_down','q'),('key_up','q')])
+
+    def test_insert_interrupts_click_dwell_and_only_releases_owned_modifier(self):
+        io,backend,clock=self.controlled()
+        clock.callback=lambda:io.operator_control.toggle('hotkey')
+        with self.assertRaises(OperatorTakeover):
+            io.click((10,20),ctrl=True)
+        self.assertEqual(backend.events,[('key_down','ctrl'),('key_up','ctrl')])
+        self.assertFalse(io.cancel.is_set())
+
+    def test_insert_on_second_down_never_reports_unattempted_click(self):
+        io,backend,_=self.controlled()
+        progress={}
+        def before():
+            if progress['completed_clicks']==1:io.operator_control.toggle('hotkey')
+        with self.assertRaises(OperatorTakeover):
+            io.double_click(before_press=before,progress=progress)
+        self.assertEqual(backend.events,[('mouse_down','left'),('mouse_up','left')])
+        self.assertEqual(progress['mouse_down_attempts'],1)
+        self.assertFalse(progress['transport_outcome_unverified'])
+        self.assertFalse(progress['release_outcome_unverified'])
+
+    def test_takeover_serializes_with_send_but_not_the_dwell(self):
+        io,backend,_=self.controlled()
+        entered=threading.Event()
+        requested=threading.Event()
+        sent=threading.Event()
+        def send(event,*args):
+            if event=='move_relative':
+                entered.set()
+                self.assertTrue(requested.wait(1))
+                self.assertFalse(io.operator_control.history)
+                sent.set()
+        backend.send=send
+        def handoff():
+            if entered.wait(1):
+                requested.set()
+                io.operator_control.toggle('hotkey')
+        thread=threading.Thread(target=handoff)
+        thread.start()
+        io.aim_step(1,0)
+        thread.join(1)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(sent.is_set())
+        self.assertTrue(io.operator_control.manual)
+        with self.assertRaises(OperatorTakeover):io.aim_step(1,0)
+
     def test_known_lower_integrity_stops_before_input(self):
         backend=FakeBackend()
         backend.input_levels=(8192,12288)
@@ -189,6 +257,17 @@ if __name__ == '__main__':
     unittest.main()
 
 class IndependentPulseTests(unittest.TestCase):
+    def test_handoff_between_parallel_axes_blocks_second_press_and_releases_first(self):
+        self.make_io()
+        self.io.operator_control=OperatorControl(1,user=object(),show_badge=False)
+        def preflight(k):
+            if k=='e':self.io.operator_control.toggle('hotkey')
+        with self.assertRaises(OperatorTakeover):
+            self.io.helm_pulses(['w','e'],preflight,lambda key:None)
+        self.assertEqual(self.backend.events,[('key_down','w'),('key_up','w')])
+        self.assertFalse(self.io.cancel.is_set())
+        self.assertFalse(self.io.held)
+
     def make_io(self):
         self.backend = FakeBackend()
         self.clock = Clock()
