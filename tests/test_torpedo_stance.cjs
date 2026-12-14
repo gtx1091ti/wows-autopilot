@@ -42,6 +42,10 @@ const own={x:0,n:0,h:0};
   const uncertain=decide(measured);
   assert.strictEqual(uncertain.reviewed[0].turnUncertain,true);
   assert.deepStrictEqual(uncertain.candidates,[]);
+  const sparse=decide({...measured,turnRateDegS:-2.879,course:{spanSeconds:18.3,turnRateDegS:-3.165}});
+  assert.strictEqual(sparse.reviewed[0].turnUncertain,true);
+  assert.deepStrictEqual(sparse.candidates,[]);
+  assert.deepStrictEqual(decide({...measured,turnRateDegS:-3.16}).candidates,['7']);
   assert.deepStrictEqual(decide({...measured,turnRateDegS:-3.175}).candidates,['7']);
   assert.deepStrictEqual(decide({...measured,turnRateDegS:0,course:{turnRateDegS:0}}).candidates,['7']);
 }

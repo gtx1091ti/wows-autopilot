@@ -219,6 +219,7 @@ function torpedoContactForecast(own, enemy, field, ammoId, origin='own_centre'){
 }
 // Median directions and transverse offsets from 20 in-game Schlieffen tracks.
 const measuredGameFan=[[1.685,.011442],[.5716,.003820],[-.5335,-.003808],[-1.7847,-.011447]];
+const fanSpanDeg=measuredGameFan[0][0]-measuredGameFan[measuredGameFan.length-1][0];
 // A rapidly changing turn is ambiguous when the long-window extrapolation
 // sweeps much farther than the visible game fan. Compare with a continuation
 // along the most recent course at the same game clock, without changing the
@@ -228,12 +229,15 @@ function unstableTurn(enemy,track){
   if(!Number.isFinite(rate)||Math.abs(rate)<1.5||Math.abs(rate*track.seconds)<30)return false;
   const recent=m.turnRateDegS, long=m.course?.turnRateDegS;
   if(!Number.isFinite(recent)||!Number.isFinite(long)||!(m.turnRateSpanSeconds>=4))return false;
-  const changing=Math.abs(long-recent)>=.3 && (long*recent<=0 || Math.abs(recent)<.9*Math.abs(long));
+  // Compare the accumulated difference, not a per-second cutoff that
+  // flickers when the same replay is sampled at different cadences.
+  const changing=Math.abs(long-recent)*track.seconds>fanSpanDeg &&
+    (long*recent<=0 || Math.abs(recent)<Math.abs(long));
   if(!changing)return false;
   const chord={x:enemy.x+m.eastKmPerSecond*track.seconds,n:enemy.n+m.northKmPerSecond*track.seconds};
   const r=track.mapBearingDeg*Math.PI/180;
   const across=Math.abs((chord.x-track.point.x)*Math.cos(r)-(chord.n-track.point.n)*Math.sin(r));
-  return across>Math.max(.12,track.rangeKm*Math.sin(1.8*Math.PI/180)*2);
+  return across>Math.max(.12,track.rangeKm*Math.sin(fanSpanDeg*Math.PI/180));
 }
 function schlieffenFanReview(field, origin, track){
   const lanes=measuredGameFan.map(([offsetDeg,rightKm],index)=>{
