@@ -25,7 +25,7 @@ class ImpactAimPolicyTests(unittest.TestCase):
             'acceleration_evidence':{'acceleration_supported':False}}
 
     def test_battleship_angle_and_distance_boundaries(self):
-        for distance in (2.,16.,25.):
+        for distance in (4.001,16.,25.):
             for angle in (0.,30.,45.):
                 self.assertEqual(candidate_groups('Battleship',pose(angle,distance))[0],('superstructure',))
         self.assertIn('forward_waterline_belt',candidate_groups('Battleship',pose(45.01,16.))[0])
@@ -54,6 +54,18 @@ class ImpactAimPolicyTests(unittest.TestCase):
         self.assertEqual(result['selected_part'],'aft_waterline_belt')
         self.assertFalse(result['expected_damage_modelled'])
         self.assertFalse(result['exact_citadel_location_known'])
+
+    def test_close_battleship_uses_same_anchor_through_both_ends_and_broadside(self):
+        for distance in (1.04,2.,2.47,3.04,3.24,3.8,4.):
+            for angle in (0.,2.,39.2,45.,59.5,89.99,90.):
+                for end in ('bow','stern'):
+                    observed=pose(angle,distance,end)
+                    self.assertEqual(candidate_groups('Battleship',observed),[('waterline_belt',)])
+                    result=select_impact_region('Battleship',observed,None,
+                        previous_part='superstructure',coarse_dimensions_only=True)
+                    self.assertEqual(result['selected_part'],'waterline_belt')
+                    self.assertFalse(result['weapon_release_authorized'])
+        self.assertEqual(candidate_groups('Cruiser',pose(0.,2.))[0],('bow_low',))
 
     def test_future_heading_changes_end_on_decision(self):
         state=self.state();state['heading_radians']=50*pi/180;state['turn_rate_rad_s']=-2*pi/180

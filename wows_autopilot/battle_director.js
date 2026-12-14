@@ -219,6 +219,22 @@ function torpedoContactForecast(own, enemy, field, ammoId, origin='own_centre'){
 }
 // Median directions and transverse offsets from 20 in-game Schlieffen tracks.
 const measuredGameFan=[[1.685,.011442],[.5716,.003820],[-.5335,-.003808],[-1.7847,-.011447]];
+// A rapidly changing turn is ambiguous when the long-window extrapolation
+// sweeps much farther than the visible game fan. Compare with a continuation
+// along the most recent course at the same game clock, without changing the
+// predictor shared by navigation and other view owners.
+function unstableTurn(enemy,track){
+  const m=enemy.motionEstimate, rate=track?.turnRateDegS;
+  if(!Number.isFinite(rate)||Math.abs(rate)<1.5||Math.abs(rate*track.seconds)<30)return false;
+  const recent=m.turnRateDegS, long=m.course?.turnRateDegS;
+  if(!Number.isFinite(recent)||!Number.isFinite(long)||!(m.turnRateSpanSeconds>=4))return false;
+  const changing=Math.abs(long-recent)>=.3 && (long*recent<=0 || Math.abs(recent)<.9*Math.abs(long));
+  if(!changing)return false;
+  const chord={x:enemy.x+m.eastKmPerSecond*track.seconds,n:enemy.n+m.northKmPerSecond*track.seconds};
+  const r=track.mapBearingDeg*Math.PI/180;
+  const across=Math.abs((chord.x-track.point.x)*Math.cos(r)-(chord.n-track.point.n)*Math.sin(r));
+  return across>Math.max(.12,track.rangeKm*Math.sin(1.8*Math.PI/180)*2);
+}
 function schlieffenFanReview(field, origin, track){
   const lanes=measuredGameFan.map(([offsetDeg,rightKm],index)=>{
     const angle=(track.mapBearingDeg+offsetDeg)*Math.PI/180;
@@ -285,9 +301,10 @@ function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId,
       const spread=track?.waterPath==='water' ? schlieffenFanReview(field,origin,track) : null;
       return {index,origin:track?origin:null,track,spread};
     });
-    reviewed.push({id:enemy.id,rangeKm,fixedRangeTravelSeconds,forecast,launcherPaths,currentCentreLine,side,crossSide,sideLaunchers,baseDamage:baseTorpedoDamageReview(ammoId,enemy.hpAbsolute,enemy.parameterId),source:'current_centres',releaseAuthorized:false,
+    const turnUncertain=unstableTurn(enemy,forecast)||launcherPaths.some(p=>unstableTurn(enemy,p.track));
+    reviewed.push({id:enemy.id,rangeKm,fixedRangeTravelSeconds,forecast,launcherPaths,currentCentreLine,side,crossSide,sideLaunchers,baseDamage:baseTorpedoDamageReview(ammoId,enemy.hpAbsolute,enemy.parameterId),source:'current_centres',releaseAuthorized:false,turnUncertain,
       runningTorpedoes:running});
-    if(!running && currentCentreLine==='water' && launcherPaths.some(p=>p.spread?.clearCount>0))candidates.push(enemy.id);
+    if(!running && !turnUncertain && currentCentreLine==='water' && launcherPaths.some(p=>p.spread?.clearCount>0))candidates.push(enemy.id);
   }
   return {candidates,reviewed,salvoInFlight};
 }

@@ -2,6 +2,26 @@ import unittest
 from wows_autopilot.cadenced_aim import CadencedAim, vertical_prior_factor
 
 class CadencedAimTests(unittest.TestCase):
+    def test_close_final_never_cancels_for_a_pre_packet_projection(self):
+        c=CadencedAim()
+        c.observe('a',1,(140.,0.),0.,0.,close_final=True)
+        move=c.step(.1)
+        self.assertIsNotNone(move)
+        c.committed(move,.1)
+        c.observe('a',2,(0.,0.),.09,.11,close_final=True)
+        self.assertEqual(c.state,'moving')
+        c.observe('a',3,(2.,0.),.12,.13,close_final=True)
+        self.assertEqual(c.state,'holding')
+        self.assertIsNone(c.step(.15))
+
+    def test_close_final_can_review_again_without_waiting_for_normal_preaim(self):
+        c=CadencedAim()
+        c.observe('a',1,(0.,0.),0.,0.,close_final=True)
+        c.observe('a',2,(120.,0.),.12,.12,close_final=True)
+        self.assertEqual(c.state,'holding')
+        c.observe('a',3,(120.,0.),.2,.2,close_final=True)
+        self.assertEqual(c.state,'moving')
+
     def test_observations_cannot_revise_active_stroke_and_followups_are_low_rate(self):
         controller=CadencedAim();controller.observe('target',1,(126.28,0),0,0)
         start=controller.trajectory.started;endpoint=controller.trajectory.goal

@@ -142,6 +142,7 @@ class CombatRuntime:
         self._error_streak=0;self._last_error_at=-1e9;self.recovered_errors=0
         self._secondary_want=None;self._secondary_blockers_reported=None;self._secondary_declined=None
         self._lock_retry_after=0.
+        self._scope_gap=None
         self._motion_sample=None
         self.input_handoff=None
         self.allow_transient_view_return=allow_transient_view_return
@@ -255,6 +256,7 @@ class CombatRuntime:
         self._discard_through_sequence=world.sequence-1
         self.decision=None;self.submitted_identity=None;self.target_context=None
         self._waiting_for_new_lease=True;self._lock_retry_after=0.
+        self._scope_gap=None
         self._secondary_want=None;self._secondary_blockers_reported=None
         self.exchange.pending=None;self._reload_ui=None;self.reload_status=None
         self.acquisition.reset()
@@ -551,6 +553,7 @@ class CombatRuntime:
         if target_context!=self.target_context:
             self.actor.synchronize(target_context,now_game);self.acquisition.reset();self.exchange.pending=None
             self.target_context=target_context;self.mode=None;self._lock_retry_after=0.
+            self._scope_gap=None
         camera=component_rows(self.frame,'camera')[0]
         # Canada, Duncan 598-637 s: reopening a 3 s mark window every 8 s
         # discarded the uninterrupted observation history. Mark
@@ -575,11 +578,27 @@ class CombatRuntime:
                     'awaiting_position_speed':speed_warming})
             self._track_reload_wide(target_id,projection_packet,io,now_game,new_frame)
             return
-        locked=(self.lock is not None and self.lock.semantics_verified and self.lock.target_id==target_id
+        verified=(self.lock is not None and self.lock.semantics_verified and self.lock.target_id==target_id
                 and self.lock.source_frame==self.world.sequence
-                and self.lock.context==self.world.source_session+'/'+str(self.world.battle_serial)
-                and camera.get('isBinocular') is True
-                and not camera.get('isAnimating') and locked_target_in_view(self.world,self.frame,target_id))
+                and self.lock.context==self.world.source_session+'/'+str(self.world.battle_serial))
+        scoped=camera.get('isBinocular') is True and not camera.get('isAnimating')
+        in_view=locked_target_in_view(self.world,self.frame,target_id) if scoped else False
+        locked=verified and in_view
+        if (self.mode=='aim' and not locked and camera.get('isBinocular') is True
+                and (self.lock is None or verified)):
+            # A missing/ambiguous HUD row must immediately invalidate input,
+            # but don't switch FOV on that same observation.
+            gap=self._scope_gap
+            if gap is None or gap[0]!=target_context:
+                self._scope_gap=(target_context,self.world.sequence,now_game)
+                self.actor.interrupt('awaiting scope confirmation')
+                self.exchange.pending=None
+                self.events.append(dict(kind='scope_confirmation_gap',source_frame=self.world.sequence,
+                    target_id=target_id,verified=verified,in_view=in_view,animating=camera.get('isAnimating'),
+                    marker=getattr(target,'screen_xy',None)))
+                return
+            if gap[1]==self.world.sequence or now_game-gap[2]<.25:return
+        self._scope_gap=None
         desired_mode='aim' if locked else 'acquire'
         if desired_mode!=self.mode:
             self.exchange.pending=None;self.mode=desired_mode
@@ -587,7 +606,8 @@ class CombatRuntime:
             else:
                 self.actor.interrupt('acquiring global main target')
                 self.acquisition.reset();self.acquisition.bind(target_context,self.clock())
-            self.events.append({'kind':'camera_phase','phase':self.mode,'target_id':target_id,'game_clock':now_game})
+            self.events.append({'kind':'camera_phase','phase':self.mode,'target_id':target_id,'game_clock':now_game,
+                'verified_lock':verified,'in_view':in_view,'scoped':scoped,'marker':getattr(target,'screen_xy',None)})
         reply=self._accept_projection(projection_packet,now_game)
         if reply:self.projections+=1
         if locked:

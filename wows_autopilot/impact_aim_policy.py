@@ -3,6 +3,10 @@ from math import atan2,degrees,hypot,isfinite
 from .structured_target_motion import forecast_offset
 from .coarse_aim_points import world_offset_to_ship
 
+# Use one continuous screen anchor through a close pass. Switching halves
+# at broadside otherwise moves the reference by 36% of the model length.
+CLOSE_BATTLESHIP_KM = 4.0
+
 
 def impact_pose(state,origin_km,flight_time,*,final=False):
     if len(origin_km)!=2 or not all(isfinite(v) for v in (*origin_km,flight_time)) or not .1<=flight_time<=15:
@@ -24,6 +28,8 @@ def candidate_groups(kind,pose):
     angle=pose['aspect_degrees'];distance=pose['range_km'];end=pose['exposed_end']
     if kind=='Destroyer':return [('mid_upper_hull',)]
     if kind not in ('Battleship','Cruiser','AirCarrier','AircraftCarrier'):return []
+    if kind=='Battleship' and 0<distance<=CLOSE_BATTLESHIP_KM:
+        return [('waterline_belt',)]
     if angle<=45.+1e-8:
         return [('superstructure',)] if kind=='Battleship' else [(end+'_low',),('superstructure',)]
     prefix=('forward','aft') if end=='bow' else ('aft','forward')
@@ -47,6 +53,9 @@ def select_impact_region(kind,pose,selector,*,previous_part=None,switch_margin_d
         'exact_citadel_location_known':False,'descent_is_scenario_assumption':True,
         'candidates':[],'weapon_release_authorized':False}
     if not groups:return dict(base,reason='unsupported_ship_kind')
+    if kind=='Battleship' and groups==[('waterline_belt',)]:
+        return dict(base,selected_part='waterline_belt',reason='close_battleship_stable_center',
+                    coarse_dimensions_only=coarse_dimensions_only,armor_angle_checked=False)
     if coarse_dimensions_only:
         # The user's class/range/impact-aspect rule selects a coarse body
         # region. No plate normals, penetration, core bounds or hull mesh are

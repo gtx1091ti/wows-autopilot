@@ -110,7 +110,7 @@ def can_enter(frame, proposal, target, *, now=None, world=None, clicks_left=None
         return False
     # User rule 2026-12-13: no new entry while one of our running torpedoes can still hit this target.
     # A salvo already in progress is not affected (Training U: its second launcher must still fire).
-    if detail.get('runningTorpedoes'):
+    if detail.get('runningTorpedoes') or detail.get('turnUncertain'):
         return False
     # Entry needs the shared bearing to stay inside the arc for the next 6 s under the current order;
     # staying only needs it now. The difference is the hysteresis that prevents in-out flapping.
@@ -304,6 +304,7 @@ def firing_solution(frame, proposal, target, now, world=None):
             heading = degrees(data['yaw']) % 360 if type(data.get('yaw')) in (int, float) else None
         marker = tube['gun_marker'] or {}
         rows.append(dict(launcher=index, bearing=bearing, seconds=seconds, range_km=range_km,
+            plan_turn=track.get('turnRateDegS'),plan_age=max(0.,delay),
             tolerance=hit_tolerance_deg(length, range_km, heading, bearing), tube_yaw=tube['map_bearing_deg'],
             error=_signed(bearing-tube['map_bearing_deg']), clear_lanes=path['spread'].get('clearCount'),
             rotated=marker.get('rotated') is True and marker.get('invalid') is False))
@@ -401,6 +402,8 @@ class TrainingTorpedoCycle:
         """Pre-press validation on the latest frame: every rotated ready launcher inside tolerance."""
         if observed_weapon_mode(frame)!=2 or not mode_target(frame,self.target):
             return 'torpedo HUD changed'
+        if (review_for(proposal,self.target) or {}).get('turnUncertain'):
+            return 'uncertain_target_turn'
         solution=firing_solution(frame,proposal,self.target,now,world)
         if not solution:
             return 'torpedo plan unavailable'
@@ -446,6 +449,8 @@ class TrainingTorpedoCycle:
                 or not 0<=now-proposal.get('issuedAt',-1e9)<=PLAN_MAX_AGE_S):
             return 'wait_fresh_plan'
         review = review_for(proposal,self.target)
+        if review and review.get('turnUncertain'):
+            return self.finish('uncertain_target_turn')
         if not review or not posture_allows(frame,review):
             return self.finish('lost_or_blocked')
         if forecast_blocked(review, holding=True):

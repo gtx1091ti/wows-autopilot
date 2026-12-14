@@ -114,13 +114,74 @@ class TargetAcquisitionTests(unittest.TestCase):
         self.acq.observe(self.world,self.frame,7,self.reply(962,541),None,self.io,100.,0.)
         self.assertEqual(self.events,[('key','x')])
         self.acq.observe(self.world,self.frame,7,self.reply(962,541,100.5,2),None,self.io,100.5,.5)
+        self.assertEqual(self.events,[('key','x')])
+        self.world.sequence+=1
+        self.acq.observe(self.world,self.frame,7,self.reply(962,541,100.6,3),
+                         NS(target_id=7,semantics_verified=True),self.io,100.6,.6)
         self.assertEqual(self.events,[('key','x'),('key','shift')])
 
-    def test_offscreen_scope_closes_even_with_existing_target_lock(self):
+    def test_offscreen_scope_needs_two_different_frames_before_closing(self):
         lock=NS(target_id=7,semantics_verified=True)
         self.assertFalse(self.acq.observe(self.world,self.frame,7,self.reply(),lock,self.io,100.,0.))
+        self.assertFalse(self.acq.observe(self.world,self.frame,7,self.reply(clock=100.4),lock,self.io,100.4,.4))
+        self.assertEqual(self.events,[])
+        self.world.sequence+=1
+        self.assertFalse(self.acq.observe(self.world,self.frame,7,self.reply(clock=100.5),lock,self.io,100.5,.5))
         self.assertEqual(self.events,[('key','shift')])
         self.assertFalse(self.acq.zoom['desired'])
+
+    def test_kriti_missing_ack_cannot_reopen_scope_or_repeat_x(self):
+        from wows_autopilot.target_acquisition import TargetLockTimeout
+        self.acq.bind(('s',1,7),0.)
+        self.acq.scope_zoom_outs=2
+        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        for i,t in enumerate([0.,.19,.5,1.]):
+            self.world.sequence=556+i
+            self.acq.observe(self.world,self.frame,7,self.reply(960,540,100+t,i),None,self.io,100+t,t)
+        with self.assertRaisesRegex(TargetLockTimeout,'acknowledgment'):
+            self.acq.observe(self.world,self.frame,7,self.reply(960,540,101.5,5),None,self.io,101.5,1.5)
+        self.assertEqual(self.events,[('key','x')])
+
+    def test_close_verified_lock_retains_view_when_marker_leaves_scope(self):
+        from math import radians,sin,cos
+        from wows_autopilot.target_acquisition import locked_target_in_view
+        self.target.distance_km=1.09
+        self.target.metric_xz_km=(sin(radians(88.4)),cos(radians(88.4)))
+        self.world.ships=[NS(own=True,entity_id=1,metric_xz_km=(0.,0.)),self.target]
+        self.camera['yaw']=radians(84)
+        self.target.screen_xy=None
+        lock=NS(target_id=7,semantics_verified=True)
+        self.assertTrue(self.acq.observe(self.world,self.frame,7,self.reply(),lock,self.io,100.,0.))
+        self.assertEqual(self.events,[])
+        self.camera['yaw']=radians(20)
+        self.assertFalse(locked_target_in_view(self.world,self.frame,7))
+        self.camera['yaw']=radians(84)
+        self.target.distance_km=8.
+        self.assertFalse(locked_target_in_view(self.world,self.frame,7))
+
+    def test_one_aim_frame_does_not_erase_failures_or_leak_to_new_contact(self):
+        for start in (0.,2.):
+            self.acq.reset()
+            self.camera['isBinocular']=True
+            for dt in (0.,.5):
+                t=start+dt
+                self.world.sequence+=1
+                self.acq.observe(self.world,self.frame,7,self.reply(clock=100+t),None,self.io,100+t,t)
+            self.camera['isBinocular']=False
+            self.acq.reconcile_view(self.camera,start+1.,self.world.sequence+1)
+        self.acq.reset();self.acq.bind(('s',1,7),4.)
+        self.assertEqual(self.acq.scope_zoom_outs,2)
+        self.acq.bind(('s',1,8),4.1)
+        self.assertEqual(self.acq.scope_zoom_outs,0)
+
+    def test_retry_stroke_cannot_open_scope_before_fresh_projection(self):
+        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        self.acq.bind(('s',1,7),0.)
+        self.acq.scope_zoom_outs=1
+        self.acq.observe(self.world,self.frame,7,self.reply(995,540),None,self.io,100.,0.)
+        for i in range(1,65):self.acq.tick(self.io,i*.01)
+        self.assertTrue(any(e[0]=='move' for e in self.events))
+        self.assertFalse(any(e[0]=='key' for e in self.events))
 
     def test_wide_stroke_finishes_smoothly_then_opens_scope(self):
         self.camera.update(isBinocular=False,frustumAngle=1.24)

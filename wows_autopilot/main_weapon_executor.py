@@ -8,6 +8,7 @@ import time
 from copy import deepcopy
 from math import hypot, isfinite
 from .cadenced_aim import CadencedAim
+from .impact_aim_policy import CLOSE_BATTLESHIP_KM
 from .observation_expiry import ObservationExpired
 from .windows_input import InputPreconditionRejected,InputFocusUnavailable
 from .main_fire_policy import MainFirePolicy, observed_battery, number
@@ -476,8 +477,11 @@ class MainWeaponExecutor:
         camera,point=measurement.get('camera_center_native'),measurement.get('position_native')
         range_native=(hypot(camera[0]-point[0],camera[2]-point[2]) if isinstance(camera,(list,tuple)) and
                       isinstance(point,(list,tuple)) and len(camera)==3 and len(point)==3 else None)
+        pose=(lead.get('impact_selection') or {}).get('impact_pose') or {}
+        close_final=self.pending is not None and 0<(pose.get('range_km') or 0)<=CLOSE_BATTLESHIP_KM
         action = self.cadence.observe(cadence_key,
-                                     sequence, error, mono-age, mono, range_native=range_native)
+                                     sequence, error, mono-age, mono, range_native=range_native,
+                                     close_final=close_final)
         self.events.append({'kind': 'aim', 'at': now_game, 'frame': world.sequence,
             'measurement': measurement, 'motion': state, 'lead': lead, 'error_ui_pixels': error,
             'cadence': action, 'controller_state': self.cadence.state,
@@ -495,7 +499,7 @@ class MainWeaponExecutor:
             release['battery_readiness'] = {'minimum_ready_guns': minimum,'fire_policy':deepcopy(policy),
                 'loaded_gun_ids': list(loaded_ids), 'aimed_ready_gun_ids': list(aimed_ids)}
             self.waiting_reason = [k for k, v in release['conditions'].items() if not v]
-            self.events.append({'kind': 'release_check', 'at': now_game, **release})
+            self.events.append({'kind': 'release_check', 'at': now_game, 'aim_part':lead.get('aim_part'), **release})
             if not self.waiting_reason:
                 freshness = self.core.freshness(preparation, world, anchor_game, anchor_monotonic)
                 age_check = freshness.assess(self.clock())

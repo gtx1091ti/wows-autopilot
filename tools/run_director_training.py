@@ -118,6 +118,13 @@ def compact_ui_receipt(event):
                     elapsed_s=event.get('ack_elapsed_s'))
     if kind=='torpedo_slot_trial':
         return {k:event.get(k) for k in ('kind','source_frame','previous','phase','target')}
+    if kind=='torpedo_cycle' and event.get('action')=='waiting_reload' and event.get('solution'):
+        solution=event['solution']
+        return dict(kind='torpedo_view_check',source_frame=event.get('source_frame'),
+                    target_id=event.get('target'),camera_yaw=solution.get('camera_yaw'),
+                    rows=[{k:row.get(k) for k in ('launcher','bearing','raw_bearing','tube_yaw',
+                        'error','seconds','rotated','fit_samples','plan_turn','plan_age')}
+                          for row in solution.get('launchers',[])[:4]])
     if kind=='torpedo_cycle' and event.get('action')=='return':
         # A reload observation is not a hit or damage attribution.
         return dict(kind='torpedo_mode_receipt',source_frame=event.get('source_frame'),
@@ -750,6 +757,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_state['last_runtime_issue']['accepted']=accepted
             if event.get('kind')=='viewport_projection_review':
                 display_operations.append(dict(event))
+            if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred') or
+                    (event.get('kind')=='acquisition' and event.get('route') in
+                     ('scope_outside','wide_lock_after_scope_oscillation'))):
+                display_operations.append(dict(event))
             if event.get('kind') in ('viewport_suspended','viewport_rebound','viewport_mapping_verified',
                                      'projection_viewport_mismatch'):
                 display_operations.append({k:v for k,v in event.items() if k in (
@@ -772,12 +783,17 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     display_operations.append(dict(receipt))
             elif event.get('kind')=='release_check' and event.get('game_visibility'):
                 display_state['latest_visibility_check']={'at':event.get('at'),'geometry':event['game_visibility'],
+                    'aim_error':event.get('aim_error_ui_pixels'),'ray_error':event.get('hoop_ray_error_ui_pixels'),
+                    'aim_part':event.get('aim_part'),
                     'holds':[k for k,v in event.get('conditions',{}).items() if not v]}
             elif event.get('kind') in ('shot_input','shot_outcome','camera_phase','reload_view_cycle_started','reload_view_preaim_window'):
                 display_operations.append({k:event.get(k) for k in ('kind','number','target_id','phase','game_clock',
                     'input_game_clock','minimum_ready_guns','input_inserted','observed_hp_loss','pure_main_damage_established',
                     'feedback_observed_game_clock','feedback_source_frame','terminal_game_clock','outcome_truncated_by_battle_end',
                     'ribbon_events','remaining_seconds','reason','aim_part','flight_time_s')})
+                if event['kind']=='camera_phase':
+                    display_operations[-1].update({k:event[k] for k in
+                        ('verified_lock','in_view','scoped','marker') if k in event})
                 if event.get('kind')=='shot_outcome':
                     display_operations[-1]['reload_transition_verified']=event.get('reload_transition_verified')
                 if event.get('kind')=='shot_input':

@@ -30,6 +30,21 @@ assert.ok(later.point.x>b.point.x);
 const field=oceanTrainingTorpedoField({mapName:'IDS_SPACES/00_CO_OCEAN',widthKm:36,heightKm:36,
   calibrationId:'13699633/Ocean/36km/static-grid-and-recorded-scale'});
 const own={x:0,n:0,h:0};
+// Neighbors: long and recent courses diverge BEFORE the observed reversal.
+// No future positions are provided to the planner.
+{
+  const measured={eastKmPerSecond:.01883,northKmPerSecond:.03792,headingDeg:20.47,
+    turnRateDegS:-2.74,turnRateSpanSeconds:9.7,turnRateResidualDeg:1.35,
+    course:{spanSeconds:19.8,turnRateDegS:-3.175},accelerationKmS2:.00241,accelerationSpanSeconds:5.6};
+  function decide(m) {
+    return torpedoAttackCandidates(own,[enemy(m,{x:.54,n:-3.85})],field,[1,3],4251337520,{1:own,3:own});
+  }
+  const uncertain=decide(measured);
+  assert.strictEqual(uncertain.reviewed[0].turnUncertain,true);
+  assert.deepStrictEqual(uncertain.candidates,[]);
+  assert.deepStrictEqual(decide({...measured,turnRateDegS:-3.175}).candidates,['7']);
+  assert.deepStrictEqual(decide({...measured,turnRateDegS:0,course:{turnRateDegS:0}}).candidates,['7']);
+}
 const low=torpedoAttackCandidates(own,[enemy({eastKmPerSecond:0,northKmPerSecond:0,headingDeg:90},{hpAbsolute:9000,x:3,n:0})],field,[1,3],4251337520,{1:{x:0,n:0},3:{x:0,n:0}});
 assert.strictEqual(low.reviewed.length,0);
 console.log('torpedo stance ok');

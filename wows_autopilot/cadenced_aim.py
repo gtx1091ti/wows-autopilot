@@ -44,7 +44,7 @@ class CadencedAim:
         # Reject strokes disturbed by a target/lead jump; they are not a response measurement.
         if .4<=ratio<=2.5:self.vertical_ratios.append(ratio)
 
-    def observe(self,key,sequence,error,captured_at,now,range_native=None):
+    def observe(self,key,sequence,error,captured_at,now,range_native=None,*,close_final=False):
         if not all(isfinite(v) for v in (*error,captured_at,now)) or not 0<=now-captured_at<=self.trajectory.max_age:
             raise ValueError('stale or invalid preaim observation')
         if key!=self.key:
@@ -53,10 +53,21 @@ class CadencedAim:
         self.last_sequence=sequence
         if self.state!='moving':self._measure_stroke(key,error,captured_at)
         if self.state=='moving':
+            # At close range the game's lock itself can finish a placement.
+            # Never cancel on a sample taken before our last committed packet.
+            if (close_final and self.trajectory.history and
+                    captured_at>=self.trajectory.history[-1][0] and hypot(*error)<=self.tolerance):
+                self.trajectory.halt()
+                self.state='holding';self.stroke=None;self.next_review=now
+                return {'state':'observed_close_alignment','next_review_at':now}
             self.trajectory.observe((key,self.generation),sequence,error,captured_at,now,calibrate=False)
             return {'state':'finish_current_trajectory','next_review_at':self.next_review}
+        # A final correction must use a measurement taken after the last
+        # stroke. Keep the normal .8 s cadence everywhere else.
+        if close_final and self.stroke and self.stroke['finished_at'] is not None and captured_at<self.stroke['finished_at']:
+            return {'state':'waiting_post_stroke','next_review_at':self.next_review}
         if now<self.next_review:return {'state':'native_lock_hold','next_review_at':self.next_review}
-        self.next_review=now+self.interval
+        self.next_review=now+(.18 if close_final else self.interval)
         if hypot(*error)<=self.tolerance:return {'state':'inside_deadband','next_review_at':self.next_review}
         self.generation+=1;self.state='moving';self.decision_times.append(now)
         prior=vertical_prior_factor(range_native);ratio=self.vertical_ratio()

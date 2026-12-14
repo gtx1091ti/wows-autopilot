@@ -5,6 +5,7 @@ from .camera_trajectory import CameraTrajectory
 from .camera_response import wide_mouse_counts,scope_pixels_per_count,frustum_for_stage
 from .screen_point_servo import acquisition_view_action
 from .coarse_aim_points import world_anchors
+from .impact_aim_policy import CLOSE_BATTLESHIP_KM
 
 
 def observed_empty_lock(frame,target_id):
@@ -34,9 +35,24 @@ def locked_target_in_view(world,frame,target_id):
     if target_in_view(world,frame,target_id):return True
     target=next((s for s in world.ships if s.entity_id==target_id),None)
     stages=component_rows(frame,'stage')
-    if target is None or target.screen_xy is None or len(stages)!=1:return False
-    x,y=target.screen_xy;stage=stages[0]
-    return 0<=x<=stage['width'] and -stage['height']<=y<0
+    if target is None or len(stages)!=1:return False
+    stage=stages[0]
+    if target.screen_xy is not None:
+        x,y=target.screen_xy
+        if 0<=x<=stage['width'] and -stage['height']<=y<0:return True
+    # A close hull can fill the view after the nameplate has left it. Only
+    # retain a verified lock, never infer one from the camera azimuth.
+    distance=getattr(target,'distance_km',None)
+    cameras=component_rows(frame,'camera')
+    if not (isinstance(distance,(float,int)) and 0<distance<=CLOSE_BATTLESHIP_KM
+            and len(cameras)==1 and cameras[0].get('isBinocular') is True
+            and cameras[0].get('isAnimating') is False):return False
+    yaw=cameras[0].get('yaw')
+    own=next((s for s in world.ships if getattr(s,'own',False)),None)
+    a,b=getattr(own,'metric_xz_km',None),getattr(target,'metric_xz_km',None)
+    if not (a and b and a!=b and isinstance(yaw,(int,float)) and isfinite(yaw)):return False
+    delta=(atan2(b[0]-a[0],b[1]-a[1])-yaw+pi)%(2*pi)-pi
+    return abs(delta)<=radians(8)
 
 
 class TargetLockTimeout(ValueError):
@@ -51,6 +67,9 @@ class TargetAcquisition:
         self.trajectory=CameraTrajectory(pixels_per_count=(1.,1.))
         self.zoom=None
         self.last_camera_frame=None
+        self._failure_context=None
+        self._scope_failures=[]
+        self._last_recovery_x=None
         self.reset()
 
     def reset(self):
@@ -64,6 +83,7 @@ class TargetAcquisition:
         self.wide_next_review=0.;self.last_watch_frame=None
         self.wide_body_observed_at=None
         self.scope_zoom_outs=0;self.wide_x_sent=False
+        self.wide_x_at=None;self.wide_x_frame=None;self.outside_since=None
 
     def wide_mark_ready(self,world,frame,target_id,now_game):
         cameras=component_rows(frame,'camera')
@@ -75,6 +95,15 @@ class TargetAcquisition:
     def bind(self,context,now):
         if tuple(context)!=self.context:
             self.reset();self.context=tuple(context);self.started=now
+            # The runtime resets the stroke on the first verified aim frame.
+            # A single good frame must not erase repeated failures on this
+            # same contact. A different session, battle or ship starts clean.
+            if self.context!=self._failure_context:
+                self._failure_context=self.context
+                self._scope_failures=[]
+                self._last_recovery_x=None
+            self._scope_failures=[t for t in self._scope_failures if 0<=now-t<8.]
+            self.scope_zoom_outs=len(self._scope_failures)
 
     def decision(self,world,frame,target_id,now):
         target=next((s for s in world.ships if s.entity_id==target_id),None)
@@ -97,7 +126,7 @@ class TargetAcquisition:
         if (self.trajectory.key is not None and self.trajectory.finished(now) and
             all(self.trajectory.sent[i]==round(self.trajectory.goal[i]) for i in (0,1))):
             self.trajectory.halt()
-            if self.route=='track_wide':
+            if self.route=='track_wide' and not self.scope_zoom_outs:
                 io.key_pulse('shift');self.zoom={'desired':True,'at':now,'frame':self.last_camera_frame}
                 self.events.append({'route':'zoom_in_after_wide_trajectory','monotonic':now})
             elif self.route=='scope_body_capture':
@@ -200,6 +229,12 @@ class TargetAcquisition:
         if camera.get('isTactical') or camera.get('observing'):raise ValueError('unsupported acquisition camera')
         if not self._view_observed(camera,now_monotonic,world.sequence):return False
         held=lock is not None and lock.target_id==target_id and lock.semantics_verified
+        if self.wide_x_at is not None:
+            elapsed=now_monotonic-self.wide_x_at
+            if elapsed>1.25 and not held:
+                raise TargetLockTimeout('wide lock acknowledgment missing')
+            if world.sequence<=self.wide_x_frame or not held:return False
+            self.wide_x_at=None
         # A confirmed target in a stationary wide view should produce either
         # a stroke or a zoom. A stream of projections alone is not progress.
         if held and camera.get('isBinocular') is False and self.trajectory.key is None and self.zoom is None:
@@ -231,6 +266,25 @@ class TargetAcquisition:
             return False
         route=acquisition_view_action(camera.get('isBinocular') is True,screen.get('behindCamera') is True,
             xy,(stage['width'],stage['height']),wide_frustum_angle=camera.get('frustumAngle'),binocular_frustum_angle=frustum_for_stage((stage['width'],stage['height']),self.scope_angle))
+        if route=='zoom_in' and self.scope_zoom_outs and (
+                abs(xy[0]-stage['width']/2)>stage['width']*.006 or
+                abs(xy[1]-stage['height']/2)>stage['height']*.01):
+            # The ordinary wide-view capture envelope already failed here.
+            # Centre once more, then require fresh geometry before re-entry.
+            route='track_wide'
+        if route=='zoom_out':
+            # A transient off-stage projection during a zoom is not evidence
+            # of a new target. Confirm persistent misses on independent frames.
+            if self.outside_since is None:
+                self.outside_since=(world.sequence,now_monotonic)
+                self.events.append({'route':'scope_outside','frame':world.sequence,
+                    'target_id':target_id,'held':held,'projected_lock':bool(projected_lock),
+                    'xy':xy,'behind':screen.get('behindCamera')})
+            seq,stamp=self.outside_since
+            if world.sequence<=seq or now_monotonic-stamp<.25:return False
+            if self.scope_zoom_outs>=2:
+                raise TargetLockTimeout('repeated off-stage scope projection')
+        else:self.outside_since=None
         if route=='track_zoom':
             # Being somewhere inside the scope does not mean this NEW target
             # is near the reticle. One body capture lets automatic targeting
@@ -291,13 +345,21 @@ class TargetAcquisition:
         # same target, lock once from the wide view (X picks the contact nearest the crosshair in any view).
         if (route=='zoom_in' and self.scope_zoom_outs>=2 and not self.wide_x_sent and not held and not projected_lock
                 and camera.get('isBinocular') is False):
+            if self._last_recovery_x is not None and 0<=now_monotonic-self._last_recovery_x<8.:
+                raise TargetLockTimeout('unstable scope after wide lock retry')
             io.key_pulse('x');self.wide_x_sent=True
+            self._last_recovery_x=now_monotonic
+            self.wide_x_at=now_monotonic;self.wide_x_frame=world.sequence
             self.events.append({'route':'wide_lock_after_scope_oscillation','monotonic':now_monotonic,
                 'scope_zoom_outs':self.scope_zoom_outs,'target_id':target_id})
             return False
         if route in ('zoom_in','zoom_out'):
             self.wide_idle_since=None
-            if route=='zoom_out':self.scope_zoom_outs+=1
+            if route=='zoom_out':
+                self.scope_zoom_outs+=1
+                self._scope_failures.append(now_monotonic)
+                self.scope_body_captured=False
+                self.outside_since=None
             self.lock_wait_started=None;self.x_sent=False
             self.released_foreign_lock_at=None
             io.key_pulse('shift');self.zoom={'desired':route=='zoom_in','at':now_monotonic,'frame':world.sequence}

@@ -84,6 +84,10 @@ class ReplayReceiptTests(unittest.TestCase):
         event['confirmed']=True
         self.assertTrue(record(event)['confirmed'])
         self.assertIsNone(record(dict(kind='torpedo_cycle',action='adjust_view')))
+        view=record(dict(kind='torpedo_cycle',action='waiting_reload',target='123',
+            solution={'camera_yaw':175.,'launchers':[{'launcher':0,'bearing':175.,'path':[1,2,3]}]}))
+        self.assertEqual(view['rows'][0]['bearing'],175.)
+        self.assertNotIn('path',view['rows'][0])
         row=record(dict(kind='torpedo_cycle',action='return',confirmed_launchers=[1],
                         reason='reload_confirmed',solution={'large':True},target='123'))
         self.assertEqual(row['observed_reloads'],[1])

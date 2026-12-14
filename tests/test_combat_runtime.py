@@ -148,6 +148,32 @@ class CombatRuntimeTests(unittest.TestCase):
         f['components']['visible_entities']['7']={'screenPosition':{'behindCamera':False,'position':{'x':960,'y':400}}}
         return f,utc
 
+    def test_one_unverified_sample_invalidates_input_without_zoom_reset(self):
+        from unittest.mock import Mock
+        c=Controller()
+        decoder=c.weapons.main_lock_decoder.observe
+        c.weapons.main_lock_decoder.observe=lambda f:None if f['sequence']==2 else decoder(f)
+        acq=Mock();acq.reload_cycle=None;acq.trajectory.key=None;acq.zoom=None
+        rt=CombatRuntime(c,acq,'runtime-test',lambda req:None,lambda shot:None,allow_navigation=True)
+        rt.worker.close()
+        def decision():
+            w=rt.world
+            return dict(state='engage',world=w,focus_id=7,weapon_preparation={
+                'view_task':{'weapon':'main','target_id':7},
+                'orders':[{'weapon':'main','target_id':7,'expires_at':w.game_clock+1.5}]})
+        rt.worker=NS(poll=decision,future=None,submit=lambda *a:False,close=lambda:None)
+        io=Input()
+        try:
+            for seq in (1,2,3):
+                f,utc=self.frame(seq)
+                rt.step(f,None,io,now_utc=utc)
+                self.assertEqual(rt.mode,'aim')
+            self.assertEqual(c.ticks,2)
+            self.assertEqual(sum(e['kind']=='scope_confirmation_gap' for e in rt.events),1)
+            self.assertEqual(len(c.executed_options),3)
+            acq.observe.assert_not_called()
+        finally:rt.close(io)
+
     def test_failed_lock_leaves_helm_running_and_a_new_target_can_acquire_immediately(self):
         from unittest.mock import Mock
         from wows_autopilot.target_acquisition import TargetLockTimeout

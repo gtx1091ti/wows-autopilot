@@ -37,6 +37,15 @@ class TrainingCycleTests(unittest.TestCase):
         # The recorded near-J target had 8 370 HP left; ordinary cases use a healthy target.
         self.entities[self.target]['health']['value']=60000.
 
+    def test_uncertain_turn_stops_entry_and_cancels_before_click(self):
+        self.detail['turnUncertain']=True
+        self.assertFalse(can_enter(self.frame,self.plan,self.target))
+        self.align()
+        self.assertEqual(self.cycle.click_check(self.frame,self.plan,self.now),'uncertain_target_turn')
+        self.assertEqual(self.step(),'return')
+        self.assertEqual(self.cycle.reason,'uncertain_target_turn')
+        self.io.training_torpedo_click.assert_not_called()
+
     def align(self):
         self.entities[self.target]['target']['flags']=4
         self.ui['selfVehicle'][0]['data']['weapon_controller']['selectedWeapon']=2
