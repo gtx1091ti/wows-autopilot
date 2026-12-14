@@ -1003,6 +1003,35 @@ class CombatRuntime:
                 self.events.append({'kind':'map_projection_calibration_verified','calibration':proof})
         return reply
 
+    def pause_for_operator(self,io):
+        """Revoke pending inputs; keep observations and submitted-input receipts."""
+        self.suspend_inputs(io,'operator manual control')
+        if self.training_gate is not None:self.training_gate.discard_decision()
+        self.decision=self.target_context=self.lock=None
+        self._waiting_for_new_lease=True
+        self._secondary_want=self._secondary_blockers_reported=None
+        self._reload_ui=self._reload_observation=self.reload_status=None
+        self._next_reload_projection=0.
+        self._lock_retry_after=0.
+
+    def resume_from_operator(self,sequence,manual_through):
+        """Reject work from the previous owner, including a just-completed job."""
+        self._own_input()
+        if self.closed:raise ValueError('combat runtime closed')
+        if sequence<=manual_through:return False
+        if self.worker.future is not None:
+            if not self.worker.future.done():return False
+            try:self.worker.poll()
+            except Exception as error:
+                self.events.append(dict(kind='discarded_handoff_job',reason=str(error)[:160]))
+        provider=getattr(self.controller,'decision_provider',None)
+        if provider is not None:
+            provider.cached=None
+            provider.commitment=None
+        self._discard_through_sequence=max(self._discard_through_sequence,sequence-1)
+        self.submitted_identity=None
+        return True
+
     def invalidate_viewport(self,io):
         """Drop all screen-bound work. Preserve the input owner and action history."""
         self.suspend_inputs(io,'viewport changed')

@@ -51,6 +51,38 @@ class Controller:
 
 
 class CombatRuntimeTests(unittest.TestCase):
+    def test_manual_control_rejects_a_previous_owner_job_and_requires_new_observation(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+        c=Controller()
+        rt=CombatRuntime(c,Acquisition(),'runtime-test',lambda _:None,lambda _:None)
+        io=Input()
+        self.addCleanup(rt.close,io)
+        rt.training_gate=Mock()
+        rt.decision={'old':True}
+        rt.exchange.pending={'old':True}
+        rt.input_handoff={'reason':'observing_camera'}
+        c.decision_provider=NS(cached='old',commitment='old')
+        job=rt.worker.future=Future()
+        rt.pause_for_operator(io)
+        self.assertTrue(io.released)
+        rt.training_gate.discard_decision.assert_called_once_with()
+        self.assertIsNone(rt.exchange.pending)
+        self.assertIsNone(rt.decision)
+        self.assertFalse(rt.resume_from_operator(17,16))
+        self.assertEqual(c.decision_provider.cached,'old')
+        job.set_result({'source_frame':15})
+        self.assertFalse(rt.resume_from_operator(16,16))
+        self.assertTrue(rt.resume_from_operator(18,16))
+        self.assertEqual(rt._discard_through_sequence,17)
+        self.assertTrue(rt._waiting_for_new_lease)
+        self.assertIsNone(rt.worker.future)
+        self.assertIsNone(c.decision_provider.cached)
+        self.assertIsNone(c.decision_provider.commitment)
+        self.assertEqual(rt.input_handoff,{'reason':'observing_camera'})
+        self.assertEqual((rt.accepted_decisions,rt.discarded_decisions,rt.viewport_discarded_jobs),(0,0,0))
+        self.assertFalse(c.executed_threads)
+
     def test_helm_scope_cannot_dispatch_view_work(self):
         from unittest.mock import Mock
         c=Controller()
@@ -223,6 +255,32 @@ class CombatRuntimeTests(unittest.TestCase):
             self.assertEqual([args.args[0].sequence for args in c.motion.sample.call_args_list],list(range(1,8)))
             self.assertEqual([seq for seq,_ in received],[1,7]);self.assertGreater(received[1][1]-received[0][1],2.)
         finally:runtime.close(io)
+
+    def test_short_operator_pause_cannot_execute_a_plan_from_before_takeover(self):
+        c=Controller()
+        io=Input()
+        rt=CombatRuntime(c,Acquisition(),'runtime-test',lambda _:None,lambda _:None,allow_navigation=True)
+        executed=[]
+        c.execute=lambda plan,*args,**kwargs:executed.append(plan['world'].sequence)
+        try:
+            frame,utc=self.frame(2)
+            rt.step(frame,None,io,now_utc=utc)
+            self.assertTrue(c.started.wait(1))
+            rt.pause_for_operator(io)
+            self.assertFalse(rt.resume_from_operator(3,2))
+            c.release.set()
+            rt.worker.future.result(timeout=1)
+            self.assertTrue(rt.resume_from_operator(4,3))
+            frame,utc=self.frame(4)
+            rt.step(frame,None,io,now_utc=utc)
+            self.assertFalse(executed)
+            rt.worker.future.result(timeout=1)
+            rt.step(frame,None,io,now_utc=utc)
+            self.assertEqual(executed,[4])
+            self.assertEqual((rt.accepted_decisions,rt.discarded_decisions),(1,0))
+        finally:
+            c.release.set()
+            rt.close(io)
 
     def test_slow_planning_does_not_own_input_or_block_fast_ticks(self):
         c=Controller();io=Input();runtime=CombatRuntime(c,Acquisition(),'runtime-test',lambda _:None,lambda _:None,allow_navigation=True)

@@ -52,8 +52,10 @@ class TaskStopKeys:
         if not active or self.signal.is_set():return
         if user.GetAsyncKeyState(F12_VK) & 0x8000:
             self.reason='F12'
-        elif edge and outside():
-            self.reason='Insert'
+        elif edge:
+            in_menu=outside()
+            if in_menu is None:return
+            self.reason='Insert' if in_menu else 'battle_insert'
         else:
             return
         self.signal.set()

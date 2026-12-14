@@ -14,7 +14,7 @@ for the port button and window. A task runs N battles (0 = unlimited):
 * outside a battle (port, queue, post-battle screens) any mouse click of the operator ("leave
   battle", or any other interactive place; input the system does not mark as injected) stops the
   task the same way (user 2026-12-13);
-  inside a battle the runner's own Insert toggle applies instead;
+  inside a battle Insert toggles control and always makes this the last match;
 * "login start": a fresh client session starts a task by itself; "exit when done": the client is
   closed after the last battle;
 * clean pipeline: after every controller run only the structured sandbox replay
@@ -274,6 +274,7 @@ class Daemon:
         self.last_card = None
         self.stop_keys = TaskStopKeys()
         self.last_play_state = None
+        self.play_hwnd = None
         self.outside_since = None
         self.task_started_at = 0.0
         threading.Thread(target=self.watch_stop_keys, daemon=True).start()
@@ -315,6 +316,8 @@ class Daemon:
                 return current[1].get('phase') in ('sunk','battle_ended')
         except (OSError,RuntimeError,ValueError,TypeError,KeyError):
             pass
+        if self.play_hwnd is not None and user.GetForegroundWindow()!=self.play_hwnd:
+            return None  # A foreground editor's Insert is not a game takeover.
         return False
 
     def watch_stop_keys(self):
@@ -326,6 +329,9 @@ class Daemon:
         key=self.stop_keys.consume()
         if not key:return
         self.pending_start=None
+        if key=='battle_insert' and self.task is not None:
+            self.stop_after_battle('hotkey')
+            return
         result=('F12 硬急停：任务已停止' if key=='F12' else '已按 Insert 停止自动任务，请重新开始')
         if self.task is not None:
             intervention=dict(input='insert',phase=self.child_kind or 'port') if key=='Insert' else None
@@ -334,6 +340,14 @@ class Daemon:
             self.result=result
         self.note('hotkey_stop',key=key)
         record(ROOT,'hotkey_stop',key=key,prior_failures=self.failures)
+
+    def stop_after_battle(self,source):
+        if self.task is None or self.task.get('stop_after_battle'):return
+        # Keep the running controller and its input toggle alive. Only the
+        # current task is shortened, never the user's saved task options.
+        self.task['stop_after_battle']=True
+        self.task['exit_when_done']=False
+        self.note('stop_after_battle',source=source)
 
     def outside_intervention(self, state):
         """An operator click/key press while the task is outside a battle (port, queue, post-battle)."""
@@ -362,6 +376,7 @@ class Daemon:
     # ---- task lifecycle ----------------------------------------------------------------------
     def start_task(self, state, origin):
         self.task = dict(origin=origin, started=now_iso(), count=int(state.get('count') or 0), completed=0,
+                         stop_after_battle=False,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
         self.task_started_at, self.outside_since = time.monotonic(), None
         self.failures, self.next_launch, self.dead_exit, self.settle_until = 0, 0.0, None, 0.0
@@ -419,6 +434,9 @@ class Daemon:
         return ok
 
     def launch(self, kind):
+        if self.task and self.task.get('stop_after_battle') and kind!='take_over':
+            self.end_task('已按 Insert，本局后停止自动任务')
+            return
         STOP.unlink(missing_ok=True)
         WORK.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -454,7 +472,17 @@ class Daemon:
         for line in reversed(text.splitlines()):
             if line.startswith('{') and '"completion"' in line:
                 try:
-                    completion = json.loads(line).get('completion')
+                    summary = json.loads(line)
+                    if not isinstance(summary,dict):continue
+                    completion = summary.get('completion')
+                    # A brief press can be sampled by the battle process
+                    # between two daemon polls. Honor its final receipt too.
+                    control=summary.get('operator_control')
+                    if kind in ('next_battle','take_over') and isinstance(control,dict):
+                        toggles=control.get('toggles')
+                        if isinstance(toggles,list) and any(
+                                isinstance(t,dict) and t.get('source')=='hotkey' for t in toggles):
+                            self.stop_after_battle('controller_receipt')
                 except ValueError:
                     pass
                 break
@@ -511,6 +539,10 @@ class Daemon:
                 self.counted.add(key)
                 self.task['completed'] += 1
             self.takeovers = MAX_TAKEOVERS_PER_BATTLE
+            if self.task.get('stop_after_battle'):
+                self.dead_exit=None
+                self.end_task('已完成 %d 局，因局内按过 Insert，自动任务已停止' % self.task['completed'])
+                return
             if state and self.battle_key == (state.get('session'),state.get('battle_seq')):
                 # onBattleQuit may already have fired while ResultsScreen is still on top.
                 self.dead_exit = key
@@ -518,6 +550,9 @@ class Daemon:
                 self.end_task('已完成 %d 局' % self.task['completed'], game_window(),
                               exit_game=self.task['exit_when_done'])
                 return
+        if self.task.get('stop_after_battle'):
+            self.end_task('本局控制器已结束，因局内按过 Insert，不再自动接管或排队')
+            return
         if code == 0 or graceful or completion in BATTLE_DONE:
             self.failures = 0
             self.next_launch = time.monotonic() + 3
@@ -547,6 +582,7 @@ class Daemon:
     def step(self):
         state = self.state()
         window = game_window()
+        self.play_hwnd = window[0] if window else None
         self.finish_closing()
         if state:
             self.last_play_state=state
@@ -640,6 +676,8 @@ class Daemon:
         done = self.task['completed']
         total = '%d/%d' % (done, self.task['count']) if self.task['count'] else '%d/不限' % done
         guard = ' · 前台守护' if self.task['guard'] else ''
+        if self.task.get('stop_after_battle'):
+            return '已完成 %s · 本局后停止%s' % (total,guard)
         if self.continuation is not None:
             label = PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state)
             phase = '已请求继续，' + (label or '等待新对局确认')

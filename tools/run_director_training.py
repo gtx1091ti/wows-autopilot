@@ -639,6 +639,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     lifecycle_hold = False
     operator_control = None
     operator_hold = False
+    manual_through = -1
     terminal_pair_wait_started = None
     training_exit_required = False
     unfinished_battle_takeover_required = False
@@ -1019,7 +1020,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     # Pipeline setup may consume a significant fraction of one
                     # sample. Fetch a new frame before the first runtime step.
                     continue
-                if restore_secondary and frame['sequence']>restore_sequence and not (operator_control and operator_control.manual):
+                if restore_secondary and frame['sequence']>restore_sequence and not operator_hold and not (operator_control and operator_control.manual):
                     # Use a second fresh, bound observation. A toggle is never
                     # retried on a delayed ACK; navigation continues independently.
                     latest=classify_hud_readiness(plan,frame,binding,datetime.now(timezone.utc))
@@ -1046,17 +1047,21 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         now_monotonic=transition_now)
                     if operator_control is not None and operator_control.manual:
                         # Manual control: keep observing and recording, send nothing.
-                        runtime.observe_own_motion(transition_world)
                         if not operator_hold:
-                            runtime.suspend_inputs(io,'operator manual control')
+                            runtime.pause_for_operator(io)
                             emit({'kind':'operator_manual_control','source_frame':frame['sequence'],
                                   'game_clock':frame['game_clock']})
                             operator_hold=True
                             publish_status_frame=dict(display_state,operator_control=operator_control.receipt())
                             try:publish_status(ROOT/'output/live-battle-status.json',publish_status_frame)
                             except OSError:pass
+                        manual_through=max(manual_through,frame['sequence'])
+                        runtime.observe_own_motion(transition_world)
                         time.sleep(.01);continue
                     if operator_hold:
+                        if not runtime.resume_from_operator(frame['sequence'],manual_through):
+                            runtime.observe_own_motion(transition_world)
+                            time.sleep(.01);continue
                         emit({'kind':'operator_auto_control_resumed','source_frame':frame['sequence'],
                               'game_clock':frame['game_clock']})
                         operator_hold=False

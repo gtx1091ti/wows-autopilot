@@ -161,7 +161,7 @@ class TaskHotkeyTests(unittest.TestCase):
         d.stop_keys.poll(self.user,d.task is not None or d.pending_start is not None,d.outside_play)
         d.consume_stop_key()
 
-    def test_insert_goes_only_to_the_battle_owner_until_release(self):
+    def test_insert_toggles_but_never_rearms_the_next_match(self):
         from wows_autopilot.operator_control import OperatorControl,TOGGLE_VK
         from wows_autopilot.operator_presence import INSERT_VK
         self.assertEqual(TOGGLE_VK,INSERT_VK)
@@ -175,6 +175,10 @@ class TaskHotkeyTests(unittest.TestCase):
             self.assertTrue(control.poll_hotkey())
             self.assertEqual(control.manual,expected)
             self.assertIsNotNone(d.task)
+            self.assertTrue(d.task['stop_after_battle'])
+            self.assertFalse(d.task['exit_when_done'])
+            self.assertIn('本局后停止',d.card_status(self.state))
+        self.assertEqual(sum(c.args[0]=='stop_after_battle' for c in d.note.call_args_list),1)
         self.state['in_battle']=False
         self.poll(TOGGLE_VK)
         self.assertIsNotNone(d.task)
@@ -183,6 +187,82 @@ class TaskHotkeyTests(unittest.TestCase):
         self.assertIsNone(d.task)
         self.assertIn('Insert',d.result)
         self.assertIsNone(d.closing)
+
+    def finish_child(self,completion,*,source=None,code=0):
+        d=self.daemon
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(self.module,'STOP',Path(folder)/'stop'):
+            d.child=mock.Mock(pid=42)
+            d.child.poll.return_value=code
+            d.child_log=Path(folder)/'finish.log'
+            toggles=[dict(source=source,manual=v) for v in (True,False)] if source else []
+            d.child_log.write_text(json.dumps(dict(completion=completion,operator_control=dict(
+                manual=False,toggles=toggles)))+'\n{"verified_replay_frames":120}',encoding='utf8')
+            d.reap(self.state)
+
+    def test_any_insert_prevents_exit_menu_requeue_and_auto_close(self):
+        d=self.daemon
+        for limit in (0,1,5):
+            for completion in ('own_ship_destroyed','battle_inactive_outcome_unverified'):
+                with self.subTest(limit=limit,completion=completion):
+                    self.poll()
+                    settings=dict(count=limit,exit_when_done=True)
+                    d.start_task(settings,'window')
+                    self.state.update(in_battle=True,battle_seq=7)
+                    d.battle_key=('g',7)
+                    d.child_kind='next_battle'
+                    self.poll(0x2D)
+                    self.poll()
+                    self.poll(0x2D)
+                    self.assertEqual(d.task['completed'],0)
+                    self.assertEqual(d.task['count'],limit)
+                    self.assertTrue(d.task['stop_after_battle'])
+                    self.assertTrue(settings['exit_when_done'])
+                    self.state['in_battle']=completion=='own_ship_destroyed'
+                    self.finish_child(completion)
+                    self.assertIsNone(d.task)
+                    self.assertIsNone(d.dead_exit)
+                    self.assertIsNone(d.closing)
+                    self.assertEqual(d.counted,{('g',7)})
+                    self.assertIsNone(d.pending_start)
+                    self.assertIn('Insert',d.result)
+                    d.start_task(settings,'window')
+                    self.assertFalse(d.task['stop_after_battle'])
+                    self.assertTrue(d.task['exit_when_done'])
+
+    def test_short_press_in_child_report_alone_also_stops_at_end(self):
+        d=self.daemon
+        d.start_task(dict(count=0),'window')
+        d.child_kind='take_over'
+        d.battle_key=('g',3)
+        self.finish_child('own_ship_destroyed',source='hotkey')
+        self.assertIsNone(d.task)
+        self.assertIsNone(d.dead_exit)
+        d.note.assert_any_call('stop_after_battle',source='controller_receipt')
+
+    def test_insert_in_another_application_does_not_shorten_an_active_match_task(self):
+        d=self.daemon
+        self.state.update(in_battle=True,battle_seq=3)
+        d.play_hwnd=123
+        with mock.patch.object(self.module.user,'GetForegroundWindow',return_value=456):
+            self.poll(0x2D)
+        self.assertFalse(d.task['stop_after_battle'])
+
+    def test_no_controller_restart_after_intervention_and_failure(self):
+        d=self.daemon
+        self.state.update(in_battle=True,battle_seq=5)
+        self.poll(0x2D)
+        self.finish_child(None,code=1)
+        self.assertIsNone(d.task)
+        self.assertIsNone(d.closing)
+
+    def test_without_insert_normal_continuation_is_kept(self):
+        d=self.daemon
+        d.battle_key=('g',1)
+        self.state.update(in_battle=True,battle_seq=1)
+        self.finish_child('own_ship_destroyed',source='badge_click')
+        self.assertIsNotNone(d.task)
+        self.assertEqual(d.dead_exit,d.battle_key)
+        self.assertEqual(d.task['completed'],1)
 
     def test_insert_stops_port_queue_and_spectator_menu_without_a_grace_period(self):
         from wows_autopilot.operator_presence import INSERT_VK
