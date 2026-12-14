@@ -368,7 +368,8 @@ class CombatRuntime:
             if callable(observe_feedback):observe_feedback(self.world,self.frame,self._reload_ui,now_game)
             if self.reload_view is not None:
                 self._reload_observation=decode_main_reload(self.frame,schema,now_game,
-                    unit_validation=self.reload_unit_validation)
+                    unit_validation=self.reload_unit_validation,
+                    formal_ui=getattr(self.controller.weapons.main_lock_decoder,'formal_ui',None))
         if self.reload_view is not None:
             before=(self.reload_view.cycle or {}).get('shot')
             self.reload_view.observe_shots(self.actor.shots,self.world,now_game)

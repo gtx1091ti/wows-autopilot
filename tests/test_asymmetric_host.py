@@ -403,7 +403,7 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
             self.assertEqual(f.backend.events,[])
             self.assertTrue((source/'pause.json').exists())
             trial=root/'evidence/telemetry/trials'/f.capture
-            for name in ('director-frames.jsonl','director-training.jsonl','director-projections.jsonl','battle-sandbox.jsonl.gz','director-training-summary.json','director-public-map.json'):
+            for name in ('director-frames.jsonl','director-training.jsonl','director-projections.jsonl','battle-sandbox.jsonl.zst','director-training-summary.json','director-public-map.json'):
                 self.assertTrue((trial/name).exists(),name)
             return report,order
 

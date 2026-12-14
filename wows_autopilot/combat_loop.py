@@ -467,7 +467,8 @@ class CombatLoop:
             fire_policy=actor.refresh_fire_policy(decision['foundation']['proposal'],world,ui,now_game,
                 target_id=target.entity_id,order_expires_at=deadline,
                 reload_observation=decode_main_reload(frame,self.weapons.ui_schema,now_game,
-                    unit_validation=getattr(self,'reload_unit_validation',None)))
+                    unit_validation=getattr(self,'reload_unit_validation',None),
+                    formal_ui=getattr(self.weapons.main_lock_decoder,'formal_ui',None)))
         frozen=actor.synchronize((*current_context,target.entity_id),now_game)
         op=Opportunity('main',target.entity_id,world.sequence,world.source_session+'/'+str(world.battle_serial),
             min(now_game+1,deadline),world.game_clock,

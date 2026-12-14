@@ -3,7 +3,7 @@ import json,collections,sys,argparse
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from types import SimpleNamespace as NS
-from wows_autopilot.sandbox_replay_codec import iter_frames
+from wows_autopilot.sandbox_replay_codec import iter_frames,capture_replay
 from wows_autopilot.combat_runtime import can_start_tracking
 from wows_autopilot.main_reload_observation import decode_main_reload
 from wows_autopilot.weapon_ui import decode_main_ui
@@ -12,7 +12,7 @@ schema=json.loads((root/'weapon-ui-schema.json').read_bytes())
 unit=json.loads((root/'schlieffen-reload-seconds.json').read_bytes())
 def verify(folder):
     rows={};result=collections.Counter()
-    for s in iter_frames(folder/'battle-sandbox.jsonl.gz',with_tracks=False):
+    for s in iter_frames(capture_replay(folder),with_tracks=False):
         rows[s['source_frame']]=s
     for l in (folder/'director-frames.jsonl').open('rb'):
         f=json.loads(l);i=f['sequence']

@@ -65,16 +65,26 @@ class FastWeaponObservationTests(unittest.TestCase):
             ranging_semantics=self.ranging, ammo_id=4171219760)
 
     def test_bound_asymmetric_four_contact_weapon_sample_uses_real_decoders(self):
+        from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF
+        for pid in (SCHLIEFFEN,VON_ZUCKERHOFF):
+            with self.subTest(parameter_id=pid):
+                self._bound_weapon_sample(pid)
+
+    def _bound_weapon_sample(self,pid):
         from tools.prepare_asymmetric_battle import make_stage
         from wows_autopilot.asymmetric_battle_plan import BoundAsymmetricWeaponUI, observed_battle_binding
+        self.lock=type(self).lock
         f=self.fixture()
+        for row in (f.frame,f.payload):
+            row['own_ship']['parameter_binding']['parameter_id']=pid
+        f.payload['own_parameter_id']=pid
         plan=make_stage('asymmetric-battle-fixture');f.capture=plan['capture_id']
         f.frame['probe_sampling']['capture_limits']=plan['capture_limits']
         f.frame['components']['global']['battleInfo'][0]['data'].update(battleType='observed-asymmetric-type',
             battleTypeGameParamsId=4266503088,mapName='IDS_SPACES/15_NE_NORTH',scenario='asymm_2point_coop',isReplayPlaying=False)
         plan.update(stage='battle_bound',director_asymmetric_authorized=True,battle_binding=observed_battle_binding(f.frame),
             battle_identity=dict(session=f.frame['session'],battle_serial=f.frame['battle_serial'],own_entity_id=f.world.own_id,
-                own_parameter_id=4074714928,source_sequence=f.world.sequence,source_game_clock=f.world.game_clock))
+                own_parameter_id=pid,source_sequence=f.world.sequence,source_game_clock=f.world.game_clock))
         scope=BoundAsymmetricWeaponUI(plan)
         self.lock=load_reviewed_main_lock(ROOT,allow_multi_target=True,formal_ui=scope)
         self.ranging=load_reviewed_ranging(ROOT,formal_ui=scope)
@@ -88,6 +98,12 @@ class FastWeaponObservationTests(unittest.TestCase):
         f.frame['utc']=datetime.now(timezone.utc).isoformat()
         self.assertEqual(self.decode(f)['state'],FAST_STATE)
         self.assertTrue(self.ranging.supports(f.frame,f.target))
+        self.assertEqual(self.lock.observe(f.frame).target_id,f.target)
+        self.assertEqual(f.frame['own_ship']['parameter_binding']['parameter_id'],pid)
+        other=copy.deepcopy(f.frame)
+        other['own_ship']['parameter_binding']['parameter_id']=3319740208 if pid==4074714928 else 4074714928
+        self.assertIsNone(self.lock.observe(other))
+        self.assertFalse(self.ranging.supports(other,f.target))
         peer=next(s for s in hostiles if s['uiId']!=f.target)
         entities[str(peer['uiId'])]['target']['flags']=self.schema['main_lock_bit_candidate']
         self.assertEqual(self.decode(f)['state'],WAIT_STATE)

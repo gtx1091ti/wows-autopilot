@@ -5,6 +5,14 @@ VON_ZUCKERHOFF = 3319740208
 PORT_SHIPS = {SCHLIEFFEN: '施里芬', VON_ZUCKERHOFF: '冯·祖克霍夫'}
 
 
+def reviewed_ui_ship(frame, reference, build, formal_ui):
+    """Share only the reviewed model, after checking the *actual* formal identity."""
+    observed = ((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+    if formal_ui is None:
+        return type(observed) is int and observed == reference
+    return profile_matches(observed, reference, build) and formal_ui.matches(frame)
+
+
 def supported_ship(parameter):
     return type(parameter) is int and parameter in PORT_SHIPS
 

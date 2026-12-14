@@ -37,7 +37,7 @@ from wows_autopilot.stop_recovery import StopRecovery
 from wows_autopilot.weapon_ui import decode_main_ui
 from wows_autopilot.secondary_state import SecondaryShutdown,decode_secondary_state
 from wows_autopilot.training_terminal import classify_bound_battle_end,BattleEndTransitionGuard
-from wows_autopilot.sandbox_replay_codec import SandboxReplayWriter
+from wows_autopilot.sandbox_replay_codec import REPLAY_NAMES, SandboxReplayWriter
 from wows_autopilot.battle_status import BattleSandbox,current_heading_forecast,publish_status
 from wows_autopilot.battle_archive import snapshot_sources,finalize_archive,collect_probe_journal,snapshot_installed_probe
 from wows_autopilot.archive_storage import compress_finished_battle
@@ -68,6 +68,9 @@ SOURCES = (
     'wows_autopilot/structured_target_motion.py', 'wows_autopilot/structured_main_aim.py',
     'wows_autopilot/cadenced_aim.py', 'wows_autopilot/camera_trajectory.py', 'wows_autopilot/target_acquisition.py',
     'wows_autopilot/weapon_ui.py', 'wows_autopilot/world_state.py',
+    'wows_autopilot/ship_identity.py', 'wows_autopilot/main_lock_decoder.py',
+    'wows_autopilot/ranging_semantics.py', 'wows_autopilot/torpedo_hud.py',
+    'wows_autopilot/sandbox_replay_codec.py','wows_autopilot/replay_retention.py',
     'wows_autopilot/fast_weapon_observation.py', 'wows_autopilot/weapon_coordinator.py',
     'wows_autopilot/moving_aim_request.py', 'wows_autopilot/fire_freshness.py', 'wows_autopilot/battle_support.py',
     'wows_autopilot/secondary_state.py',
@@ -606,8 +609,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     folder.mkdir(parents=True, exist_ok=True)
     paths = {key: folder/name for key, name in (('events', 'director-training.jsonl'),
         ('frames', 'director-frames.jsonl'), ('projections', 'director-projections.jsonl'),
-        ('summary', 'director-training-summary.json'),('sandbox','battle-sandbox.jsonl.gz'))}
-    if any(path.exists() for path in paths.values()):
+        ('summary', 'director-training-summary.json'),('sandbox',REPLAY_NAMES[0]))}
+    if any(path.exists() for path in paths.values()) or any((folder/name).exists() for name in REPLAY_NAMES):
         raise ValueError('director capture already attempted; never renew its budgets')
     archive_inputs=list(hashes)+['output/live-motion-profile.json','output/tactical-ship-catalog.json','output/live-expanded-ship-catalog.json',
         'output/board-planner-input.json','output/schlieffen-secondary-mounts.json','output/shiptool-schlieffen-reference.json',

@@ -18,7 +18,7 @@ for the port button and window. A task runs N battles (0 = unlimited):
 * "login start": a fresh client session starts a task by itself; "exit when done": the client is
   closed after the last battle;
 * clean pipeline: after every controller run only the structured sandbox replay
-  (battle-sandbox.jsonl.gz, verified to decode) is kept in its capture folder; runs that never
+  (battle-sandbox.jsonl.zst, verified to decode) is kept in its capture folder; runs that never
   entered a battle are removed entirely, as are our child logs and menu screenshots. The game's
   own files (including its replays) are never touched.
 
@@ -41,7 +41,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from wows_autopilot.runtime_paths import build_directory, game_executable
+from wows_autopilot.runtime_paths import build_directory, game_executable, replay_directory
+from wows_autopilot.sandbox_replay_codec import REPLAY_NAMES
+from wows_autopilot.replay_finalizer import ReplayFinalizer
 from wows_autopilot.operator_presence import OperatorInput, TaskStopKeys
 from wows_autopilot.error_log import record
 from wows_autopilot.continuation import Continuation, review_results
@@ -59,7 +61,7 @@ OBJECTS = ROOT / 'evidence/source-objects'
 BINDING = ROOT / 'evidence/live-window.json'
 PYTHON = ROOT / '.venv-runtime/Scripts/python.exe'
 VISION = ROOT / '.venv/Scripts/python.exe'
-REPLAY = 'battle-sandbox.jsonl.gz'
+REPLAY = REPLAY_NAMES[0]
 CAPTURE = re.compile(r'asymmetric-battle-\d{8}T\d{6,}Z')
 FRESH_SECONDS = 10.0
 GRACE_SECONDS = 20.0
@@ -192,7 +194,7 @@ def bring_to_front(hwnd, expected_pid=None):
 def replay_decodes(path):
     from wows_autopilot.sandbox_replay_codec import iter_frames
     count = 0
-    for _ in iter_frames(path, with_tracks=False):
+    for _ in iter_frames(path, with_tracks=False, strict=True):
         count += 1
     return count
 
@@ -234,7 +236,10 @@ def clean_capture(capture):
     folder = (TRIALS / capture).resolve()
     if folder.parent != TRIALS.resolve() or not folder.is_dir():
         return {'capture': capture, 'skipped': 'no capture folder'}
-    replay = folder / REPLAY
+    candidates = [folder/name for name in REPLAY_NAMES if (folder/name).is_file()]
+    if len(candidates)>1:
+        return {'capture':capture,'kept_everything':'ambiguous replay'}
+    replay = candidates[0] if candidates else folder / REPLAY
     if replay.is_file():
         try:
             frames = replay_decodes(replay)
@@ -244,7 +249,7 @@ def clean_capture(capture):
             return {'capture': capture, 'kept_everything': 'replay has no frames'}
         removed = 0
         for entry in folder.iterdir():
-            if entry.name == REPLAY:
+            if entry == replay:
                 continue
             remove(entry)
             removed += 1
@@ -285,6 +290,8 @@ class Daemon:
         self.last_status = None
         self.card_written = 0.0
         self.last_card = None
+        self.archiver = ReplayFinalizer(replay_directory(),lambda name,error:
+            record(ROOT,'replay_repack_failed',error,capture=name))
         self.stop_keys = TaskStopKeys(STATE)
         self.last_play_state = None
         self.play_hwnd = None
@@ -517,6 +524,23 @@ class Daemon:
         self.exit_origin = self.battle_key if kind in ('dead_exit','results_exit') else None
         self.note('launch', run=kind, pid=self.child.pid)
 
+    def schedule_replay(self, text):
+        # Trust only the structured, post-seal receipt, never arbitrary capture IDs in logs.
+        for line in reversed(text.splitlines()):
+            if not line.startswith('{') or '"verified_replay_frames"' not in line:
+                continue
+            try:
+                receipt=json.loads(line)
+                count=receipt.get('verified_replay_frames')
+                capture=receipt.get('replay_capture')
+                sha=receipt.get('replay_sha256')
+                if (type(count) is int and count>0 and isinstance(capture,str) and CAPTURE.fullmatch(capture)
+                        and isinstance(sha,str) and re.fullmatch('[0-9a-f]{64}',sha)):
+                    self.archiver.submit(capture,sha)
+                    return
+            except (ValueError,RuntimeError,AttributeError):
+                continue
+
     def reap(self, state):
         code = self.child.poll()
         if code is None:
@@ -554,6 +578,8 @@ class Daemon:
                 except ValueError:
                     pass
                 break
+        if code==0 and kind in ('next_battle','take_over'):
+            self.schedule_replay(text)
         captures = sorted(set(CAPTURE.findall(text)))
         tail = text[-600:]
         if code != 0:
@@ -664,6 +690,7 @@ class Daemon:
         self.play_hwnd = window[0] if window else None
         self.play_pid = window[1] if window else None
         state = self.state(window)
+        self.archiver.in_battle(bool(state.get('in_battle')) if state else self.child is not None)
         self.finish_closing()
         if state:
             self.last_play_state=state
@@ -828,6 +855,7 @@ class Daemon:
                     shutdown.unlink(missing_ok=True)
                     if (request.get('pid') == os.getpid() and self.task is None
                             and self.child is None and game_window() is None):
+                        self.archiver.close()
                         return
                 self.publish(*self.step())
             except Exception as error:  # the daemon itself never exits on a step failure

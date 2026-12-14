@@ -1,6 +1,5 @@
 """Shadow only recorded candidate membership and watch directions. No combat simulation."""
 import argparse
-import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -9,17 +8,14 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from wows_autopilot.sandbox_replay_codec import _apply
+from wows_autopilot.sandbox_replay_codec import iter_frames
 
 
 def observations(path):
     frames={}
-    state=None
-    with gzip.open(path,'rt',encoding='utf-8') as stream:
-        for record in stream:
-            state=_apply(state,json.loads(record))
-            if state.get('sandbox') and state.get('source_frame') is not None:
-                frames[state['source_frame']]=state
+    for state in iter_frames(path,with_tracks=False):
+        if state.get('sandbox') and state.get('source_frame') is not None:
+            frames[state['source_frame']]=state
     for frame in frames.values():
         board=frame['sandbox']
         ships=board['ships']

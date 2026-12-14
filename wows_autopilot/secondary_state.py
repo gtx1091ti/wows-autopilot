@@ -9,6 +9,7 @@ from math import isfinite
 import time
 
 from .training_scope import BoundedTrainingScope
+from .ship_identity import SCHLIEFFEN
 from .training_profile import SHORT,FULL
 from .world_state import component_rows
 
@@ -59,7 +60,7 @@ def decode_secondary_state(frame):
     result.update(state='decoded_secondary_state', enabled=bool(value), own_ui_id=identity,
         binding_source='unique shipATBA entity equals own uiId; selfVehicle and observed-own camera agree')
     if (str(frame.get('game_version', '')).split(',')[-1].strip() == '13699633' and
-            (own.get('parameter_binding') or {}).get('parameter_id') == 4074714928):
+            (own.get('parameter_binding') or {}).get('parameter_id') == SCHLIEFFEN):
         result.update(component_binding_live_verified=True, enabled_polarity_live_verified=True,
             validation_evidence='director-training-20261205T121409Z: secondary-off-before/on-observed/off-after')
     return result

@@ -11,12 +11,12 @@ from .world_state import component_rows
 from .consumable_observation import decode_consumable_observation, VALID_STATE
 from .director_training_bridge import checked_public_map
 from .secondary_state import decode_secondary_state
-from .ship_identity import supported_ship
+from .ship_identity import SCHLIEFFEN, supported_ship
 from .own_weapon_ranges import decode_own_weapon_ranges
 from .consumable_budget import observed_consumable_budget
 
 EXPERIMENT = 'director_asymmetric_battle'
-OWN_PARAMETER = 4074714928
+OWN_PARAMETER = SCHLIEFFEN
 BUILD = '13699633'
 BATTLE_FIELDS = ('battleType','battleTypeGameParamsId','mapName','scenario','isReplayPlaying')
 

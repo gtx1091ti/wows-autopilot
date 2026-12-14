@@ -5,7 +5,7 @@ battle grows to ~450 MB.  Here each line stores only the fields that changed sin
 frame; tracks are rebuilt from the per-frame ship positions with the recorder's own rule
 (``BattleSandbox``: one point per fresh source frame, at most 180 per ship).  Whenever the rebuilt
 track would differ from what was recorded, the recorded tracks are stored verbatim on that line,
-so decoding is always exact.  The stream is gzip with a sync flush after every line: a crash
+so decoding is always exact.  Zstd and legacy gzip flush after every line: a crash
 loses at most the line being written, and readers may decode a file that is still being written.
 
 Line schema (compact JSON):
@@ -23,12 +23,23 @@ import zlib
 FORMAT = 'wows-sandbox-replay-v2'
 TRACK_LIMIT = 180
 KEY_INTERVAL = 240
-SUFFIX = '.jsonl.gz'
+SUFFIX = '.jsonl.gz'  # legacy conversions and their sealed manifests
+ZSTD_SUFFIX = '.jsonl.zst'
+SUFFIXES = (ZSTD_SUFFIX, SUFFIX)
+REPLAY_NAMES = tuple('battle-sandbox' + suffix for suffix in SUFFIXES)
+LIVE_LEVEL = 8
+ARCHIVE_LEVEL = 19
 _MISSING = object()
 
 
 def _dumps(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+
+def capture_replay(folder):
+    """Locate the preferred v2 stream in an individual capture directory."""
+    return next((Path(folder)/name for name in REPLAY_NAMES if (Path(folder)/name).is_file()),
+                Path(folder)/REPLAY_NAMES[0])
 
 
 class TrackRebuilder:
@@ -68,13 +79,20 @@ class TrackRebuilder:
 
 
 class SandboxReplayWriter:
-    """Append-only writer; the path should end with ``.jsonl.gz``."""
+    """Append-only v2 writer. The extension selects Zstd or legacy gzip."""
     def __init__(self, path, mode='x'):
         if mode not in ('x', 'w'):
             raise ValueError('replay writer creates a new file')
         self.path = Path(path)
+        if self.path.name.endswith(ZSTD_SUFFIX):
+            import zstandard as zstd
+            self.compressor = zstd.ZstdCompressor(level=LIVE_LEVEL, write_checksum=True).compressobj()
+            self.block_flush = zstd.COMPRESSOBJ_FLUSH_BLOCK
+            self.finish = zstd.COMPRESSOBJ_FLUSH_FINISH
+        else:
+            self.compressor = zlib.compressobj(6, zlib.DEFLATED, 31)
+            self.block_flush, self.finish = zlib.Z_SYNC_FLUSH, zlib.Z_FINISH
         self.file = self.path.open(mode + 'b')
-        self.compressor = zlib.compressobj(6, zlib.DEFLATED, 31)
         self.previous = None
         self.count = 0
         self.tracks = TrackRebuilder()
@@ -108,7 +126,7 @@ class SandboxReplayWriter:
         self.previous = frame
         self.count += 1
         data = self.compressor.compress((_dumps(line) + '\n').encode('utf-8'))
-        data += self.compressor.flush(zlib.Z_SYNC_FLUSH)
+        data += self.compressor.flush(self.block_flush)
         self.file.write(data)
         self.file.flush()
 
@@ -124,7 +142,7 @@ class SandboxReplayWriter:
     def close(self):
         if self.file.closed:
             return
-        self.file.write(self.compressor.flush(zlib.Z_FINISH))
+        self.file.write(self.compressor.flush(self.finish))
         self.file.close()
 
     def __enter__(self):
@@ -155,32 +173,57 @@ def _diff(previous, frame):
     return out
 
 
-def iter_lines(path):
-    """Decompressed lines; tolerates a stream that is still open or was cut short."""
-    decompressor = zlib.decompressobj(31)
+def _chunks(source, *, strict=False):
+    """Auto-detect in-band, including a still-growing file and .partial copies."""
+    header = source.read(4)
+    if len(header) < 4:
+        if strict:
+            raise ValueError('incomplete replay header')
+        return
+    if header == b'\x28\xb5\x2f\xfd':
+        import zstandard as zstd
+        decoder = zstd.ZstdDecompressor(max_window_size=64 << 20).decompressobj()
+        error = zstd.ZstdError
+    elif header.startswith(b'\x1f\x8b'):
+        decoder = zlib.decompressobj(31)
+        error = zlib.error
+    else:
+        raise ValueError('unknown replay compression')
+    chunk = header
+    while chunk:
+        try:
+            data = decoder.decompress(chunk)
+        except error as exc:
+            raise ValueError('corrupt replay stream') from exc
+        if data:
+            yield data
+        if decoder.eof:
+            if strict and (decoder.unused_data or source.read(1)):
+                raise ValueError('trailing replay data')
+            return
+        chunk = source.read(65536)
+    if strict:
+        raise ValueError('unsealed replay')
+
+
+def iter_lines(path, *, strict=False):
+    """Read complete lines while writing. Archival callers also require a valid trailer."""
     pending = b''
     with Path(path).open('rb') as source:
-        while True:
-            chunk = source.read(1 << 20)
-            if not chunk:
-                break
-            try:
-                pending += decompressor.decompress(chunk)
-            except zlib.error:
-                break
-            *complete, pending = pending.split(b'\n')
+        for data in _chunks(source, strict=strict):
+            *complete, pending = (pending + data).split(b'\n')
             for row in complete:
                 if row.strip():
                     yield row
-            if decompressor.eof:
-                break
+    if strict and pending:
+        raise ValueError('unterminated replay line')
 
 
-def iter_frames(path, *, with_tracks=True):
+def iter_frames(path, *, with_tracks=True, strict=False):
     """Yield (frame, tracks_changed) exactly as recorded."""
     state = None
     rebuild = TrackRebuilder()
-    for raw in iter_lines(path):
+    for raw in iter_lines(path, strict=strict):
         line = json.loads(raw)
         if line.get('k'):
             state = line['f']
@@ -240,7 +283,7 @@ def verify_conversion(source, target):
 def open_any(path):
     """Frames from either a v2 file or a plain JSONL log."""
     path = Path(path)
-    if path.name.endswith(SUFFIX):
+    if path.name.endswith(SUFFIXES):
         yield from iter_frames(path)
         return
     opener = gzip.open if path.suffix == '.gz' else open

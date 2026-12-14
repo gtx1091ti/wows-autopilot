@@ -16,7 +16,7 @@ sys.path.insert(0,str(ROOT))
 from wows_autopilot.map_visualization import MapVisualizationAssets
 from wows_autopilot.ship_names import decorate_frame
 from wows_autopilot.runtime_paths import replay_directory
-from wows_autopilot.sandbox_replay_codec import ReplayArchive,_apply
+from wows_autopilot.sandbox_replay_codec import ReplayArchive,_apply,SUFFIXES,REPLAY_NAMES
 MAPS=MapVisualizationAssets(ROOT)
 
 
@@ -134,9 +134,10 @@ def replay_path(capture):
     TRIALS=trials()
     store=replay_directory()
     if store and re.fullmatch(r'asymmetric-battle-\d{8}T\d{6,}Z',capture):
-        archived=store/(capture+'.jsonl.gz')
-        if archived.is_file() and not archived.is_symlink():return archived
-    for path in (TRIALS/capture/'battle-sandbox.jsonl.gz',TRIALS/capture/'battle-sandbox.jsonl',
+        for suffix in SUFFIXES:
+            archived=store/(capture+suffix)
+            if archived.is_file() and not archived.is_symlink():return archived
+    for path in (*(TRIALS/capture/name for name in REPLAY_NAMES),TRIALS/capture/'battle-sandbox.jsonl',
                  ROOT/'output'/('sandbox-replay-'+capture+'.jsonl')):
         if path.is_file():return path
     return None
@@ -233,12 +234,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(path.read_bytes(),'image/png');return
         TRIALS=trials()
         if route=='/battles':
-            names={p.parent.name for pattern in ('*/battle-sandbox.jsonl','*/battle-sandbox.jsonl.gz') for p in TRIALS.glob(pattern)}
+            names={p.parent.name for pattern in ('*/battle-sandbox.jsonl', *('*/'+name for name in REPLAY_NAMES)) for p in TRIALS.glob(pattern)}
             names.update(p.stem.removeprefix('sandbox-replay-') for p in (ROOT/'output').glob('sandbox-replay-*.jsonl'))
             store=replay_directory()
             if store:
-                names.update(p.name.removesuffix('.jsonl.gz') for p in store.glob('asymmetric-battle-*.jsonl.gz')
-                             if p.is_file() and not p.is_symlink())
+                for suffix in SUFFIXES:
+                    names.update(p.name.removesuffix(suffix) for p in store.glob('asymmetric-battle-*'+suffix)
+                                 if p.is_file() and not p.is_symlink())
             entries=sorted(names,reverse=True)
             if query.get('annotated')==['1']:
                 entries=[{'id':name,'case_title':(case_review(TRIALS/name) or {}).get('title')} for name in entries]
@@ -249,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r'[A-Za-z0-9_-]{1,120}',capture):self.send_error(400);return
             path=replay_path(capture)
             if path is None:self.send_error(404);return
-            compact=path.name.endswith('.jsonl.gz')
+            compact=path.name.endswith(SUFFIXES)
             if compact:
                 archive=archive_for(path);count=len(archive)
                 def frame_at(i):return replay_data(capture,path,frames=[enrich_from_history(archive.frame(i),archive,i)])['frames'][0]

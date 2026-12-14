@@ -98,12 +98,21 @@ def main(argv=None):
     from wows_autopilot.replay_retention import compact, snapshots
     packing = os.environ.get('WOWS_REPLAY_ONLY','1') == '1'
     previous = snapshots(ROOT) if packing else set()
-    if packing and (ROOT/'evidence/telemetry/trials'/plan['capture_id']/'battle-sandbox.jsonl.gz').exists():
+    from wows_autopilot.sandbox_replay_codec import REPLAY_NAMES
+    if packing and any((ROOT/'evidence/telemetry/trials'/plan['capture_id']/name).exists() for name in REPLAY_NAMES):
         raise ValueError('replay already exists, cannot reuse capture')
     report = host.main(call,battle_mode='asymmetric',plan_path=Path(args.plan))
     if packing and isinstance(report,dict) and report.get('capture_id')==plan.get('capture_id'):
-        count=compact(ROOT,host.SOURCE,report['capture_id'],previous)
-        print(json.dumps({'verified_replay_frames':count}),flush=True)
+        published={}
+        count=compact(ROOT,host.SOURCE,report['capture_id'],previous,published=published)
+        print(json.dumps({'verified_replay_frames':count,**published}),flush=True)
+        if published and os.environ.get('WOWS_AUTO_TASK')!='1':
+            # Single-run CLI has no persistent daemon. Only run after the host has exited.
+            from wows_autopilot.replay_finalizer import ReplayFinalizer
+            from wows_autopilot.runtime_paths import replay_directory
+            worker=ReplayFinalizer(replay_directory(),lambda file,error:print('replay retained:',file,error))
+            try:worker.submit(published['replay_capture'],published['replay_sha256']).result()
+            finally:worker.close()
     return report
 
 

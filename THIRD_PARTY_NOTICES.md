@@ -3,6 +3,9 @@ build time to load the supplied models with OpenCV DNN. Recognition labels
 come from the original recognition model metadata. The package's original
 license and attribution are retained in the distribution.
 
+The replay codec uses python-zstandard 0.24.0. The runtime includes the
+upstream wheel's license and metadata under zstandard-0.24.0.dist-info.
+
 # Format references
 
 The terrain decoder follows the TRB/RLE format documented in

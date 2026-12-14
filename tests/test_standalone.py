@@ -109,7 +109,7 @@ class DistributionTests(unittest.TestCase):
             with SandboxReplayWriter(folder/REPLAY) as writer:
                 writer.write_frame({'capture_id':key,'source_frame':7})
             finalize_archive(folder)
-            archive=game/'replays'/'WoWSAutopilot'/(key+'.jsonl.gz')
+            archive=game/'replays'/'WoWSAutopilot'/(key+'.jsonl.zst')
             archive.parent.mkdir(parents=True)
             archive.write_bytes(b'another replay')
             with self.assertRaises(FileExistsError):

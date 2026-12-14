@@ -3,11 +3,11 @@ import argparse,json,math,statistics,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from wows_autopilot.sandbox_replay_codec import iter_frames
+from wows_autopilot.sandbox_replay_codec import iter_frames,SUFFIXES
 
 
 def read(path):
-    if path.name.endswith('.jsonl.gz'):
+    if path.name.endswith(SUFFIXES):
         yield from iter_frames(path,with_tracks=False)
     else:
         with path.open('rb') as f:

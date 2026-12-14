@@ -3,6 +3,7 @@ import hashlib,json
 from pathlib import Path
 from math import hypot
 from .world_state import component_rows
+from .ship_identity import reviewed_ui_ship
 
 
 class ReviewedRangingSemantics:
@@ -34,9 +35,9 @@ class ReviewedRangingSemantics:
         r=self.review;own=frame.get('own_ship') or {};info=component_rows(frame,'battleInfo')
         target=next((s for s in frame.get('visible_ships',[]) if s.get('uiId')==target_id),None)
         return (str(frame.get('game_version','')).split(',')[-1]==r['build'] and
-            own.get('parameter_binding',{}).get('parameter_id')==r['own_ship_parameter_id'] and
+            reviewed_ui_ship(frame,r['own_ship_parameter_id'],r['build'],self.formal_ui) and
             own.get('fire_control',{}).get('selected_ammo_ids',{}).get('main') in r['ammo_ids'] and
-            len(info)==1 and (self.formal_ui.matches(frame) if self.formal_ui is not None else
+            len(info)==1 and (self.formal_ui is not None or
                 info[0].get('battleType')==r['battle_type'] and info[0].get('scenario') in r['scenarios']) and
             target is not None and target.get('alive') in (True,1) and target.get('teamId')!=own.get('teamId'))
 

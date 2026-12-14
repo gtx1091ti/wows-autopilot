@@ -1,9 +1,10 @@
 """Same-entity main reload progress; UI units need independent live validation."""
 from math import isfinite
 from .weapon_ui import decode_main_ui
+from .ship_identity import reviewed_ui_ship
 
 
-def decode_main_reload(frame, ui_schema, now_game, *, unit_validation=None):
+def decode_main_reload(frame, ui_schema, now_game, *, unit_validation=None, formal_ui=None):
     result = dict(state='reload_observation_unavailable', context=[frame.get('session'),frame.get('battle_serial')],
         own_id=(frame.get('own_ship') or {}).get('uiId'), source_frame=frame.get('sequence'),
         observed_at=frame.get('game_clock'), remaining_seconds_by_gun={}, progress_by_gun={},
@@ -39,7 +40,7 @@ def decode_main_reload(frame, ui_schema, now_game, *, unit_validation=None):
     proof=unit_validation or {}
     parameter=(frame.get('own_ship',{}).get('parameter_binding') or {}).get('parameter_id')
     verified=(type(parameter) is int and parameter>0 and proof.get('live_verified') is True and proof.get('build')==ui['build'] and
-        proof.get('own_parameter_id')==parameter and isinstance(proof.get('evidence_path'),str) and
+        reviewed_ui_ship(frame,proof.get('own_parameter_id'),ui['build'],formal_ui) and isinstance(proof.get('evidence_path'),str) and
         bool(proof['evidence_path']) and number(proof.get('seconds_per_unit')) and proof['seconds_per_unit']>0 and
         proof.get('semantics')=='same_main_gun_progress_max_minus_value')
     result['state']='decoded_reload_observation' if verified else 'reload_progress_candidate'
@@ -48,4 +49,5 @@ def decode_main_reload(frame, ui_schema, now_game, *, unit_validation=None):
             for k,v in result['progress_by_gun'].items()}
         result['unit_semantics_verified']=True
         result['unit_validation_evidence']=proof['evidence_path']
+        result['unit_reference_parameter_id']=proof['own_parameter_id']
     return result

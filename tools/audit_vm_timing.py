@@ -5,7 +5,7 @@ import json,statistics,math,sys,argparse
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from wows_autopilot.sandbox_replay_codec import iter_frames
+from wows_autopilot.sandbox_replay_codec import iter_frames,capture_replay
 
 
 def distribution(xs):
@@ -28,7 +28,7 @@ def metrics(folder):
     times=[r[0] for r in frames]
     if any(a>=b for a,b in zip(times,times[1:])):raise ValueError('non-monotone clock')
     ids={}
-    for f in iter_frames(folder/'battle-sandbox.jsonl.gz',with_tracks=False):
+    for f in iter_frames(capture_replay(folder),with_tracks=False):
         for ship in f.get('sandbox',{}).get('ships',()):ids[ship['id']]=ship['name']
     previous=-math.inf
     aims=[];opens=[];candidates=[];plans=[];shots=[];events=[];secondary=[]

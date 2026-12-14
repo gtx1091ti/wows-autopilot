@@ -22,6 +22,16 @@ class MainReloadTests(unittest.TestCase):
                     gun_id=gun['id'],binding='same_main_gun_ui_entity',progress=dict(min=0,max=27,value=9))
         return frame,schema
 
+    def test_bound_clone_shares_calibration_only_for_matching_identity(self):
+        frame,schema=self.fixture()
+        proof=json.loads((ROOT/'assets/ui/13699633/schlieffen-reload-seconds.json').read_bytes())
+        frame['own_ship']['parameter_binding']['parameter_id']=3319740208
+        for scope,allowed in ((None,False),(NS(matches=lambda _:False),False),(NS(matches=lambda _:True),True)):
+            decoded=decode_main_reload(frame,schema,frame['game_clock'],unit_validation=proof,formal_ui=scope)
+            self.assertIs(decoded['unit_semantics_verified'],allowed)
+            self.assertFalse(decoded['weapon_release_authorized'])
+            if allowed:self.assertEqual(decoded['unit_reference_parameter_id'],4074714928)
+
     def test_raw_ui_units_are_not_seconds_without_independent_validation(self):
         frame,schema=self.fixture();result=decode_main_reload(frame,schema,frame['game_clock'])
         self.assertEqual(result['state'],'reload_progress_candidate')

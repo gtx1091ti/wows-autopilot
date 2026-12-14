@@ -3,6 +3,7 @@ from functools import lru_cache
 import json
 from math import cos, degrees, isfinite, sin
 from pathlib import Path
+from .ship_identity import profile_matches
 
 
 @lru_cache(maxsize=1)
@@ -126,7 +127,7 @@ def torpedo_ui_snapshot(frame, sequence, range_km):
     matches_build = str(frame.get('game_version', '')).split(',')[-1] == build
     mount_build, ship_id, mounts = schlieffen_torpedo_mounts()
     own_id = ((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
-    mount_binding = matches_build and build == mount_build and own_id == ship_id
+    mount_binding = matches_build and build == mount_build and profile_matches(own_id, ship_id, build)
     positions = launcher_position_candidates(frame) if mount_binding else {}
     module_health = {}
     for module in (frame.get('own_ship') or {}).get('torpedo_modules') or []:

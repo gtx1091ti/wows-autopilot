@@ -37,6 +37,24 @@ class TrainingCycleTests(unittest.TestCase):
         # The recorded near-J target had 8 370 HP left; ordinary cases use a healthy target.
         self.entities[self.target]['health']['value']=60000.
 
+    def test_hud_binding_retains_actual_clone_id_and_rejects_foreign_profiles(self):
+        from wows_autopilot.torpedo_hud import torpedo_ui_snapshot
+        from wows_autopilot.ship_identity import VON_ZUCKERHOFF
+        def snapshot():
+            return torpedo_ui_snapshot(self.frame,self.frame['sequence'],8.0)['launchers']
+        reference=snapshot()
+        self.assertEqual(len(reference),4)
+        self.assertTrue(all(row['mount'] for row in reference))
+        binding=self.frame['own_ship']['parameter_binding']
+        binding['parameter_id']=VON_ZUCKERHOFF
+        self.assertEqual(snapshot(),reference)
+        self.assertEqual(binding['parameter_id'],VON_ZUCKERHOFF)
+        binding['parameter_id']=123456
+        self.assertFalse(any(row['mount'] for row in snapshot()))
+        binding['parameter_id']=VON_ZUCKERHOFF
+        self.frame['game_version']='newer'
+        self.assertFalse(any(row['mount'] for row in snapshot()))
+
     def test_uncertain_turn_stops_entry_and_cancels_before_click(self):
         self.detail['turnUncertain']=True
         self.assertFalse(can_enter(self.frame,self.plan,self.target))

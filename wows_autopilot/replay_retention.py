@@ -4,10 +4,10 @@ import re
 import stat
 from pathlib import Path
 from .battle_archive import digest
-from .sandbox_replay_codec import iter_frames
+from .sandbox_replay_codec import REPLAY_NAMES, SUFFIXES, iter_frames
 
 CAPTURE = re.compile(r'asymmetric-battle-\d{8}T\d{6,}Z')
-REPLAY = 'battle-sandbox.jsonl.gz'
+REPLAY = REPLAY_NAMES[0]
 
 
 def forget(path):
@@ -48,7 +48,7 @@ def discard_cancelled_preflight(root, record):
     return True
 
 
-def compact(root, probe, capture, existing_packed):
+def compact(root, probe, capture, existing_packed, *, published=None):
     if not CAPTURE.fullmatch(capture):
         raise ValueError('invalid capture identity')
     trials = (root/'evidence/telemetry/trials').resolve()
@@ -56,15 +56,18 @@ def compact(root, probe, capture, existing_packed):
     if (folder.parent != trials or folder.name != capture or
             not trials.is_relative_to(root.resolve()) or (trials/capture).is_junction()):
         raise ValueError('invalid capture directory')
-    replay = folder/REPLAY
+    candidates = [folder/name for name in REPLAY_NAMES if (folder/name).exists()]
+    if len(candidates) != 1:
+        raise ValueError('missing or ambiguous sandbox replay')
+    replay = candidates[0]
     if replay.is_symlink() or not replay.is_file():
         raise ValueError('missing regular replay')
     # Require the sealed hash as well as a complete decode to EOF.
     manifest = json.loads((folder/'battle-archive-manifest.json').read_bytes())
-    if manifest['capture_id'] != capture or manifest['files'][REPLAY]['sha256'] != digest(replay):
+    if manifest['capture_id'] != capture or manifest['files'][replay.name]['sha256'] != digest(replay):
         raise ValueError('replay does not match sealed capture')
     count = 0
-    for f in iter_frames(replay,with_tracks=False):
+    for f in iter_frames(replay,with_tracks=False,strict=True):
         if f.get('capture_id') != capture:
             raise ValueError('mixed replay identities')
         count += 1
@@ -91,7 +94,10 @@ def compact(root, probe, capture, existing_packed):
     store = replay_directory()
     if store is not None:
         store.mkdir(parents=True, exist_ok=True)
-        permanent = store / (capture + '.jsonl.gz')
+        suffix = replay.name[len('battle-sandbox'):]
+        permanent = store / (capture + suffix)
+        if any((store/(capture+s)).exists() for s in SUFFIXES if s!=suffix):
+            raise FileExistsError('another encoding of this capture already exists')
         if permanent.is_symlink():
             raise FileExistsError(permanent)
         # Publish a complete file before retiring the working copy. Both the
@@ -100,7 +106,7 @@ def compact(root, probe, capture, existing_packed):
         try:
             os.link(replay, permanent)
         except FileExistsError:
-            if digest(permanent)!=manifest['files'][REPLAY]['sha256']:
+            if digest(permanent)!=manifest['files'][replay.name]['sha256']:
                 raise FileExistsError(permanent)
         except OSError:
             import shutil
@@ -109,7 +115,7 @@ def compact(root, probe, capture, existing_packed):
                 part=Path(tmp.name)
             try:
                 shutil.copyfile(replay,part)
-                if digest(part)!=manifest['files'][REPLAY]['sha256']:
+                if digest(part)!=manifest['files'][replay.name]['sha256']:
                     raise ValueError('replay copy changed')
                 part.rename(permanent)
             finally:
@@ -143,4 +149,6 @@ def compact(root, probe, capture, existing_packed):
     if store is not None:
         replay.unlink()
         folder.rmdir()
+        if published is not None and replay.name == REPLAY:
+            published.update(replay_capture=capture, replay_sha256=manifest['files'][replay.name]['sha256'])
     return count

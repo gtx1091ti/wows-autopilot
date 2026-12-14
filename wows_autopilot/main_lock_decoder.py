@@ -1,10 +1,11 @@
-"""Reviewed, evidence-bound main lock decoder; training scope only."""
+"""Reviewed, evidence-bound main lock decoder; training or a bound formal battle."""
 import hashlib,json
 from pathlib import Path
 from .fire_trial_validation import inspect_capture
 from .main_fire_control import MainLockObservation
 from .weapon_ui import decode_main_ui, observed_weapon_mode
 from .world_state import component_rows
+from .ship_identity import reviewed_ui_ship
 
 
 class ReviewedMainLockDecoder:
@@ -55,10 +56,9 @@ class ReviewedMainLockDecoder:
     def observe(self,frame):
         own=frame.get('own_ship') or {};info=component_rows(frame,'battleInfo')
         formal=self.formal_ui is not None
-        if formal and not self.formal_ui.matches(frame):return None
+        if not reviewed_ui_ship(frame,self.review['own_ship_parameter_id'],self.review['build'],self.formal_ui):return None
         if (len(info)!=1 or (not formal and info[0].get('battleType')!=self.review['battle_type']) or
             frame.get('battle_started') not in (True,1) or
-            own.get('parameter_binding',{}).get('parameter_id')!=self.review['own_ship_parameter_id'] or
             observed_weapon_mode(frame,allow_legacy=True)!=self.schema['weapon_types']['ARTILLERY'] or
             not isinstance(frame.get('session'),str) or not frame['session'] or
             type(frame.get('battle_serial')) is not int or type(frame.get('sequence')) is not int):return None

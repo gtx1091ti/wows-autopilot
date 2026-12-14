@@ -22,6 +22,7 @@ YOUNG_SECONDS=600
 
 def compact(folder,*,remove=False):
     source=folder/'battle-sandbox.jsonl';target=folder/'battle-sandbox.jsonl.gz';proof=folder/'battle-sandbox.conversion.json'
+    if (folder/'battle-sandbox.jsonl.zst').exists():return {'capture':folder.name,'skipped':'already uses zstd'}
     if not source.is_file():return {'capture':folder.name,'skipped':'no plain replay'}
     if time.time()-source.stat().st_mtime<YOUNG_SECONDS:return {'capture':folder.name,'skipped':'recently written'}
     if not target.exists():
