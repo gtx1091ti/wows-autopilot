@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from PIL import Image
 
 from wows_autopilot.results_view import (button_regions, check_pair, scan_buttons, scan_results, scan_exit_again,
-                                         measure_solo_result)
+                                         measure_solo_result, measure_solo_exit)
 
 
 class ResultButtonTests(TestCase):
@@ -78,6 +78,43 @@ class ResultButtonTests(TestCase):
         stage=self.sample['changes'][-1]['fields']['stage']['rows'][0]
         stage.update(width=1536,height=864,scale=1.25)
         self.assertIsNone(button_regions(self.sample,self.binding))
+
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_solo_spectator_needs_exact_modal_and_title_not_just_width(self):
+        # Geometry from cycle 19 samples 722/723. Synthetic fill and title.
+        self.sample['in_battle']=True
+        fields=self.sample['changes'][-1]['fields']
+        fields.update(preBattle='empty',battle=True,ended=False,own=dict(alive=False,respawn=0))
+        manager=fields['windowManager']['rows'][0]['windows']
+        manager['top']='ConfirmExitBattleModalWindow'
+        tile=Image.new('RGB',(240,360))
+        tile.paste((180,60,0),(48,168,177,199))
+        grab=Mock(return_value=tile)
+        def point():
+            return measure_solo_exit(grab,self.sample,self.binding,now=self.sample['at'],build='13699633')
+        self.assertIsNone(point())
+        for x in range(76,137,12):
+            tile.paste('white',(x,176,x+4,189))
+        tile.paste('black',(49,169,175,171))
+        self.assertEqual(point(),(1108,542))
+        grab.reset_mock()
+        for key,bad in [('ended',True),('own',dict(alive=False,respawn=2)),('preBattle','present'),
+                        ('preBattle','unknown'),('own',dict(alive=True,respawn=0))]:
+            with self.subTest(key=key,bad=bad):
+                original=fields[key]
+                fields[key]=bad
+                self.assertIsNone(point())
+                fields[key]=original
+        manager['top']='ConfirmExitGameModalWindow'
+        self.assertIsNone(point())
+        manager['top']='ConfirmExitBattleModalWindow'
+        self.binding.dpi=144
+        self.assertIsNone(point())
+        grab.assert_not_called()
+        self.binding.dpi=96
+        tile.paste('black',(76,176,140,189))
+        tile.paste('white',(97,176,121,189))
+        self.assertIsNone(point())
 
     @skipUnless(find_spec('cv2'),'packaged vision environment')
     def test_recorded_exit_battle_button_separate_from_the_results_pair(self):

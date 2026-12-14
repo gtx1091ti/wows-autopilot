@@ -16,8 +16,8 @@ def _layout(snapshot,binding,*,in_battle=False):
         return None
 
 
-def scan_exit_again(grab,engine,snapshot,binding):
-    """Inspect the spectator modal's accent button, never its Yes/No pair."""
+def _exit_shape(grab,snapshot,binding):
+    """Shared candidate detection. An orange shape alone does not identify the action."""
     if not snapshot or snapshot.get('in_battle') is not True or not snapshot.get('changes'):
         return []
     fields=snapshot['changes'][-1].get('fields') or {}
@@ -45,7 +45,6 @@ def scan_exit_again(grab,engine,snapshot,binding):
     import cv2
     import numpy as np
     from PIL import Image
-    from .vision import character_mean_score
     if tile.size!=(240,360):tile=tile.resize((240,360),Image.Resampling.LANCZOS)
     img=np.asarray(tile.convert('RGB'))[:,:,::-1].copy()
     mask=cv2.inRange(img,(0,35,140),(50,115,245))
@@ -55,13 +54,54 @@ def scan_exit_again(grab,engine,snapshot,binding):
     cx,cy=x+bw/2,y+bh/2
     if not (124<=bw<=134 and 27<=bh<=35 and .60*bw*bh<=area<=bw*bh
             and abs(cx-112.5)<=6 and abs(cy-183.5)<=10):return []
+    return rect,img,candidates[0]
+
+
+def measure_solo_exit(grab,snapshot,binding,*,now,build):
+    """Observed modal on 13699633. Only a sunk, non-respawning solo ship."""
+    from .continuation import review_terminal
+    from .port_observation import inspect_continuation
+    m=_layout(snapshot,binding,in_battle=True)
+    if (not m or (binding.width,binding.height,binding.dpi)!=(1920,1080,96)
+            or m['ui_to_client_scale']!=1 or m['logical_size_rounded']):
+        return None
+    fields=snapshot['changes'][-1]['fields']
+    if fields.get('preBattle')!='empty' or fields.get('ended') is not False:
+        return None
+    view=inspect_continuation(snapshot,session=snapshot.get('session'),now=now,build=build)
+    if view.get('phase')!='sunk' or not review_terminal(
+            (snapshot,view),serial=snapshot.get('battle_serial'),now=now,build=build):
+        return None
+    measured=_exit_shape(grab,snapshot,binding)
+    if not measured:return None
+    rect,img,(x,y,w,h,area)=measured
+    if (abs(x-48)>1 or abs(y-168)>1 or (w,h)!=(129,31) or abs(area-3436)>75):
+        return None
+    # Yes and No are also 129 units wide. Check the distinct accent fill,
+    # position and title footprint in the modal before returning any point.
+    import cv2
+    ink=cv2.inRange(img[y+3:y+h-3,x+7:x+w-7],(160,185,185),(255,255,255))
+    a,b,tw,th=cv2.boundingRect(ink)
+    if (abs(a-21)>2 or abs(b-5)>1 or abs(tw-64)>2 or abs(th-13)>1
+            or not 270<=cv2.countNonZero(ink)<=350):
+        return None
+    return rect.client_point((x+7+a+tw/2,y+3+b+th/2),(240,360))
+
+
+def scan_exit_again(grab,engine,snapshot,binding):
+    """Inspect the spectator modal's accent button, never its Yes/No pair."""
+    measured=_exit_shape(grab,snapshot,binding)
+    if not measured:return []
+    rect,img,(x,y,bw,bh,area)=measured
+    cx,cy=x+bw/2,y+bh/2
+    from .vision import character_mean_score
     labels=[]
     for quad,text,score in engine(img)[0] or ():
         if ''.join(text.split()).rstrip('!！') not in ('继续战斗','再次战斗'):continue
         if character_mean_score(text,score)<.90:return []
         u,v=(sum(point[i] for point in quad)/4 for i in (0,1))
         if not (abs(u-cx)<=bw*.2 and abs(v-cy)<=bh*.25):return []
-        labels.append(('继续战斗',rect.client_point((u,v),tile.size)))
+        labels.append(('继续战斗',rect.client_point((u,v),(240,360))))
     return labels if len(labels)==1 else []
 
 

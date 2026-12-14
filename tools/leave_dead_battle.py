@@ -25,7 +25,7 @@ from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.runtime_paths import probe_directory
 from wows_autopilot.probe_readiness import check_live_rearm
-from wows_autopilot.results_view import measure_solo_result, scan_results, scan_exit_again
+from wows_autopilot.results_view import measure_solo_result, measure_solo_exit, scan_results, scan_exit_again
 
 NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
 LEAVE = re.compile(r'^(?:返回港口|回到港口|离开战斗|退出战斗)$')
@@ -81,7 +81,7 @@ def request_again(read, check, click, *, pause=time.sleep, clock=time.time, outp
 
 
 def _request_on_view(prior,read,check,click,pause,clock,output,measure):
-    point=measure(prior) if measure and prior.get('in_battle') is False else None
+    point=measure(prior) if measure else None
     if point is None:
         first=unique_label(read('results'), NEXT)
         if first is None:
@@ -96,7 +96,7 @@ def _request_on_view(prior,read,check,click,pause,clock,output,measure):
             or current['session']!=prior['session'] or current['battle_serial']!=prior['battle_serial']):
         return 'view_changed'
     if point is not None:
-        if current.get('in_battle') is not False or measure(current)!=point:
+        if measure(current)!=point:
             return 'geometry_changed'
     else:
         point=first[1]
@@ -168,8 +168,11 @@ def main():
             return tile
 
     def measure(snapshot):
-        point=measure_solo_result(grab,snapshot,backend.binding,now=time.time(),build=flow.build)
-        steps.append(dict(step='result_geometry',matched=point is not None,seq=snapshot['seq']))
+        modal=snapshot.get('in_battle') is True
+        locate=measure_solo_exit if modal else measure_solo_result
+        point=locate(grab,snapshot,backend.binding,now=time.time(),build=flow.build)
+        steps.append(dict(step='exit_geometry' if modal else 'result_geometry',
+                          matched=point is not None,seq=snapshot['seq']))
         return point
 
     def read_screen(name):

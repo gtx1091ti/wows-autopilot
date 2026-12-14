@@ -123,17 +123,41 @@ class ResultsFlowTests(unittest.TestCase):
         self.assertTrue(review_terminal(self.state(before),serial=1,now=before['at'],build='13699633'))
         self.read.return_value=[]
         check=Mock(side_effect=[before,None,self.first,self.second])
-        measure=Mock(return_value=(1582,1001))
+        measure=Mock(side_effect=[None,(1582,1001),(1582,1001)])
         result=request_again(self.read,check,self.clicked,follow_quit=True,measure=measure,
                              clock=lambda:self.now,pause=lambda _:None,output=self.log)
         self.assertEqual(result,'requested')
         self.read.assert_called_once_with('results')
-        self.assertEqual([call.args[0]['seq'] for call in measure.call_args_list],[323,324])
+        self.assertEqual([call.args[0]['seq'] for call in measure.call_args_list],[273,323,324])
         self.clicked.assert_called_once_with((1582,1001))
         self.assertEqual(len(self.log.getvalue().splitlines()),1)
         continuation=Continuation.from_log(self.log.getvalue(),('client',1),100)
         self.assertIs(continuation.before['in_battle'],False)
         self.assertEqual(continuation.before['seq'],324)
+
+    def test_spectator_geometry_cannot_mix_one_modal_read_and_one_result_read(self):
+        exit_view=self.exit_view()
+        measure=Mock(side_effect=[(1108,542),(1582,1001),(1582,1001)])
+        check=Mock(side_effect=[exit_view,self.first,self.first,self.second])
+        result=request_again(self.read,check,self.clicked,follow_quit=True,measure=measure,
+                             clock=lambda:self.now,pause=lambda _:None,output=self.log)
+        self.assertEqual(result,'requested')
+        self.assertEqual([c.args[0]['seq'] for c in measure.call_args_list],[273,323,324])
+        self.read.assert_not_called()
+        self.clicked.assert_called_once_with((1582,1001))
+        self.assertEqual(len(self.log.getvalue().splitlines()),1)
+
+    def test_two_spectator_samples_request_once_without_text_recognition(self):
+        before=self.exit_view()
+        after=dict(before,seq=274,at=before['at']+.55)
+        measure=Mock(return_value=(1108,542))
+        result=request_again(self.read,Mock(side_effect=[before,after]),self.clicked,
+                             follow_quit=True,measure=measure,pause=lambda _:None,
+                             clock=lambda:after['at'],output=self.log)
+        self.assertEqual(result,'requested')
+        self.clicked.assert_called_once_with((1108,542))
+        self.read.assert_not_called()
+        self.assertEqual(measure.call_count,2)
 
     def test_no_quit_handoff_to_other_session_or_battle_or_stale_view(self):
         before=self.exit_view()
