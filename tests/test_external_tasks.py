@@ -1,5 +1,6 @@
 """No desktop. Temporary mod layouts and synthetic game heartbeats only."""
 import datetime
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import runpy
@@ -96,3 +97,51 @@ class ExternalTasks(unittest.TestCase):
         self.assertFalse(final['in_battle'])
         self.hub.getSingleEntity.assert_not_called()
         self.ui.createUiElement.assert_not_called()
+
+    def test_mod_daemon_roundtrip_and_restart_never_replay_run_token(self):
+        from tools import auto_task_daemon as daemon
+        with ExitStack() as stack:
+            mod=self.load()
+            card=self.folder/'auto-task-daemon.json'
+            clock=Mock(return_value=10.)
+            stack.enter_context(patch.multiple(daemon, CARD=card, STATUS=self.folder/'status.json',
+                                              game_window=Mock(return_value=(123,456))))
+            stack.enter_context(patch.object(daemon.time,'monotonic',clock))
+            for name,mock in (('bound_game_window',Mock(return_value=True)),
+                              ('sole_client',Mock(return_value=True)),('process_start_ns',Mock(return_value=1))):
+                stack.enter_context(patch.object(daemon,name,mock,create=True))
+            with patch.object(daemon.threading,'Thread'),patch.object(daemon,'OperatorInput'):
+                d=daemon.Daemon()
+            d.client=(456,1)
+            d.note=Mock()
+            d.state=lambda *args:json.loads((self.folder/'auto-task.json').read_bytes())
+            d.rebind=Mock(return_value=False)
+            d.outside_intervention=Mock(return_value=None)
+            d.launch=Mock(side_effect=AssertionError('unexpected client input'))
+            def pulse(action=None):
+                if action:
+                    payload=dict(schema=1,count=2,login_start=False,guard=False,exit_when_done=False,
+                                 action=action,session=mod.session,battle_seq=mod.battle_seq,
+                                 at=(self.now-datetime.datetime(1970,1,1)).total_seconds())
+                    (self.folder/'external-task.json').write_text(json.dumps(payload))
+                self.now+=datetime.timedelta(seconds=1.1)
+                clock.return_value+=1.1
+                mod.tick()
+                d.publish(*d.step())
+                return json.loads(card.read_bytes())
+            idle=pulse()
+            self.assertEqual((idle['session'],idle['game_pid'],idle['run_token']),(mod.session,456,0))
+            self.assertTrue(pulse('start')['pending'])
+            self.assertTrue(pulse()['running'])
+            self.assertEqual(d.task['count'],2)
+            self.assertFalse(pulse('stop')['running'])
+            self.assertIsNone(d.task)
+            self.assertTrue(pulse('start')['pending'])
+            mod=self.load()
+            self.assertFalse(pulse()['pending'])
+            self.assertFalse(pulse()['running'])
+            self.assertIsNone(d.task)
+            self.assertTrue(pulse('start')['pending'])
+            self.assertFalse(pulse('stop')['pending'])
+            self.assertFalse(pulse()['running'])
+            d.launch.assert_not_called()

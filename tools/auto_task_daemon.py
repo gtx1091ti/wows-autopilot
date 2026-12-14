@@ -613,8 +613,13 @@ class Daemon:
         if state:
             self.last_play_state=state
             run, halt = state.get('run_token', 0), state.get('halt_token', 0)
-            if self.run_seen is None:
-                self.run_seen, self.halt_seen = run, halt  # tokens persist across sessions; start fresh
+            if self.run_seen is None or state.get('session')!=self.session:
+                # A new mod instance resets its external command counters. A
+                # reset is not a command, even after switching control modes.
+                self.pending_start = None
+                if self.session is not None and state.get('session')!=self.session:
+                    self.end_task('游戏会话已更换，任务结束')
+                self.run_seen, self.halt_seen = run, halt
             if run != self.run_seen:
                 self.run_seen = run
                 self.pending_start = (time.monotonic() + 1.0, 'window')  # let the saved settings land first
@@ -727,10 +732,17 @@ class Daemon:
         text = self.card_status(state)
         card = dict(status=text, running=self.task is not None,
                     completed=self.task['completed'] if self.task else 0, at=time.time())
-        if text != self.last_card or time.monotonic() - self.card_written > 2:
+        if state and window and state.get('control_mode')=='external':
+            card.update(session=state.get('session'),battle_seq=state.get('battle_seq'),
+                        game_pid=window[1],daemon_pid=os.getpid(),
+                        pending=self.pending_start is not None,
+                        run_token=self.run_seen,halt_token=self.halt_seen)
+        card_key=(text,card.get('session'),card.get('battle_seq'),card.get('game_pid'),
+                  card.get('pending'),card.get('run_token'),card.get('halt_token'))
+        if card_key != self.last_card or time.monotonic() - self.card_written > 2:
             try:
                 write_json(CARD, card, ascii_only=True)  # decoded by the client's Python 2
-                self.card_written, self.last_card = time.monotonic(), text
+                self.card_written, self.last_card = time.monotonic(), card_key
             except OSError:
                 pass
         status = dict(daemon_pid=os.getpid(), card=text, task=self.task, result=self.result, mod_state=state,

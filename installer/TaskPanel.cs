@@ -88,13 +88,26 @@ internal sealed class TaskPanel : Form {
     Dictionary<string,object> Live(out bool running,out string text) {
         var s=Read(Path.Combine(folder,"auto-task.json"));
         var card=Read(Path.Combine(folder,"auto-task-daemon.json"));
-        double at=Now();
+        ValidateReceipt(s,card,Now());
+        using(var here=Process.GetCurrentProcess())
+        using(var daemon=Process.GetProcessById((int)card["daemon_pid"]))
+        using(var game=Process.GetProcessById((int)card["game_pid"])) {
+            if(daemon.SessionId!=here.SessionId || game.SessionId!=here.SessionId ||
+               !game.ProcessName.Equals("WorldOfWarships64",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("游戏和任务服务需位于当前 Windows 会话");
+        }
+        running=(bool)card["running"] || (bool)card["pending"]; text=card["status"] as string;
+        if((bool)card["pending"])text="已收到开始请求，等待游戏就绪";
+        return s;
+    }
+    internal static void ValidateReceipt(Dictionary<string,object> s,Dictionary<string,object> card,double at) {
         if((int)s["schema"]!=3 || (string)s["control_mode"]!="external" ||
            String.IsNullOrEmpty(s["session"] as string) || Math.Abs(at-Convert.ToDouble(s["at"]))>6 ||
-           Math.Abs(at-Convert.ToDouble(card["at"]))>6)
+           Math.Abs(at-Convert.ToDouble(card["at"]))>6 ||
+           !Object.Equals(s["session"],card["session"]) || !Object.Equals(s["battle_seq"],card["battle_seq"]) ||
+           !Object.Equals(s["run_token"],card["run_token"]) || !Object.Equals(s["halt_token"],card["halt_token"]) ||
+           (int)card["daemon_pid"]<=0 || (int)card["game_pid"]<=0)
             throw new InvalidOperationException("游戏状态尚未更新");
-        running=(bool)card["running"]; text=card["status"] as string;
-        return s;
     }
     void RefreshState() {
         mode.Text=external?"当前入口    局外控制":"当前入口    游戏内控制";
