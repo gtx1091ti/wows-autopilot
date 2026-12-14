@@ -11,6 +11,7 @@ from .world_state import component_rows
 from .consumable_observation import decode_consumable_observation, VALID_STATE
 from .director_training_bridge import checked_public_map
 from .secondary_state import decode_secondary_state
+from .ship_identity import supported_ship
 from .own_weapon_ranges import decode_own_weapon_ranges
 from .consumable_budget import observed_consumable_budget
 
@@ -59,8 +60,9 @@ def validate_asymmetric_frame(frame,plan,context=None,*,now_utc=None):
     if (not isinstance(identity[0],str) or not identity[0] or type(identity[1]) is not int or identity[1]<1 or
         identity!=(original.get('session'),original.get('battle_serial')) or context is not None and identity!=tuple(context) or
         str(frame.get('game_version','')).split(',')[-1].strip()!=BUILD or own.get('uiId')!=original.get('own_entity_id') or
-        (own.get('parameter_binding') or {}).get('parameter_id')!=OWN_PARAMETER or
-        original.get('own_parameter_id')!=OWN_PARAMETER):
+        not supported_ship(original.get('own_parameter_id')) or
+        not supported_ship((own.get('parameter_binding') or {}).get('parameter_id')) or
+        (own.get('parameter_binding') or {}).get('parameter_id')!=original['own_parameter_id']):
         raise ValueError('formal capture/session/own binding changed')
     limits=(frame.get('probe_sampling') or {}).get('capture_limits') or {}
     if capture_identity(limits)!=capture_identity(plan['capture_limits']):
@@ -113,6 +115,7 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
     capture=staged.get('capture_id');binding=observed_battle_binding(frame)
     identity=observed_battle_identity(frame,window);own=frame.get('own_ship') or {}
     if (not isinstance(hud,dict) or hud.get('observed_hud') is not True or hud.get('capture_id')!=capture or
+        hud.get('own_parameter_id',identity['own_parameter_id'])!=identity['own_parameter_id'] or
         hud.get('session')!=identity['session'] or hud.get('battle_serial')!=identity['battle_serial'] or
         hud.get('hwnd')!=window.get('hwnd') or type(window.get('hwnd')) is not int or window['hwnd']<=0 or
         type(window.get('pid')) is not int or window['pid']<=0):
@@ -121,7 +124,8 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
         (identity['session'],identity['battle_serial'],identity['source_sequence'],identity['source_game_clock'],identity['own_entity_id'])):
         raise ValueError('formal world/frame binding mismatch')
     living=[s for s in world.ships if s.own and s.alive]
-    if len(living)!=1 or living[0].entity_id!=identity['own_entity_id'] or own.get('alive') not in (True,1):
+    if (len(living)!=1 or living[0].entity_id!=identity['own_entity_id'] or own.get('alive') not in (True,1)
+            or living[0].parameter_id!=identity['own_parameter_id']):
         raise ValueError('living bound own ship required')
     secondary=staged.get('secondary_lock_authorized') is True
     pending=secondary and hud.get('secondary_restore_pending') is True
@@ -195,7 +199,7 @@ def validate_bound_plan(plan,args):
         raise ValueError('frozen formal navigation map changed')
     identity=plan.get('battle_identity') or {}
     if (not identity.get('session') or type(identity.get('battle_serial')) is not int or identity['battle_serial']<1 or
-        identity.get('own_parameter_id')!=OWN_PARAMETER or type(identity.get('own_entity_id')) is not int):
+        not supported_ship(identity.get('own_parameter_id')) or type(identity.get('own_entity_id')) is not int):
         raise ValueError('formal own/battle identity unavailable')
     ranges=plan.get('initial_weapon_range_observation') or {}
     proof=ranges.get('binding') or {};main=(ranges.get('ranges') or {}).get('main') or {}
@@ -207,7 +211,7 @@ def validate_bound_plan(plan,args):
         proof.get('capture_id')!=capture or proof.get('session')!=identity['session'] or
         proof.get('battle_serial')!=identity['battle_serial'] or proof.get('source_frame')!=identity.get('source_sequence') or
         proof.get('observed_at')!=identity.get('source_game_clock') or proof.get('build')!=BUILD or
-        proof.get('own_ui_id')!=identity['own_entity_id'] or proof.get('own_parameter_id')!=OWN_PARAMETER):
+        proof.get('own_ui_id')!=identity['own_entity_id'] or proof.get('own_parameter_id')!=identity['own_parameter_id']):
         raise ValueError('formal initial main weapon range proof or binding changed')
     limits=plan.get('consumable_limits')
     if not isinstance(limits,dict) or set(limits)!=set(consumable_profile_limits(ASYMMETRIC)):
@@ -220,7 +224,8 @@ def validate_bound_plan(plan,args):
             if (row.get('state')!=VALID_STATE or type(row.get('charges')) is not int or
                 limits[name]!=min(cap,row['charges']) or proof.get('capture_id')!=capture or
                 proof.get('context')!=[identity['session'],identity['battle_serial']] or proof.get('own_id')!=identity['own_entity_id'] or
-                proof.get('source_frame')!=identity.get('source_sequence') or proof.get('battle_binding')!=expected):
+                proof.get('source_frame')!=identity.get('source_sequence') or proof.get('battle_binding')!=expected or
+                proof.get('ship_parameter_id')!=identity['own_parameter_id']):
                 raise ValueError('formal consumable budget lacks initial dual-source binding: '+name)
         elif limits[name]!=0:raise ValueError('consumable budget without authorization')
     return public

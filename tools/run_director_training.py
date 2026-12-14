@@ -506,7 +506,8 @@ def observe_training_terminal(capture,context,plan,known_world):
         if limits.get('start_when')=='battle_active':limits.pop('start_when')
         result=classify_bound_battle_end(status,pause,frame,world,capture_id=capture,context=context,
             limits=limits,build=plan['build'],own_entity_id=known_world.own_id,
-            own_parameter_id=4074714928,map_name=(plan.get('battle_binding') or {}).get('mapName',MAP_NAME),
+            own_parameter_id=(plan.get('battle_identity') or {}).get('own_parameter_id',4074714928),
+            map_name=(plan.get('battle_binding') or {}).get('mapName',MAP_NAME),
             now_utc=now_utc,profile=plan.get('training_profile',SHORT),battle_binding=plan.get('battle_binding'))
     except Exception as error:
         return {'recognized':False,'state':'not_confirmed','reasons':['terminal evidence unavailable: '+str(error)]},frame
@@ -967,7 +968,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         actual_consumable_limits={k:min(plan['consumable_limits'][k],v) for k,v in observed_limits.items()}
                     active_start = time.monotonic()
                     scope = BoundedTrainingScope(capture_id=capture, session=context[0], battle_serial=context[1],
-                        build='13699633', own_parameter_id=4074714928, own_entity_id=frame['own_ship']['uiId'],
+                        build='13699633', own_parameter_id=plan['battle_identity']['own_parameter_id'] if formal else 4074714928,
+                        own_entity_id=frame['own_ship']['uiId'],
                         map_name=map_name, start_monotonic=active_start, duration_seconds=args.seconds,
                         allowed_actions=(() if args.helm_only else ('camera',))+ (('weapon_selection',) if args.torpedo_slot_trial else ()) +
                             (('torpedo_trial',) if args.torpedo_cycle_trial else ()) +

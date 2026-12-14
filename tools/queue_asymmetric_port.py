@@ -131,7 +131,13 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
             result.append((text,xy))
         return result
     def ship_label(t):
-        return re.fullmatch(r'(?:X|Ⅹ|10)?施里芬',t)
+        return re.fullmatch(r'(?:X|Ⅹ|10)?(?:施里芬|冯[·・]?祖克霍夫)',t)
+    if phase in ('open_modes','choose_asymmetric','choose_ship'):
+        from wows_autopilot.port_preparation import choice_point
+        region={'open_modes':(.53,0,.74,.115),'choose_asymmetric':(0,.21,1,.82),
+                'choose_ship':(0,.76,1,1)}[phase]
+        point=choice_point(phase,labels(region),width,height)
+        return (phase,client(point)) if point else ('unknown',None)
     def queue_buttons(rows):
         return [p for t,p in rows if t=='加入战斗' and .44*width<p[0]<.56*width and p[1]<.06*height]
     if phase=='survey':
@@ -299,7 +305,7 @@ def run(capture,source):
             used={}
         if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
             raise ValueError('stage changed, paused, or already entered battle')
-    flow=PortFlow.installed(source,report=stage)
+    flow=PortFlow.installed(source,report=stage,prepare=True)
     def header(sample):
         rect=header_region(sample,backend.binding,now=time.time(),build=flow.build)
         if rect is None:return None
@@ -372,6 +378,14 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     def before_press():
                         check()
                         flow.recheck(action)
+                if kind=='close_survey':
+                    if flow is None:raise RuntimeError('missing survey confirmation')
+                    io.key_pulse('escape',duration=.06,before_press=before_press)
+                    previous=None;time.sleep(.5);continue
+                if kind in ('open_modes','choose_asymmetric','choose_ship'):
+                    if not staged_return or flow is None:raise RuntimeError('unbound port preparation')
+                    io.click(point,before_press=before_press)
+                    previous=None;time.sleep(.6);continue
                 if kind in ('close_results','close_daily'):
                     if flow is None or returned:
                         raise RuntimeError('unverified or duplicate return request')

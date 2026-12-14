@@ -12,6 +12,6 @@ if (!$UpdaterOnly) {
 }
 $pin = Join-Path $PSScriptRoot 'channel.json'
 $refs = @('System.Web.Extensions','System.Windows.Forms','System.Drawing','System.IO.Compression','System.IO.Compression.FileSystem') | ForEach-Object { "/reference:$_.dll" }
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /nowarn:0649 "/out:$Output" @refs @bundle "/resource:$pin,channel" "$PSScriptRoot\Main.cs" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\Channel.cs" "$PSScriptRoot\Delta.cs"
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /nowarn:0649 "/out:$Output" @refs @bundle "/resource:$pin,channel" "$PSScriptRoot\Main.cs" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\Channel.cs" "$PSScriptRoot\Delta.cs" "$PSScriptRoot\TaskPanel.cs"
 if ($LASTEXITCODE) { throw 'Installer compilation failed' }
 if (!$UpdaterOnly) { Get-FileHash -LiteralPath $Output | Format-List }

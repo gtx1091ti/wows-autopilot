@@ -52,6 +52,19 @@ class AutoHudReadinessTests(unittest.TestCase):
             'own_entity_id':frame['own_ship']['uiId'],'own_parameter_id':4074714928,
             'hwnd':binding.hwnd,'pid':binding.pid,'executable':binding.executable}
 
+    def test_supported_special_ship_has_distinct_hud_identity(self):
+        from dataclasses import asdict
+        from tools.prepare_asymmetric_battle import staged_hud
+        plan,frame,window,now=self.fixture(formal=True)
+        del plan['battle_binding'],plan['battle_identity']
+        frame['components']['global']['battleInfo'][0]['data'].update(battleType='EventBattle',
+            battleTypeGameParamsId=4266503088,scenario='asymm_3point_coop',
+            mapName='IDS_SPACES/23_SHARDS',isReplayPlaying=False)
+        frame['own_ship']['parameter_binding']['parameter_id']=3319740208
+        self.assertEqual(staged_hud(plan,frame,asdict(window),now)['marker']['own_parameter_id'],3319740208)
+        frame['own_ship']['parameter_binding']['parameter_id']=3330225968
+        self.assertFalse(staged_hud(plan,frame,asdict(window),now)['ready'])
+
     def test_staged_formal_hud_can_bind_without_an_existing_battle_identity(self):
         from dataclasses import asdict
         from tools.prepare_asymmetric_battle import staged_hud

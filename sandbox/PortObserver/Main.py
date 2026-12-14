@@ -140,6 +140,19 @@ def sample(hub, cc, terminal=False):
                 if name == 'battleType' and part.selected is False:
                     continue
                 row = extract(part, keys)
+                if name == 'surveyData':
+                    # Match only the known post-battle dialog. Never persist
+                    # its question text, possible answers or selected answer.
+                    row['satisfaction_prompt'] = False
+                    try:
+                        question = part.question
+                        if isinstance(question, str) and not isinstance(question, unicode):
+                            question = question.decode('utf-8')
+                        if isinstance(question, (str, unicode)) and len(question) <= 128:
+                            row['satisfaction_prompt'] = (
+                                u''.join(question.split()).rstrip(u'？?') == u'您对刚刚进行的这场战斗满意度如何')
+                    except Exception:
+                        pass
                 if name == 'loginProgress':
                     # A numeric 0/1 compares equal to False/True in Python.
                     # Never suppress a later typed login change as a duplicate.

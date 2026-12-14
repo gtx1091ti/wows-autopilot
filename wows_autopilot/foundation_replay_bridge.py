@@ -338,7 +338,7 @@ class FoundationReplayBridge:
                 range_provenance['roles'][name]=role
             main_range=self._last_weapon_ranges.get('main',16.)
             secondary_range=self._last_weapon_ranges.get('secondary',12.5)
-        packet={'schema':1,'build':'13699633','ownParameterId':4074714928,'units':'km_degrees_knots_game_seconds',
+        packet={'schema':1,'build':'13699633','ownParameterId':own.parameter_id,'units':'km_degrees_knots_game_seconds',
             'battleId':context,'sequence':world.sequence,'gameClock':clock,
             'map':{'frame':'centered_east_north_km','calibrationId':world.map_name+f'/{width}/{height}','widthKm':width,'heightKm':height},
             'own':{'x':motion.x-width/2,'n':motion.north-height/2,'h':motion.heading_deg%360,'speed':motion.speed_knots,

@@ -1,5 +1,6 @@
 """Read-only interpretation of the PortObserver snapshot. Never authorizes input."""
 from math import isfinite
+from .ship_identity import supported_ship
 
 
 def _number(value):
@@ -44,6 +45,19 @@ def _one(fields, name, *, selected=False):
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         return {}
     return rows[0]
+
+
+def known_survey(snapshot):
+    """Only a frontmost unanswered satisfaction survey, with no other input owner."""
+    if snapshot.get('in_battle') is not False:return False
+    fields=snapshot['changes'][-1]['fields']
+    survey=_one(fields,'surveyData')
+    web=fields.get('webBrowserGlobalState') or {}
+    return (survey.get('satisfaction_prompt') is True and survey.get('answered') is False
+            and (_one(fields,'windowManager').get('windows') or {}).get('top')=='InGameSurveyWindow'
+            and _one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is False
+            and isinstance(web,dict) and web.get('state')=='empty' and web.get('count')==0
+            and (verified_routes(snapshot,port=True) or verified_routes(snapshot,port=False)))
 
 
 def disconnect_since(snapshot, seq):
@@ -169,7 +183,7 @@ def inspect_port(snapshot, *, session, now, build):
         return outcome('unknown', 'no_unique_selection')
     if type(info['ship_id']) is not int or type(info['mode_id']) is not int:
         return outcome('unknown', 'ids_unreadable')
-    if info['ship_id'] != 4074714928 or info['mode_id'] != 4266503088 or mode.get('type') != 'EventBattle':
+    if not supported_ship(info['ship_id']) or info['mode_id'] != 4266503088 or mode.get('type') != 'EventBattle':
         return outcome('other_selection', 'unmatched_observed_pair')
     if type(reasons) is not int or reasons < 0 or type(mode.get('status')) is not int:
         return outcome('unknown', 'availability_unreadable')

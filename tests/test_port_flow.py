@@ -85,7 +85,7 @@ class FlowTests(unittest.TestCase):
             phases.append(self.flow.read()[1]['phase'])
             label=PortFlow.queue_label(self.source,json.loads(self.flow.task.read_bytes()),clock=lambda:self.now)
             self.assertEqual(label,'等待关闭模式选择页' if show else
-                             '等待选择施里芬和非对称战斗' if mode=='CooperativeBattle' else None)
+                             '等待选择施里芬或冯·祖克霍夫和非对称战斗' if mode=='CooperativeBattle' else None)
             self.assertEqual(self.flow.observe(self.visual,staged_return=True,header=header),WAIT)
             if seq in (592,738):
                 # Replay an independent heartbeat on the unchanged open dock.

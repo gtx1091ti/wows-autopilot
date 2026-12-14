@@ -17,6 +17,16 @@ function packet(clock=100,sequence=1,battleId='offline-1'){
 let checks=0;const check=f=>{f();checks++;};
 check(()=>{
   const a=new DecisionFoundation(model,catalog),p=packet();
+  p.ownParameterId=3319740208;
+  a.prepare(p,100);
+  assert.throws(()=>a.prepare(packet(101,2),101),/identity changed/);
+  assert.equal(a.sequence,1);
+  a.prepare(packet(101,2,'new-battle'),101);
+  const npc=packet(102,3,'bots');npc.ownParameterId=3330225968;
+  assert.throws(()=>a.prepare(npc,102),/identity mismatch/);
+});
+check(()=>{
+  const a=new DecisionFoundation(model,catalog),p=packet();
   Object.assign(p.visibleEnemies[0],{hpAbsolute:100000,maxHpObserved:125000,healthFraction:.8});
   const r=a.prepare(p,100);
   assert.equal(r.strategy.threatAssessments[0].damage.targetHealth,100000);

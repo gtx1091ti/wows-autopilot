@@ -3,15 +3,16 @@ from datetime import datetime, timezone
 import json
 import time
 
-from .port_observation import disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes
+from .port_observation import disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes, known_survey
 from .port_button import solo_dock
+from .port_preparation import preparation_step
 
 
 WAIT = ('unknown', None)
 
 
 class PortFlow:
-    def __init__(self, source, *, clock=time.time, report=None):
+    def __init__(self, source, *, clock=time.time, report=None, prepare=False):
         self.path = source.parent/'PortObserver'/'port-observation.json'
         self.task = source.parent/'AutoTask'/'auto-task.json'
         self.clock = clock
@@ -23,6 +24,10 @@ class PortFlow:
         self.last_seq = 0
         self.pending = None
         self.survey_request = None
+        self.survey_escape = None
+        self.prepare = prepare
+        self.prepared = set()
+        self.opened_modes = None
         self.returned = False
         self.last_report = None
 
@@ -48,7 +53,7 @@ class PortFlow:
             if row['phase']=='offline':return '等待重新连接'
             if row['reason']=='mode_chooser':return '等待关闭模式选择页'
             if row['reason'] in ('preview_route','outside_main_dock'):return '等待返回港口主页'
-            if row['phase']=='other_selection':return '等待选择施里芬和非对称战斗'
+            if row['phase']=='other_selection':return '等待选择施里芬或冯·祖克霍夫和非对称战斗'
             if row.get('phase')!='transition':return None
             return {'matchmaking_route':'正在匹配','between_routes':'等待页面切换',
                     'awaiting_window_change':'等待页面切换','battle_loading':'正在加载战斗',
@@ -137,10 +142,22 @@ class PortFlow:
                 self.previous=None
                 return WAIT
             self.survey_request=None
+        if self.survey_escape is not None:
+            seq,serial,issued=self.survey_escape
+            if sample.get('battle_serial')!=serial or disconnect_since(sample,seq):
+                raise RuntimeError('port context changed after survey escape')
+            if sample['seq']<=seq or (row['reason'] in ('surveyData','survey_unknown') and sample['at']<issued+2.):
+                self.previous=None
+                return WAIT
+        step=None
+        if self.prepare and staged_return and not return_only:
+            step=preparation_step(sample,row,self.opened_modes)
         signature = self.signature(row),sample.get('battle_serial')
+        if step:
+            signature += (sample['changes'][-1]['seq'],step)
         previous = self.previous
         self.previous = signature,sample['seq']
-        if phase in ('loading','transition','offline','overlay','other_selection'):
+        if not step and phase in ('loading','transition','offline','overlay','other_selection'):
             return WAIT
         if phase in ('port_candidate','daily_rewards') and 'active_ship' not in row:
             return WAIT
@@ -148,12 +165,19 @@ class PortFlow:
             return WAIT
         if previous[1]==sample['seq']:
             return None  # Repeated read of the same heartbeat. Not another observation.
-        if row['reason'] in ('surveyData','survey_unknown'):
+        if step:
+            if step in self.prepared:return WAIT
+            action=visual(step)
+            if action[0]!=step or action[1] is None:return WAIT
+        elif row['reason'] in ('surveyData','survey_unknown'):
             # A visible return button can belong to the page behind a survey.
             # No background action until the client reports the layer gone.
-            action=visual('survey')
-            if action[0]!='dismiss_survey' or action[1] is None:
-                return WAIT
+            if self.survey_escape is None and row['reason']=='surveyData' and known_survey(sample):
+                action=('close_survey',None)
+            else:
+                action=visual('survey')
+                if action[0]!='dismiss_survey' or action[1] is None:
+                    return WAIT
         elif ((return_only and idle_close or staged_return) and not self.returned
                 and self._can_return(sample,phase)):
             action=('close_results' if phase=='results' else 'close_daily',None)
@@ -195,8 +219,16 @@ class PortFlow:
 
     def recheck(self, action):
         current = self.read()
-        if current is None or self.accepted != ((self.signature(current[1]),current[0].get('battle_serial')),action):
+        if current is None:raise RuntimeError('port state changed before action')
+        signature=self.signature(current[1]),current[0].get('battle_serial')
+        if action[0] in ('open_modes','choose_asymmetric','choose_ship'):
+            step=preparation_step(*current,self.opened_modes)
+            if not self.prepare or step!=action[0]:raise RuntimeError('port state changed before preparation')
+            signature+=(current[0]['changes'][-1]['seq'],step)
+        if self.accepted != (signature,action):
             raise RuntimeError('port state changed before action')
+        if action[0]=='close_survey' and not known_survey(current[0]):
+            raise RuntimeError('survey changed before close')
         if action[0] in ('close_results','close_daily') and not self._can_return(current[0],current[1]['phase']):
             raise RuntimeError('return state changed before close')
         if action[0]=='queue_header' and not solo_dock(current[0]):
@@ -205,6 +237,16 @@ class PortFlow:
 
     def guard(self, action):
         current=self.recheck(action)
+        if action[0]=='close_survey':
+            if self.survey_escape is not None:raise RuntimeError('duplicate survey close')
+            self.survey_escape=current[0]['seq'],current[0].get('battle_serial'),self.clock()
+            self.previous=None
+        if action[0] in ('open_modes','choose_asymmetric','choose_ship'):
+            if action[0] in self.prepared:raise RuntimeError('duplicate preparation request')
+            self.prepared.add(action[0])
+            if action[0]=='open_modes':
+                self.opened_modes=(current[0]['seq'],current[1]['ship_id'],current[1]['mode_id'])
+            self.previous=None
         if action[0]=='dismiss_survey':
             self.survey_request=current[0]['seq'],current[0].get('battle_serial')
             self.previous=None

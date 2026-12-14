@@ -198,6 +198,16 @@ class PortObserverTests(unittest.TestCase):
         self.assertEqual(current['ui_incidents'],restored['ui_incidents'])
         self.assertEqual(len(current['changes']),1)
 
+    def test_only_the_known_survey_boolean_leaves_the_client(self):
+        for question,expected in [('您对刚刚进行的这场战斗满意度如何？',True),
+                                  ('您对刚刚进行的这场战斗满意度如何？ 额外内容',False),
+                                  ('private',False),(None,False)]:
+            self.groups['surveyData']=[{4:NS(type=1,answered=False,question=question,answers=['private'])}]
+            data=self.mod['sample'](self.hub,self.cc)
+            self.assertIs(data['surveyData']['rows'][0]['satisfaction_prompt'],expected)
+            self.assertNotIn('private',str(data))
+            self.assertNotIn('满意度',str(data))
+
     def test_survey_entity_is_not_a_visible_window_or_proof_of_dismissal(self):
         def update(top,rows):
             self.clock+=1

@@ -1,0 +1,149 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+internal sealed class TaskPanel : Form {
+    readonly string root, folder, config;
+    readonly Label mode, status;
+    readonly Button toggle, save, start, stop;
+    readonly NumericUpDown count;
+    readonly CheckBox login, guard, exit;
+    readonly Timer timer = new Timer {Interval=800};
+    bool external;
+    static readonly JavaScriptSerializer Json=new JavaScriptSerializer {MaxJsonLength=65536};
+    static double Now() {return (DateTime.UtcNow-new DateTime(1970,1,1)).TotalSeconds;}
+    static Dictionary<string,object> Read(string path) {
+        using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+            if(f.Length>65536)throw new InvalidDataException("控制文件过大");
+            using(var reader=new StreamReader(f,Encoding.UTF8))
+                return Json.Deserialize<Dictionary<string,object>>(reader.ReadToEnd());
+        }
+    }
+    internal static void Store(string file,object value) {
+        string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            File.WriteAllText(temp,Json.Serialize(value),new UTF8Encoding(false));
+            if(File.Exists(file))File.Replace(temp,file,null);
+            else File.Move(temp,file);
+        } finally {if(File.Exists(temp))File.Delete(temp);}
+    }
+    T Put<T>(T item,int x,int y,int w,int h) where T:Control {
+        item.Bounds=new Rectangle(x,y,w,h);
+        Controls.Add(item);
+        return item;
+    }
+    internal static bool IsExternal(string game) {
+        string path=Path.Combine(game,"bin",Channel.Build.ToString(),@"res_mods\PnFMods\AutoTask\control-mode.json");
+        return File.Exists(path) && (string)Read(path)["mode"]=="external";
+    }
+    internal TaskPanel(string game) {
+        if(Setup.Client(game)!=Channel.Build)throw new IOException("游戏版本不匹配");
+        root=Path.Combine(game,"WoWSAutopilot");
+        folder=Path.Combine(game,"bin",Channel.Build.ToString(),@"res_mods\PnFMods\AutoTask");
+        config=Path.Combine(folder,"external-task.json");
+        if(!File.Exists(Path.Combine(root,"solver.py")) ||
+           !File.ReadAllText(Path.Combine(root,"solver.py")).Contains("--control-mode"))
+            throw new IOException("请先安装支持局外控制的版本。");
+        external=IsExternal(game);
+        Text="WoWS Autopilot  ·  任务控制";
+        Font=new Font("Microsoft YaHei UI",10);
+        ClientSize=new Size(536,368);
+        BackColor=Color.FromArgb(244,248,250);
+        FormBorderStyle=FormBorderStyle.FixedDialog;
+        StartPosition=FormStartPosition.CenterParent;
+        AutoScaleDimensions=new SizeF(96,96);
+        AutoScaleMode=AutoScaleMode.Dpi;
+        MinimizeBox=MaximizeBox=false;
+        mode=Put(new Label{ForeColor=Color.FromArgb(15,36,56)},24,23,290,28);
+        toggle=Put(new Button(),330,14,180,37);
+        Put(new Label{Text="切换入口前请退出游戏。局外模式不注册港口按钮，仍需状态模组。",
+            ForeColor=Color.SlateGray},24,62,488,46);
+        Put(new Label{Text="局数（0 为不限）"},24,115,162,30);
+        count=Put(new NumericUpDown{Minimum=0,Maximum=999,Value=1},190,111,97,32);
+        guard=Put(new CheckBox{Text="保持游戏前台",Checked=true},326,110,180,30);
+        login=Put(new CheckBox{Text="登录游戏后自动开始"},24,154,254,30);
+        exit=Put(new CheckBox{Text="完成后退出游戏"},326,154,180,30);
+        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},24,208,480,69);
+        save=Put(new Button{Text="保存设置"},24,299,145,42);
+        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},193,299,149,42);
+        stop=Put(new Button{Text="停止任务"},365,299,145,42);
+        if(File.Exists(config)){
+            var s=Read(config);
+            count.Value=Convert.ToInt32(s["count"]); guard.Checked=(bool)s["guard"];
+            login.Checked=(bool)s["login_start"];exit.Checked=(bool)s["exit_when_done"];
+        }
+        toggle.Click+=(s,e)=>ChangeMode();
+        save.Click+=(s,e)=>Send("save");
+        start.Click+=(s,e)=>Send("start");
+        stop.Click+=(s,e)=>Send("stop");
+        timer.Tick+=(s,e)=>RefreshState();
+        FormClosed+=(s,e)=>timer.Dispose();
+        RefreshState();timer.Start();
+    }
+    Dictionary<string,object> Live(out bool running,out string text) {
+        var s=Read(Path.Combine(folder,"auto-task.json"));
+        var card=Read(Path.Combine(folder,"auto-task-daemon.json"));
+        double at=Now();
+        if((int)s["schema"]!=3 || (string)s["control_mode"]!="external" ||
+           String.IsNullOrEmpty(s["session"] as string) || Math.Abs(at-Convert.ToDouble(s["at"]))>6 ||
+           Math.Abs(at-Convert.ToDouble(card["at"]))>6)
+            throw new InvalidOperationException("游戏状态尚未更新");
+        running=(bool)card["running"]; text=card["status"] as string;
+        return s;
+    }
+    void RefreshState() {
+        mode.Text=external?"当前入口    局外控制":"当前入口    游戏内控制";
+        toggle.Text=external?"切换到游戏内":"切换到局外";
+        count.Enabled=guard.Enabled=login.Enabled=exit.Enabled=save.Enabled=external;
+        start.Enabled=stop.Enabled=false;
+        if(!external){status.Text="当前通过港口的「自动任务」设置。两种入口的设置独立保存。";return;}
+        try{
+            bool running; string text;
+            var state=Live(out running,out text);
+            status.Text=text;stop.Enabled=running;
+            start.Enabled=!running && !(bool)state["in_battle"];
+        } catch(Exception){status.Text="等待游戏和任务服务就绪。可以先保存设置。";}
+    }
+    void ChangeMode() {
+        try {
+            if(Process.GetProcessesByName("WorldOfWarships64").Length>0)
+                throw new InvalidOperationException("请先退出游戏，切换入口后再打开游戏。");
+            string next=external?"internal":"external";
+            var info=new ProcessStartInfo(Path.Combine(root,@".venv-runtime\Scripts\python.exe"),
+                                           "-B solver.py --control-mode "+next);
+            info.UseShellExecute=false;info.CreateNoWindow=true;info.WorkingDirectory=root;
+            using(var p=Process.Start(info)){
+                p.WaitForExit();
+                if(p.ExitCode!=0 || (string)Read(Path.Combine(folder,"control-mode.json"))["mode"]!=next)
+                    throw new IOException("入口切换失败，请检查安装和港口配置文件。");
+            }
+            external=!external;
+            RefreshState();
+        } catch(Exception ex){MessageBox.Show(this,ex.Message,"切换入口");}
+    }
+    void Send(string action) {
+        try{
+            if(!external || (string)Read(Path.Combine(folder,"control-mode.json"))["mode"]!="external")
+                throw new InvalidOperationException("请先切换到局外控制");
+            string session=null;int seq=0;
+            if(action!="save"){
+                bool active;string text;
+                var state=Live(out active,out text);
+                if(action=="start" && (active || (bool)state["in_battle"]))
+                    throw new InvalidOperationException("请在任务空闲、游戏位于港口时开始");
+                session=(string)state["session"];seq=(int)state["battle_seq"];
+            }
+            Store(config,new {schema=1,count=(int)count.Value,guard=guard.Checked,
+                login_start=login.Checked,exit_when_done=exit.Checked,action,session,battle_seq=seq,at=Now()});
+            if(action=="start"){
+                var owner=Owner;Close();
+                if(owner!=null)owner.WindowState=FormWindowState.Minimized;
+            } else if(action=="save")MessageBox.Show(this,"局外设置已保存。","任务控制");
+        }catch(Exception ex){MessageBox.Show(this,ex.Message,"任务控制");}
+    }
+}

@@ -45,7 +45,7 @@ REASONS['build_maneuver_speed_in_feasible_firing_sector']='在可用攻击舷侧
 @lru_cache(maxsize=1)
 def ship_names():
     index=json.loads((Path(__file__).resolve().parents[1]/'assets/parameters/13699633/ship-index.json').read_text(encoding='utf8'))
-    aliases={'PGSB210_Schlieffen':'施里芬','PJSB018_Yamato_1944':'大和',
+    aliases={'PGSB210_Schlieffen':'施里芬','PGSB930_Pinata_Schliefen':'冯·祖克霍夫','PJSB018_Yamato_1944':'大和',
         'PASC020_Des_Moines_1948':'得梅因','PJSD012_Shimakaze_1943':'岛风'}
     return {int(k):aliases.get(v['parameter_name'],v['parameter_name']) for k,v in index.items()}
 

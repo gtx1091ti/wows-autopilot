@@ -7,6 +7,7 @@ from copy import deepcopy
 from functools import lru_cache
 import json
 from math import hypot
+from .ship_identity import supported_ship
 from pathlib import Path
 
 from .world_state import component_rows, number
@@ -142,7 +143,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
     if ((frame.get('session'),frame.get('battle_serial'),frame.get('sequence'),frame.get('game_clock')) !=
             (world.source_session,world.battle_serial,world.sequence,world.game_clock) or
             str(frame.get('game_version','')).split(',')[-1]!='13699633' or
-            (own.get('parameter_binding') or {}).get('parameter_id')!=4074714928 or own.get('uiId')!=world.own_id):
+            not supported_ship((own.get('parameter_binding') or {}).get('parameter_id')) or own.get('uiId')!=world.own_id):
         return unavailable('own_consumable_context_or_build_mismatch')
     if (not number(now_game) or not 0<=now_game-world.game_clock<=.75 or
             not number(world.age_seconds) or not 0<=world.age_seconds<=.75):
@@ -200,7 +201,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
             return unavailable('repair_pool_or_per_use_amount_unavailable')
     trigger=consumable_trigger(world,frame,name)
     ready=state==0 and charges>0 and ui['isLocked'] is False
-    binding={'schema':1,'build':'13699633','ship_parameter_id':4074714928,
+    binding={'schema':1,'build':'13699633','ship_parameter_id':own['parameter_binding']['parameter_id'],
         'capture_id':(frame.get('probe_sampling',{}).get('capture_limits') or {}).get('id'),
         'context':[world.source_session,world.battle_serial],'own_id':world.own_id,
         'battle_identity':{key:info[0].get(key) for key in _BATTLE_IDENTITY_FIELDS},

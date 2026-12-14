@@ -161,6 +161,24 @@ class AsymmetricPlanTests(unittest.TestCase):
         self.assertEqual(plan['stage'],'battle_bound')
         with self.assertRaisesRegex(ValueError,'director_asymmetric_authorized'):contract.validate_bound_plan(plan,self.args())
 
+    def test_zuckerhoff_uses_its_own_identity_through_formal_binding(self):
+        from dataclasses import replace
+        from wows_autopilot.ship_identity import VON_ZUCKERHOFF as alias
+        f=self.fixture()
+        own=f.frame['own_ship']
+        own['parameter_binding']['parameter_id']=alias
+        own['weapon_ranges']['own_parameter_id']=alias
+        f.hud['own_parameter_id']=alias
+        f.world=replace(f.world,ships=tuple(replace(s,parameter_id=alias) if s.own else s for s in f.world.ships))
+        plan=self.bind(f)
+        self.assertEqual(plan['battle_identity']['own_parameter_id'],alias)
+        self.assertEqual(plan['initial_weapon_range_observation']['binding']['own_parameter_id'],alias)
+        contract.validate_bound_plan(plan,self.args())
+        contract.validate_asymmetric_frame(f.frame,plan,now_utc=f.now)
+        own['parameter_binding']['parameter_id']=4074714928
+        with self.assertRaisesRegex(ValueError,'own binding changed'):
+            contract.validate_asymmetric_frame(f.frame,plan,now_utc=f.now)
+
     def test_formal_binding_requires_initial_main_range_and_preserves_exact_proof(self):
         f=self.fixture();plan=self.bind(f)
         self.assertEqual(plan['initial_weapon_range_observation']['main_range_km'],19.806)

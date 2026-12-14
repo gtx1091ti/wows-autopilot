@@ -47,7 +47,10 @@ class DecisionFoundation{
   prepare(packet,now){
     finite(now,'now');if(packet.schema!==1||String(packet.build)!==String(this.catalog.build))throw Error('packet schema/build mismatch');
     if(typeof packet.battleId!=='string'||!packet.battleId)throw Error('battle identity required');
-    if(packet.ownParameterId!==4074714928)throw Error('own Schlieffen model identity mismatch');
+    if(packet.ownParameterId!==4074714928 && packet.ownParameterId!==3319740208)
+      throw Error('own Schlieffen model identity mismatch');
+    if(this.context===packet.battleId && this.ownParameterId!==packet.ownParameterId)
+      throw Error('own ship identity changed within battle');
     if(!Number.isInteger(packet.sequence)||packet.sequence<0)throw Error('ordered sequence required');
     const clock=finite(packet.gameClock,'game clock');
     if(now-clock<0||now-clock>.75)throw Error('observation expired or future');
@@ -140,7 +143,7 @@ class DecisionFoundation{
     decision.strategy.target=decision.combo.target;
     decision.strategy.destination=packet.navigationObjective||null;
     decision.strategy.goalOwner='strategy';decision.strategy.tacticalFeasibilityConsidered=true;
-    this.context=packet.battleId;this.sequence=packet.sequence;this.lastClock=clock;this.memory=memory;this.planner=planner;this.mapSignature=mapSignature;
+    this.context=packet.battleId;this.ownParameterId=packet.ownParameterId;this.sequence=packet.sequence;this.lastClock=clock;this.memory=memory;this.planner=planner;this.mapSignature=mapSignature;
     const selected=enemies.find(e=>e.id===decision.combo.target&&e.visible&&e.active);
     const observedSectorFits=selected?inCommittedSector(signed(bearing(own,selected)-own.h),decision.combo.side):null;
     const trainedOnPrincipal=!!selected&&selected.id===decision.strategy.engagementLine?.principalTargetId&&

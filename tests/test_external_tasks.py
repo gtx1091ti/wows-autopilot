@@ -1,0 +1,98 @@
+"""No desktop. Temporary mod layouts and synthetic game heartbeats only."""
+import datetime
+import json
+from pathlib import Path
+import runpy
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import Mock,patch
+
+import solver
+from tools.audit_port_mods import scan
+
+
+class ExternalTasks(unittest.TestCase):
+    def setUp(self):
+        folder=TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base=Path(folder.name)/'res_mods'
+        self.settings=self.base/'gui/uss_settings.xml'
+        self.folder=self.base/'PnFMods/AutoTask'
+        self.now=datetime.datetime(2026,12,14)
+
+    def install(self,mode):
+        with patch.object(solver,'ROOT',Path(self.base.parent)/'solver'):
+            import shutil
+            for name in ('AutoTask','PortObserver','TelemetryProbe'):
+                target=solver.ROOT/'sandbox'/name
+                if not target.exists():
+                    shutil.copytree(Path(__file__).resolve().parents[1]/'sandbox'/name,target)
+            solver.install_mod_files(self.base,control_mode=mode)
+
+    def test_external_never_creates_shared_settings_and_repair_preserves_mode(self):
+        self.install('external')
+        self.install(None)
+        self.assertFalse(self.settings.exists())
+        self.assertFalse((self.base/'gui/unbound/mods/AutoTask/port.xml').exists())
+        self.assertEqual(scan(self.base)['findings'],[])
+
+    def test_toggle_preserves_unrelated_mod_files_and_detects_real_class_conflicts(self):
+        xml=self.base/'gui/unbound/mods/other/panel.xml'
+        xml.parent.mkdir(parents=True)
+        xml.write_bytes(b'<ui><block className="PortSwitcher"/></ui>')
+        before=b'\xef\xbb\xbf<uss_settings.xml><!-- other -->\r\n<mods><xmlfile>../unbound/mods/other/panel.xml</xmlfile></mods></uss_settings.xml>'
+        self.settings.write_bytes(before)
+        (self.base/'PnFModsLoader.py').write_bytes(b'existing')
+        self.install('internal')
+        self.install(None)
+        self.assertEqual(self.settings.read_bytes().count(b'AutoTask/port.xml'),1)
+        self.assertEqual(scan(self.base)['findings'][0]['classes'],['PortSwitcher'])
+        self.install('external')
+        self.assertEqual(self.settings.read_bytes(),before)
+        self.assertFalse((self.base/'gui/unbound/mods/AutoTask/port.xml').exists())
+        self.assertFalse((self.base/'gui/unbound/flash/AutoTaskPort.swf').exists())
+        self.assertEqual(scan(self.base)['findings'][0]['level'],'info')
+        self.assertEqual((self.base/'PnFModsLoader.py').read_bytes(),b'existing')
+        self.install('internal')
+        self.assertEqual(solver.installed_mode(self.base),'internal')
+        self.assertEqual(self.settings.read_bytes().count(b'AutoTaskPort.swf'),1)
+
+    def load(self):
+        self.install('external')
+        self.ui=Mock()
+        self.hub=Mock()
+        utils=NS(getModDir=lambda:str(self.folder),isFile=lambda p:Path(p).is_file(),
+            jsonEncode=json.dumps,jsonDecode=json.loads,timeNowUTC=lambda:self.now,
+            getTimeFromGameStart=lambda:(self.now-datetime.datetime(2026,12,14)).total_seconds())
+        return runpy.run_path(str(self.folder/'Main.py'),init_globals=dict(utils=utils,ui=self.ui,
+            constants=NS(UiComponents=NS()),dataHub=self.hub,events=NS(),
+            callbacks=NS(perTick=lambda fn:1)))['instance']
+
+    def test_external_commands_use_current_session_once_and_never_require_gui(self):
+        mod=self.load()
+        def update(action,**extra):
+            request=dict(schema=1,guard=True,login_start=False,exit_when_done=False,count=3,
+                         session=mod.session,battle_seq=mod.battle_seq,action=action,
+                         at=(self.now-datetime.datetime(1970,1,1)).total_seconds())
+            request.update(extra)
+            (self.folder/'external-task.json').write_text(json.dumps(request))
+            return pulse()
+        def pulse():
+            self.now+=datetime.timedelta(seconds=2)
+            mod.tick()
+            return json.loads((self.folder/'auto-task.json').read_bytes())
+        self.assertEqual(update('start',session='previous')['run_token'],0)
+        self.assertEqual(update('start',at=0)['run_token'],0)
+        self.assertEqual(update('start',battle_seq=1)['run_token'],0)
+        self.assertEqual(update('start')['run_token'],1)
+        self.assertEqual(pulse()['run_token'],1)
+        mod.battle_shown()
+        self.assertEqual(update('start')['run_token'],1)
+        self.assertEqual(update('stop')['halt_token'],1)
+        mod.battle_quit()
+        final=pulse()
+        self.assertEqual((final['control_mode'],final['battle_seq'],final['count']),('external',1,3))
+        self.assertFalse(final['in_battle'])
+        self.hub.getSingleEntity.assert_not_called()
+        self.ui.createUiElement.assert_not_called()

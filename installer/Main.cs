@@ -9,9 +9,10 @@ using System.Windows.Forms;
 internal class MainWindow : Form {
     readonly Color navy=Color.FromArgb(15,36,56), teal=Color.FromArgb(0,111,109);
     TextBox location;
+    ComboBox entry;
     Label detail, status;
     ProgressBar progress;
-    Button install,update,repair,browse,board,replay;
+    Button install,update,repair,browse,board,replay,tasks;
     bool busy;
 
     Label Caption(Control parent,string text,int x,int y,int w,int h,float size,Color color,bool bold=false) {
@@ -44,7 +45,13 @@ internal class MainWindow : Form {
         Caption(top,"WoWS Autopilot",32,12,440,51,22,Color.White,true);
         Caption(top,"战舰世界    /    安装与更新",35,62,420,28,10,Color.FromArgb(165,202,213));
         Caption(top,"v"+Channel.VersionText,580,30,85,34,11,Color.FromArgb(114,226,209),true);
-        Caption(this,"游戏安装目录",34,122,330,32,11,navy,true);
+        Caption(this,"游戏安装目录",34,122,210,32,11,navy,true);
+        Caption(this,"任务入口",374,122,90,32,10,navy);
+        entry=new ComboBox {Bounds=new Rectangle(462,123,193,30),DropDownStyle=ComboBoxStyle.DropDownList,
+            Font=new Font("Microsoft YaHei UI",10)};
+        entry.Items.AddRange(new object[]{"沿用设置（默认局内）","游戏内控制","局外控制"});
+        entry.SelectedIndex=0;
+        Controls.Add(entry);
         location=new TextBox {Bounds=new Rectangle(36,164,515,31),Font=new Font("Segoe UI",12)};
         Controls.Add(location);
         location.TextChanged+=(s,e)=>RefreshInfo();
@@ -55,10 +62,11 @@ internal class MainWindow : Form {
         repair=ActionButton("修复或迁移",457,243,200,48,()=>Apply("repair"));
         progress=new ProgressBar {Bounds=new Rectangle(36,317,620,7)};
         Controls.Add(progress);
-        status=Caption(this,"首次安装将启用当前用户的登录值守，完成后可直接在港口开启任务。",35,329,625,47,9.5f,navy);
+        status=Caption(this,"首次安装将启用当前用户的登录值守。使用港口界面模组时建议选局外控制。",35,329,625,47,9.5f,navy);
         board=ActionButton("打开沙盘",35,398,135,37,()=>Process.Start("http://127.0.0.1:8766/"));
         replay=ActionButton("回放文件夹",181,398,135,37,OpenReplays);
-        Caption(this,"更新来源    Microsoft OneDrive",439,398,222,37,9,Color.SlateGray);
+        tasks=ActionButton("任务控制",327,398,135,37,OpenTasks);
+        Caption(this,"Microsoft OneDrive",494,398,164,37,9,Color.SlateGray);
         Shown+=async (s,e)=>{
             try {
                 string[] args=Environment.GetCommandLineArgs();
@@ -77,14 +85,20 @@ internal class MainWindow : Form {
             detail.Text=version==0?"请选择包含 bin 的游戏目录":"客户端  "+version+"     ·     "+(local==""?"尚未安装":"已安装  v"+local);
             repair.Enabled=!busy && version>0;
             replay.Enabled=version>0;
+            tasks.Enabled=!busy && version==Channel.Build && local!="";
             install.Enabled=!busy && version>0;
             update.Enabled=!busy && version>0;
-        } catch(Exception) {detail.Text="请检查目录权限和路径";}
+        } catch(Exception) {tasks.Enabled=false;detail.Text="请检查目录权限和路径";}
     }
     void Choose() {
         using(var picker=new FolderBrowserDialog {Description="选择游戏根目录",ShowNewFolderButton=false}) {
             if(picker.ShowDialog()==DialogResult.OK) location.Text=picker.SelectedPath;
         }
+    }
+    void OpenTasks() {
+        try {
+            using(var dialog=new TaskPanel(Path.GetFullPath(location.Text.Trim()))) dialog.ShowDialog(this);
+        } catch(Exception ex) { MessageBox.Show(this,ex.Message,"任务控制"); }
     }
     void OpenReplays() {
         var folder=Path.Combine(location.Text.Trim(),@"replays\WoWSAutopilot");
@@ -94,20 +108,26 @@ internal class MainWindow : Form {
     async void Apply(string mode) {
         if(busy) return;
         busy=true;
+        entry.Enabled=false;
         location.ReadOnly=true;
         browse.Enabled=false;
         RefreshInfo();
         progress.Value=1;
         string game=location.Text.Trim().TrimEnd('\\','/');
+        string requested=entry.SelectedIndex==2?"external":entry.SelectedIndex==1?"internal":null;
         try {
+            Environment.SetEnvironmentVariable("WOWS_INSTALL_TASK_PANEL",requested);
             status.Text=await Task.Run(()=>Setup.Apply(game,mode,(label,pct)=>BeginInvoke(
                 new Action(()=>{status.Text=label;progress.Value=pct;}))));
+            if(TaskPanel.IsExternal(game))status.Text="当前使用局外控制。打开游戏后使用下方「任务控制」。";
             progress.Value=100;
         } catch(Exception ex) {
             progress.Value=0;
             status.Text="操作未完成，请按提示处理后重试。";
             MessageBox.Show(this,ex.Message,"WoWS Autopilot",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         } finally {
+            Environment.SetEnvironmentVariable("WOWS_INSTALL_TASK_PANEL",null);
+            entry.Enabled=true;
             busy=false;
             location.ReadOnly=false;
             browse.Enabled=true;

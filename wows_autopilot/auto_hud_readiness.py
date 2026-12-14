@@ -4,6 +4,7 @@ from math import isfinite
 from pathlib import PureWindowsPath
 
 from .secondary_state import decode_secondary_state
+from .ship_identity import supported_ship
 from .training_profile import SHORT, FULL, ASYMMETRIC, validate_profile_capture
 from .viewport_contract import validate_stage_client_mapping
 
@@ -81,7 +82,8 @@ def classify_hud_readiness(plan,frame,window_binding,now_utc):
         own=frame.get('own_ship') or {};own_id=own.get('uiId');parameter=(own.get('parameter_binding') or {}).get('parameter_id')
         health=own.get('health') or {};hp,maximum=health.get('health'),health.get('maxHealth')
         vehicle=(own.get('status') or {}).get('vehicle_id')
-        if (type(own_id) is not int or own_id<=0 or type(parameter) is not int or parameter!=4074714928 or
+        valid_ship=supported_ship(parameter) if profile==ASYMMETRIC else type(parameter) is int and parameter==4074714928
+        if (type(own_id) is not int or own_id<=0 or not valid_ship or
                 type(own.get('alive')) not in (bool,int) or own['alive']!=1 or
                 not _number(hp) or not _number(maximum) or not 0<hp<=maximum or
                 type(vehicle) is not int or vehicle<=0):

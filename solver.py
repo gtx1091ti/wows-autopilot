@@ -17,24 +17,76 @@ def write(path,data):
     with tmp.open('xb') as f:f.write(data)
     tmp.replace(path)
 
-def configure_mods(game):
+def configure_mods(game, *, control_mode=None):
     build=game/'bin'/BUILD
     if not (build/'bin64/WorldOfWarships64.exe').is_file():raise ValueError('unsupported client build or game root')
-    install_mod_files(build/'res_mods')
+    if control_mode is None:
+        control_mode=os.environ.pop('WOWS_INSTALL_TASK_PANEL',None) or None
+    install_mod_files(build/'res_mods',control_mode=control_mode)
 
 
-def install_mod_files(base, *, backup_existing=True):
+CONTROL_FILE='PnFMods/AutoTask/control-mode.json'
+UI_ENTRIES=(('xmlfile','../unbound/mods/AutoTask/port.xml'),('swffile','../unbound/flash/AutoTaskPort.swf'))
+
+
+def installed_mode(base):
+    p=base/CONTROL_FILE
+    if not p.exists():return 'internal'
+    saved=json.loads(p.read_bytes())
+    if saved.get('schema')!=1 or saved.get('mode') not in ('internal','external'):
+        raise ValueError('invalid control mode')
+    return saved['mode']
+
+
+def install_mod_files(base, *, backup_existing=True, control_mode=None):
     settings=base/'gui/uss_settings.xml'
     src=ROOT/'sandbox'
+    mode=installed_mode(base) if control_mode is None else control_mode
+    if mode not in ('internal','external'):raise ValueError('unknown control mode')
     files={'PnFMods/TelemetryProbe/Main.py':(src/'TelemetryProbe/Main.py').read_bytes(),
            'PnFMods/AutoTask/Main.py':(src/'AutoTask/Main.py').read_bytes()}
     observer=src/'PortObserver/Main.py'
     if observer.is_file():
         files['PnFMods/PortObserver/Main.py']=observer.read_bytes()
-    for p in (src/'AutoTask/gui').rglob('*'):
-        if p.is_file():files[p.relative_to(src/'AutoTask').as_posix()]=p.read_bytes()
-    files['gui/uss_settings.xml']=merged_settings(settings)
+    if mode=='internal':
+        for p in (src/'AutoTask/gui').rglob('*'):
+            if p.is_file():files[p.relative_to(src/'AutoTask').as_posix()]=p.read_bytes()
+        files['gui/uss_settings.xml']=merged_settings(settings)
+    else:
+        if settings.exists():
+            data=settings.read_bytes()
+            # A fresh external installation must not create or reformat shared XML.
+            if b'AutoTask' in data:
+                files['gui/uss_settings.xml']=without_task_ui(data)
+        for name in ('gui/unbound/mods/AutoTask/port.xml','gui/unbound/flash/AutoTaskPort.swf'):
+            p=base/name
+            if p.is_file() and p.resolve().is_relative_to(base.resolve()) and p.read_bytes()==(src/'AutoTask'/name).read_bytes():
+                files[name]=None
+    if control_mode is not None:
+        files[CONTROL_FILE]=json.dumps(dict(schema=1,mode=mode)).encode('ascii')
     install_probe_files(base,files,src,backup_existing)
+
+
+def without_task_ui(data):
+    """Remove only this product's registrations, preserving foreign bytes and comments."""
+    import re
+    doc=ET.fromstring(data)
+    mods=doc.findall('mods')
+    if len(mods)!=1:raise ValueError('unexpected uss_settings.xml layout')
+    names=set(UI_ENTRIES)
+    count=sum((e.tag,(e.text or '').strip()) in names for e in mods[0])
+    if not count:return data
+    parts=re.split(rb'(<!--.*?-->|<!\[CDATA\[.*?\]\]>)',data,flags=re.S)
+    for i in range(0,len(parts),2):
+        for tag,name in UI_ENTRIES:
+            t=tag.encode('ascii')
+            pattern=rb'<'+t+rb'>\s*'+re.escape(name.encode('ascii'))+rb'\s*</'+t+rb'>'
+            parts[i],removed=re.subn(pattern,b'',parts[i])
+            count-=removed
+    result=b''.join(parts)
+    if count or any((e.tag,(e.text or '').strip()) in names for e in ET.fromstring(result).find('mods')):
+        raise ValueError('ambiguous AutoTask GUI registration')
+    return result
 
 
 def merged_settings(settings):
@@ -47,11 +99,11 @@ def merged_settings(settings):
         import re
         text=re.sub(r'<mods\s*/>', '<mods></mods>',text,count=1)
     if text.count('</mods>')!=1:raise ValueError('unexpected uss_settings.xml layout')
-    for tag,value in [('xmlfile','../unbound/mods/AutoTask/port.xml'),('swffile','../unbound/flash/AutoTaskPort.swf')]:
-        if value not in [v.text for v in mods.findall(tag)]:
+    for tag,value in UI_ENTRIES:
+        if value not in [(v.text or '').strip() for v in mods.findall(tag)]:
             text=text.replace('</mods>',f'<{tag}>{value}</{tag}></mods>')
     ET.fromstring(text)
-    return text.encode('utf8')
+    return text.encode('utf-8-sig' if old.startswith(b'\xef\xbb\xbf') else 'utf8')
 
 
 def install_probe_files(base,files,src,backup_existing):
@@ -67,7 +119,8 @@ def install_probe_files(base,files,src,backup_existing):
     for key,data in files.items():
         path=base/key
         if not path.resolve().is_relative_to(base.resolve()):raise ValueError('mod path escapes game')
-        if not path.exists():before[key]=None
+        if not path.exists():
+            if data is not None:before[key]=None
         elif path.read_bytes()!=data:before[key]=path.read_bytes()
     if not before:return
     if backup_existing:
@@ -80,7 +133,11 @@ def install_probe_files(base,files,src,backup_existing):
     done=[]
     try:
         for key in before:
-            write(base/key,files[key])
+            if files[key] is None:
+                if (base/key).read_bytes()!=before[key]:raise ValueError('mod file changed during switch')
+                (base/key).unlink()
+            else:
+                write(base/key,files[key])
             done.append(key)
     except BaseException:
         for key in reversed(done):
@@ -140,9 +197,16 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',nargs='?',default='start',choices=['setup','verify','start','board','daemon','client','once'])
     parser.add_argument('--game',type=Path)
+    parser.add_argument('--control-mode',choices=('internal','external'))
     parser.add_argument('--listen',default='127.0.0.1')
     parser.add_argument('--port',type=int,default=8766)
     args=parser.parse_args()
+    if args.control_mode:
+        if args.mode!='start' or not (ROOT/'node.exe').is_file():
+            parser.error('control mode requires an installed portable copy')
+        if b'worldofwarships64.exe' in subprocess.check_output(['tasklist','/fo','csv']).lower():
+            raise RuntimeError('请退出游戏后切换控制入口')
+        return configure_mods(ROOT.parent,control_mode=args.control_mode)
     if args.mode=='setup':
         if not args.game:parser.error('--game required')
         return setup(args.game)
