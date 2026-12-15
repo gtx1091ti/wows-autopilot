@@ -4,7 +4,7 @@
 
 当前资料绑定 Windows x64、客户端 build `13699633`、中文界面和非对称模式。客户端更新、分辨率变化、视野、输入设备和附加界面模组都可能影响结果。使用前自行核对服务器规则与账户风险。
 
-**当前版本**　OneDrive 已发布 1.0.18，适配客户端 build `13699633`。支持从 1.0.4 至 1.0.17 直接增量更新。1.0.17 的补丁为 439,210 字节。已安装用户可在退出游戏后运行安装目录中的 `Update.cmd`，也可下载[小型更新器](https://1drv.ms/u/c/ee41d1812dd7e335/IQCyLYhrhEXLT4uJylX4jsaOAbY1hlOK5v74MQi2kInheTg)。1.0.4 用户请使用小型更新器。
+**当前版本**　OneDrive 已发布 1.0.19，适配客户端 build `13699633`。支持从 1.0.4 至 1.0.18 直接增量更新。1.0.18 的补丁为 625,346 字节。已安装用户可在退出游戏后运行安装目录中的 `Update.cmd`，也可下载[小型更新器](https://1drv.ms/u/c/ee41d1812dd7e335/IQAIcPwG65gcR6HpZCnoPhoYAYA_M2KoftiKnSdG0D5c9zw)。1.0.4 用户请使用小型更新器。
 
 **运行环境**　本机用于开发和回放。无人值守测试仍在已配置的 Windows 虚拟机内运行，游戏、启动器和任务服务须处在同一个交互会话。宿主机可以查看只读沙盘。安装器构建脚本尚未启用实验性的 Hyper-V 创建界面，仓库也没有打包该界面需要的 `firstLogin` 资源。请使用已有虚拟机。
 
@@ -56,7 +56,7 @@
 
 ## 一键安装到游戏目录
 
-下载 [WoWS-Autopilot-Setup.exe](https://1drv.ms/u/c/ee41d1812dd7e335/IQBs9DiK-xTqR4i7yafI0wajAb-y53nP_Q8GS3ZnxdRdFE4)。安装器内置 Python 3.13.12、Node.js 24.14.1、OCR、地图、沙盘和运行依赖。虚拟机用户请在来宾机完成以下操作。
+下载 [WoWS-Autopilot-Setup.exe](https://1drv.ms/u/c/ee41d1812dd7e335/IQBUN0AUn-hKTLWZ1qtIcKGgATi_kha6RKwtgikpQ6xhhPQ)。安装器内置 Python 3.13.12、Node.js 24.14.1、OCR、地图、沙盘和运行依赖。虚拟机用户请在来宾机完成以下操作。
 
 1. 退出游戏。首次从旧版迁移时，先停止原有求解器、沙盘和相应的旧登录任务，确保端口 8766 可用。
 2. **首次双击 EXE，核对游戏路径，点「一键安装」**。自定义目录请选包含 `bin` 的游戏根目录。安装完成会立即启动值守与沙盘，并为当前 Windows 用户登记登录启动项。
@@ -69,7 +69,7 @@
 - 首次安装会为当前 Windows 用户登记登录启动项 `WoWS Autopilot` 并立即启动值守。之后日常只需打开游戏。要取消自动启动，双击游戏目录中的 `WoWSAutopilot\Disable.cmd`，注销后当前值守退出。
 - 合成回放永久保存在游戏根目录的 **`replays\WoWSAutopilot\<对局编号>.jsonl.zst`**。升级求解器和更换客户端版本目录均保留这里的回放。游戏自带的回放仍由游戏管理。
 - **检查更新** 请先退出游戏。1.0.5 起双击游戏目录下的 `WoWSAutopilot\Update.cmd`，或打开新版安装器，点击「检查更新」。安装目录中的更新器也会随包升级。
-- **从 1.0.4 升级** 可下载[小型更新器](https://1drv.ms/u/c/ee41d1812dd7e335/IQCyLYhrhEXLT4uJylX4jsaOAbY1hlOK5v74MQi2kInheTg)，选中游戏目录后点「检查更新」。旧版 EXE 只认识完整包，仍可用它做一次全量迁移。
+- **从 1.0.4 升级** 可下载[小型更新器](https://1drv.ms/u/c/ee41d1812dd7e335/IQAIcPwG65gcR6HpZCnoPhoYAYA_M2KoftiKnSdG0D5c9zw)，选中游戏目录后点「检查更新」。旧版 EXE 只认识完整包，仍可用它做一次全量迁移。
 - **增量与回退** 更新器先验证 OneDrive 版本清单签名。如果有从当前版本直达新版的增量包，只下载变化文件和目标文件清单，复用本机未变化文件，逐项核对 SHA-256。没有对应增量包或本地复用文件损坏时，自动下载完整包。网络中断、签名或下载校验失败会在替换前停止。更新仍需临时空间，旧本体以带时间戳的备份保存在游戏目录。
 - **修复或迁移** 使用完整包重新安装并注册组件。若新客户端仍待适配，安装器会提示支持的版本。首次安装可离线使用内置包，小型更新器需联网。
 - **回放文件夹** 可直接打开专属目录。启动失败可查看游戏目录下的 `WoWSAutopilot/output/portable-service.log`。
