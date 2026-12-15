@@ -727,6 +727,9 @@ class BattleDirector{
     // secondary contact. Do not translate 'press' into full speed away.
     const retreating=Math.abs(signed(targetBearing-obs.own.h))>90;
     const pursued=(target.speed||0)*Math.cos((target.h-targetBearing)*Math.PI/180)<0;
+    // Preserve a deliberate sector transition's simulated gear and rudder.
+    // The mobile-fire nudge may not force a full-speed turn through the bow.
+    if(c.gear>0&&c.side&&!inCommittedSector(signed(targetBearing-obs.own.h),c.side))return;
     if(retreating&&c.gear>0&&!strategy.crossfireCourse?.controlled&&
         (line.sternContact?.id===target.id||pursued&&c.mode==='track'&&c.angle>90))return;
     const press=line.engagementSubject===target.id&&targetDistance>CLOSE_MANOEUVRE_KM&&
@@ -1265,7 +1268,7 @@ class BattleDirector{
       if(candidate)destination={point:candidate.point,goal:'move_to_clear_firing_position',sourceTarget:subject.id};
     }else this.openingFirePosition=null;
     const route=routeTo(obs.own,destination.point,this.map);
-    if(destination.goal==='search_last_observed_area'&&route.reachable&&!route.clearanceRecovery&&route.points.length)
+    if((destination.goal==='search_last_observed_area'||destination.goal==='search_current_line')&&route.reachable&&!route.clearanceRecovery&&route.points.length)
       this.contactSearchDestinations.set(destination.sourceTarget,clone(route.points.at(-1)));
     // When a complete route cannot be found, rank checked short maneuvers
     // toward the objective. The current position is not a travel destination.

@@ -142,7 +142,7 @@ _SOLO_RESULT_REGIONS = {
 }
 
 
-def measure_solo_result(grab,snapshot,binding,*,now,build):
+def measure_solo_result(grab,snapshot,binding,*,now,build,return_control=False):
     """Only measured solo ResultsScreen layouts. Never applies to the exit modal."""
     from .continuation import review_results
     from .port_observation import inspect_continuation, verified_routes
@@ -154,7 +154,7 @@ def measure_solo_result(grab,snapshot,binding,*,now,build):
             or snapshot['changes'][-1]['fields'].get('division')!='empty'):
         return None
     view=inspect_continuation(snapshot,session=snapshot.get('session'),now=now,build=build)
-    if not review_results((snapshot,view),serial=snapshot.get('battle_serial'),now=now,build=build):
+    if not review_results((snapshot,view),serial=snapshot.get('battle_serial'),now=now,build=build,returning=return_control):
         return None
     import cv2
     import numpy as np
@@ -181,6 +181,7 @@ def measure_solo_result(grab,snapshot,binding,*,now,build):
             point=rect.client_point((left+w/2,y+h/2),tile.size)
         else:
             if boxes:return None
+            if return_control:point=rect.client_point((110,35),tile.size)
             # Independent 168-unit return control on the same horizontal row.
             profile=np.mean(rgb[21:49],axis=0)
             edges=np.abs(np.diff(profile,axis=0)).mean(axis=1)

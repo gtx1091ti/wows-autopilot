@@ -1,4 +1,4 @@
-"""Request another battle from a verified results screen or spectator dialog.
+"""Request another battle or finish in port from verified terminal screens.
 
 The observer path uses distinct UI heartbeats and small visual checks. It never
 presses a generic confirmation. The legacy full-screen path is available only
@@ -132,10 +132,87 @@ def _request_on_view(prior,read,check,click,pause,clock,output,measure,follow_qu
     return 'requested'
 
 
+def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, measure_back, *,
+                   pause=time.sleep, clock=time.time, timeout=75):
+    """Terminal path with no matchmaking capability. A menu click is not a port receipt."""
+    from tools.queue_asymmetric_port import process_port, port_reader
+    if flow is None or type(serial) is not int or serial<=0:
+        raise RuntimeError('missing final battle binding')
+    start=clock()
+    opened=left=False
+
+    def bound():
+        check()
+        current=terminal()
+        if current and current[0].get('battle_serial')!=serial:
+            raise RuntimeError('battle changed while returning')
+        return current
+
+    def spectator():
+        current=bound()
+        if review_open_exit(current,serial=serial,now=clock(),build=flow.build,returning=True):
+            return current[0]
+
+    def modal():
+        current=bound()
+        if current and current[0].get('in_battle') is True and review_terminal(
+                current,serial=serial,now=clock(),build=flow.build,returning=True):
+            return current[0]
+
+    # If sunk before the round ends, only leave a confirmed spectator
+    # screen. Never press Escape while alive, loading or able to respawn.
+    while clock()-start<timeout:
+        current=bound()
+        if current and current[0].get('in_battle') is False:
+            break
+        if not opened and not left and spectator():
+            opened=open_spectator_menu(spectator,io.key_pulse,pause=pause)
+        before=None if left else modal()
+        if before:
+            def confirm():
+                snapshot=modal()
+                if (not snapshot or snapshot['session']!=before['session'] or
+                        snapshot['changes'][-1]['seq']!=before['changes'][-1]['seq']):
+                    return None
+                lines=read_screen('final-exit')
+                return unique_label(lines,LEAVE)
+            choice=confirm()
+            if choice:
+                pause(.4)
+                if confirm()==choice:
+                    def recheck():
+                        if confirm()!=choice:raise RuntimeError('exit modal changed')
+                    io.click(choice[1],before_press=recheck)
+                    left=True
+        pause(.35)
+    else:
+        raise TimeoutError('no verified port or results after final match')
+
+    visual=port_reader(backend,check,lambda _:None)
+    def observe(phase=None):
+        if phase=='results':
+            current=bound()
+            if not review_results(current,serial=serial,now=clock(),build=flow.build,returning=True):
+                return 'unknown',None
+            if clock()-current[0]['changes'][-1]['at']<2.5:
+                return 'unknown',None
+            point=measure_back(current[0])
+            if point is not None:return 'return',point
+        return visual(phase)
+
+    # PortFlow dismisses surveys without a rating, then checks the port
+    # through two fresh observations. No enrollment arguments are supplied.
+    process_port(None,None,io,backend,check,observe,flow=flow,return_only=True,
+                 timeout=max(.1,timeout-(clock()-start)),settle_port=2.)
+    return dict(verified_port=True,queue_clicks=0,battle_serial=serial)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence', type=Path, default=None)
-    parser.add_argument('--results-only', type=int, metavar='BATTLE_SERIAL')
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument('--results-only', type=int, metavar='BATTLE_SERIAL')
+    group.add_argument('--final-port', type=int, metavar='BATTLE_SERIAL')
     args = parser.parse_args()
     import numpy as np
     from PIL import ImageGrab
@@ -248,6 +325,30 @@ def main():
 
     result = {'clicked': None, 'confirmed': None, 'next_battle': False, 'escape_pressed': False}
     try:
+        if args.final_port is not None:
+            owner=os.environ.get('WOWS_FINAL_SESSION')
+            task_path=probe_directory().parent/'AutoTask'/'auto-task.json'
+            def check_final():
+                io.check()
+                for attempt in range(4):
+                    try:
+                        state=json.loads(task_path.read_bytes())
+                        break
+                    except (OSError,ValueError):
+                        if attempt==3:raise
+                        time.sleep(.02)
+                if (not owner or state.get('session')!=owner or state.get('battle_seq')!=args.final_port
+                        or not 0<=time.time()-state['at']<=6 or (ROOT/'output/auto-task-stop.json').exists()):
+                    raise RuntimeError('final return stopped or client changed')
+            def terminal():
+                return flow.read(terminal=True)
+            def measure_back(snapshot):
+                return measure_solo_result(grab,snapshot,backend.binding,now=time.time(),
+                                           build=flow.build,return_control=True)
+            receipt=finish_in_port(args.final_port,flow,io,backend,check_final,terminal,read_screen,measure_back)
+            print(json.dumps(receipt),flush=True)
+            result.update(state='port_verified',**receipt)
+            return 0
         def check_screen():
             # A partial heartbeat during the window change cannot authorize
             # anything. Let the bounded observer see a subsequent fresh one.

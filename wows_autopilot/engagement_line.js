@@ -289,6 +289,23 @@ class EngagementLine{
       this.current=this.index(next);this.engaged.clear();this.visited=false;this.cleared=false;
       local=visible.filter(e=>this.belongs(e));lastSeen=remembered.filter(e=>this.index(e)===this.current);
     }
+    // Late search is by remaining evidence, not by the opening lane.
+    // Keep one unsearched fix until it is visited, superseded or confirmed sunk.
+    const knownRemainder=!visible.length&&unconfirmed.length>0&&unconfirmed.length<this.roster.size&&
+      unconfirmed.every(id=>this.seen.has(id));
+    const searchPool=knownRemainder&&!defense?remembered.filter(e=>unconfirmed.includes(e.id)):[];
+    if(searchPool.length){
+      const cost=e=>(this.waterKm?.(obs.own,e)??km(obs.own,e))+Math.min(120,e.lastSeenAge||0)*.02;
+      const best=searchPool.find(e=>e.id===this.searchContact)||
+        searchPool.reduce((a,b)=>cost(a)<=cost(b)?a:b);
+      if(best.id!==this.searchContact){
+        this.progress=null;this.recovery=null;
+        transfer={from:this.lanes[this.current].label,reason:'remaining_last_observation',toward:best.id};
+        this.current=this.index(best);this.visited=false;this.cleared=false;this.engaged.clear();
+      }
+      this.searchContact=best.id;
+      lastSeen=[best,...searchPool.filter(e=>e.id!==best.id)];
+    }else this.searchContact=null;
     // Remember confirmed losses across updates, including staggered kills.
     for(const id of removed)this.engaged.delete(id);
     const inLocal=new Set(local.map(e=>e.id));
@@ -416,7 +433,7 @@ class EngagementLine{
     if(stability&&selected===previous.id)this.priorityReview.viewSensitivity=stability;
     const subject=reachable.find(e=>e.id===selected)||(brieflyLost?obs.enemies.find(e=>e.id===selected&&e.active):null)||
       (reachable.length?nearest(obs.own,reachable):null);
-    const search=lastSeen.length?nearest(obs.own,lastSeen):null;
+    const search=this.searchContact?lastSeen[0]:lastSeen.length?nearest(obs.own,lastSeen):null;
     const advanceTarget=(this.visited||resolved)&&local.length?nearest(obs.own,local):null;
     const approach=this.approach(obs.own,resolve);
     const courseContacts=reachable.filter(affectsCourse);
@@ -436,10 +453,10 @@ class EngagementLine{
       this.progress=null;this.recovery=null;this.flightSearch=nextSearch;
     }
     const destination=returning?defense.home:courseSubject||blockedApproach||hint||search||advanceTarget||approach;
-    const objective=this.reviewProgress(hint?{...obs,previousWaypoint:null}:obs,courseSubject,destination,transfer,account,alternative);
+    const objective=this.reviewProgress(hint||this.searchContact?{...obs,previousWaypoint:null}:obs,courseSubject,destination,transfer,account,alternative);
     const goal=returning?'return_to_home_base':objective.recovery?(courseSubject?'establish_firing_position':'change_approach_waypoint'):courseSubject?'engage_current_line':hint?'search_carrier_flights':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
     return {phase:objective.phase,task:goal,account,progress:objective.progress,goal,label:anchor.label,source:this.source,anchor:{...anchor},approach:{x:approach.x,n:approach.n},transfer,
-      carrierSearch:hint,courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
+      searchContact:this.searchContact,carrierSearch:hint,courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
       localIds:local.map(e=>e.id),neighborContacts:neighbors.map(e=>e.id),engagementSubject:subject?.id??null,targetPriority:this.priorityReview,
       yieldWindowSeconds:window,estimatedTargetYields:yields,
       finishingTarget:finishing?{id:this.finishing.id,reason:arcGap&&!supported?'temporary_arc_gap':'remaining_health_within_output_window',

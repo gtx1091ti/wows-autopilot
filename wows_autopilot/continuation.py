@@ -21,7 +21,7 @@ def request_record(snapshot, issued_at):
     return PREFIX + json.dumps(dict(issued_at=issued_at, before=before),separators=(',',':'))
 
 
-def review_results(current, *, serial, now, build):
+def review_results(current, *, serial, now, build, returning=False):
     """Check whether the current results view merits visual confirmation.
 
     Never use the results entity alone, or infer the visibility of a control.
@@ -31,28 +31,28 @@ def review_results(current, *, serial, now, build):
     snapshot, view = current
     if (type(serial) is not int or serial<=0 or snapshot.get('battle_serial')!=serial
             or snapshot.get('in_battle') is not False or view.get('phase')!='results'
-            or type(view.get('warning_mask')) is not int or view['warning_mask']!=0):
+            or (not returning and (type(view.get('warning_mask')) is not int or view['warning_mask']!=0))):
         return False
     row=inspect_port(snapshot,session=snapshot.get('session'),now=now,build=build)
     return row['phase']=='results' and row.get('selection_ready') is True
 
 
-def review_terminal(current, *, serial, now, build):
+def review_terminal(current, *, serial, now, build, returning=False):
     """Screen-side retry button review, not authorization from the mere fact of a sinking."""
     if not current:
         return False
     snapshot, view=current
     if view.get('phase')=='results':
-        return review_results(current,serial=serial,now=now,build=build)
-    return _review_exit(current,serial,now,build,False)
+        return review_results(current,serial=serial,now=now,build=build,returning=returning)
+    return _review_exit(current,serial,now,build,False,returning)
 
 
-def review_open_exit(current, *, serial, now, build):
+def review_open_exit(current, *, serial, now, build, returning=False):
     """Allow opening the observed spectator menu, never a click or a queue."""
-    return bool(current) and _review_exit(current,serial,now,build,True)
+    return bool(current) and _review_exit(current,serial,now,build,True,returning)
 
 
-def _review_exit(current,serial,now,build,opening):
+def _review_exit(current,serial,now,build,opening,returning):
     snapshot,view=current
     if (type(serial) is not int or serial<1 or snapshot.get('battle_serial')!=serial or
             snapshot.get('in_battle') is not True):
@@ -60,7 +60,7 @@ def _review_exit(current,serial,now,build,opening):
     row=inspect_continuation(snapshot,session=snapshot.get('session'),now=now,build=build)
     allowed=('sunk',) if opening else ('sunk','battle_ended')
     expected='Battle' if opening else 'ConfirmExitBattleModalWindow'
-    if (row['phase'] not in allowed or row.get('warning_mask')!=0 or row.get('top')!=expected
+    if (row['phase'] not in allowed or (not returning and row.get('warning_mask')!=0) or row.get('top')!=expected
             or view.get('phase')!=row['phase'] or view.get('top')!=expected):
         return False
     fields=snapshot['changes'][-1]['fields']

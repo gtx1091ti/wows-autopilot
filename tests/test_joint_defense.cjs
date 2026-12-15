@@ -152,3 +152,19 @@ test('forward balance can keep a partial arc without losing the near threat',()=
   assert.equal(decision.combo.target,'far');
   assert.ok(decision.combo.heading>0);
 });
+
+test('search surviving contacts across empty lanes until each fix is visited',()=>{
+  const line=new EngagementLine({spawn:own,teamOrigin:own,objectives:[],enemyRoster:['gone','a','b']},map);
+  const a={...enemy('a',9,90,8000),visible:false,lastSeenAge:60};
+  const b={...enemy('b',15,270,17000),visible:false,lastSeenAge:70};
+  line.seen.add('a');line.seen.add('b');
+  const review=(now,seen,enemies=[a,b])=>line.review({own,now,enemies,confirmedRemovedIds:['gone'],
+    mainRangeKm:19.8,secondaryRangeKm:12.5,bank:[]},new Set(seen));
+  const first=review(500,[]);
+  assert.equal(first.destination.sourceTarget,'a');
+  assert.equal(first.goal,'search_current_line');
+  assert.deepEqual(first.fireCandidates,[]);
+  assert.equal(review(502,[],[b,a]).searchContact,'a');
+  assert.equal(review(510,['a']).destination.sourceTarget,'b');
+  assert.equal(review(515,[],[{...a,visible:true},b]).searchContact,null);
+});

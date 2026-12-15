@@ -45,6 +45,10 @@ class ResultButtonTests(TestCase):
                     im.paste('white',(k,28,k+4,41))
                 im.paste('white',(start+4,28,start+13,31))
             self.assertEqual(detect(),(x,y))
+            back_point=measure_solo_result(lambda rect:again if rect.left>self.binding.width/2 else back,
+                self.sample,self.binding,now=self.sample['at'],build='13699633',return_control=True)
+            self.assertEqual(back_point[0],width//2)
+            self.assertLessEqual(abs(back_point[1]-y),1)
             fields['division']='unknown'
             self.assertIsNone(detect())
             fields['division']='empty'

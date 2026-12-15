@@ -113,6 +113,7 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
         'battleship_trends':strategy.get('battleshipTrends',[]),
         'mobility_review':strategy.get('mobileFireReview'),
         'course_protection':strategy.get('forwardCourseReview'),
+        'side_switch':strategy.get('sideSwitchBasis'),
         'gear_floor':strategy.get('gearFloor'),
         'gear_floor_reason':strategy.get('gearFloorReason'),
         'decision_source':{k:proposal.get(k) for k in ('sourceSequence','issuedAt','expiresAt','battleId')},

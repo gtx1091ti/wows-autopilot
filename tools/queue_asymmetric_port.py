@@ -393,10 +393,11 @@ def return_only(source,*,timeout=30):
 
 
 def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None,
-                 close_results=None,staged_return=False,header=None):
+                 close_results=None,staged_return=False,header=None,settle_port=0):
     if not 0<timeout<=90:raise ValueError('bounded port wait required')
     if staged_return and (not capture or receipt is None or flow is None or return_only or close_results is not None):
         raise ValueError('staged return requires a bound queue owner')
+    stable_since=None
     previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
@@ -410,7 +411,11 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                 if action[0]=='port_verified' and return_only:
                     check()
                     flow.guard(action)
-                    return
+                    if stable_since is None:stable_since=time.monotonic()
+                    if time.monotonic()-stable_since>=settle_port:return
+                    time.sleep(.2)
+                    continue
+                stable_since=None
             else:
                 action=observe()
             if time.monotonic()>=deadline:break
@@ -458,6 +463,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     previous=None;time.sleep(.5);continue
                 elif kind in ('queue','queue_header'):
                     if return_only:
+                        if settle_port:raise RuntimeError('final return requires verified port heartbeat')
                         check()
                         return
                     if kind=='queue_header' and not (staged_return and flow and header):

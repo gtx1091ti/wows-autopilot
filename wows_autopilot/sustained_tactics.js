@@ -2141,8 +2141,25 @@ class SustainedPlanner{
         const exposureRelief=sameSide&&sameSide.broadsideExposureSeconds-chosen.broadsideExposureSeconds>=4;
         const switchMargin=otherThreat&&exposureRelief?.05:
           obs.engagementLine?(otherThreat?.15:.3):(productiveSide||obs.now<this.sideHoldUntil?Infinity:.65);
-        strategy.sideSwitchBasis={otherThreat,exposureRelief:!!exposureRelief,switchMargin};
-        if(sameSide&&!meaningfulRiskReduction(sameSide,chosen)&&chosen.score-sameSide.score<switchMargin){
+        const usable=subject&&sameSide&&sameSide.combo.target===subject.id&&
+          inCommittedSector(signed(bearing(obs.own,subject)-obs.own.h),obs.commitment.side)&&
+          (productiveSide||obs.trainedTarget===subject.id||sameSide.earlyFullArc>0);
+        // Compare actual access and exposure through the next cycle, not
+        // just a higher terminal score for closing through the current arc.
+        const maintain=usable&&!urgent&&sameSide.collision===0&&sameSide.torpedoHits<=chosen.torpedoHits&&
+          sameSide.maxDualBeamRun<=chosen.maxDualBeamRun&&sameSide.earlyBeamSeconds<=chosen.earlyBeamSeconds&&
+          sameSide.closeTorpedoExposureSeconds<=chosen.closeTorpedoExposureSeconds+.5&&
+          sameSide.coverCost<=chosen.coverCost+.05&&sameSide.terminalThreatRisk<=chosen.terminalThreatRisk+1&&
+          !exposureRelief&&sameSide.firstUseful!==null&&
+          (chosen.firstUseful===null||sameSide.firstUseful<=chosen.firstUseful+this.dt)&&
+          sameSide.effectiveOutput+.04>=chosen.effectiveOutput;
+        strategy.sideSwitchBasis={otherThreat,exposureRelief:!!exposureRelief,switchMargin,
+          maintain:!!maintain,trained:obs.trainedTarget===subject?.id,recentShot:!!productiveSide,
+          kept:sameSide?{side:sameSide.combo.side,gear:sameSide.combo.gear,useful:sameSide.firstUseful,
+            output:sameSide.effectiveOutput,risk:sameSide.risk,score:sameSide.score}:null,
+          alternate:{side:chosen.combo.side,gear:chosen.combo.gear,useful:chosen.firstUseful,
+            output:chosen.effectiveOutput,risk:chosen.risk,score:chosen.score}};
+        if(sameSide&&!meaningfulRiskReduction(sameSide,chosen)&&(maintain||chosen.score-sameSide.score<switchMargin)){
           chosen=sameSide;reason='retain_sector_until_material_risk_or_yield_change';
         }
       }

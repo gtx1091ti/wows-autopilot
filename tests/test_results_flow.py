@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.leave_dead_battle import request_again, open_spectator_menu
+from tools.leave_dead_battle import request_again, open_spectator_menu, finish_in_port
 from wows_autopilot.continuation import Continuation, request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.port_observation import inspect_continuation, inspect_port
 
@@ -117,6 +117,35 @@ class ResultsFlowTests(unittest.TestCase):
         fields.update(battle=True,ended=False,own=dict(alive=False,respawn=0))
         fields['windowManager']['rows'][0]['windows']['top']='ConfirmExitBattleModalWindow'
         return before
+
+    def test_final_return_skips_requeue_warning_but_never_chooses_next(self):
+        live=self.exit_view()
+        live['changes'][-1]['fields']['continuousBattleEnter']['rows'][0]['warningReasons']=4
+        live['changes'][-1]['fields']['windowManager']['rows'][0]['windows']['top']='Battle'
+        clock=[live['at']]
+        flow=Mock(build='13699633')
+        io=Mock()
+        clicks=[]
+        def tick(delay):
+            clock[0]+=delay
+            live.update(at=clock[0],seq=live['seq']+1)
+        def open_menu(key):
+            self.assertEqual(key,'escape')
+            live['changes'][-1]['fields']['windowManager']['rows'][0]['windows']['top']='ConfirmExitBattleModalWindow'
+        def click(point,before_press):
+            before_press()
+            clicks.append(point)
+            live.update(self.first,in_battle=False,seq=325,at=clock[0])
+        io.key_pulse.side_effect=open_menu
+        io.click.side_effect=click
+        flow.observe.return_value='port_verified',None
+        with patch('tools.queue_asymmetric_port.time.sleep',side_effect=tick), \
+             patch('tools.queue_asymmetric_port.time.monotonic',side_effect=lambda:clock[0]):
+            receipt=finish_in_port(1,flow,io,Mock(),Mock(),lambda:self.state(deepcopy(live)),
+                lambda _:self.lines,Mock(),clock=lambda:clock[0],pause=tick)
+        io.key_pulse.assert_called_once()
+        self.assertEqual(clicks,[(1100,910)])
+        self.assertTrue(receipt['verified_port'])
 
     def test_quit_before_spectator_button_appears_rechecks_both_result_observations(self):
         before=self.exit_view()
@@ -319,7 +348,7 @@ class ResultsFlowTests(unittest.TestCase):
         self.assertEqual(c.poll(state,None,now=self.now+1,monotonic=101),'unconfirmed')
 
     @unittest.skipUnless(os.name=='nt','Windows daemon')
-    def test_completed_match_routes_to_result_owner_only_if_more_requested(self):
+    def test_completed_match_routes_to_return_only_or_continuation(self):
         from tools import auto_task_daemon as daemon
         flow=Mock(build='13699633')
         flow.read.return_value=self.state(self.first)
@@ -349,7 +378,8 @@ class ResultsFlowTests(unittest.TestCase):
                 clock.return_value=4
                 d.step()
                 if limit==1:
-                    d.launch.assert_not_called()
-                    self.assertIsNone(d.task)
+                    d.launch.assert_called_once_with('final_port')
+                    self.assertTrue(d.task['return_started'])
+                    self.assertEqual(d.task['completed'],limit)
                 else:
                     d.launch.assert_called_once_with('results_exit')

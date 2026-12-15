@@ -325,7 +325,7 @@ class Daemon:
             return True
         key=(self.session,state.get('battle_seq'))
         continuation=self.continuation
-        if ((self.child_kind=='dead_exit' and key==self.exit_origin)
+        if ((self.child_kind in ('dead_exit','final_port') and key==self.exit_origin)
                 or self.dead_exit==key or (continuation is not None and continuation.key==key)):
             return True
         # The ship may already be sunk while its runner is sealing the
@@ -377,7 +377,7 @@ class Daemon:
     def outside_intervention(self, state):
         """An operator click/key press while the task is outside a battle (port, queue, post-battle)."""
         now = time.monotonic()
-        outside = not state.get('in_battle') or self.child_kind == 'dead_exit'
+        outside = not state.get('in_battle') or self.child_kind in ('dead_exit','final_port')
         if not outside:
             self.outside_since = None
             return None
@@ -507,21 +507,26 @@ class Daemon:
         WORK.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         self.child_log = WORK / f'{stamp}-{kind}.log'
-        if kind in ('dead_exit','results_exit'):
+        if self.task and self.task.get('final_port') and kind!='final_port':
+            raise RuntimeError('final port cannot queue')
+        if kind in ('dead_exit','results_exit','final_port'):
             command = [str(VISION), str(ROOT / 'tools/leave_dead_battle.py'), '--evidence', str(WORK / f'{stamp}-menu')]
             if kind=='results_exit':
                 command.extend(['--results-only',str(self.battle_key[1])])
+            elif kind=='final_port':
+                command.extend(['--final-port',str(self.battle_key[1])])
         else:
             arguments = (['--execute', '--take-over', '--queue-wait-seconds', '120'] if kind == 'take_over' else
                          ['--execute', '--next-battle', '--auto-queue', '--queue-wait-seconds', '600'])
             command = [str(PYTHON), '-u', str(ROOT / 'tools/run_asymmetric_battle.py'), *arguments]
         environment = dict(os.environ, WOWS_AUTO_TASK='1', PYTHONUTF8='1')
+        if kind=='final_port':environment['WOWS_FINAL_SESSION']=self.battle_key[0]
         command[1:1] = ['-X','utf8','-X','faulthandler']
         with self.child_log.open('wb') as handle:
             self.child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT,
                                           creationflags=subprocess.CREATE_NO_WINDOW)
         self.child_kind, self.stop_sent = kind, None
-        self.exit_origin = self.battle_key if kind in ('dead_exit','results_exit') else None
+        self.exit_origin = self.battle_key if kind in ('dead_exit','results_exit','final_port') else None
         self.note('launch', run=kind, pid=self.child.pid)
 
     def schedule_replay(self, text):
@@ -605,7 +610,7 @@ class Daemon:
             except Exception as error:
                 record(ROOT,'prune_failed',traceback.format_exc())
                 self.note('prune_failed', error=repr(error))
-        if kind in ('dead_exit','results_exit'):
+        if kind in ('dead_exit','results_exit','final_port'):
             shutil.rmtree(WORK / (self.child_log.stem.rsplit('-', 1)[0] + '-menu'), ignore_errors=True)
         try:
             self.child_log.unlink()
@@ -621,6 +626,21 @@ class Daemon:
             return
         if kind == 'next_battle' and completion == 'matchmaking_returned':
             self.end_task('匹配后已回到港口，任务已停止，未重复排队')
+            return
+        if kind=='final_port':
+            verified=False
+            for row in text.splitlines():
+                if '"verified_port"' not in row:continue
+                try:receipt=json.loads(row)
+                except ValueError:continue
+                if (isinstance(receipt,dict) and receipt.get('verified_port') is True and
+                        receipt.get('queue_clicks')==0 and self.exit_origin and
+                        self.exit_origin==(self.session,receipt.get('battle_serial'))):
+                    verified=True
+            ok=code==0 and verified
+            self.note('final_port_receipt',verified=ok)
+            result='已完成 %d 局，%s' % (self.task['completed'],'已返回港口' if ok else '未能确认回港，已停止')
+            self.end_task(result,game_window() if ok else None,exit_game=ok and self.task['exit_when_done'])
             return
         if kind in ('dead_exit','results_exit'):
             self.dead_exit = None
@@ -647,8 +667,13 @@ class Daemon:
                 # onBattleQuit may already have fired while ResultsScreen is still on top.
                 self.dead_exit = key
             if self.task['count'] and self.task['completed'] >= self.task['count']:
-                self.end_task('已完成 %d 局' % self.task['completed'], game_window(),
-                              exit_game=self.task['exit_when_done'])
+                if not state or not self.battle_key or self.battle_key!=(state.get('session'),state.get('battle_seq')):
+                    self.end_task('已完成 %d 局，回港会话已变更' % self.task['completed'])
+                    return
+                self.task['final_port']=True
+                self.final_port_deadline=time.monotonic()+95.
+                self.continuation=self.continuation_flow=None
+                self.note('final_port_pending',battle_seq=key[1])
                 return
         if self.task.get('stop_after_battle'):
             self.end_task('本局控制器已结束，因局内按过 %s，不再自动接管或排队' % self.task['stop_key'])
@@ -737,6 +762,17 @@ class Daemon:
             self.focus_attempts += 1
             if user.GetForegroundWindow() == window[0] and bound_game_window(window):
                 self.focus_restores += 1
+        if self.task.get('final_port'):
+            # Terminal state: no transition to continuation, takeover or queue.
+            if (self.battle_key!=(state.get('session'),state.get('battle_seq')) or
+                    time.monotonic()>=self.final_port_deadline):
+                self.end_task('已完成 %d 局，回港超时或会话已变更' % self.task['completed'])
+            elif self.child is None and not self.task.get('return_started') and self.rebind(window):
+                self.consume_stop_key()
+                if self.task is not None:
+                    self.task['return_started']=True
+                    self.launch('final_port')
+            return state,window
         if self.continuation is not None:
             try:
                 outcome = self.continuation.poll(state, self.continuation_flow,
@@ -789,6 +825,8 @@ class Daemon:
         done = self.task['completed']
         total = '%d/%d' % (done, self.task['count']) if self.task['count'] else '%d/不限' % done
         guard = ' · 前台守护' if self.task['guard'] else ''
+        if self.task.get('final_port'):
+            return '已完成 %s · 正在返回港口%s' % (total,guard)
         if self.task.get('stop_after_battle'):
             return '已完成 %s · 本局后停止%s' % (total,guard)
         if self.continuation is not None:
