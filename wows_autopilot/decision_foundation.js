@@ -123,7 +123,7 @@ class DecisionFoundation{
     const launchers=packet.readyTorpedoLaunchers;
     const validLaunchers=Array.isArray(launchers) && launchers.length>0 && launchers.length<=4 &&
       new Set(launchers).size===launchers.length && launchers.every(i=>Number.isInteger(i)&&i>=0&&i<=3);
-    const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
+    const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,carrierSearch:packet.carrierSearch,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
       torpedoViewTarget:packet.torpedoViewTarget??null,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,

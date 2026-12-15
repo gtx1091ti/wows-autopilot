@@ -252,7 +252,7 @@ function iconName(kind,team,dead){const k=ICON_KIND[kind];if(!k)return null;retu
 function iconImage(name){if(!name)return null;if(!iconCache.has(name)){const im=new Image();im.onload=()=>S.frame&&draw();im.src='/icon?name='+name;iconCache.set(name,im)}const im=iconCache.get(name);return im.complete&&im.naturalWidth?im:null}
 const glyphHtml=(kind,team,size=20,{ghost=false,dead=false}={})=>{const n=iconName(kind,team,dead);
   return n?`<img src="/icon?name=${n}" width="${size}" height="${size}" alt="" style="image-rendering:auto;${ghost?'opacity:.45;':''}">`:glyphSvg(kind,TEAM_COLOR[team]||'#cfd8de',size,0,ghost)};
-const GOALS={return_to_home_base:'回防我方基地',defend_home_under_pressure:'应对近身威胁，准备回防',restore_maneuvering_clearance:'恢复航行空间',advance_current_line:'沿本线接敌',engage_current_line:'清除本线敌舰',search_current_line:'搜索本线失去观测的目标',protect_current_line:'处理威胁本线的敌舰',transfer_to_remaining_line:'转往剩余敌舰所在的线',establish_firing_position:'转移至本线可输出的位置',change_approach_waypoint:'改走本线另一条可达航路',engage_urgent_contact:'处理打破交战关系的威胁',evade_urgent_contact:'保住回避空间',finish_local_opponent:'优先消灭本线可处理的敌舰',sustain_local_fire:'持续对本线目标输出',preserve_local_firing_posture:'保持可还击的防御体位'};
+const GOALS={search_carrier_flights:'沿机群来向搜索航母',return_to_home_base:'回防我方基地',defend_home_under_pressure:'应对近身威胁，准备回防',restore_maneuvering_clearance:'恢复航行空间',advance_current_line:'沿本线接敌',engage_current_line:'清除本线敌舰',search_current_line:'搜索本线失去观测的目标',protect_current_line:'处理威胁本线的敌舰',transfer_to_remaining_line:'转往剩余敌舰所在的线',establish_firing_position:'转移至本线可输出的位置',change_approach_waypoint:'改走本线另一条可达航路',engage_urgent_contact:'处理打破交战关系的威胁',evade_urgent_contact:'保住回避空间',finish_local_opponent:'优先消灭本线可处理的敌舰',sustain_local_fire:'持续对本线目标输出',preserve_local_firing_posture:'保持可还击的防御体位'};
 const STRENGTH={relationship_at_risk:'受迫应对',manageable_contact:'预计可及时消灭',sustainable_in_forecast:'预测可持续输出',contested:'交战受压',cannot_engage_effectively:'尚无有效射击机会'};
 const PHASES={base_posture:'维持基础体位',defensive_partial:'防御体位 · 主副炮输出',reload_closed:'装填中收角',pre_salvo_open:'转回齐射角',recover_closed:'射击窗口后收角',navigation_override:'航行接管'};
 const MOBILITY={maintain_speed_angle_to_close_battleship:'保持航速，向近处战列舰摆角',return_to_attack_as_pressure_declines:'威胁下降，回到进攻体位',brief_loss_of_contact_preserves_clear_motion:'目标短时灭点，保持航行',forward_course_retains_current_battery_and_clearance:'保持航速与当前射界'};
@@ -356,6 +356,19 @@ function draw(){
   if(L.first)for(const p of b.first_observed_positions||[]){ctx.strokeStyle='#cfd8de66';ctx.lineWidth=dpr;ctx.strokeRect(X(p.x)-4*dpr,Y(p.y)-4*dpr,8*dpr,8*dpr)}
   const present=new Set((b.ships||[]).map(s=>String(s.id)));
   const labels=[],drawn=new Set(present);
+  const cvHint=d.engagement_line?.carrierSearch;
+  if(L.lastseen&&cvHint?.searchOnly&&m.width_km>0&&m.height_km>0){
+    const x=X(.5+cvHint.x/m.width_km),y=Y(.5-cvHint.n/m.height_km);
+    ctx.save();ctx.strokeStyle='#ffc66c';ctx.fillStyle='#ffc66c';ctx.lineWidth=dpr;
+    ctx.setLineDash([5*dpr,4*dpr]);ctx.beginPath();ctx.arc(x,y,km(cvHint.radiusKm),0,Math.PI*2);ctx.stroke();
+    for(const q of cvHint.firstSightings||[]){
+      const u=X(.5+q.x/m.width_km),v=Y(.5-q.n/m.height_km);
+      ctx.beginPath();ctx.moveTo(u,v);ctx.lineTo(x,y);ctx.stroke();
+      ctx.beginPath();ctx.arc(u,v,2*dpr,0,Math.PI*2);ctx.fill();
+    }
+    ctx.font=String(11*dpr)+'px sans-serif';ctx.textAlign='center';
+    ctx.fillText('航母搜索区 · '+cvHint.waves+' 批机群',x,y-6*dpr);ctx.restore();
+  }
   // last seen ghosts: last observed position and heading (never a guessed current position)
   if(L.lastseen)for(const s of b.last_seen||[]){
     const id=String(s.id);if(drawn.has(id))continue;drawn.add(id);

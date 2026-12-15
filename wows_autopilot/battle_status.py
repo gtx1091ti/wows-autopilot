@@ -112,6 +112,9 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
                               if isinstance(r,dict) and r.get('turnUncertain')],
         'battleship_trends':strategy.get('battleshipTrends',[]),
         'mobility_review':strategy.get('mobileFireReview'),
+        'course_protection':strategy.get('forwardCourseReview'),
+        'gear_floor':strategy.get('gearFloor'),
+        'gear_floor_reason':strategy.get('gearFloorReason'),
         'decision_source':{k:proposal.get(k) for k in ('sourceSequence','issuedAt','expiresAt','battleId')},
         'strategy':MODES.get(strategy.get('mode'),strategy.get('mode','等待决策')),
         'reason':REASONS.get(strategy.get('reason'),'根据当前态势重新评估'),'reason_code':strategy.get('reason'),
@@ -420,6 +423,8 @@ class BattleSandbox:
             'main_target_id':str(result['target_id']) if result['target_id'] is not None else None,
             'all_entities_are_current_or_explicitly_last_seen':True}
         observed={s['id'] for s in ships}
+        if 'minimap_aircraft' in frame:
+            result['sandbox']['minimap_aircraft']=frame['minimap_aircraft']
         result['sandbox']['roster']=[]
         for row in frame.get('roster_parameters',[]):
             if 'ui_id' not in row:continue

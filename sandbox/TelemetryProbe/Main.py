@@ -609,6 +609,45 @@ def inspect_ship_motion(ship):
     return result
 
 
+def visible_air_groups(own, roster):
+    """Current public minimap markers only. Never read the owner's coordinates."""
+    out = {'state': 'unavailable', 'groups': [], 'skipped': 0}
+    if not own or type(own.get('teamId')) not in (int, long):
+        return out
+    try:
+        cc = constants.UiComponents
+        enemies = set(row['ui_id'] for row in roster if type(row.get('team_id')) in (int, long)
+                      and row['team_id'] != own['teamId'] and type(row.get('ui_id')) in (int, long))
+        groups = entity_collection('squadron')
+    except Exception:
+        return out
+    out['state'] = 'observed'
+    for entity in groups[:64]:
+        try:
+            if entity[cc.visibility].mapVisible not in (1, True):
+                continue
+            group = entity[cc.squadron]
+            owner = group.owner.ref.id
+            if owner not in enemies or group.isFighter not in (0, False):
+                continue
+            plane = entity[cc.plane]
+            if (plane.isConsumable not in (0, False) or plane.isAirSupport not in (0, False)
+                    or plane.planeType not in (1, 2, 3, 4)):
+                continue
+            identity = int(group.id)
+            if identity != group.id or identity < 0:
+                continue
+            point = entity[cc.mapPosition].position
+            x, y = float(point.x), float(point.y)
+            if not (0 <= x <= 1 and 0 <= y <= 1):
+                continue
+            out['groups'].append(dict(owner=owner, squadron=identity, marker=entity.id,
+                                      kind=int(plane.planeType), x=x, y=y))
+        except Exception:
+            out['skipped'] += 1
+    return out
+
+
 def describe_ship(ship, own=False):
     if ship.uiId not in FRAME_SHIP_DATA:
         base = fields(ship, ['uiId', 'teamId', 'isPlayer', 'subtype', 'isBot'])
@@ -1351,6 +1390,8 @@ def snapshot():
             result['battle_statistics'] = {'unavailable': str(error)[:180]}
     for ship in (call(battle, 'getAllShips') or [])[:64]:
         result['visible_ships'].append(describe_ship(ship))
+    if active_battle and (CAPTURE_LIMITS[0] or {}).get('purpose') in ('asymmetric_battle', 'full_battle_training'):
+        result['minimap_aircraft'] = visible_air_groups(result.get('own_ship'), result['roster_parameters'])
     result['visible_torpedoes'] = visible_torpedo_records(call(battle, 'getAllTorpedoes') or [], battle)
     if DIAGNOSTICS[0]:
         result['component_shapes'] = component_shapes()

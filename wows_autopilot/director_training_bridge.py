@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .foundation_replay_bridge import FoundationReplayBridge, FoundationWorker
 from .torpedo_tracking import TorpedoTracker
+from .carrier_search import CarrierSearch
 from .world_state import component_rows
 from .weapon_ui import decode_main_ui
 from .control_rollout import MotionParameters
@@ -59,6 +60,7 @@ class DirectorWorker(FoundationWorker):
         self.motion_bundle=copy.deepcopy(motion_bundle)
         self.public_map = checked_public_map(public_map)
         self.line_layout = None
+        self.carrier_search = None
         self.execution_feedback = None
         self.trained_target = None
         self.secondary_hit_at = None
@@ -92,6 +94,8 @@ class DirectorWorker(FoundationWorker):
         if getattr(self,'steering_context',None) is not None:
             packet['steeringSafetyContext']=self.steering_context
         packet['lineLayout'] = self.line_layout
+        if self.carrier_search:
+            packet['carrierSearch'] = self.carrier_search
         packet['executionFeedback'] = {'mainShot':self.execution_feedback,'secondaryHitAt':self.secondary_hit_at,
                                        'basePressure':getattr(self,'base_pressure',None)}
         packet['navigationVerdict'] = getattr(self,'navigation_verdict',None)
@@ -147,6 +151,7 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         else:self.worker = DirectorWorker(root, public_map,motion_bundle) if motion_bundle is not None else DirectorWorker(root,public_map)
         self.public_map = public_map
         self.torpedoes = TorpedoTracker()
+        self.carrier_search = CarrierSearch()
         self.own_torpedoes = TorpedoTracker(own=True)
         self.ui_schema=json.loads((Path(root)/'assets/ui/13699633/weapon-ui-schema.json').read_text(encoding='utf8'))
         self.terminal_destination=None
@@ -230,6 +235,10 @@ class DirectorTrainingBridge(FoundationReplayBridge):
                     type(r.get('ui_id')) is int and type(r.get('team_id')) is int and r['team_id']!=own.team_id]
                 self.worker.line_layout={'spawn':point(*own.map_xy),'objectives':zones,'enemyRoster':enemy_ids,
                     'teamOrigin':point(sum(x for x,y in team)/len(team),sum(y for x,y in team)/len(team))}
+        hint = self.carrier_search.observe(world, frame, self.catalog)
+        if hint != self.worker.carrier_search:
+            self.cached = None
+            self.worker.carrier_search = hint
         tracks = self.torpedoes.update(world, frame, world.map_width_km, world.map_height_km)
         cached_order=(self.cached or {}).get('execution',{}).get('platformSafety') or {}
         if cached_order.get('state') in ('buffer_degraded','collision_predicted','no_validated_substitute') and cached_order.get('sourceSequence')!=world.sequence:

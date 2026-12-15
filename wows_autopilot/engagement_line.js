@@ -228,6 +228,26 @@ class EngagementLine{
     return {id:incoming||withdrawing?other.id:previous.id,
       reason:withdrawing?'principal_withdrawing':incoming?(!before?'new_close_crossfire':'close_battleship_maneuver'):'crossfire_relation_unchanged'};
   }
+  carrierSearchPoint(obs,account,visible,remembered){
+    const h=obs.carrierSearch;
+    if(!h||h.searchOnly!==true||h.source!=='visible_flight_origins'||!this.roster.has(h.owner)||
+       this.sunk.has(h.owner)||!valid(h)||!Number.isFinite(h.at)||h.at>obs.now||obs.now-h.at>180||
+       !Number.isInteger(h.waves)||h.waves<1||h.waves>6||!Number.isFinite(h.radiusKm)||h.radiusKm<=0||
+       !obs.mapBounds||h.x<=obs.mapBounds.xmin||h.x>=obs.mapBounds.xmax||
+       h.n<=obs.mapBounds.nmin||h.n>=obs.mapBounds.nmax)return null;
+    // A flight suggests a search region only. Don't turn away from a
+    // current sighting, recent ship fix, base defense or confirmed threat.
+    if(visible.length||remembered.some(e=>(e.lastSeenAge??0)<45)||
+       obs.torpedoes?.length||obs.unresolvedTorpedoCount||obs.grounded||obs.own.obstructed||
+       !(account.notConfirmedSunk===1||this.cleared||this.visited&&account.confirmedSunk>0))return null;
+    const token=h.owner+'/'+h.at;
+    if(this.searchedFlight===token)return null;
+    if(km(obs.own,h)<Math.min(h.radiusKm*.5,this.scale*.05)){
+      this.searchedFlight=token;
+      return null;
+    }
+    return h;
+  }
   review(obs,searched,resolve,alternative){
     const visible=obs.enemies.filter(e=>e.active&&e.visible!==false);
     for(const e of visible){
@@ -318,7 +338,9 @@ class EngagementLine{
       const reductions=health.slice(1).filter((p,i)=>p.hp<health[i].hp).length;
       const rate=span>=4&&reductions>=2?(health[0].hp-e.hpAbsolute)/span:0;
       const observedFinish=rate>0?e.hpAbsolute/rate:null;
-      return {id:e.id,rangeKm:km(obs.own,e),main,secondary,firstImpactSeconds:impact,removal,
+      // Fractional reloads smooth the ranking, but cannot finish a ship.
+      const ownWindowDamage=Math.floor(salvos)*(d?.nominalMainSalvoDamage||0)+secondary;
+      return {id:e.id,rangeKm:km(obs.own,e),main,secondary,ownWindowDamage,firstImpactSeconds:impact,removal,
         observedHealthFinishSeconds:observedFinish,healthTrendIncludesAllDamageSources:true,
         terrainBlocked:blocked(e),
         secondaryTerrainUncertain:a?.secondaryTerrainUncertain===true,
@@ -327,24 +349,36 @@ class EngagementLine{
     const best=yields[0],prior=yields.find(y=>y.id===previous?.id);
     // Finishing the current local opponent is a strategic objective. A larger
     // full-health damage total elsewhere must not silently cancel that task.
-    const enterFinishing=previous&&prior&&prior.score>0&&
-      (prior.removal||Number.isFinite(previous.hpAbsolute)&&previous.hpAbsolute<=prior.main+prior.secondary||
-        Number.isFinite(prior.observedHealthFinishSeconds)&&prior.observedHealthFinishSeconds<=window);
+    // HP deltas include allied salvos and repairs. Only our own predicted
+    // opportunity can justify a finish commitment; the trend is diagnostic.
+    const canFinish=(ship,card)=>ship&&card&&card.score>0&&Number.isFinite(ship.hpAbsolute)&&
+      ship.hpAbsolute>0&&(card.removal||ship.hpAbsolute<=card.ownWindowDamage);
+    const enterFinishing=canFinish(previous,prior);
     let finishingShip=this.finishing&&reachable.find(e=>e.id===this.finishing.id);
     let finishingCard=finishingShip&&yields.find(e=>e.id===finishingShip.id);
     if(finishingShip&&Number.isFinite(finishingShip.hpAbsolute)&&finishingShip.hpAbsolute<this.finishing.lowestHp-1){
       this.finishing.lowestHp=finishingShip.hpAbsolute;this.finishing.progressAt=obs.now;
     }
+    // A transient arc loss may keep the last supported estimate, never
+    // through a heal beyond that estimate, or a fresh contrary forecast.
+    const supported=canFinish(finishingShip,finishingCard);
+    if(supported){
+      this.finishing.capacity=Math.max(finishingShip.hpAbsolute,finishingCard.ownWindowDamage);
+      this.finishing.supportedAt=obs.now;
+    }
+    const arcGap=finishingShip&&finishingCard.main===0&&finishingCard.rangeKm<=obs.secondaryRangeKm&&
+      finishingShip.hpAbsolute<=this.finishing.capacity&&obs.now-this.finishing.supportedAt<=reload;
     // A lost line cancels finishing immediately. Keep re-entry hysteresis to avoid oscillation.
     const hysteresis=!globalThis.__WP14_NO_FINISH_HYSTERESIS;
-    if(this.finishing&&(!finishingShip||!(finishingCard.rangeKm<=obs.secondaryRangeKm||finishingCard.main>0)||
+    if(this.finishing&&(!supported&&!arcGap||
         obs.now-this.finishing.progressAt>window*2)){
       this.finishExit={id:this.finishing.id,at:obs.now};
       this.finishing=null;finishingShip=null;finishingCard=null;
     }else if(!finishingShip){this.finishing=null;finishingShip=null;finishingCard=null;}
     const recentlyLeft=id=>hysteresis&&this.finishExit?.id===id&&obs.now-this.finishExit.at<FINISH_REENTRY_SECONDS;
     if(!this.finishing&&enterFinishing&&!recentlyLeft(previous.id)){
-      this.finishing={id:previous.id,progressAt:obs.now,lowestHp:previous.hpAbsolute};
+      this.finishing={id:previous.id,progressAt:obs.now,lowestHp:previous.hpAbsolute,
+        capacity:Math.max(previous.hpAbsolute,prior.ownWindowDamage),supportedAt:obs.now};
       finishingShip=previous;finishingCard=prior;
     }
     let finishing=!!this.finishing;
@@ -396,15 +430,20 @@ class EngagementLine{
       this.recovery=null;
       this.returningHome=!!returning;
     }
-    const destination=returning?defense.home:courseSubject||blockedApproach||search||advanceTarget||approach;
-    const objective=this.reviewProgress(obs,courseSubject,destination,transfer,account,alternative);
-    const goal=returning?'return_to_home_base':objective.recovery?(courseSubject?'establish_firing_position':'change_approach_waypoint'):courseSubject?'engage_current_line':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
+    const hint=defense?null:this.carrierSearchPoint(obs,account,visible,remembered);
+    const nextSearch=hint?hint.owner+'/'+hint.at:null;
+    if(this.flightSearch!==nextSearch){
+      this.progress=null;this.recovery=null;this.flightSearch=nextSearch;
+    }
+    const destination=returning?defense.home:courseSubject||blockedApproach||hint||search||advanceTarget||approach;
+    const objective=this.reviewProgress(hint?{...obs,previousWaypoint:null}:obs,courseSubject,destination,transfer,account,alternative);
+    const goal=returning?'return_to_home_base':objective.recovery?(courseSubject?'establish_firing_position':'change_approach_waypoint'):courseSubject?'engage_current_line':hint?'search_carrier_flights':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
     return {phase:objective.phase,task:goal,account,progress:objective.progress,goal,label:anchor.label,source:this.source,anchor:{...anchor},approach:{x:approach.x,n:approach.n},transfer,
-      courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
+      carrierSearch:hint,courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
       localIds:local.map(e=>e.id),neighborContacts:neighbors.map(e=>e.id),engagementSubject:subject?.id??null,targetPriority:this.priorityReview,
       yieldWindowSeconds:window,estimatedTargetYields:yields,
-      finishingTarget:finishing?{id:this.finishing.id,reason:Number.isFinite(finishingCard.observedHealthFinishSeconds)&&finishingCard.observedHealthFinishSeconds<=window?
-        'observed_health_decline_within_output_window':'remaining_health_within_output_window',
+      finishingTarget:finishing?{id:this.finishing.id,reason:arcGap&&!supported?'temporary_arc_gap':'remaining_health_within_output_window',
+        ownWindowCapacity:this.finishing.capacity,
         killGuaranteed:false,ownDamageAttribution:false,
         temporary_arc_loss_does_not_cancel:true,stalledAfterSeconds:window*2,
         interruptedBy:'confirmed_removal_lost_effective_access_or_urgent_relationship_threat'}:null,

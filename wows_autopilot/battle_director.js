@@ -495,12 +495,12 @@ class BattleDirector{
     }
     return t;
   }
-  navigationRollout(obs,combo,waypoint,passPoint=null){
+  navigationRollout(obs,combo,waypoint,passPoint=null,measureCover=false){
     let own=clone(obs.own),applied=clone(obs.applied),minClear=clearance(own,this.map),collision=0,torpedoRisk=0,bbExposure=0,rangedExposure=0,dualRun=0,maxDualRun=0;
     let newTerrainCollision=0,shipCollision=0,clearanceRestoredAt=null,bufferSoft=0,legacyBufferSeconds=0,freedom=null;
     const inherited=new Set((this.map.obstacles||[]).map((c,i)=>distance(own,c)-c.radiusKm<.5?i:null).filter(i=>i!==null));
     const field=fieldRoutes.get(this.map)?.field,poses=[];
-    const hits=new Set();let nearTorpedo=0,peakCloseAngle=0;
+    const hits=new Set();let nearTorpedo=0,peakCloseAngle=0,exposedSeconds=0;
     let previous=own;
     let passedAt=null;
     for(let t=0;t<=16;t+=.5){
@@ -527,7 +527,7 @@ class BattleDirector{
         nearTorpedo+=Math.max(0,.3-Math.hypot(tp.x+Math.sin(a)*tp.speed*K*t-own.x,tp.n+Math.cos(a)*tp.speed*K*t-own.n))*.5;
       }
       previous=own;
-      let closeBeamShips=0;
+      let closeBeamShips=0,exposure=0;
       for(const enemy of obs.enemies.filter(e=>e.active)){
         const a=enemy.h*Math.PI/180,p={x:enemy.x+Math.sin(a)*(enemy.speed||0)*K*t,n:enemy.n+Math.cos(a)*(enemy.speed||0)*K*t};
         const range=distance(own,p);
@@ -535,6 +535,11 @@ class BattleDirector{
         if((enemy.kind||enemy.profile?.binding?.kind)!=='Battleship')continue;
         const aspect=axis(bearing(own,p)-own.h);
         if(range<=10&&enemy.visible!==false)peakCloseAngle=Math.max(peakCloseAngle,aspect);
+        // Compare exposure over the whole manoeuvre. The initial angle is
+        // common to every path and by itself cannot measure recovery.
+        if(measureCover&&t>0&&aspect>40&&range<14&&range<=enemy.profile.range&&enemy.visible!==false&&
+           (obs.lineOfFire?obs.lineOfFire.mainClear(p,own):segmentClear(p,own,this.map,0)))
+          exposure=Math.max(exposure,beamWeight(range)*clamp((aspect-40)/20,0,1));
         const broadside=Math.max(0,aspect-60)/30*.5;
         if(range<=12&&broadside>0&&enemy.visible!==false&&
            (obs.lineOfFire?obs.lineOfFire.mainClear(p,own):segmentClear(p,own,this.map,0)))closeBeamShips++;
@@ -543,6 +548,7 @@ class BattleDirector{
         if(reach>0&&range<reach)rangedExposure+=broadside*(1-range/reach)*beamWeight(range)*trackConfidence(enemy);
       }
       if(closeBeamShips===1&&obs.lastSeenBattleships?.length&&possibleBeam(own,obs.lastSeenBattleships,t,obs.lineOfFire))closeBeamShips++;
+      exposedSeconds+=.5*exposure;
       dualRun=closeBeamShips>=2?dualRun+.5:0;maxDualRun=Math.max(maxDualRun,dualRun);
       if(t<16)own=this.planner.advance(own,applied,obs.enemies,combo,.5,this.planner.motion,obs.now+t);
     }
@@ -576,7 +582,7 @@ class BattleDirector{
       }
     }
     return {combo,minClear,clearanceRestoredAt,collision,freedom,bufferSoft,legacyBufferSeconds,newTerrainCollision,shipCollision,torpedoRisk,nearTorpedo,bbExposure,rangedExposure,maxDualRun,terminalClear:clearance(own,this.map),
-      peakCloseAngle,passedAt,terminalShip:own,terminalControls:applied,remaining:distance(own,waypoint),terminalSpeed:own.speed,terminalHeading:own.h,terminalPosition:{x:own.x,n:own.n}};
+      peakCloseAngle,exposedSeconds,passedAt,terminalShip:own,terminalControls:applied,remaining:distance(own,waypoint),terminalSpeed:own.speed,terminalHeading:own.h,terminalPosition:{x:own.x,n:own.n}};
   }
   // User rule 12-09: the public route is only one way of advancing toward the opponents, not an override
   // of tactics. While visible enemy battleships can reach us, the advance is chosen among the route
@@ -651,25 +657,29 @@ class BattleDirector{
       (e.kind||e.profile?.binding?.kind)==='Battleship'&&distance(obs.own,e)<=10&&
       (!obs.lineOfFire||obs.lineOfFire.mainClear(e,obs.own)));
     if(!threats.some(e=>e.id!==target.id&&axis(bearing(obs.own,e)-obs.own.h)>=35))return;
-    const base=this.navigationRollout(obs,combo,waypoint);
-    if(base.peakCloseAngle<50||base.collision||base.torpedoRisk)return;
+    const base=this.navigationRollout(obs,combo,waypoint,null,true);
+    if(!base.exposedSeconds||base.collision||base.torpedoRisk||combo.gear<=0)return;
     const candidates=[];
     for(const offset of [0,-6,6,-12,12]){
       const heading=wrap(obs.own.h+offset);
       const side=Math.sign(signed(bearing(obs.own,target)-heading))||combo.side;
-      const course={target:combo.target,side,mode:'heading',heading,gear:4};
+      const course={target:combo.target,side,mode:'heading',heading,gear:combo.gear};
       if(this.intentMemory.blocked(intentApi.comboKey(course),obs.now))continue;
-      const path=this.navigationRollout(obs,course,waypoint);
+      const path=this.navigationRollout(obs,course,waypoint,null,true);
       if(path.collision||path.newTerrainCollision||path.torpedoRisk||path.nearTorpedo>base.nearTorpedo||
          path.minClear<.6||path.maxDualRun>base.maxDualRun||path.bbExposure>base.bbExposure||
-         path.peakCloseAngle>base.peakCloseAngle-4||path.remaining>base.remaining+.35)continue;
+         path.peakCloseAngle>base.peakCloseAngle||path.exposedSeconds>base.exposedSeconds-.5||
+         path.rangedExposure>base.rangedExposure||path.remaining>base.remaining+.35)continue;
       const end=signed(bearing(path.terminalPosition,target)-path.terminalHeading);
-      if(!inCommittedSector(end,side)||Math.abs(end)<30||Math.abs(end)>75)continue;
+      if(!inCommittedSector(end,side)||Math.abs(end)>75)continue;
+      const live=this.model.mounts.filter((m,i)=>obs.bank?.[i]?.available!==false);
+      if(live.filter(m=>canBear(m,end)).length<Math.min(2,live.length))continue;
       candidates.push(path);
     }
-    candidates.sort((a,b)=>a.peakCloseAngle-b.peakCloseAngle||b.terminalSpeed-a.terminalSpeed);
+    candidates.sort((a,b)=>a.exposedSeconds-b.exposedSeconds||a.peakCloseAngle-b.peakCloseAngle||b.terminalSpeed-a.terminalSpeed);
     const best=candidates[0];
-    strategy.forwardCourseReview={priorPeak:base.peakCloseAngle,selectedPeak:best?.peakCloseAngle??base.peakCloseAngle,
+    strategy.forwardCourseReview={priorExposure:base.exposedSeconds,selectedExposure:best?.exposedSeconds??base.exposedSeconds,
+      priorPeak:base.peakCloseAngle,selectedPeak:best?.peakCloseAngle??base.peakCloseAngle,
       alternatives:candidates.length,threats:threats.map(e=>e.id)};
     if(best){
       decision.combo=best.combo;
@@ -713,6 +723,12 @@ class BattleDirector{
     const targetBearing=bearing(obs.own,target);
     const opening=(target.speed||0)*Math.cos((target.h-targetBearing)*Math.PI/180)-
       (obs.own.speed||0)*Math.cos((obs.own.h-targetBearing)*Math.PI/180);
+    // The existing speed/heading forecast already compared restoring
+    // secondary contact. Do not translate 'press' into full speed away.
+    const retreating=Math.abs(signed(targetBearing-obs.own.h))>90;
+    const pursued=(target.speed||0)*Math.cos((target.h-targetBearing)*Math.PI/180)<0;
+    if(retreating&&c.gear>0&&!strategy.crossfireCourse?.controlled&&
+        (line.sternContact?.id===target.id||pursued&&c.mode==='track'&&c.angle>90))return;
     const press=line.engagementSubject===target.id&&targetDistance>CLOSE_MANOEUVRE_KM&&
       (targetDistance>8||(Number.isFinite(secondaryRange)&&secondaryRange>0&&
         (targetDistance>=secondaryRange||opening>0)));
@@ -1476,12 +1492,12 @@ class BattleDirector{
   }
   clearTrim(obs,adjusted,original){
     const goal=this.lastWaypoint||{x:obs.own.x,n:obs.own.n};
-    const path=this.navigationRollout(obs,adjusted,goal);
+    const path=this.navigationRollout(obs,adjusted,goal,null,true);
     if(path.collision||path.newTerrainCollision||path.shipCollision||path.torpedoRisk||
         !(path.minClear>=(fieldRoutes.get(this.map)?.manoeuvreKm??.45)))return false;
-    if(path.peakCloseAngle<=40&&!path.maxDualRun&&!path.bbExposure)return true;
-    const base=this.navigationRollout(obs,original,goal);
-    return path.maxDualRun<=base.maxDualRun&&path.bbExposure<=base.bbExposure&&
+    if(path.peakCloseAngle<=40&&!path.maxDualRun&&!path.bbExposure&&!path.exposedSeconds)return true;
+    const base=this.navigationRollout(obs,original,goal,null,true);
+    return path.maxDualRun<=base.maxDualRun&&path.bbExposure<=base.bbExposure&&path.exposedSeconds<=base.exposedSeconds+.1&&
       path.peakCloseAngle<=Math.max(40,base.peakCloseAngle);
   }
   adjustTorpedoStance(obs,decision,review,predictor,field){
