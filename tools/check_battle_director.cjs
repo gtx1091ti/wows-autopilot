@@ -144,10 +144,12 @@ check('an empty two-base flank advances along its own map-scaled lane before tra
     const inReach=Math.hypot(cross.x-spawn.x,cross.n-spawn.n)<=obs.mainRangeKm;
     const threatening=line.review(obs,new Set());
     if(inReach){assert.equal(threatening.goal,'engage_current_line');assert.deepEqual(threatening.fireCandidates,['other']);}
-    // The original intent is kept with a cross-flank ship that cannot reach us (its gun range 8 km).
+    // The opening course remains committed, but a clear opportunity still gets a target.
     const quiet=new EngagementLine({spawn,teamOrigin:{x:0,n:-size*.3},objectives:goals},{widthKm:size,heightKm:size});
     const quietObs={...obs,enemies:[{...cross,profile:{...cross.profile,range:8}}]};
-    const first=quiet.review(quietObs,new Set());assert.equal(first.goal,'advance_current_line');assert.deepEqual(first.fireCandidates,[]);
+    const first=quiet.review(quietObs,new Set());assert.equal(first.goal,'advance_current_line');
+    assert.deepEqual(first.fireCandidates,inReach?['other']:[]);
+    assert.equal(first.destination.sourceTarget,null);
     const arrived=quiet.review({...quietObs,own:{...first.anchor,h:0,speed:0}},new Set());assert.equal(arrived.transfer.reason,'local_contact_line_searched');
   }
 });

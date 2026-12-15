@@ -255,10 +255,17 @@ class EngagementLine{
     for(const e of obs.enemies)if(!e.active)removed.add(e.id);
     if(this.engaged.size>0&&[...this.engaged].every(id=>removed.has(id)))this.cleared=true;
     const cleared=this.cleared;
+    // When every remaining opponent has been located after confirmed losses,
+    // an empty opening lane no longer needs to be searched. Never equate one
+    // visible contact with a fully resolved roster.
+    const resolved=unconfirmed.length>0&&unconfirmed.length<this.roster.size&&
+      unconfirmed.length===visible.length&&unconfirmed.every(id=>visibleIds.has(id))&&
+      !obs.enemies.some(e=>e.active&&e.visible===false&&!this.sunk.has(e.id));
     let transfer=null;
-    if(!local.length&&!lastSeen.length&&visible.length&&(cleared||this.visited)){
+    if(!local.length&&!lastSeen.length&&visible.length&&(cleared||this.visited||resolved)){
       const next=nearest(obs.own,visible);transfer={from:this.lanes[this.current].label,
-        reason:cleared?'local_opponents_confirmed_removed':'local_contact_line_searched',toward:next.id};
+        reason:cleared?'local_opponents_confirmed_removed':this.visited?'local_contact_line_searched':
+          'remaining_contacts_located',toward:next.id};
       this.current=this.index(next);this.engaged.clear();this.visited=false;this.cleared=false;
       local=visible.filter(e=>this.belongs(e));lastSeen=remembered.filter(e=>this.index(e)===this.current);
     }
@@ -266,12 +273,12 @@ class EngagementLine{
     for(const id of removed)this.engaged.delete(id);
     const inLocal=new Set(local.map(e=>e.id));
     const radius=Math.min(range,obs.secondaryRangeKm||0);
-    // WP12: a ship of another line that is shooting at us from inside our main range is a
-    // legitimate target too; the target priority decides whether it outranks the local ones.
-    const neighbors=visible.filter(e=>!inLocal.has(e.id)&&(km(obs.own,e)<=radius||
-      km(obs.own,e)<=range&&threatOf(obs.own,e)>0));
-    const inRange=local.filter(e=>km(obs.own,e)<=range).concat(neighbors);
-    if(inRange.length)this.cleared=false;
+    // Visibility, range and the projected firing line determine access.
+    // An adjacent contact can be shot even if it cannot threaten us.
+    const inRange=visible.filter(e=>km(obs.own,e)<=range);
+    const neighbors=inRange.filter(e=>!inLocal.has(e.id));
+    const affectsCourse=e=>inLocal.has(e.id)||km(obs.own,e)<=radius||threatOf(obs.own,e)>0;
+    if(inRange.some(e=>inLocal.has(e.id)))this.cleared=false;
     for(const e of inRange)if(inLocal.has(e.id))this.engaged.add(e.id);
     const estimates=new Map((obs.contactAssessments||[]).map(a=>[a.id,a]));
     const blocked=e=>fireBlocked(obs,e,estimates.get(e.id));
@@ -376,19 +383,24 @@ class EngagementLine{
     const subject=reachable.find(e=>e.id===selected)||(brieflyLost?obs.enemies.find(e=>e.id===selected&&e.active):null)||
       (reachable.length?nearest(obs.own,reachable):null);
     const search=lastSeen.length?nearest(obs.own,lastSeen):null;
-    const advanceTarget=this.visited&&local.length?nearest(obs.own,local):null;
+    const advanceTarget=(this.visited||resolved)&&local.length?nearest(obs.own,local):null;
     const approach=this.approach(obs.own,resolve);
-    const blockedApproach=!subject&&obscured.length?nearest(obs.own,obscured):null;
+    const courseContacts=reachable.filter(affectsCourse);
+    const courseSubject=subject&&affectsCourse(subject)?subject:
+      courseContacts.length?nearest(obs.own,courseContacts):null;
+    const seekCoverExit=obscured.filter(affectsCourse);
+    const blockedApproach=!courseSubject&&seekCoverExit.length?nearest(obs.own,seekCoverExit):null;
     const returning=defense?.returning;
     if(!!returning!==!!this.returningHome){
       this.progress=null;
       this.recovery=null;
       this.returningHome=!!returning;
     }
-    const destination=returning?defense.home:subject||blockedApproach||search||advanceTarget||approach;
-    const objective=this.reviewProgress(obs,subject,destination,transfer,account,alternative);
-    const goal=returning?'return_to_home_base':objective.recovery?(subject?'establish_firing_position':'change_approach_waypoint'):subject?'engage_current_line':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
+    const destination=returning?defense.home:courseSubject||blockedApproach||search||advanceTarget||approach;
+    const objective=this.reviewProgress(obs,courseSubject,destination,transfer,account,alternative);
+    const goal=returning?'return_to_home_base':objective.recovery?(courseSubject?'establish_firing_position':'change_approach_waypoint'):courseSubject?'engage_current_line':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
     return {phase:objective.phase,task:goal,account,progress:objective.progress,goal,label:anchor.label,source:this.source,anchor:{...anchor},approach:{x:approach.x,n:approach.n},transfer,
+      courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
       localIds:local.map(e=>e.id),neighborContacts:neighbors.map(e=>e.id),engagementSubject:subject?.id??null,targetPriority:this.priorityReview,
       yieldWindowSeconds:window,estimatedTargetYields:yields,
       finishingTarget:finishing?{id:this.finishing.id,reason:Number.isFinite(finishingCard.observedHealthFinishSeconds)&&finishingCard.observedHealthFinishSeconds<=window?

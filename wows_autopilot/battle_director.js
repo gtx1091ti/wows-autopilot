@@ -1240,7 +1240,7 @@ class BattleDirector{
     });
     let destination=line?.destination||fallback;
     const subject=obs.enemies.find(e=>e.id===line?.blockedApproach&&e.active&&e.visible!==false);
-    if(subject&&lineOfFire&&!line.fireCandidates.length&&!line.homeDefense?.returning){
+    if(subject&&lineOfFire&&!line.courseSubject&&!line.homeDefense?.returning){
       const router=fieldRoutes.get(this.map),last=this.openingFirePosition;
       const usable=last?.target===subject.id&&distance(obs.own,last.point)>.20&&router?.segment(obs.own,last.point)&&
         distance(last.point,subject)>=5&&distance(last.point,subject)<=obs.secondaryRangeKm&&lineOfFire?.mainClear(last.point,subject);
@@ -1327,7 +1327,9 @@ class BattleDirector{
     const returnNow=returningHome&&route.reachable&&!protectedTactical&&!decision.strategy.urgentContact&&
       !closePressure&&!line.finishingTarget;
     const transit=returnNow||routeReposition||
-      (reposition||!openContact&&!closeBlocked)&&!protectedTactical&&!unresolvedNear;
+      (reposition||!openContact&&!closeBlocked||line?.fireWhileTransiting&&route.reachable&&
+        !decision.strategy.urgentContact&&!closePressure&&!obs.torpedoes?.length&&!obs.unresolvedTorpedoCount)&&
+        !protectedTactical&&!unresolvedNear;
     decision.strategy.transitGate={openContact,recentlyEngaging,reposition,plannerPhase:decision.strategy.phase||null,plannerReason:decision.strategy.reason??null};
     if(transit){
       const desired=enriched.navigationHeading;
