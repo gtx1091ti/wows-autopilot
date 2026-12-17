@@ -144,6 +144,58 @@ class ResultButtonTests(TestCase):
         stage.update(width=1536,height=864,scale=1.25)
         self.assertIsNone(button_regions(self.sample,self.binding))
 
+    def test_sunk_exit_only_returns_the_left_btn_ok_of_a_verified_complete_row(self):
+        # The danger case is the accent button on the right. The native
+        # heading is 'confirm', but it is not an input control.
+        from wows_autopilot.results_view import measure_spectator_return
+        sample=self.sample
+        sample['in_battle']=True
+        fields=sample['changes'][-1]['fields']
+        fields.update(preBattle='empty',battle=True,ended=False,own=dict(alive=False,respawn=0))
+        win=fields['windowManager']['rows'][0]['windows']
+        win['top']='ConfirmExitBattleModalWindow'
+        def review(image):
+            return measure_spectator_return(lambda rect:image,sample,self.binding,now=sample['at'],build='13699633')
+        def add(image,cx,accent=False):
+            image.paste((180,60,0) if accent else (50,99,99),(cx-64,16,cx+65,47))
+            offsets=range(-37,27,12) if accent else [-6,-1,4]
+            for dx in offsets:
+                image.paste('white',(cx+dx,25,cx+dx+(4 if accent else 2),38))
+        row=Image.new('RGB',(472,64))
+        add(row,389,True)
+        self.assertIsNone(review(row))
+        add(row,83)
+        self.assertIsNone(review(row))
+        add(row,236)
+        self.assertEqual(review(row),(807,543))
+        # Actual 53_Shoreside return row: neutral boxes 18/171, accent
+        # 324, y=16 and ink 352..415, y=24..36 in the 472x64 ROI.
+        measured=Image.new('RGB',(472,64))
+        for x,color in ((18,(49,101,100)),(171,(50,99,99)),(324,(182,62,2))):
+            measured.paste(color,(x,16,x+129,47))
+        for start,top in ((76,24),(229,25)):
+            for dx in (0,5,11):measured.paste('white',(start+dx,top,start+dx+2,top+13))
+        for dx in range(0,64,12):measured.paste('white',(352+dx,24,356+dx,37))
+        self.assertEqual(review(measured),(807,543))
+        measured.paste((182,62,2),(324,16,453,47))
+        for dx in range(0,64,12):measured.paste('white',(358+dx,24,362+dx,37))
+        self.assertIsNone(review(measured))
+        self.assertIsNone(review(row.transpose(Image.Transpose.FLIP_LEFT_RIGHT)))
+        # No accent when re-queue is unavailable: the yes/no pair is centred.
+        pair=Image.new('RGB',(472,64))
+        for cx in (159,312):add(pair,cx)
+        self.assertEqual(review(pair),(883,543))
+        for raw in [dict(alive=True,respawn=0),dict(alive=False,respawn=1),dict(alive=False)]:
+            fields['own']=raw
+            self.assertIsNone(review(row))
+        fields['own']=dict(alive=False,respawn=0)
+        for top in ('Battle','ConfirmExitGameModalWindow','ResultsScreen'):
+            win['top']=top
+            self.assertIsNone(review(pair))
+        win['top']='ConfirmExitBattleModalWindow'
+        fields['surveyData']=dict(state='observed',count=1)
+        self.assertIsNone(review(row))
+
     @skipUnless(find_spec('cv2'),'packaged vision environment')
     def test_solo_spectator_needs_exact_modal_and_title_not_just_width(self):
         # Geometry from cycle 19 samples 722/723. Synthetic fill and title.

@@ -107,6 +107,81 @@ def measure_solo_exit(grab,snapshot,binding,*,now,build):
     return rect.client_point((x+7+a+tw/2,y+3+b+th/2),(240,360))
 
 
+def measure_spectator_return(grab, snapshot, binding, *, now, build):
+    """Find btn_ok on a verified sunk spectator dialog, never on a generic modal.
+
+    13699633 markup.xml: ConfirmExitBattleContent contains ModalWindowOkCancel
+    (btn_ok then btn_cancel) and optionally btn_again_to_battle. Each control
+    is 129 UI units wide with a 24-unit gap. Confirm the complete row in one
+    small image. The header and question are never input targets.
+    """
+    from .continuation import review_terminal
+    from .port_observation import inspect_continuation
+    if str(build) != '13699633' or not snapshot or snapshot.get('in_battle') is not True:
+        return None
+    view = inspect_continuation(snapshot, session=snapshot.get('session'), now=now, build=build)
+    if view.get('phase') != 'sunk' or not review_terminal(
+            (snapshot, view), serial=snapshot.get('battle_serial'), now=now, build=build, returning=True):
+        return None
+    layout = _layout(snapshot, binding, in_battle=True)
+    if not layout:
+        return None
+    sx, sy = layout['scale_x'], layout['scale_y']
+    w, h = binding.width, binding.height
+    left = round(w/2 - 236*sx)
+    top = _exit_tile_top(layout['stage_height_ui'], sy) + round(152*sy)
+    width, height = round(472*sx), round(64*sy)
+    if min(left, top) < 0 or min(width, height) < 1 or left+width > w or top+height > h:
+        return None
+    rect = ClientRect(left, top, width, height)
+    tile = grab(rect)
+    if tile is None or tile.size != (width, height):
+        return None
+    from PIL import Image
+    import numpy as np
+    if tile.size != (472, 64):
+        tile = tile.resize((472, 64), Image.Resampling.LANCZOS)
+    rgb = np.asarray(tile.convert('RGB'), dtype=np.int16)
+    red, green, blue = rgb.transpose(2, 0, 1)
+    neutral = ((red >= 20) & (red <= 115) & (green >= 76) & (green <= 211)
+               & (blue >= 75) & (blue <= 211) & (green-red >= 22) & (abs(green-blue) < 37))
+    accent = (red >= 140) & (green >= 35) & (green <= 115) & (blue <= 50)
+    ink = (red >= 170) & (green >= 185) & (blue >= 160)
+
+    def button(cx, again=False):
+        fill = accent if again else neutral
+        # Check the border gaps as well as the fill, so a panel or two
+        # joined controls cannot pass for separate buttons.
+        if (fill[21:42, cx-58:cx+58].mean() < .69
+                or fill[21:42, cx-74:cx-69].mean() > .15
+                or fill[21:42, cx+69:cx+74].mean() > .15
+                or fill[4:9, cx-55:cx+55].mean() > .15
+                or fill[54:59, cx-55:cx+55].mean() > .15):
+            return False
+        yy, xx = np.nonzero(ink[19:44, cx-56:cx+56])
+        if not len(xx):
+            return False
+        tw, th = int(xx.max()-xx.min()+1), int(yy.max()-yy.min()+1)
+        if again:
+            # The accent caption is optically left-aligned. On the observed
+            # 129x31 button its ink begins at x+28 and spans 64 pixels, as
+            # in measure_solo_exit. Only the two neutral labels are centred.
+            return (abs(int(xx.min())-19) <= 2 and abs(int(yy.min())-5) <= 2
+                    and abs(tw-64) <= 2 and abs(th-13) <= 2 and 270 <= len(xx) <= 350)
+        centred = abs((xx.max()+xx.min())/2-56) <= 4 and abs((yy.max()+yy.min())/2-12) <= 4
+        return centred and 10 <= tw <= 19 and 10 <= th <= 19 and 40 <= len(xx) <= 151
+
+    candidates = []
+    if button(83) and button(236) and button(389, again=True):
+        candidates.append(83)
+    if (button(159) and button(312) and accent.sum() < 80
+            and neutral[21:42, :65].mean() < .05 and neutral[21:42, -65:].mean() < .05):
+        candidates.append(159)
+    if len(candidates) != 1:
+        return None
+    return rect.client_point((candidates[0], 31), (472, 64))
+
+
 def scan_exit_again(grab,engine,snapshot,binding):
     """Inspect the spectator modal's accent button, never its Yes/No pair."""
     measured=_exit_shape(grab,snapshot,binding)

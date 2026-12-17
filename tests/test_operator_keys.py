@@ -59,6 +59,25 @@ class KeyBridgeTests(unittest.TestCase):
                                   callbacks=NS(perTick=lambda cb:1)))['instance']
         self.assertIsNone(self.mod.error)
 
+    def test_duplicate_battle_shown_on_spectator_reconnect_preserves_port_serial(self):
+        self.load(external=True)
+        def check(seq, active):
+            state=json.loads(self.state.read_bytes())
+            self.assertEqual((state['battle_seq'],state['in_battle']),(seq,active))
+        self.mod.battle_shown()
+        self.mod.battle_shown()
+        check(1,True)
+        self.mod.battle_end()
+        self.mod.battle_shown()   # real next battle without an intermediate quit
+        check(2,True)
+        self.mod.battle_shown()
+        self.mod.battle_end()
+        self.mod.battle_quit()
+        self.mod.battle_quit()
+        check(2,False)
+        self.mod.battle_shown()
+        check(3,True)
+
     def edit(self, token):
         self.prefs['gtxap_edit'] = token
         self.changed()
@@ -71,6 +90,18 @@ class KeyBridgeTests(unittest.TestCase):
     def apply(self):
         self.prefs['gtxap_key'] = self.mod.binding_data['draft']
         self.changed()
+
+    def test_only_changing_the_ship_updates_the_heartbeat_immediately(self):
+        self.load()
+        previous=json.loads(self.state.read_bytes())
+        for ship in (1,2,0):
+            self.prefs['gtxap_ship']=ship
+            self.changed()
+            current=json.loads(self.state.read_bytes())
+            self.assertEqual(current['ship_choice'],ship)
+            self.assertGreater(current['seq'],previous['seq'])
+            self.assertEqual(current['run_token'],previous['run_token'])
+            previous=current
 
     def test_unconfigured_default_is_insert_in_both_modes(self):
         for external in (False,True):

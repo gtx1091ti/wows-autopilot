@@ -65,6 +65,16 @@ def navigation_review(proposal,decision,sequence):
                 evasion=avoid.get('state'),evasion_reason=avoid.get('reason'),
                 checked=plan.get('evaluated'),terrain_rejected=plan.get('terrainRejected'),
                 release=(nav.get('shore_release') or {}).get('reason'))
+    terrain=((proposal or {}).get('strategy') or {}).get('terrainModel') or {}
+    if terrain:
+        result['terrain']={k:terrain.get(k) for k in ('source','field_id','sequence')}
+    passage=((proposal or {}).get('strategy') or {}).get('turnExposure')
+    if passage:
+        # Preserve the two time-bounded alternatives separately from the
+        # actual steering proposal, which can still be superseded by evasion.
+        result['turn_exposure']={k:passage.get(k) for k in ('horizon','threat','viable','avoided','alternative')}
+    if guard.get('initialClearanceKm') is not None:
+        result['recovery_clearance_km']=guard['initialClearanceKm']
     acceptance = (decision or {}).get('execution_acceptance') or {}
     accepted,issued = acceptance.get('game_clock'),(proposal or {}).get('issuedAt')
     if all(isinstance(v,(float,int)) and isfinite(v) for v in (accepted,issued)) and accepted>=issued:

@@ -1,7 +1,8 @@
 import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import Mock,patch
+from tests.menu_transport import deliver_menu_press
+from unittest.mock import ANY,Mock,patch
 from PIL import Image
 from tools.queue_asymmetric_port import classify,process_port
 
@@ -95,10 +96,11 @@ class PortHoverTests(unittest.TestCase):
             hover=('clear_hover',(960,464));queue=('queue',(960,30))
             io=Mock();backend=Mock();check=Mock()
             observer=Mock(side_effect=[hover]*5+[queue,('unknown',None),queue,queue])
+            io.click.side_effect=deliver_menu_press
             process_port('id',receipt,io,backend,check,observer)
             self.assertEqual(observer.call_count,9)
             backend.send.assert_called_once_with('move_absolute',960,464)
-            io.click.assert_called_once_with((960,30),before_press=check)
+            io.click.assert_called_once_with((960,30),before_press=check,reserve_press=ANY)
             self.assertTrue(receipt.exists())
             io.release_all.assert_called_once()
 
@@ -167,6 +169,7 @@ class PortHoverTests(unittest.TestCase):
             path=Path(d)/'attempt.json'
             observer=Mock(side_effect=[('dismiss_survey',(960,735))]*2+[('queue',(960,30))]*2)
             io,check=Mock(),Mock()
+            io.click.side_effect=deliver_menu_press
             process_port('id',path,io,Mock(),check,observer)
             self.assertEqual([c.args[0] for c in io.click.call_args_list],[(960,735),(960,30)])
             self.assertTrue(path.is_file())

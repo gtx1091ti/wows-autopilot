@@ -193,7 +193,10 @@ def await_binding(staged_path,timeout):
         last_frame=f.get('sequence');now=datetime.now(timezone.utc)
         if not component_rows(f,'battleInfo'):
             reason='waiting_for_battle_information';note(reason);continue
-        refreshed=backend.after_client_reload()
+        try:
+            refreshed=backend.after_client_reload()
+        except InputFocusUnavailable:
+            reason='waiting_for_game_focus';note(reason);time.sleep(.1);continue
         if refreshed is not backend:
             backend=refreshed;window=asdict(backend.binding)
             (ROOT/'evidence/live-window.json').write_text(json.dumps(window,indent=2),encoding='utf8')

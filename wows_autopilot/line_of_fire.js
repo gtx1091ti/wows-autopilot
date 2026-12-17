@@ -80,7 +80,12 @@ function torpedoSpreadTerrain(field, lanes){
 function createLineOfFire(field,obstacles=[],ballistic=null){
   const memo=new Map();
   const measure=(a,b)=>{
-    const key=Math.round(a.x*20)+','+Math.round(a.n*20)+'|'+Math.round(b.x*20)+','+Math.round(b.n*20);
+    // Same four 50 m cells as the original key. Pack 12 bits per signed
+    // coordinate without 32-bit bitwise truncation. Outside that domain
+    // preserve the original string key; never clamp or wrap a position.
+    const x=Math.round(a.x*20),y=Math.round(a.n*20),u=Math.round(b.x*20),v=Math.round(b.n*20);
+    const key=x>=-2048&&x<2048&&y>=-2048&&y<2048&&u>=-2048&&u<2048&&v>=-2048&&v<2048?
+       ((x*4096+y)*4096+u)*4096+v:x+','+y+'|'+u+','+v;
     const hit=memo.get(key);if(hit)return hit;
     let result;
     if(!field){

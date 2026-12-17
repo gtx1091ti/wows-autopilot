@@ -1,0 +1,114 @@
+// Offline evaluation of the arithmetic subset shared by Unbound and JS.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const binding = JSON.parse(fs.readFileSync(0,'utf8'));
+const compile = expr => Function('scope', 'with (scope) { return ('+expr+'); }');
+const handlers = new Map(), fields = [], watches = [], writes = [];
+for (const [verb,src] of binding) {
+  if (verb === 'var') { fields.push(compile(src));continue; }
+  const [rawName,body,action] = src.split(';');
+  const name = rawName.trim().slice(1,-1);
+  if (verb === 'catch') handlers.set(name,compile(body));
+  if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext)/.test(name)) watches.push([name,compile(body)]);
+  if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
+}
+function modal(prefs={}, owned=[true,true]){
+  const scope={stageWidth:1920,stageHeight:1080,apHas1:owned[0],apHas2:owned[1],apSection:prefs,apRunning:false};
+  const refresh=()=>{ for (const [key,watch] of watches) scope[key]=watch(scope); };
+  for(const f of fields) Object.assign(scope,f(scope));
+  refresh();
+  const act=(...events)=>{
+    for (const event of events) {
+      for(const rule of writes)if(event===rule.event&&rule.op(scope)==='setUserPref'){
+        const p=rule.write(scope);prefs[p.subName]=p.value;
+      }
+      assert.ok(typeof event!=='string'||handlers.has(event),event);
+      Object.assign(scope,typeof event==='string'?handlers.get(event)(scope):event);
+      refresh();
+    }
+    return scope;
+  };
+  return {scope,act};
+}
+const prefs={gtxap_guard:0,gtxap_count:6,gtxap_ship:2,gtxap_plan_first:1};
+const {act,scope:s}=modal(prefs);
+act('apPlanPage','pvOpen1','pvPick1','pvIncrease','pvIncrease','pvPick3',{pvInput:'4'},'pvApply');
+assert.deepEqual([s.pvCode11,s.pvCode13,s.pvTotal],[1003,2004,7]);
+act('pvOpen2','pvPick3','pvIncrease','pvApply');
+assert.deepEqual([s.pvQty23,s.pvTotal,s.pvRow1],[2,9,1]);
+act('pvLift2','pvEnd2','pvMove2To1');
+assert.deepEqual([s.pvRow1,s.pvTotal,s.pvDrag],[2,9,0]);
+act('pvLift13','pvMove13To11','pvEnd13');
+assert.deepEqual([s.pvLive11,s.pvLive13,s.pvLive23],[2003,1004,1002]);
+act('pvLift2','pvEnd2','pvLift11','pvEnd11');
+assert.deepEqual([s.pvRow1,s.pvTotal,s.pvDrag],[2,9,0]);
+assert(!handlers.has('pvMove11To23'));
+act('pvModify11',{pvInput:'888'},'pvModify13','pvClear','pvBack');
+assert.deepEqual([s.pvLive11,s.pvLive13,s.pvTotal],[2003,1004,9]);
+act('pvModify13','pvClear','pvApply');
+assert.deepEqual([s.pvLive11,s.pvLive13,s.pvTotal],[1003,0,5]);
+act('pvOpen2','pvPick1',{pvInput:'0'},'pvDecrease');
+assert.equal(s.pvCount,1);
+act({pvInput:'999'},'pvIncrease');
+assert.equal(s.pvCount,999);
+act('pvBack','apOptionsPage','apTglLogin','apPlanPage','apSave');
+assert.equal(s.apDLogin,true);
+assert.equal(s.apDGuard,false);
+assert.equal(s.apCanStart,false);
+assert.equal(prefs.gtxap_login,0);
+assert.equal(prefs.gtxap_count,6);
+assert.equal(prefs.gtxap_ship,2);
+assert.equal(s.pvTotal,5);
+assert.equal(prefs.gtxap_plan_login,1);
+assert(!Object.hasOwn(prefs,'gtxap_run'));
+let reload=modal(prefs);
+assert.deepEqual([reload.scope.pvTotal,reload.scope.pvRow1,reload.scope.apDLogin],[5,2,true]);
+assert.equal(reload.scope.apPlan,true);
+reload.act('pvRemoveMode1');
+assert.deepEqual([reload.scope.pvSum1,reload.scope.pvSum2,reload.scope.pvRow1],[0,2,2]);
+reload.act('pvRestoreMode1');
+assert.deepEqual([reload.scope.pvSum1,reload.scope.pvSum2,reload.scope.pvRow1],[3,2,2]);
+reload.act('pvModify11','pvIncrease','pvRemoveMode2','pvBack');
+assert.equal(reload.scope.pvTotal,3);
+assert.equal(reload.scope.pvSum2,0);
+assert(reload.scope.apCanStart);
+reload.act('apSave');
+assert.deepEqual([prefs.gtxap_ship,prefs.gtxap_count,prefs.gtxap_login],[1,3,1]);
+assert(!Object.hasOwn(prefs,'gtxap_run'));
+reload.act('pvRemoveMode1','apSave');
+assert.equal(modal(prefs).scope.pvTotal,0);
+assert.equal(prefs.gtxap_login,0);
+for (const ship of [0,1,2]){
+  const before={gtxap_ship:ship,gtxap_count:7,gtxap_guard:1,gtxap_exit:1};
+  const mig=modal(before);
+  assert.deepEqual([mig.scope.apPlan,mig.scope.apCanStart,mig.scope.apDCount,mig.scope.apDShip],[true,true,7,ship]);
+  mig.act('apOptionsPage','apTglExit','apSave');
+  assert.deepEqual([before.gtxap_count,before.gtxap_ship,before.gtxap_exit],[7,ship,0]);
+}
+assert.equal(modal({gtxap_count:0}).scope.apDCount,1);
+assert.equal(modal().scope.apCanStart,false);
+const three={gtxap_plan_c11:1008,gtxap_plan_c12:2005,gtxap_plan_c13:3002};
+let gap=modal(three,[false,true]).scope;
+assert.deepEqual([gap.pvLive11,gap.pvLive12,gap.pvLive13,gap.pvTotal],[0,1005,2002,7]);
+assert.equal(modal(three,[false,false]).scope.pvTotal,0);
+for (const a of [1,2,3]) for (const b of [1,2,3]){
+ if(a===b) continue;
+ let instance=modal({...three});
+ let row=instance.act('pvLift1'+a,'pvMove1'+a+'To1'+b,'pvEnd1'+a);
+ assert.equal(row['pvRank1'+a],1000*b);
+ assert.deepEqual([row.pvRank11,row.pvRank12,row.pvRank13].sort(),[1000,2000,3000]);
+ assert.deepEqual([row.pvQty11,row.pvQty12,row.pvQty13,row.pvTotal],[8,5,2,15]);
+}
+
+for (const [width,height] of [[640,480],[854,480],[1024,768],[1280,720],[1440,900],[1600,900],[1920,1080],[3840,2160],[7680,4320]]){
+  const d=modal({...three}),b=d.act({stageWidth:width,stageHeight:height});
+  assert(b.pvScale>0 && b.pvScale<=1 && 924*b.pvScale<=width && 648*b.pvScale<=height);
+  if (width>=1024 && height>=688) assert.equal(b.pvScale,1);
+  d.act('pvModify12','pvEarlier','pvEarlier');
+  assert.deepEqual([b.pvIndex,b.pvLive12,b.pvLive11,b.pvLive13],[1000,1005,2008,3002]);
+  d.act('pvLater','pvLater','pvLater','pvApply');
+  assert.deepEqual([b.pvLive11,b.pvLive12,b.pvLive13,b.pvTotal],[1008,3005,2002,15]);
+  d.act('pvOpen2','pvPick3','pvApply','pvModify13','pvEarlier','pvBack');
+  assert.deepEqual([b.pvLive11,b.pvLive12,b.pvLive13,b.pvLive23],[1008,3005,2002,1001]);
+}

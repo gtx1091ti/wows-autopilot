@@ -1,0 +1,83 @@
+{
+  "source": "25_SEA_HOPE, local frame 573, 4 observed torpedoes; no future positions or client identity.",
+  "width": 48,
+  "height": 48,
+  "ctx": {
+    "initial": {
+      "x": 14.445435009018645,
+      "north": 23.427946535068482,
+      "heading_deg": 135.76622462309302,
+      "speed_knots": 25.05249387176738,
+      "rudder_fraction": -0.8306917837784953,
+      "yaw_rate_deg_s": -3.162278868497147,
+      "engine_power": 0.9964992267151902,
+      "engine_previous_gear": 3,
+      "engine_downshift": true,
+      "course_slip_deg": -2.914790134772665,
+      "turn_drag_fraction": 0.9255014497665284,
+      "engine_cruising": false,
+      "speed_source": "five_point",
+      "n_points": 5,
+      "obstructed": false,
+      "contact_velocity": [
+        25.05249387176738,
+        -5.950935351815275
+      ]
+    },
+    "current": {
+      "telegraph": 2,
+      "rudder": -2
+    },
+    "age": 0.029787,
+    "tracks": [
+      {
+        "id": [
+          101,
+          1
+        ],
+        "x": 18.188514080063566,
+        "n": 19.879690652805298,
+        "vx": -0.12464830946325249,
+        "vn": 0.08883828681692917,
+        "uncertainty": 0.05000085071631652
+      },
+      {
+        "id": [
+          102,
+          2
+        ],
+        "x": 18.25704496385263,
+        "n": 20.002378183322875,
+        "vx": -0.11897377923012069,
+        "vn": 0.09630716419416548,
+        "uncertainty": 0.05000012422808183
+      },
+      {
+        "id": [
+          103,
+          3
+        ],
+        "x": 18.36658826829599,
+        "n": 20.190505548435183,
+        "vx": -0.10924297902281478,
+        "vn": 0.10721600478222511,
+        "uncertainty": 0.05000054814505059
+      },
+      {
+        "id": [
+          104,
+          4
+        ],
+        "x": 18.427503337876068,
+        "n": 20.280134073215454,
+        "vx": -0.10445888429170413,
+        "vn": 0.11188519068161658,
+        "uncertainty": 0.0500005416662536
+      }
+    ]
+  },
+  "wish": {
+    "telegraph": 2,
+    "rudder": 0
+  }
+}

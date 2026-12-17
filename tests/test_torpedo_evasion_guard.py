@@ -25,7 +25,10 @@ def arena():
 
 def battle3(seq):
     """Battle 3 pose and first torpedo wave, moved to the centre of an empty 36 km test map."""
-    start = FIXTURE['starts'][str(seq)]
+    return fan_world(FIXTURE['starts'][str(seq)])
+
+
+def fan_world(start):
     s = start['initial']
     dx, dn = 18-s['x'], 18-s['north']
     own = ShipState(1, 1, True, 'Battleship', True, 76100, 76100, (0., 0.), (.5, .5), s['heading_deg'], None, None,
@@ -99,6 +102,34 @@ class TorpedoEvasionGuardTests(unittest.TestCase):
         # A different order is not covered by the program.
         other = self.validate(327, Controls(0, 0), torpedo_program=report)
         self.assertIn('ignored', other['torpedo_program'])
+
+    def test_moving_hull_passage_is_not_cut_at_the_discovery_horizon(self):
+        crossing = json.loads((ROOT/'tests/fixtures/sea_hope_crossing.json').read_bytes())
+        original = crossing['ctx']
+        world, frame, motion, tracks = fan_world(original)
+        now = 100. + original['age']
+        ctx = steering_context(world, frame, motion, self.model.parameters, arena(), tracks, now)
+        js = """const a=JSON.parse(require('fs').readFileSync(0,'utf8'));
+        const m=require('./wows_autopilot/shared_motion').createDynamics(a.bundle);
+        const E=require('./wows_autopilot/torpedo_evasion');
+        const r=new E.TorpedoEvasion().update(m,a.ctx,a.wish,100);
+        console.log(JSON.stringify({r,limit:E.MAX_PASSAGE_S}));"""
+        data = {'ctx':ctx, 'bundle':self.bundle, 'wish':crossing['wish']}
+        out = json.loads(subprocess.run(['node', '-e', js], cwd=ROOT, input=json.dumps(data),
+                                        text=True, capture_output=True, check=True).stdout)
+        report = out['r']['report']
+        order = Controls(**out['r']['order'])
+        self.assertEqual(report['planned']['scanSeconds'], 24.)
+        self.assertGreater(report['horizonSeconds'], 27.)
+        proof = validate_navigation(world, frame, motion, order, self.model.parameters, arena(),
+                                    tracks, now, dynamics=self.model, torpedo_program=report)
+        self.assertTrue(proof['allowed'], proof['hazards'])
+        program = proof['torpedo_program']
+        self.assertAlmostEqual(program['seconds'], report['horizonSeconds'])
+        self.assertAlmostEqual(program['robust_gap_km'], report['planned']['robustGapKm'], places=4)
+        self.assertGreater(program['robust_gap_km'], program['hold_robust_gap_km'])
+        long = torpedo_program_schedule(dict(report, horizonSeconds=1000.), now, order)
+        self.assertAlmostEqual(sum(d for _, d in long), out['limit'])
 
     def test_program_schedule_tolerates_one_refresh_of_lag_only(self):
         program = {'startedAtGameClock': 100., 'horizonSeconds': 16., 'phases': [

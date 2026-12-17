@@ -24,8 +24,9 @@ from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.runtime_paths import probe_directory
+from wows_autopilot.task_focus import DutyMenuInput, ForegroundUnavailable, menu_owner, resume_menu
 from wows_autopilot.probe_readiness import check_live_rearm
-from wows_autopilot.results_view import measure_solo_result, measure_solo_exit, scan_results, scan_exit_again
+from wows_autopilot.results_view import measure_solo_result, measure_solo_exit, measure_spectator_return, scan_results, scan_exit_again
 
 NEXT = re.compile(r'^(?:下一场|继续战斗|再次战斗|再来一局|开始新战斗)[!！]?$')
 LEAVE = re.compile(r'^(?:返回港口|回到港口|离开战斗|退出战斗)$')
@@ -133,7 +134,7 @@ def _request_on_view(prior,read,check,click,pause,clock,output,measure,follow_qu
 
 
 def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, measure_back, *,
-                   pause=time.sleep, clock=time.time, timeout=75):
+                   pause=time.sleep, clock=time.time, timeout=75, measure_exit=None):
     """Terminal path with no matchmaking capability. A menu click is not a port receipt."""
     from tools.queue_asymmetric_port import process_port, port_reader
     if flow is None or type(serial) is not int or serial<=0:
@@ -162,29 +163,42 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
     # If sunk before the round ends, only leave a confirmed spectator
     # screen. Never press Escape while alive, loading or able to respawn.
     while clock()-start<timeout:
-        current=bound()
-        if current and current[0].get('in_battle') is False:
-            break
-        if not opened and not left and spectator():
-            opened=open_spectator_menu(spectator,io.key_pulse,pause=pause)
-        before=None if left else modal()
-        if before:
-            def confirm():
-                snapshot=modal()
-                if (not snapshot or snapshot['session']!=before['session'] or
-                        snapshot['changes'][-1]['seq']!=before['changes'][-1]['seq']):
-                    return None
-                lines=read_screen('final-exit')
-                return unique_label(lines,LEAVE)
-            choice=confirm()
-            if choice:
-                pause(.4)
-                if confirm()==choice:
-                    def recheck():
-                        if confirm()!=choice:raise RuntimeError('exit modal changed')
-                    io.click(choice[1],before_press=recheck)
-                    left=True
-        pause(.35)
+        try:
+            current=bound()
+            if current and current[0].get('in_battle') is False:
+                break
+            if not opened and not left and spectator():
+                opened=open_spectator_menu(spectator,io.key_pulse,pause=pause)
+            before=None if left else modal()
+            if before:
+                def confirm(*,advance=False):
+                    snapshot=modal()
+                    if (not snapshot or snapshot['session']!=before['session'] or
+                            snapshot['changes'][-1]['seq']!=before['changes'][-1]['seq'] or
+                            advance and (snapshot['seq']<=before['seq'] or snapshot['at']<=before['at'])):
+                        return None
+                    if measure_exit is not None:
+                        point=measure_exit(snapshot)
+                        # On the native dialog the heading is "Confirm" and
+                        # "Leave battle?" is the question. Never click either.
+                        return ('btn_ok',point) if point is not None else None
+                    return unique_label(read_screen('final-exit'),LEAVE)
+                choice=confirm()
+                if choice:
+                    pause(.55)
+                    if confirm(advance=True)==choice:
+                        def recheck():
+                            if confirm(advance=True)!=choice:raise RuntimeError('exit modal changed')
+                        io.click(choice[1],before_press=recheck)
+                        left=True
+            pause(.35)
+        except ForegroundUnavailable as lost:
+            # A focus interruption may span the spectator/results transition.
+            # Keep issued requests, drop the old modal and re-read the match.
+            # 'clock' is also used to validate wall-clock heartbeats.
+            # Pass the remaining budget into the monotonic waiting clock.
+            resume_menu(io,lost,remaining=timeout-(clock()-start))
+            continue
     else:
         raise TimeoutError('no verified port or results after final match')
 
@@ -220,8 +234,8 @@ def main():
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     folder = args.evidence or ROOT / 'output/auto-task' / ('dead-exit-' + stamp)
     folder.mkdir(parents=True, exist_ok=True)
-    backend = Win32Backend(WindowBinding(**json.loads((ROOT / 'evidence/live-window.json').read_bytes()))).after_client_reload()
-    io = MenuInput(backend)
+    backend,io=menu_owner(Win32Backend(WindowBinding(**json.loads(
+        (ROOT/'evidence/live-window.json').read_bytes()))),ROOT,probe_directory())
     engine = None
     def ocr(image):
         nonlocal engine
@@ -345,7 +359,13 @@ def main():
             def measure_back(snapshot):
                 return measure_solo_result(grab,snapshot,backend.binding,now=time.time(),
                                            build=flow.build,return_control=True)
-            receipt=finish_in_port(args.final_port,flow,io,backend,check_final,terminal,read_screen,measure_back)
+            def measure_exit(snapshot):
+                point=measure_spectator_return(grab,snapshot,backend.binding,now=time.time(),build=flow.build)
+                steps.append(dict(step='final-exit',verified_button=point is not None,serial=args.final_port,
+                                  sequence=snapshot['seq']))
+                return point
+            receipt=finish_in_port(args.final_port,flow,io,backend,check_final,terminal,read_screen,measure_back,
+                                   measure_exit=measure_exit)
             print(json.dumps(receipt),flush=True)
             result.update(state='port_verified',**receipt)
             return 0
@@ -360,33 +380,44 @@ def main():
                 verify_reentry()
                 return current[0]
             return None
-        def click_again(point):
-            origin=latest
-            def recheck():
-                current=check_screen()
-                if (not current or current['session']!=origin['session']
-                        or current['seq']<origin['seq'] or current['changes'][-1]['seq']!=origin['changes'][-1]['seq']):
-                    raise RuntimeError('results changed during hover; no press issued')
-            io.click(point,before_press=recheck)
-            result['cursor_verified_input_inserted']=True
-        if args.results_only is not None:
-            result['state']=request_again(read_screen,check_screen,click_again,measure=measure)
-            result['next_battle']=result['state']=='requested'
-            return 0 if result['next_battle'] else 2
-        if flow is not None:
-            def spectator():
-                current=guard(allow_missing=True)
-                if review_open_exit(current,serial=initial_battle,now=time.time(),build=flow.build):
-                    return current[0]
-                return None
-            if not check_screen():
-                result['escape_pressed']=open_spectator_menu(spectator,io.key_pulse)
-            result['state']=request_again(read_screen,check_screen,click_again,measure=measure,follow_quit=True)
-            result['next_battle']=result['state']=='requested'
-            if (not result['next_battle'] and result['escape_pressed'] and
-                    check_screen() and latest.get('in_battle') is True):
-                io.key_pulse('escape')
-            return 0 if result['next_battle'] else 2
+        if flow is not None or args.results_only is not None:
+            from io import StringIO
+            deadline=time.monotonic()+30.
+            while True:
+                staged=StringIO() if isinstance(io,DutyMenuInput) else None
+                def click_again(point):
+                    origin=latest
+                    def recheck():
+                        current=check_screen()
+                        if (not current or current['session']!=origin['session']
+                                or current['seq']<origin['seq'] or current['changes'][-1]['seq']!=origin['changes'][-1]['seq']):
+                            raise RuntimeError('results changed during hover; no press issued')
+                    if staged is None:
+                        io.click(point,before_press=recheck)
+                    else:
+                        io.post_continuation(point,recheck,lambda:print(staged.getvalue(),end='',flush=True))
+                    result['cursor_verified_input_inserted']=True
+                def spectator():
+                    current=guard(allow_missing=True)
+                    if review_open_exit(current,serial=initial_battle,now=time.time(),build=flow.build):
+                        return current[0]
+                    return None
+                try:
+                    follow=args.results_only is None
+                    if follow and not result['escape_pressed'] and not check_screen():
+                        result['escape_pressed']=open_spectator_menu(spectator,io.key_pulse)
+                    result['state']=request_again(read_screen,check_screen,click_again,measure=measure,
+                                                   follow_quit=follow,output=staged)
+                    result['next_battle']=result['state']=='requested'
+                    if (not result['next_battle'] and result['escape_pressed'] and
+                            check_screen() and latest.get('in_battle') is True):
+                        io.key_pulse('escape')
+                    return 0 if result['next_battle'] else 2
+                except ForegroundUnavailable as lost:
+                    if result.get('cursor_verified_input_inserted'):raise
+                    resume_menu(io,lost,remaining=deadline-time.monotonic())
+                    latest=None
+                    continue
         lines = observe('screen')
         choice = unique_label(lines, NEXT) or unique_label(lines, LEAVE)
         if choice is None:

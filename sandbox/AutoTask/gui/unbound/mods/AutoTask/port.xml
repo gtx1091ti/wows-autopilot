@@ -65,6 +65,14 @@
 <block className="AutoTaskButton">
 	<bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
 	<bind name="name" value="'buttonAutoTask'"/>
+	<bind name="primaryEntityDH" value="'apSelectionSource'; CC.mods_DataComponent; 'autotask.selection'"/>
+	<bind name="watchDH" value="'apSelection'; ['apSelectionSource.mods_DataComponent.evDataChanged']; apSelectionSource &amp;&amp; apSelectionSource.mods_DataComponent ? apSelectionSource.mods_DataComponent.data : null"/>
+	<bind name="watch" value="'apShipId'; apSelection ? apSelection.shipId : 0"/>
+	<bind name="watch" value="'apModeId'; apSelection ? apSelection.modeId : 0"/>
+	<bind name="changeDispatch" value="apShipId; 'apSelectReady'"/>
+	<bind name="action" value="'apSelectReady'; apShipId &gt; 0 ? 'selectShip' : null; {shipId: apShipId}"/>
+	<bind name="changeDispatch" value="apModeId; 'apModeReady'"/>
+	<bind name="action" value="'apModeReady'; apModeId &gt; 0 ? 'setBattleType' : null; {battleType: SC.Common.BATTLE_TYPES.EVENT_BATTLE, battleTypeGameParamId: apModeId}"/>
 	<bind name="collectionDH" value="CC.userPrefs; 'apPrefsCollection'"/>
 	<bind name="entityDH" value="'apPrefsEntity'; apPrefsCollection[0].id"/>
 	<bind name="watchDH" value="'apPrefs'; ['apPrefsEntity.userPrefs.evUserPrefsChanged']; apPrefsEntity.userPrefs.userPrefs"/>
@@ -144,190 +152,250 @@
 	<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
 	<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
 	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
-	<bind name="var" value="{apDLogin: apSection != null &amp;&amp; apSection.gtxap_login == 1, apDExit: apSection != null &amp;&amp; apSection.gtxap_exit == 1, apDGuard: apSection == null || apSection.gtxap_guard != 0, apDCount: apSection != null &amp;&amp; apSection.gtxap_count &gt; 0 ? apSection.gtxap_count : 0}"/>
-	<bind name="watch" value="'apNextRun'; (apSection != null &amp;&amp; apSection.gtxap_run &gt; 0 ? apSection.gtxap_run : 0) % 1000 + 1"/>
-	<bind name="watch" value="'apNextHalt'; (apSection != null &amp;&amp; apSection.gtxap_halt &gt; 0 ? apSection.gtxap_halt : 0) % 1000 + 1"/>
-	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_login', value: apDLogin ? 1 : 0}"/>
-	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_exit', value: apDExit ? 1 : 0}"/>
-	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_guard', value: apDGuard ? 1 : 0}"/>
-	<bind name="action" value="'apSave'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_count', value: apDCount}"/>
-	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_login', value: apDLogin ? 1 : 0}"/>
-	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_exit', value: apDExit ? 1 : 0}"/>
-	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_guard', value: apDGuard ? 1 : 0}"/>
-	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_count', value: apDCount}"/>
-	<bind name="action" value="'apStart'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_run', value: apNextRun}"/>
-	<bind name="action" value="'apHalt'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_halt', value: apNextHalt}"/>
-	<bind name="action" value="'apCommitClose'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_open', value: 0}"/>
-	<bind name="dispatch" value="'apSave'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-	<bind name="dispatch" value="'apStart'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-	<bind name="dispatch" value="'apHalt'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-	<bind name="dispatch" value="'apCancel'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-	<bind name="dispatch" value="'apSave'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-	<bind name="dispatch" value="'apStart'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-	<bind name="dispatch" value="'apHalt'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-	<bind name="dispatch" value="'apCancel'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-	<bind name="lag" value="'lagAfterAddedToStage'; null; true; 0.4; 'addedToStage'; 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
-	<style>
-		<width value="472"/>
-		<align value="center"/>
-	</style>
-	<block>
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 1.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 1.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<width value="100%"/>
-			<marginBottom value="18px"/>
-			<flow value="horizontal"/>
-		</style>
-		<block type="text">
-			<styleClass value="$TextDefault"/>
-			<bind name="class" value="'$FontColorStrongBlueish'"/>
-			<style><multiline value="false"/></style>
-			<bind name="text" value="'当前状态：'"/>
-		</block>
-		<block type="text">
-			<styleClass value="$TextDefault"/>
-			<bind name="class" value="apRunning ? '$FontColorTurquoise' : '$FontColorWhite'"/>
-			<style><multiline value="false"/></style>
-			<bind name="text" value="apStatus"/>
-		</block>
-	</block>
-	<block>
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 2*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 2*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<width value="100%"/>
-			<marginBottom value="14px"/>
-		</style>
-		<bind name="catch" value="'apTglLogin'; {apDLogin: !(apDLogin)}"/>
-		<block>
-			<bind name="instance" value="'CheckBox'; {_isChecked: apDLogin, _label: '登录即开启自动任务', _dispatch: 'apTglLogin', _maxTfWidth: 420}"/>
-		</block>
-		<block type="text">
-			<style>
-				<marginLeft value="28px"/>
-				<marginTop value="2px"/>
-				<width value="440px"/>
-				<multiline value="true"/>
-			</style>
-			<styleClass value="$TextDefault13NM"/>
-			<bind name="class" value="'$FontColorStrongBlueish'"/>
-			<bind name="text" value="'进入港口后自动开始任务，无需再点开始。'"/>
-		</block>
-	</block>
-	<block>
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 2.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 2.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<width value="100%"/>
-			<marginBottom value="14px"/>
-		</style>
-		<bind name="catch" value="'apTglExit'; {apDExit: !(apDExit)}"/>
-		<block>
-			<bind name="instance" value="'CheckBox'; {_isChecked: apDExit, _label: '打完自动退出游戏', _dispatch: 'apTglExit', _maxTfWidth: 420}"/>
-		</block>
-		<block type="text">
-			<style>
-				<marginLeft value="28px"/>
-				<marginTop value="2px"/>
-				<width value="440px"/>
-				<multiline value="true"/>
-			</style>
-			<styleClass value="$TextDefault13NM"/>
-			<bind name="class" value="'$FontColorStrongBlueish'"/>
-			<bind name="text" value="'达到设定局数后关闭游戏客户端。'"/>
-		</block>
-	</block>
-	<block>
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 3*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<width value="100%"/>
-			<marginBottom value="14px"/>
-		</style>
-		<bind name="catch" value="'apTglGuard'; {apDGuard: !(apDGuard)}"/>
-		<block>
-			<bind name="instance" value="'CheckBox'; {_isChecked: apDGuard, _label: '前台守护', _dispatch: 'apTglGuard', _maxTfWidth: 420}"/>
-		</block>
-		<block type="text">
-			<style>
-				<marginLeft value="28px"/>
-				<marginTop value="2px"/>
-				<width value="440px"/>
-				<multiline value="true"/>
-			</style>
-			<styleClass value="$TextDefault13NM"/>
-			<bind name="class" value="'$FontColorStrongBlueish'"/>
-			<bind name="text" value="'任务运行期间保持游戏窗口在前台并持有焦点。局外按 ' + (apData != null &amp;&amp; apData.toggleKey ? apData.toggleKey : 'Insert') + ' 立即停止任务，需重新开始。'"/>
-		</block>
-	</block>
-	<block>
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 3.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<flow value="horizontal"/>
-			<width value="100%"/>
-			<height value="40px"/>
-			<marginTop value="2px"/>
-		</style>
-		<block type="text">
-			<styleClass value="$TextDefault17NM"/>
-			<style>
-				<marginTop value="9px"/>
-				<multiline value="false"/>
-				<alpha value="0.9"/>
-			</style>
-			<bind name="text" value="'一次打多少局'"/>
-		</block>
-		<block>
-			<style>
-				<marginLeft value="12px"/>
-			</style>
-			<block className="text_input_stepper" type="native">
-				<style>
-					<width value="120px"/>
-				</style>
-				<params>
-					<param name="actAsButton" value="true"/>
-					<param name="maxChars" value="3"/>
-					<param name="restrict" value="0-9"/>
-					<param name="enabled" value="true"/>
-					<param name="maxCheckEnabled" value="true"/>
-				</params>
-				<bind name="sync" value="'text'; 'changedWithCorrection'; 'apDCount'"/>
-				<bind name="maxValue" value="999"/>
-				<bind name="ubFocus" value="1; false; true; true"/>
-				<bind name="name" value="'AutoTaskCountInput'"/>
-			</block>
-		</block>
-	</block>
-	<block type="text">
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 3.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<marginTop value="4px"/>
-			<marginBottom value="20px"/>
-			<width value="440px"/>
-			<multiline value="true"/>
-		</style>
-		<styleClass value="$TextDefault13NM"/>
-		<bind name="class" value="'$FontColorStrongBlueish'"/>
-		<bind name="text" value="apDCount &gt; 0 ? '打满 ' + apDCount + ' 局后结束任务；填 0 表示不限局数。' : '当前为不限局数，直到手动停止；填写数字可限定局数。'"/>
-	</block>
-	<block>
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 3.5*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 3.5*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<width value="100%"/>
-			<marginBottom value="-2px"/>
-		</style>
+<bind name="stageSize"/>
+<bind name="watch" value="&#x27;pvWidthScale&#x27;; stageWidth &lt; 956 ? stageWidth / 956 : 1"/>
+<bind name="watch" value="&#x27;pvHeightScale&#x27;; stageHeight &lt; 688 ? stageHeight / 688 : 1"/>
+<bind name="watch" value="&#x27;pvScale&#x27;; pvWidthScale &lt; pvHeightScale ? pvWidthScale : pvHeightScale"/>
+<bind name="scaleX" value="pvScale"/>
+<bind name="scaleY" value="pvScale"/>
+<bind name="ubScaleX" value="pvScale"/>
+<bind name="ubScaleY" value="pvScale"/>
+
+    <bind name="primaryEntityDH" value="'apOwn1'; CC.ownShip; 4074714928.0"/>
+    <bind name="watchDH" value="'apHas1'; ['apOwn1.ownShip.evUpdateLock']; apOwn1 != null &amp;&amp; apOwn1.ownShip != null &amp;&amp; apOwn1.ownShip.isLocked == false"/>
+
+    <bind name="primaryEntityDH" value="'apOwn2'; CC.ownShip; 3319740208.0"/>
+    <bind name="watchDH" value="'apHas2'; ['apOwn2.ownShip.evUpdateLock']; apOwn2 != null &amp;&amp; apOwn2.ownShip != null &amp;&amp; apOwn2.ownShip.isLocked == false"/>
+
+    <bind name="watch" value="'apHasFleet'; apHas1 || apHas2"/>
+<bind name="var" value="{apPlan: true, apClosingNow: false, pvEdit: 0, pvFocus: 0, pvDrag: 0, pvInput: 1, pvEditing: false, pvFirst: (apSection &amp;&amp; apSection.gtxap_plan_first != null ? apSection.gtxap_plan_first : 0) == 2 ? 2 : 1, pvWasFirst: 1, pvJustSaved: false, pvRemoved1: false, pvBinFirst1: 1, pvRemoved2: false, pvBinFirst2: 1, pvCode11: (apSection &amp;&amp; apSection.gtxap_plan_c11 != null ? apSection.gtxap_plan_c11 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 1 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas11: 0, pvBin11: 0, pvCode12: (apSection &amp;&amp; apSection.gtxap_plan_c12 != null ? apSection.gtxap_plan_c12 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 2 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas12: 0, pvBin12: 0, pvCode13: (apSection &amp;&amp; apSection.gtxap_plan_c13 != null ? apSection.gtxap_plan_c13 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 0 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas13: 0, pvBin13: 0, pvCode21: (apSection &amp;&amp; apSection.gtxap_plan_c21 != null ? apSection.gtxap_plan_c21 : 0), pvWas21: 0, pvBin21: 0, pvCode22: (apSection &amp;&amp; apSection.gtxap_plan_c22 != null ? apSection.gtxap_plan_c22 : 0), pvWas22: 0, pvBin22: 0, pvCode23: (apSection &amp;&amp; apSection.gtxap_plan_c23 != null ? apSection.gtxap_plan_c23 : 0), pvWas23: 0, pvBin23: 0, apDLogin: (apSection &amp;&amp; apSection.gtxap_plan_login != null ? apSection.gtxap_plan_login : apSection &amp;&amp; apSection.gtxap_login != null ? apSection.gtxap_login : 0) == 1, apDExit: (apSection &amp;&amp; apSection.gtxap_plan_exit != null ? apSection.gtxap_plan_exit : apSection &amp;&amp; apSection.gtxap_exit != null ? apSection.gtxap_exit : 0) == 1, apDGuard: (apSection &amp;&amp; apSection.gtxap_plan_guard != null ? apSection.gtxap_plan_guard : apSection &amp;&amp; apSection.gtxap_guard != null ? apSection.gtxap_guard : 1) == 1}"/>
+<bind name="watch" value="&#x27;pvInputValid&#x27;; Number(pvInput) &gt;= 1 &amp;&amp; Number(pvInput) &lt;= 999 &amp;&amp; Number(pvInput) % 1 == 0"/>
+<bind name="watch" value="&#x27;pvCount&#x27;; pvInputValid ? Number(pvInput) : 1"/>
+<bind name="watch" value="&#x27;pvHas1&#x27;; apHas1"/>
+<bind name="watch" value="&#x27;pvHas2&#x27;; apHas2"/>
+<bind name="watch" value="&#x27;pvHas3&#x27;; apHasFleet"/>
+<bind name="watch" value="&#x27;pvRaw11&#x27;; pvHas1 &amp;&amp; pvCode11 &gt;= 1001 &amp;&amp; pvCode11 &lt; 4000 &amp;&amp; pvCode11 % 1 == 0 &amp;&amp; pvCode11 % 1000 &gt; 0 ? pvCode11 - pvCode11 % 1000 : 0"/>
+<bind name="watch" value="&#x27;pvRaw12&#x27;; pvHas2 &amp;&amp; pvCode12 &gt;= 1001 &amp;&amp; pvCode12 &lt; 4000 &amp;&amp; pvCode12 % 1 == 0 &amp;&amp; pvCode12 % 1000 &gt; 0 ? pvCode12 - pvCode12 % 1000 : 0"/>
+<bind name="watch" value="&#x27;pvRaw13&#x27;; pvHas3 &amp;&amp; pvCode13 &gt;= 1001 &amp;&amp; pvCode13 &lt; 4000 &amp;&amp; pvCode13 % 1 == 0 &amp;&amp; pvCode13 % 1000 &gt; 0 ? pvCode13 - pvCode13 % 1000 : 0"/>
+<bind name="watch" value="&#x27;pvRank11&#x27;; pvRaw11 &gt; 0 ? 1000 + (pvRaw12 &gt; 0 &amp;&amp; pvRaw12 &lt; pvRaw11 ? 1000 : 0) + (pvRaw13 &gt; 0 &amp;&amp; pvRaw13 &lt; pvRaw11 ? 1000 : 0) : 0"/>
+<bind name="watch" value="&#x27;pvQty11&#x27;; pvRank11 &gt; 0 ? (pvEdit == 1 &amp;&amp; pvFocus == 1 &amp;&amp; pvInputValid ? pvCount : pvCode11 % 1000) : 0"/>
+<bind name="watch" value="&#x27;pvLive11&#x27;; pvRank11 + pvQty11"/>
+<bind name="watch" value="&#x27;pvRank12&#x27;; pvRaw12 &gt; 0 ? 1000 + (pvRaw11 &gt; 0 &amp;&amp; pvRaw11 &lt;= pvRaw12 ? 1000 : 0) + (pvRaw13 &gt; 0 &amp;&amp; pvRaw13 &lt; pvRaw12 ? 1000 : 0) : 0"/>
+<bind name="watch" value="&#x27;pvQty12&#x27;; pvRank12 &gt; 0 ? (pvEdit == 1 &amp;&amp; pvFocus == 2 &amp;&amp; pvInputValid ? pvCount : pvCode12 % 1000) : 0"/>
+<bind name="watch" value="&#x27;pvLive12&#x27;; pvRank12 + pvQty12"/>
+<bind name="watch" value="&#x27;pvRank13&#x27;; pvRaw13 &gt; 0 ? 1000 + (pvRaw11 &gt; 0 &amp;&amp; pvRaw11 &lt;= pvRaw13 ? 1000 : 0) + (pvRaw12 &gt; 0 &amp;&amp; pvRaw12 &lt;= pvRaw13 ? 1000 : 0) : 0"/>
+<bind name="watch" value="&#x27;pvQty13&#x27;; pvRank13 &gt; 0 ? (pvEdit == 1 &amp;&amp; pvFocus == 3 &amp;&amp; pvInputValid ? pvCount : pvCode13 % 1000) : 0"/>
+<bind name="watch" value="&#x27;pvLive13&#x27;; pvRank13 + pvQty13"/>
+<bind name="watch" value="&#x27;pvSum1&#x27;; pvQty11 + pvQty12 + pvQty13"/>
+<bind name="watch" value="&#x27;pvSize1&#x27;; (pvRank11 &gt; 0 ? 1 : 0) + (pvRank12 &gt; 0 ? 1 : 0) + (pvRank13 &gt; 0 ? 1 : 0)"/>
+<bind name="watch" value="&#x27;pvSelected1&#x27;; (pvFocus == 1 ? pvRank11 : pvFocus == 2 ? pvRank12 : pvFocus == 3 ? pvRank13 : 0)"/>
+<bind name="watch" value="&#x27;pvRaw21&#x27;; pvHas1 &amp;&amp; pvCode21 &gt;= 1001 &amp;&amp; pvCode21 &lt; 4000 &amp;&amp; pvCode21 % 1 == 0 &amp;&amp; pvCode21 % 1000 &gt; 0 ? pvCode21 - pvCode21 % 1000 : 0"/>
+<bind name="watch" value="&#x27;pvRaw22&#x27;; pvHas2 &amp;&amp; pvCode22 &gt;= 1001 &amp;&amp; pvCode22 &lt; 4000 &amp;&amp; pvCode22 % 1 == 0 &amp;&amp; pvCode22 % 1000 &gt; 0 ? pvCode22 - pvCode22 % 1000 : 0"/>
+<bind name="watch" value="&#x27;pvRaw23&#x27;; pvHas3 &amp;&amp; pvCode23 &gt;= 1001 &amp;&amp; pvCode23 &lt; 4000 &amp;&amp; pvCode23 % 1 == 0 &amp;&amp; pvCode23 % 1000 &gt; 0 ? pvCode23 - pvCode23 % 1000 : 0"/>
+<bind name="watch" value="&#x27;pvRank21&#x27;; pvRaw21 &gt; 0 ? 1000 + (pvRaw22 &gt; 0 &amp;&amp; pvRaw22 &lt; pvRaw21 ? 1000 : 0) + (pvRaw23 &gt; 0 &amp;&amp; pvRaw23 &lt; pvRaw21 ? 1000 : 0) : 0"/>
+<bind name="watch" value="&#x27;pvQty21&#x27;; pvRank21 &gt; 0 ? (pvEdit == 2 &amp;&amp; pvFocus == 1 &amp;&amp; pvInputValid ? pvCount : pvCode21 % 1000) : 0"/>
+<bind name="watch" value="&#x27;pvLive21&#x27;; pvRank21 + pvQty21"/>
+<bind name="watch" value="&#x27;pvRank22&#x27;; pvRaw22 &gt; 0 ? 1000 + (pvRaw21 &gt; 0 &amp;&amp; pvRaw21 &lt;= pvRaw22 ? 1000 : 0) + (pvRaw23 &gt; 0 &amp;&amp; pvRaw23 &lt; pvRaw22 ? 1000 : 0) : 0"/>
+<bind name="watch" value="&#x27;pvQty22&#x27;; pvRank22 &gt; 0 ? (pvEdit == 2 &amp;&amp; pvFocus == 2 &amp;&amp; pvInputValid ? pvCount : pvCode22 % 1000) : 0"/>
+<bind name="watch" value="&#x27;pvLive22&#x27;; pvRank22 + pvQty22"/>
+<bind name="watch" value="&#x27;pvRank23&#x27;; pvRaw23 &gt; 0 ? 1000 + (pvRaw21 &gt; 0 &amp;&amp; pvRaw21 &lt;= pvRaw23 ? 1000 : 0) + (pvRaw22 &gt; 0 &amp;&amp; pvRaw22 &lt;= pvRaw23 ? 1000 : 0) : 0"/>
+<bind name="watch" value="&#x27;pvQty23&#x27;; pvRank23 &gt; 0 ? (pvEdit == 2 &amp;&amp; pvFocus == 3 &amp;&amp; pvInputValid ? pvCount : pvCode23 % 1000) : 0"/>
+<bind name="watch" value="&#x27;pvLive23&#x27;; pvRank23 + pvQty23"/>
+<bind name="watch" value="&#x27;pvSum2&#x27;; pvQty21 + pvQty22 + pvQty23"/>
+<bind name="watch" value="&#x27;pvSize2&#x27;; (pvRank21 &gt; 0 ? 1 : 0) + (pvRank22 &gt; 0 ? 1 : 0) + (pvRank23 &gt; 0 ? 1 : 0)"/>
+<bind name="watch" value="&#x27;pvSelected2&#x27;; (pvFocus == 1 ? pvRank21 : pvFocus == 2 ? pvRank22 : pvFocus == 3 ? pvRank23 : 0)"/>
+<bind name="watch" value="&#x27;pvTotal&#x27;; pvSum1 + pvSum2"/>
+<bind name="watch" value="&#x27;pvPair&#x27;; pvSum1 &gt; 0 &amp;&amp; pvSum2 &gt; 0"/>
+<bind name="watch" value="&#x27;pvRow1&#x27;; pvSum1 &gt; 0 &amp;&amp; (pvFirst == 1 || pvSum2 == 0) ? 1 : 2"/>
+<bind name="watch" value="&#x27;pvFocused&#x27;; pvEdit &gt; 0 &amp;&amp; pvFocus &gt; 0 &amp;&amp; (pvFocus == 1 ? pvHas1 : pvFocus == 2 ? pvHas2 : pvFocus == 3 ? pvHas3 : false)"/>
+<bind name="watch" value="&#x27;pvSheet&#x27;; apPlan &amp;&amp; pvEdit &gt; 0"/>
+<bind name="watch" value="&#x27;pvIndex&#x27;; pvEdit == 1 ? pvSelected1 : pvSelected2"/>
+<bind name="watch" value="&#x27;pvExtent&#x27;; pvEdit == 1 ? pvSize1 : pvSize2"/>
+<bind name="watch" value="&#x27;pvPicker1&#x27;; pvEdit == 1 ? pvQty11 : pvQty21"/>
+<bind name="watch" value="&#x27;pvPicker2&#x27;; pvEdit == 1 ? pvQty12 : pvQty22"/>
+<bind name="watch" value="&#x27;pvPicker3&#x27;; pvEdit == 1 ? pvQty13 : pvQty23"/>
+<bind name="watch" value="&#x27;pvReady&#x27;; !pvFocused || pvInputValid"/>
+<bind name="watch" value="&#x27;apDCount&#x27;; pvSum1"/>
+<bind name="watch" value="&#x27;apDShip&#x27;; pvQty11 &gt; 0 ? 1 : pvQty12 &gt; 0 ? 2 : 0"/>
+<bind name="watch" value="&#x27;apCanStart&#x27;; apHasFleet &amp;&amp; pvSize1 == 1 &amp;&amp; pvSum2 == 0 &amp;&amp; pvReady &amp;&amp; (pvQty11 &gt; 0 || pvQty12 &gt; 0 || pvQty13 &gt; 0)"/>
+<bind name="watch" value="&#x27;apNextRun&#x27;; (apSection &amp;&amp; apSection.gtxap_run &gt; 0 ? apSection.gtxap_run : 0) % 1000 + 1"/>
+<bind name="watch" value="&#x27;apNextHalt&#x27;; (apSection &amp;&amp; apSection.gtxap_halt &gt; 0 ? apSection.gtxap_halt : 0) % 1000 + 1"/>
+<bind name="catch" value="&#x27;apOptionsPage&#x27;; {apPlan: false, pvEditing: false, pvDrag: 0}"/>
+<bind name="catch" value="&#x27;apPlanPage&#x27;; {apPlan: true}"/>
+<bind name="catch" value="&#x27;startHide&#x27;; {apClosingNow: true}"/>
+<bind name="catch" value="&#x27;apTglLogin&#x27;; {apDLogin: !apDLogin, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;apTglExit&#x27;; {apDExit: !apDExit, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;apTglGuard&#x27;; {apDGuard: !apDGuard, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvDecrease&#x27;; {pvEditing: false, pvInput: pvCount &gt; 1 ? pvCount - 1 : 1}"/>
+<bind name="catch" value="&#x27;pvIncrease&#x27;; {pvEditing: false, pvInput: pvCount &lt; 999 ? pvCount + 1 : 999}"/>
+<bind name="catch" value="&#x27;pvApply&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvFocus: 0, pvEdit: 0, pvEditing: false, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvBack&#x27;; {pvCode11: pvWas11, pvCode12: pvWas12, pvCode13: pvWas13, pvCode21: pvWas21, pvCode22: pvWas22, pvCode23: pvWas23, pvFirst: pvWasFirst, pvFocus: 0, pvEdit: 0, pvEditing: false, pvDrag: 0}"/>
+<bind name="catch" value="&#x27;pvOpen1&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 1, pvFocus: 0, pvInput: 1, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 1 ? pvWas11 : pvLive11, pvWas12: pvEdit == 1 ? pvWas12 : pvLive12, pvWas13: pvEdit == 1 ? pvWas13 : pvLive13, pvWas21: pvEdit == 1 ? pvWas21 : pvLive21, pvWas22: pvEdit == 1 ? pvWas22 : pvLive22, pvWas23: pvEdit == 1 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 1 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvModify11&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 1, pvFocus: 1, pvInput: pvQty11, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 1 ? pvWas11 : pvLive11, pvWas12: pvEdit == 1 ? pvWas12 : pvLive12, pvWas13: pvEdit == 1 ? pvWas13 : pvLive13, pvWas21: pvEdit == 1 ? pvWas21 : pvLive21, pvWas22: pvEdit == 1 ? pvWas22 : pvLive22, pvWas23: pvEdit == 1 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 1 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvModify12&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 1, pvFocus: 2, pvInput: pvQty12, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 1 ? pvWas11 : pvLive11, pvWas12: pvEdit == 1 ? pvWas12 : pvLive12, pvWas13: pvEdit == 1 ? pvWas13 : pvLive13, pvWas21: pvEdit == 1 ? pvWas21 : pvLive21, pvWas22: pvEdit == 1 ? pvWas22 : pvLive22, pvWas23: pvEdit == 1 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 1 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvModify13&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 1, pvFocus: 3, pvInput: pvQty13, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 1 ? pvWas11 : pvLive11, pvWas12: pvEdit == 1 ? pvWas12 : pvLive12, pvWas13: pvEdit == 1 ? pvWas13 : pvLive13, pvWas21: pvEdit == 1 ? pvWas21 : pvLive21, pvWas22: pvEdit == 1 ? pvWas22 : pvLive22, pvWas23: pvEdit == 1 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 1 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvOpen2&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 2, pvFocus: 0, pvInput: 1, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 2 ? pvWas11 : pvLive11, pvWas12: pvEdit == 2 ? pvWas12 : pvLive12, pvWas13: pvEdit == 2 ? pvWas13 : pvLive13, pvWas21: pvEdit == 2 ? pvWas21 : pvLive21, pvWas22: pvEdit == 2 ? pvWas22 : pvLive22, pvWas23: pvEdit == 2 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 2 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvModify21&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 2, pvFocus: 1, pvInput: pvQty21, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 2 ? pvWas11 : pvLive11, pvWas12: pvEdit == 2 ? pvWas12 : pvLive12, pvWas13: pvEdit == 2 ? pvWas13 : pvLive13, pvWas21: pvEdit == 2 ? pvWas21 : pvLive21, pvWas22: pvEdit == 2 ? pvWas22 : pvLive22, pvWas23: pvEdit == 2 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 2 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvModify22&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 2, pvFocus: 2, pvInput: pvQty22, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 2 ? pvWas11 : pvLive11, pvWas12: pvEdit == 2 ? pvWas12 : pvLive12, pvWas13: pvEdit == 2 ? pvWas13 : pvLive13, pvWas21: pvEdit == 2 ? pvWas21 : pvLive21, pvWas22: pvEdit == 2 ? pvWas22 : pvLive22, pvWas23: pvEdit == 2 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 2 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvModify23&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvEdit: 2, pvFocus: 3, pvInput: pvQty23, pvEditing: false, pvJustSaved: false, pvWas11: pvEdit == 2 ? pvWas11 : pvLive11, pvWas12: pvEdit == 2 ? pvWas12 : pvLive12, pvWas13: pvEdit == 2 ? pvWas13 : pvLive13, pvWas21: pvEdit == 2 ? pvWas21 : pvLive21, pvWas22: pvEdit == 2 ? pvWas22 : pvLive22, pvWas23: pvEdit == 2 ? pvWas23 : pvLive23, pvWasFirst: pvEdit == 2 ? pvWasFirst : pvFirst}"/>
+<bind name="catch" value="&#x27;pvPick1&#x27;; {pvCode11: pvEdit == 1 &amp;&amp; pvHas1 &amp;&amp; pvQty11 == 0 ? (pvSize1+1)*1000+1 : pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvEdit == 2 &amp;&amp; pvHas1 &amp;&amp; pvQty21 == 0 ? (pvSize2+1)*1000+1 : pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvFocus: 1, pvInput: pvPicker1 &gt; 0 ? pvPicker1 : 1, pvFirst: pvTotal &gt; 0 ? pvRow1 : pvEdit, pvEditing: false, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvPick2&#x27;; {pvCode11: pvLive11, pvCode12: pvEdit == 1 &amp;&amp; pvHas2 &amp;&amp; pvQty12 == 0 ? (pvSize1+1)*1000+1 : pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvEdit == 2 &amp;&amp; pvHas2 &amp;&amp; pvQty22 == 0 ? (pvSize2+1)*1000+1 : pvLive22, pvCode23: pvLive23, pvFocus: 2, pvInput: pvPicker2 &gt; 0 ? pvPicker2 : 1, pvFirst: pvTotal &gt; 0 ? pvRow1 : pvEdit, pvEditing: false, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvPick3&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvEdit == 1 &amp;&amp; pvHas3 &amp;&amp; pvQty13 == 0 ? (pvSize1+1)*1000+1 : pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvEdit == 2 &amp;&amp; pvHas3 &amp;&amp; pvQty23 == 0 ? (pvSize2+1)*1000+1 : pvLive23, pvFocus: 3, pvInput: pvPicker3 &gt; 0 ? pvPicker3 : 1, pvFirst: pvTotal &gt; 0 ? pvRow1 : pvEdit, pvEditing: false, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvClear&#x27;; {pvCode11: pvEdit == 1 &amp;&amp; pvFocus == 1 ? 0 : pvLive11, pvCode12: pvEdit == 1 &amp;&amp; pvFocus == 2 ? 0 : pvLive12, pvCode13: pvEdit == 1 &amp;&amp; pvFocus == 3 ? 0 : pvLive13, pvCode21: pvEdit == 2 &amp;&amp; pvFocus == 1 ? 0 : pvLive21, pvCode22: pvEdit == 2 &amp;&amp; pvFocus == 2 ? 0 : pvLive22, pvCode23: pvEdit == 2 &amp;&amp; pvFocus == 3 ? 0 : pvLive23, pvFocus: 0, pvEditing: false, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift1&#x27;; {pvDrag: 1}"/>
+<bind name="catch" value="&#x27;pvEnd1&#x27;; {pvDrag: pvDrag == 1 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove1To2&#x27;; {pvFirst: pvPair ? 3 - pvRow1 : pvFirst, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift2&#x27;; {pvDrag: 2}"/>
+<bind name="catch" value="&#x27;pvEnd2&#x27;; {pvDrag: pvDrag == 2 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove2To1&#x27;; {pvFirst: pvPair ? 3 - pvRow1 : pvFirst, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift11&#x27;; {pvDrag: 11}"/>
+<bind name="catch" value="&#x27;pvEnd11&#x27;; {pvDrag: pvDrag == 11 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove11To12&#x27;; {pvCode11: pvRank11 &gt; 0 &amp;&amp; pvRank12 &gt; 0 &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvRank11 ? pvRank12 : pvRank11 &lt; pvRank11 &amp;&amp; pvRank11 &lt;= pvRank12 ? pvRank11 - 1000 : pvRank11 &gt; pvRank11 &amp;&amp; pvRank11 &gt;= pvRank12 ? pvRank11 + 1000 : pvRank11) + pvQty11 : pvLive11, pvCode12: pvRank11 &gt; 0 &amp;&amp; pvRank12 &gt; 0 &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvRank11 ? pvRank12 : pvRank11 &lt; pvRank12 &amp;&amp; pvRank12 &lt;= pvRank12 ? pvRank12 - 1000 : pvRank11 &gt; pvRank12 &amp;&amp; pvRank12 &gt;= pvRank12 ? pvRank12 + 1000 : pvRank12) + pvQty12 : pvLive12, pvCode13: pvRank11 &gt; 0 &amp;&amp; pvRank12 &gt; 0 &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvRank11 ? pvRank12 : pvRank11 &lt; pvRank13 &amp;&amp; pvRank13 &lt;= pvRank12 ? pvRank13 - 1000 : pvRank11 &gt; pvRank13 &amp;&amp; pvRank13 &gt;= pvRank12 ? pvRank13 + 1000 : pvRank13) + pvQty13 : pvLive13, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvMove11To13&#x27;; {pvCode11: pvRank11 &gt; 0 &amp;&amp; pvRank13 &gt; 0 &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvRank11 ? pvRank13 : pvRank11 &lt; pvRank11 &amp;&amp; pvRank11 &lt;= pvRank13 ? pvRank11 - 1000 : pvRank11 &gt; pvRank11 &amp;&amp; pvRank11 &gt;= pvRank13 ? pvRank11 + 1000 : pvRank11) + pvQty11 : pvLive11, pvCode12: pvRank11 &gt; 0 &amp;&amp; pvRank13 &gt; 0 &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvRank11 ? pvRank13 : pvRank11 &lt; pvRank12 &amp;&amp; pvRank12 &lt;= pvRank13 ? pvRank12 - 1000 : pvRank11 &gt; pvRank12 &amp;&amp; pvRank12 &gt;= pvRank13 ? pvRank12 + 1000 : pvRank12) + pvQty12 : pvLive12, pvCode13: pvRank11 &gt; 0 &amp;&amp; pvRank13 &gt; 0 &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvRank11 ? pvRank13 : pvRank11 &lt; pvRank13 &amp;&amp; pvRank13 &lt;= pvRank13 ? pvRank13 - 1000 : pvRank11 &gt; pvRank13 &amp;&amp; pvRank13 &gt;= pvRank13 ? pvRank13 + 1000 : pvRank13) + pvQty13 : pvLive13, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift12&#x27;; {pvDrag: 12}"/>
+<bind name="catch" value="&#x27;pvEnd12&#x27;; {pvDrag: pvDrag == 12 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove12To11&#x27;; {pvCode11: pvRank12 &gt; 0 &amp;&amp; pvRank11 &gt; 0 &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvRank12 ? pvRank11 : pvRank12 &lt; pvRank11 &amp;&amp; pvRank11 &lt;= pvRank11 ? pvRank11 - 1000 : pvRank12 &gt; pvRank11 &amp;&amp; pvRank11 &gt;= pvRank11 ? pvRank11 + 1000 : pvRank11) + pvQty11 : pvLive11, pvCode12: pvRank12 &gt; 0 &amp;&amp; pvRank11 &gt; 0 &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvRank12 ? pvRank11 : pvRank12 &lt; pvRank12 &amp;&amp; pvRank12 &lt;= pvRank11 ? pvRank12 - 1000 : pvRank12 &gt; pvRank12 &amp;&amp; pvRank12 &gt;= pvRank11 ? pvRank12 + 1000 : pvRank12) + pvQty12 : pvLive12, pvCode13: pvRank12 &gt; 0 &amp;&amp; pvRank11 &gt; 0 &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvRank12 ? pvRank11 : pvRank12 &lt; pvRank13 &amp;&amp; pvRank13 &lt;= pvRank11 ? pvRank13 - 1000 : pvRank12 &gt; pvRank13 &amp;&amp; pvRank13 &gt;= pvRank11 ? pvRank13 + 1000 : pvRank13) + pvQty13 : pvLive13, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvMove12To13&#x27;; {pvCode11: pvRank12 &gt; 0 &amp;&amp; pvRank13 &gt; 0 &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvRank12 ? pvRank13 : pvRank12 &lt; pvRank11 &amp;&amp; pvRank11 &lt;= pvRank13 ? pvRank11 - 1000 : pvRank12 &gt; pvRank11 &amp;&amp; pvRank11 &gt;= pvRank13 ? pvRank11 + 1000 : pvRank11) + pvQty11 : pvLive11, pvCode12: pvRank12 &gt; 0 &amp;&amp; pvRank13 &gt; 0 &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvRank12 ? pvRank13 : pvRank12 &lt; pvRank12 &amp;&amp; pvRank12 &lt;= pvRank13 ? pvRank12 - 1000 : pvRank12 &gt; pvRank12 &amp;&amp; pvRank12 &gt;= pvRank13 ? pvRank12 + 1000 : pvRank12) + pvQty12 : pvLive12, pvCode13: pvRank12 &gt; 0 &amp;&amp; pvRank13 &gt; 0 &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvRank12 ? pvRank13 : pvRank12 &lt; pvRank13 &amp;&amp; pvRank13 &lt;= pvRank13 ? pvRank13 - 1000 : pvRank12 &gt; pvRank13 &amp;&amp; pvRank13 &gt;= pvRank13 ? pvRank13 + 1000 : pvRank13) + pvQty13 : pvLive13, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift13&#x27;; {pvDrag: 13}"/>
+<bind name="catch" value="&#x27;pvEnd13&#x27;; {pvDrag: pvDrag == 13 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove13To11&#x27;; {pvCode11: pvRank13 &gt; 0 &amp;&amp; pvRank11 &gt; 0 &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvRank13 ? pvRank11 : pvRank13 &lt; pvRank11 &amp;&amp; pvRank11 &lt;= pvRank11 ? pvRank11 - 1000 : pvRank13 &gt; pvRank11 &amp;&amp; pvRank11 &gt;= pvRank11 ? pvRank11 + 1000 : pvRank11) + pvQty11 : pvLive11, pvCode12: pvRank13 &gt; 0 &amp;&amp; pvRank11 &gt; 0 &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvRank13 ? pvRank11 : pvRank13 &lt; pvRank12 &amp;&amp; pvRank12 &lt;= pvRank11 ? pvRank12 - 1000 : pvRank13 &gt; pvRank12 &amp;&amp; pvRank12 &gt;= pvRank11 ? pvRank12 + 1000 : pvRank12) + pvQty12 : pvLive12, pvCode13: pvRank13 &gt; 0 &amp;&amp; pvRank11 &gt; 0 &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvRank13 ? pvRank11 : pvRank13 &lt; pvRank13 &amp;&amp; pvRank13 &lt;= pvRank11 ? pvRank13 - 1000 : pvRank13 &gt; pvRank13 &amp;&amp; pvRank13 &gt;= pvRank11 ? pvRank13 + 1000 : pvRank13) + pvQty13 : pvLive13, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvMove13To12&#x27;; {pvCode11: pvRank13 &gt; 0 &amp;&amp; pvRank12 &gt; 0 &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvRank13 ? pvRank12 : pvRank13 &lt; pvRank11 &amp;&amp; pvRank11 &lt;= pvRank12 ? pvRank11 - 1000 : pvRank13 &gt; pvRank11 &amp;&amp; pvRank11 &gt;= pvRank12 ? pvRank11 + 1000 : pvRank11) + pvQty11 : pvLive11, pvCode12: pvRank13 &gt; 0 &amp;&amp; pvRank12 &gt; 0 &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvRank13 ? pvRank12 : pvRank13 &lt; pvRank12 &amp;&amp; pvRank12 &lt;= pvRank12 ? pvRank12 - 1000 : pvRank13 &gt; pvRank12 &amp;&amp; pvRank12 &gt;= pvRank12 ? pvRank12 + 1000 : pvRank12) + pvQty12 : pvLive12, pvCode13: pvRank13 &gt; 0 &amp;&amp; pvRank12 &gt; 0 &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvRank13 ? pvRank12 : pvRank13 &lt; pvRank13 &amp;&amp; pvRank13 &lt;= pvRank12 ? pvRank13 - 1000 : pvRank13 &gt; pvRank13 &amp;&amp; pvRank13 &gt;= pvRank12 ? pvRank13 + 1000 : pvRank13) + pvQty13 : pvLive13, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift21&#x27;; {pvDrag: 21}"/>
+<bind name="catch" value="&#x27;pvEnd21&#x27;; {pvDrag: pvDrag == 21 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove21To22&#x27;; {pvCode21: pvRank21 &gt; 0 &amp;&amp; pvRank22 &gt; 0 &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvRank21 ? pvRank22 : pvRank21 &lt; pvRank21 &amp;&amp; pvRank21 &lt;= pvRank22 ? pvRank21 - 1000 : pvRank21 &gt; pvRank21 &amp;&amp; pvRank21 &gt;= pvRank22 ? pvRank21 + 1000 : pvRank21) + pvQty21 : pvLive21, pvCode22: pvRank21 &gt; 0 &amp;&amp; pvRank22 &gt; 0 &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvRank21 ? pvRank22 : pvRank21 &lt; pvRank22 &amp;&amp; pvRank22 &lt;= pvRank22 ? pvRank22 - 1000 : pvRank21 &gt; pvRank22 &amp;&amp; pvRank22 &gt;= pvRank22 ? pvRank22 + 1000 : pvRank22) + pvQty22 : pvLive22, pvCode23: pvRank21 &gt; 0 &amp;&amp; pvRank22 &gt; 0 &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvRank21 ? pvRank22 : pvRank21 &lt; pvRank23 &amp;&amp; pvRank23 &lt;= pvRank22 ? pvRank23 - 1000 : pvRank21 &gt; pvRank23 &amp;&amp; pvRank23 &gt;= pvRank22 ? pvRank23 + 1000 : pvRank23) + pvQty23 : pvLive23, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvMove21To23&#x27;; {pvCode21: pvRank21 &gt; 0 &amp;&amp; pvRank23 &gt; 0 &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvRank21 ? pvRank23 : pvRank21 &lt; pvRank21 &amp;&amp; pvRank21 &lt;= pvRank23 ? pvRank21 - 1000 : pvRank21 &gt; pvRank21 &amp;&amp; pvRank21 &gt;= pvRank23 ? pvRank21 + 1000 : pvRank21) + pvQty21 : pvLive21, pvCode22: pvRank21 &gt; 0 &amp;&amp; pvRank23 &gt; 0 &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvRank21 ? pvRank23 : pvRank21 &lt; pvRank22 &amp;&amp; pvRank22 &lt;= pvRank23 ? pvRank22 - 1000 : pvRank21 &gt; pvRank22 &amp;&amp; pvRank22 &gt;= pvRank23 ? pvRank22 + 1000 : pvRank22) + pvQty22 : pvLive22, pvCode23: pvRank21 &gt; 0 &amp;&amp; pvRank23 &gt; 0 &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvRank21 ? pvRank23 : pvRank21 &lt; pvRank23 &amp;&amp; pvRank23 &lt;= pvRank23 ? pvRank23 - 1000 : pvRank21 &gt; pvRank23 &amp;&amp; pvRank23 &gt;= pvRank23 ? pvRank23 + 1000 : pvRank23) + pvQty23 : pvLive23, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift22&#x27;; {pvDrag: 22}"/>
+<bind name="catch" value="&#x27;pvEnd22&#x27;; {pvDrag: pvDrag == 22 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove22To21&#x27;; {pvCode21: pvRank22 &gt; 0 &amp;&amp; pvRank21 &gt; 0 &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvRank22 ? pvRank21 : pvRank22 &lt; pvRank21 &amp;&amp; pvRank21 &lt;= pvRank21 ? pvRank21 - 1000 : pvRank22 &gt; pvRank21 &amp;&amp; pvRank21 &gt;= pvRank21 ? pvRank21 + 1000 : pvRank21) + pvQty21 : pvLive21, pvCode22: pvRank22 &gt; 0 &amp;&amp; pvRank21 &gt; 0 &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvRank22 ? pvRank21 : pvRank22 &lt; pvRank22 &amp;&amp; pvRank22 &lt;= pvRank21 ? pvRank22 - 1000 : pvRank22 &gt; pvRank22 &amp;&amp; pvRank22 &gt;= pvRank21 ? pvRank22 + 1000 : pvRank22) + pvQty22 : pvLive22, pvCode23: pvRank22 &gt; 0 &amp;&amp; pvRank21 &gt; 0 &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvRank22 ? pvRank21 : pvRank22 &lt; pvRank23 &amp;&amp; pvRank23 &lt;= pvRank21 ? pvRank23 - 1000 : pvRank22 &gt; pvRank23 &amp;&amp; pvRank23 &gt;= pvRank21 ? pvRank23 + 1000 : pvRank23) + pvQty23 : pvLive23, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvMove22To23&#x27;; {pvCode21: pvRank22 &gt; 0 &amp;&amp; pvRank23 &gt; 0 &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvRank22 ? pvRank23 : pvRank22 &lt; pvRank21 &amp;&amp; pvRank21 &lt;= pvRank23 ? pvRank21 - 1000 : pvRank22 &gt; pvRank21 &amp;&amp; pvRank21 &gt;= pvRank23 ? pvRank21 + 1000 : pvRank21) + pvQty21 : pvLive21, pvCode22: pvRank22 &gt; 0 &amp;&amp; pvRank23 &gt; 0 &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvRank22 ? pvRank23 : pvRank22 &lt; pvRank22 &amp;&amp; pvRank22 &lt;= pvRank23 ? pvRank22 - 1000 : pvRank22 &gt; pvRank22 &amp;&amp; pvRank22 &gt;= pvRank23 ? pvRank22 + 1000 : pvRank22) + pvQty22 : pvLive22, pvCode23: pvRank22 &gt; 0 &amp;&amp; pvRank23 &gt; 0 &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvRank22 ? pvRank23 : pvRank22 &lt; pvRank23 &amp;&amp; pvRank23 &lt;= pvRank23 ? pvRank23 - 1000 : pvRank22 &gt; pvRank23 &amp;&amp; pvRank23 &gt;= pvRank23 ? pvRank23 + 1000 : pvRank23) + pvQty23 : pvLive23, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvLift23&#x27;; {pvDrag: 23}"/>
+<bind name="catch" value="&#x27;pvEnd23&#x27;; {pvDrag: pvDrag == 23 ? 0 : pvDrag}"/>
+<bind name="catch" value="&#x27;pvMove23To21&#x27;; {pvCode21: pvRank23 &gt; 0 &amp;&amp; pvRank21 &gt; 0 &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvRank23 ? pvRank21 : pvRank23 &lt; pvRank21 &amp;&amp; pvRank21 &lt;= pvRank21 ? pvRank21 - 1000 : pvRank23 &gt; pvRank21 &amp;&amp; pvRank21 &gt;= pvRank21 ? pvRank21 + 1000 : pvRank21) + pvQty21 : pvLive21, pvCode22: pvRank23 &gt; 0 &amp;&amp; pvRank21 &gt; 0 &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvRank23 ? pvRank21 : pvRank23 &lt; pvRank22 &amp;&amp; pvRank22 &lt;= pvRank21 ? pvRank22 - 1000 : pvRank23 &gt; pvRank22 &amp;&amp; pvRank22 &gt;= pvRank21 ? pvRank22 + 1000 : pvRank22) + pvQty22 : pvLive22, pvCode23: pvRank23 &gt; 0 &amp;&amp; pvRank21 &gt; 0 &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvRank23 ? pvRank21 : pvRank23 &lt; pvRank23 &amp;&amp; pvRank23 &lt;= pvRank21 ? pvRank23 - 1000 : pvRank23 &gt; pvRank23 &amp;&amp; pvRank23 &gt;= pvRank21 ? pvRank23 + 1000 : pvRank23) + pvQty23 : pvLive23, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvMove23To22&#x27;; {pvCode21: pvRank23 &gt; 0 &amp;&amp; pvRank22 &gt; 0 &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvRank23 ? pvRank22 : pvRank23 &lt; pvRank21 &amp;&amp; pvRank21 &lt;= pvRank22 ? pvRank21 - 1000 : pvRank23 &gt; pvRank21 &amp;&amp; pvRank21 &gt;= pvRank22 ? pvRank21 + 1000 : pvRank21) + pvQty21 : pvLive21, pvCode22: pvRank23 &gt; 0 &amp;&amp; pvRank22 &gt; 0 &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvRank23 ? pvRank22 : pvRank23 &lt; pvRank22 &amp;&amp; pvRank22 &lt;= pvRank22 ? pvRank22 - 1000 : pvRank23 &gt; pvRank22 &amp;&amp; pvRank22 &gt;= pvRank22 ? pvRank22 + 1000 : pvRank22) + pvQty22 : pvLive22, pvCode23: pvRank23 &gt; 0 &amp;&amp; pvRank22 &gt; 0 &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvRank23 ? pvRank22 : pvRank23 &lt; pvRank23 &amp;&amp; pvRank23 &lt;= pvRank22 ? pvRank23 - 1000 : pvRank23 &gt; pvRank23 &amp;&amp; pvRank23 &gt;= pvRank22 ? pvRank23 + 1000 : pvRank23) + pvQty23 : pvLive23, pvDrag: 0, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;pvEarlier&#x27;; {pvEditing: false, pvJustSaved: false, pvCode11: pvEdit == 1 &amp;&amp; pvIndex &gt; 1000 &amp;&amp; pvReady &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvIndex ? pvIndex - 1000 : pvRank11 == pvIndex - 1000 ? pvIndex : pvRank11) + pvQty11 : pvLive11, pvCode12: pvEdit == 1 &amp;&amp; pvIndex &gt; 1000 &amp;&amp; pvReady &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvIndex ? pvIndex - 1000 : pvRank12 == pvIndex - 1000 ? pvIndex : pvRank12) + pvQty12 : pvLive12, pvCode13: pvEdit == 1 &amp;&amp; pvIndex &gt; 1000 &amp;&amp; pvReady &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvIndex ? pvIndex - 1000 : pvRank13 == pvIndex - 1000 ? pvIndex : pvRank13) + pvQty13 : pvLive13, pvCode21: pvEdit == 2 &amp;&amp; pvIndex &gt; 1000 &amp;&amp; pvReady &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvIndex ? pvIndex - 1000 : pvRank21 == pvIndex - 1000 ? pvIndex : pvRank21) + pvQty21 : pvLive21, pvCode22: pvEdit == 2 &amp;&amp; pvIndex &gt; 1000 &amp;&amp; pvReady &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvIndex ? pvIndex - 1000 : pvRank22 == pvIndex - 1000 ? pvIndex : pvRank22) + pvQty22 : pvLive22, pvCode23: pvEdit == 2 &amp;&amp; pvIndex &gt; 1000 &amp;&amp; pvReady &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvIndex ? pvIndex - 1000 : pvRank23 == pvIndex - 1000 ? pvIndex : pvRank23) + pvQty23 : pvLive23}"/>
+<bind name="catch" value="&#x27;pvLater&#x27;; {pvEditing: false, pvJustSaved: false, pvCode11: pvEdit == 1 &amp;&amp; pvIndex &gt; 0 &amp;&amp; pvIndex &lt; pvExtent * 1000 &amp;&amp; pvReady &amp;&amp; pvRank11 &gt; 0 ? (pvRank11 == pvIndex ? pvIndex + 1000 : pvRank11 == pvIndex + 1000 ? pvIndex : pvRank11) + pvQty11 : pvLive11, pvCode12: pvEdit == 1 &amp;&amp; pvIndex &gt; 0 &amp;&amp; pvIndex &lt; pvExtent * 1000 &amp;&amp; pvReady &amp;&amp; pvRank12 &gt; 0 ? (pvRank12 == pvIndex ? pvIndex + 1000 : pvRank12 == pvIndex + 1000 ? pvIndex : pvRank12) + pvQty12 : pvLive12, pvCode13: pvEdit == 1 &amp;&amp; pvIndex &gt; 0 &amp;&amp; pvIndex &lt; pvExtent * 1000 &amp;&amp; pvReady &amp;&amp; pvRank13 &gt; 0 ? (pvRank13 == pvIndex ? pvIndex + 1000 : pvRank13 == pvIndex + 1000 ? pvIndex : pvRank13) + pvQty13 : pvLive13, pvCode21: pvEdit == 2 &amp;&amp; pvIndex &gt; 0 &amp;&amp; pvIndex &lt; pvExtent * 1000 &amp;&amp; pvReady &amp;&amp; pvRank21 &gt; 0 ? (pvRank21 == pvIndex ? pvIndex + 1000 : pvRank21 == pvIndex + 1000 ? pvIndex : pvRank21) + pvQty21 : pvLive21, pvCode22: pvEdit == 2 &amp;&amp; pvIndex &gt; 0 &amp;&amp; pvIndex &lt; pvExtent * 1000 &amp;&amp; pvReady &amp;&amp; pvRank22 &gt; 0 ? (pvRank22 == pvIndex ? pvIndex + 1000 : pvRank22 == pvIndex + 1000 ? pvIndex : pvRank22) + pvQty22 : pvLive22, pvCode23: pvEdit == 2 &amp;&amp; pvIndex &gt; 0 &amp;&amp; pvIndex &lt; pvExtent * 1000 &amp;&amp; pvReady &amp;&amp; pvRank23 &gt; 0 ? (pvRank23 == pvIndex ? pvIndex + 1000 : pvRank23 == pvIndex + 1000 ? pvIndex : pvRank23) + pvQty23 : pvLive23}"/>
+<bind name="catch" value="&#x27;pvRemoveMode1&#x27;; {pvRemoved1: true, pvBinFirst1: pvRow1, pvEdit: pvEdit == 1 ? 0 : pvEdit, pvFocus: pvEdit == 1 ? 0 : pvFocus, pvEditing: false, pvJustSaved: false, pvDrag: 0, pvBin11: pvLive11, pvCode11: 0, pvWas11: 0, pvBin12: pvLive12, pvCode12: 0, pvWas12: 0, pvBin13: pvLive13, pvCode13: 0, pvWas13: 0}"/>
+<bind name="catch" value="&#x27;pvRestoreMode1&#x27;; {pvRemoved1: false, pvFirst: pvBinFirst1, pvWasFirst: pvBinFirst1, pvJustSaved: false, pvCode11: pvBin11, pvWas11: pvBin11, pvCode12: pvBin12, pvWas12: pvBin12, pvCode13: pvBin13, pvWas13: pvBin13}"/>
+<bind name="catch" value="&#x27;pvRemoveMode2&#x27;; {pvRemoved2: true, pvBinFirst2: pvRow1, pvEdit: pvEdit == 2 ? 0 : pvEdit, pvFocus: pvEdit == 2 ? 0 : pvFocus, pvEditing: false, pvJustSaved: false, pvDrag: 0, pvBin21: pvLive21, pvCode21: 0, pvWas21: 0, pvBin22: pvLive22, pvCode22: 0, pvWas22: 0, pvBin23: pvLive23, pvCode23: 0, pvWas23: 0}"/>
+<bind name="catch" value="&#x27;pvRestoreMode2&#x27;; {pvRemoved2: false, pvFirst: pvBinFirst2, pvWasFirst: pvBinFirst2, pvJustSaved: false, pvCode21: pvBin21, pvWas21: pvBin21, pvCode22: pvBin22, pvWas22: pvBin22, pvCode23: pvBin23, pvWas23: pvBin23}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_first&#x27;, value: pvRow1}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c11&#x27;, value: pvLive11}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c12&#x27;, value: pvLive12}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c13&#x27;, value: pvLive13}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c21&#x27;, value: pvLive21}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c22&#x27;, value: pvLive22}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c23&#x27;, value: pvLive23}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_login&#x27;, value: apDLogin ? 1 : 0}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_exit&#x27;, value: apDExit ? 1 : 0}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_guard&#x27;, value: apDGuard ? 1 : 0}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_login&#x27;, value: apCanStart &amp;&amp; apDLogin ? 1 : 0}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_exit&#x27;, value: apDExit ? 1 : 0}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_guard&#x27;, value: apDGuard ? 1 : 0}"/>
+<bind name="action" value="&#x27;apSave&#x27;; apCanStart ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_count&#x27;, value: Number(apDCount)}"/>
+<bind name="action" value="&#x27;apSave&#x27;; apCanStart ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_ship&#x27;, value: apDShip}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_first&#x27;, value: pvRow1}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c11&#x27;, value: pvLive11}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c12&#x27;, value: pvLive12}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c13&#x27;, value: pvLive13}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c21&#x27;, value: pvLive21}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c22&#x27;, value: pvLive22}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c23&#x27;, value: pvLive23}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_login&#x27;, value: apDLogin ? 1 : 0}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_exit&#x27;, value: apDExit ? 1 : 0}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_guard&#x27;, value: apDGuard ? 1 : 0}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_login&#x27;, value: apCanStart &amp;&amp; apDLogin ? 1 : 0}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_exit&#x27;, value: apDExit ? 1 : 0}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_guard&#x27;, value: apDGuard ? 1 : 0}"/>
+<bind name="action" value="&#x27;apStart&#x27;; apCanStart ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_count&#x27;, value: Number(apDCount)}"/>
+<bind name="action" value="&#x27;apStart&#x27;; apCanStart ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_ship&#x27;, value: apDShip}"/>
+<bind name="action" value="&#x27;apStart&#x27;; apCanStart &amp;&amp; !apRunning &amp;&amp; !apClosingNow ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_run&#x27;, value: apNextRun}"/>
+<bind name="action" value="&#x27;apHalt&#x27;; apRunning &amp;&amp; !apClosingNow ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_halt&#x27;, value: apNextHalt}"/>
+<bind name="action" value="&#x27;apCommitClose&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_open&#x27;, value: 0}"/>
+<bind name="dispatch" value="&#x27;apStart&#x27;; &#x27;apClosing&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="dispatch" value="&#x27;apStart&#x27;; &#x27;apCommitClose&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.39"/>
+<bind name="dispatch" value="&#x27;apHalt&#x27;; &#x27;apClosing&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="dispatch" value="&#x27;apHalt&#x27;; &#x27;apCommitClose&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.39"/>
+<bind name="dispatch" value="&#x27;apCancel&#x27;; &#x27;apClosing&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="dispatch" value="&#x27;apCancel&#x27;; &#x27;apCommitClose&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.39"/>
+<bind name="catch" value="&#x27;apSave&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode23: pvLive23, pvFocus: 0, pvEdit: 0, pvEditing: false, pvDrag: 0, pvRemoved1: false, pvRemoved2: false, pvJustSaved: true}"/>
+<bind name="dispatchDelayReset" value="&#x27;apSave&#x27;; &#x27;pvSavedDismiss&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 2"/>
+<bind name="catch" value="&#x27;pvSavedDismiss&#x27;; {pvJustSaved: false}"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !apClosingNow"/>
+<style><width value="924px"/><align value="center"/></style>
+<block>
+<style><width value="924px"/><height value="44px"/><flow value="horizontal"/><align value="middle"/><backgroundColor value="0xA60B2132"/><marginBottom value="12px"/></style>
+<bind name="appear" value="&#x27;addedToStage&#x27;; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+<bind name="appear" value="&#x27;lagAfterAddedToStage&#x27;; 0.19; 0.09; {alpha: 0, top: 9}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+<bind name="appear" value="&#x27;startHide&#x27;; 0.14; 0.085; {alpha: 1, top: 0}; {alpha: 0, top: -6}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+<block>
+<style><width value="174px"/><height value="44px"/></style>
+<bind name="instance" value="&#x27;AutoTaskTab&#x27;; {_title: &#x27;每日计划&#x27;, _press: &#x27;apPlanPage&#x27;, _active: apPlan, _blocked: false}"/>
+</block>
+<block>
+<style><width value="174px"/><height value="44px"/></style>
+<bind name="instance" value="&#x27;AutoTaskTab&#x27;; {_title: &#x27;基本设置&#x27;, _press: &#x27;apOptionsPage&#x27;, _active: !apPlan, _blocked: false}"/>
+</block>
+<block>
+<style><position value="absolute"/><top value="42px"/><width value="174px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+<bind name="transition" value="!apPlan; 0.21; {left: 0}; {left: 174}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><marginLeft value="18px"/><width value="122px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;当前状态&#x27;"/>
+</block>
+<block type="text">
+<style><multiline value="false"/><width value="408px"/><textAlign value="right"/><hitTest value="false"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="apRunning ? &#x27;$FontColorTurquoise&#x27; : &#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="apStatus"/>
+</block>
+</block>
+<block>
+<style><width value="924px"/></style>
+<bind name="appear" value="&#x27;addedToStage&#x27;; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+<bind name="appear" value="&#x27;lagAfterAddedToStage&#x27;; 0.19; 0.135; {alpha: 0, top: 9}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+<bind name="appear" value="&#x27;startHide&#x27;; 0.14; 0.066; {alpha: 1, top: 0}; {alpha: 0, top: -6}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="924px"/><height value="196px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; !apPlan"/>
+<bind name="transition" value="!apPlan; 0.15; {alpha: 0, left: 10}; {alpha: 1, left: 0}; {alpha: 0, left: 10}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.07"/>
+<block>
+<style><width value="924px"/><height value="196px"/><backgroundColor value="0xD30A2032"/></style>
+<block>
+<style><width value="892px"/><marginLeft value="16px"/></style>
+<bind name="transition" value="!apPlan; 0.16; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.050"/>
+<block>
+
+        <style><width value="892px"/><height value="64px"/><marginRight value="0px"/>
+            <align value="middle"/></style>
+        <block>
+            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
+            <block>
+            <style><width value="860px"/><hitTest value="false"/></style>
+            <block type="text">
+                <styleClass value="$TextDefault17NM"/>
+                <style><width value="100%"/><multiline value="false"/></style>
+                <bind name="text" value="'登录后自动值守'"/>
+            </block>
+            <block type="text">
+                <styleClass value="$TextDefault13NM"/>
+                <style><width value="100%"/><marginTop value="9px"/><fontSize value="14"/><multiline value="true"/></style>
+                <bind name="class" value="'$FontColorStrongBlueish'"/>
+                <bind name="text" value="'登录并进入港口后，自动开始可执行的每日计划。'"/>
+            </block>
+        </block>
+
+            <block>
+                <style><width value="20px"/><height value="20px"/><hitTest value="false"/></style>
+                <bind name="instance" value="'CheckBox'; {_isChecked: apDLogin}"/>
+            </block>
+        </block>
+        <block>
+            <styleClass value="$FullsizeAbsolute"/>
+            <bind name="instance" value="'AutoTaskSettingHit'; {_toggle: 'apTglLogin'}"/>
+        </block>
+    </block>
+</block>
 		<block className="HorizontalDividerTwoPx">
 			<style>
 				<width value="100%"/>
@@ -336,39 +404,970 @@
 				<backgroundImage value="url:../service_kit/dividers/divider_h.png"/>
 			</style>
 		</block>
-	</block>
-	<block>
-		<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 4*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
-		<bind name="appear" value="'startHide'; 0.15; 4*0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
-		<style>
-			<marginTop value="16px"/>
-			<width value="100%"/>
-			<align value="center"/>
-			<flow value="horizontal"/>
-		</style>
+<block>
+<style><width value="892px"/><marginLeft value="16px"/></style>
+<bind name="transition" value="!apPlan; 0.16; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.085"/>
+<block>
+
+        <style><width value="892px"/><height value="64px"/><marginRight value="0px"/>
+            <align value="middle"/></style>
+        <block>
+            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
+            <block>
+            <style><width value="860px"/><hitTest value="false"/></style>
+            <block type="text">
+                <styleClass value="$TextDefault17NM"/>
+                <style><width value="100%"/><multiline value="false"/></style>
+                <bind name="text" value="'完成后退出游戏'"/>
+            </block>
+            <block type="text">
+                <styleClass value="$TextDefault13NM"/>
+                <style><width value="100%"/><marginTop value="9px"/><fontSize value="14"/><multiline value="true"/></style>
+                <bind name="class" value="'$FontColorStrongBlueish'"/>
+                <bind name="text" value="'完成全部局数并返回港口后，自动退出游戏。'"/>
+            </block>
+        </block>
+
+            <block>
+                <style><width value="20px"/><height value="20px"/><hitTest value="false"/></style>
+                <bind name="instance" value="'CheckBox'; {_isChecked: apDExit}"/>
+            </block>
+        </block>
+        <block>
+            <styleClass value="$FullsizeAbsolute"/>
+            <bind name="instance" value="'AutoTaskSettingHit'; {_toggle: 'apTglExit'}"/>
+        </block>
+    </block>
+</block>
+		<block className="HorizontalDividerTwoPx">
+			<style>
+				<width value="100%"/>
+				<height value="2px"/>
+				<backgroundSize value="fill"/>
+				<backgroundImage value="url:../service_kit/dividers/divider_h.png"/>
+			</style>
+		</block>
+<block>
+<style><width value="892px"/><marginLeft value="16px"/></style>
+<bind name="transition" value="!apPlan; 0.16; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.120"/>
+<block>
+
+        <style><width value="892px"/><height value="64px"/><marginRight value="0px"/>
+            <align value="middle"/></style>
+        <block>
+            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
+            <block>
+            <style><width value="860px"/><hitTest value="false"/></style>
+            <block type="text">
+                <styleClass value="$TextDefault17NM"/>
+                <style><width value="100%"/><multiline value="false"/></style>
+                <bind name="text" value="'前台守护'"/>
+            </block>
+            <block type="text">
+                <styleClass value="$TextDefault13NM"/>
+                <style><width value="100%"/><marginTop value="9px"/><fontSize value="14"/><multiline value="true"/></style>
+                <bind name="class" value="'$FontColorStrongBlueish'"/>
+                <bind name="text" value="'保持游戏窗口在前台。局外按 ' + (apData != null &amp;&amp; apData.toggleKey ? apData.toggleKey : 'Insert') + ' 可停止任务。'"/>
+            </block>
+        </block>
+
+            <block>
+                <style><width value="20px"/><height value="20px"/><hitTest value="false"/></style>
+                <bind name="instance" value="'CheckBox'; {_isChecked: apDGuard}"/>
+            </block>
+        </block>
+        <block>
+            <styleClass value="$FullsizeAbsolute"/>
+            <bind name="instance" value="'AutoTaskSettingHit'; {_toggle: 'apTglGuard'}"/>
+        </block>
+    </block>
+</block>
+</block>
+</block>
+<block>
+<style><width value="924px"/><marginBottom value="8px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; apPlan"/>
+<bind name="transition" value="apPlan; 0.16; {alpha: 0, left: -10}; {alpha: 1, left: 0}; {alpha: 0, left: -10}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0.06 : 0"/>
+<block>
+<style><width value="924px"/><height value="64px"/><flow value="horizontal"/></style>
+<block>
+<style><width value="300px"/><height value="64px"/><marginRight value="12px"/></style>
+<bind name="transition" value="apPlan; 0.17; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0.034 : 0"/>
+<block>
+<style><width value="300px"/><height value="64px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanMode&#x27;; {_title: &#x27;非对称战斗&#x27;, _asset: &#x27;PCVE027&#x27;, _removable: pvSum1 &gt; 0 || pvRemoved1, _blocked: false, _press: pvEdit == 1 ? &#x27;pvApply&#x27; : &#x27;pvOpen1&#x27;, _active: pvEdit == 1, _qty: pvSum1}"/>
+</block>
+<block>
+<style><position value="absolute"/><top value="16px"/><right value="14px"/><width value="68px"/></style>
+<bind name="visible" value="pvSum1 &gt; 0 || pvRemoved1"/>
+<bind name="instance" value="&#x27;DefaultButton&#x27;; {_width: &#x27;68px&#x27;, _name: &#x27;btn_remove_mode_1&#x27;, _enabled: pvSum1 &gt; 0 || pvRemoved1, _defaultFocused: false, _label: pvSum1 &gt; 0 ? &#x27;移除&#x27; : &#x27;撤销&#x27;, _dispatch: pvSum1 &gt; 0 ? &#x27;pvRemoveMode1&#x27; : &#x27;pvRestoreMode1&#x27;}"/>
+</block>
+</block>
+<block>
+<style><width value="300px"/><height value="64px"/><marginRight value="12px"/></style>
+<bind name="transition" value="apPlan; 0.17; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0.068 : 0"/>
+<block>
+<style><width value="300px"/><height value="64px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanMode&#x27;; {_title: &#x27;联合作战&#x27;, _asset: &#x27;CooperativeBattle&#x27;, _removable: pvSum2 &gt; 0 || pvRemoved2, _blocked: false, _press: pvEdit == 2 ? &#x27;pvApply&#x27; : &#x27;pvOpen2&#x27;, _active: pvEdit == 2, _qty: pvSum2}"/>
+</block>
+<block>
+<style><position value="absolute"/><top value="16px"/><right value="14px"/><width value="68px"/></style>
+<bind name="visible" value="pvSum2 &gt; 0 || pvRemoved2"/>
+<bind name="instance" value="&#x27;DefaultButton&#x27;; {_width: &#x27;68px&#x27;, _name: &#x27;btn_remove_mode_2&#x27;, _enabled: pvSum2 &gt; 0 || pvRemoved2, _defaultFocused: false, _label: pvSum2 &gt; 0 ? &#x27;移除&#x27; : &#x27;撤销&#x27;, _dispatch: pvSum2 &gt; 0 ? &#x27;pvRemoveMode2&#x27; : &#x27;pvRestoreMode2&#x27;}"/>
+</block>
+</block>
+<block>
+<style><width value="300px"/><height value="64px"/><marginRight value="0px"/></style>
+<bind name="transition" value="apPlan; 0.17; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0.102 : 0"/>
+<block>
+<style><width value="300px"/><height value="64px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanMode&#x27;; {_title: &#x27;剧情战斗&#x27;, _asset: &#x27;PVEBattle&#x27;, _removable: false, _blocked: true, _press: &#x27;&#x27;, _active: pvEdit == 3, _qty: 0}"/>
+</block>
+</block>
+</block>
+<block>
+<style><width value="924px"/><height value="0px"/><overflow value="hidden"/></style>
+<bind name="transition" value="pvSheet; 0.22; {height: 0, alpha: 0}; {height: 145, alpha: 1}; {height: 0, alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="style" value="&#x27;hitTest&#x27;; pvSheet"/>
+<block>
+<style><width value="924px"/><height value="138px"/><marginTop value="7px"/><backgroundColor value="0xDC0C2434"/></style>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="16px"/><top value="23px"/></style>
+<styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="pvEdit == 2 ? &#x27;联合作战&#x27; : &#x27;非对称战斗&#x27;"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="16px"/><top value="49px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;选择舰船&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="198px"/><top value="14px"/><width value="714px"/><height value="60px"/></style>
+<bind name="visible" value="pvHas3"/>
+<styleClass value="$DefaultScrollBar"/><block>
+<style><width value="694px"/><height value="60px"/><flow value="horizontal"/></style>
+<block>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<bind name="visible" value="pvHas1"/>
+<bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.031 : 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvPicker1, _blocked: false, _press: &#x27;pvPick1&#x27;, _active: pvFocus == 1}"/>
+</block>
+<block>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<bind name="visible" value="pvHas2"/>
+<bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.062 : 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvPicker2, _blocked: false, _press: &#x27;pvPick2&#x27;, _active: pvFocus == 2}"/>
+</block>
+<block>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<bind name="visible" value="pvHas3"/>
+<bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvPicker3, _blocked: false, _press: &#x27;pvPick3&#x27;, _active: pvFocus == 3}"/>
+</block>
+</block>
+</block>
+<block>
+<bind name="visible" value="!pvHas3"/>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="198px"/><top value="35px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;当前没有可用的受支持舰船&#x27;"/>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="85px"/><width value="896px"/><height value="42px"/><flow value="horizontal"/><align value="middle"/></style>
+<block>
+<style><width value="638px"/><height value="42px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="616px"/><height value="42px"/><flow value="horizontal"/><align value="middle"/></style>
+<bind name="transition" value="pvFocused; 0.16; {alpha: 0, left: 9}; {alpha: 1, left: 0}; {alpha: 0, left: 9}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="style" value="&#x27;hitTest&#x27;; pvSheet &amp;&amp; pvFocused"/>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="154px"/></style>
+<styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="(pvFocus == 1 ? &#x27;施里芬&#x27; : pvFocus == 2 ? &#x27;冯·祖克霍夫&#x27; : pvFocus == 3 ? &#x27;任意舰船&#x27; : &#x27;&#x27;)"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="86px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;值守局数&#x27;"/>
+</block>
+
+        <block>
+            <style><width value="132px"/><height value="32px"/><flow value="horizontal"/>
+                <align value="middle"/><backgroundColor value="0x4704111B"/></style>
+            <block>
+                <style><width value="32px"/><height value="32px"/></style>
+                <bind name="instance" value="'AutoTaskCountKey'; {_name: 'btn_pv_decrease', _plus: false, _enabled: Number(pvInput) &gt; 1, _stepEvent: 'pvDecrease'}"/>
+            </block>
+            <block>
+                <style><width value="68px"/><height value="32px"/><overflow value="hidden"/></style>
+                <block className="text_input_stepper" type="native">
+                    <style><position value="absolute"/><top value="-6px"/><left value="0px"/>
+                        <width value="68px"/><height value="42px"/></style>
+                    <params>
+                        <param name="actAsButton" value="true"/>
+                        <param name="maxChars" value="3"/>
+                        <param name="restrict" value="0-9"/>
+                        <param name="enabled" value="true"/>
+                        <param name="maxCheckEnabled" value="true"/>
+                    </params>
+                    <bind name="text" value="pvInput"/>
+                    <bind name="sync" value="'text'; 'change'; 'pvInput'"/>
+                    <bind name="maxValue" value="999"/>
+                    <bind name="ubFocus" value="1; false; true; true"/>
+                    <bind name="name" value="'AutoTaskPlanCountInput'"/>
+                    <bind name="catch" value="'focusIn'; {pvEditing: true}"/>
+                    <bind name="catch" value="'click'; {pvEditing: true}"/>
+                    <bind name="catch" value="'focusOut'; {pvEditing: false}"/>
+                    <bind name="alpha" value="pvEditing ? 1 : 0.01"/>
+                </block>
+                <block>
+                    <styleClass value="$FullsizeAbsolute"/>
+                    <style><hitTest value="false"/><align value="middle"/></style>
+                    <bind name="visible" value="!pvEditing"/>
+                    <block type="text">
+                        <styleClass value="$TextDefault17NM"/>
+                        <style><width value="68px"/><marginLeft value="3px"/><multiline value="false"/><textAlign value="center"/>
+                            <textColor value="0xC8D1DD"/><hitTest value="false"/></style>
+                        <bind name="text" value="'' + pvInput"/>
+                    </block>
+                </block>
+                <block><style>
+            <position value="absolute"/><left value="0px"/><top value="0px"/>
+            <width value="68px"/><height value="1px"/>
+            <backgroundColor value="0x8AD7E7F1"/><hitTest value="false"/>
+        </style></block>
+                <block><style>
+            <position value="absolute"/><left value="0px"/><top value="31px"/>
+            <width value="68px"/><height value="1px"/>
+            <backgroundColor value="0x8AD7E7F1"/><hitTest value="false"/>
+        </style></block>
+            </block>
+            <block>
+                <style><width value="32px"/><height value="32px"/></style>
+                <bind name="instance" value="'AutoTaskCountKey'; {_name: 'btn_pv_increase', _plus: true, _enabled: Number(pvInput) &lt; 999, _stepEvent: 'pvIncrease'}"/>
+            </block>
+        </block>
+<block>
+<style><width value="72px"/><marginLeft value="12px"/></style>
+<bind name="instance" value="&#x27;DefaultButton&#x27;; {_width: &#x27;72px&#x27;, _name: &#x27;btn_plan_remove&#x27;, _enabled: true, _label: &#x27;移除&#x27;, _dispatch: &#x27;pvClear&#x27;, _defaultFocused: false}"/>
+</block>
+<block>
+<style><width value="144px"/><marginLeft value="12px"/><flow value="horizontal"/></style>
+<bind name="visible" value="pvExtent &gt; 1"/>
+<block>
+<style><width value="68px"/></style>
+<bind name="instance" value="&#x27;DefaultButton&#x27;; {_width: &#x27;68px&#x27;, _name: &#x27;btn_plan_earlier&#x27;, _enabled: pvReady &amp;&amp; pvIndex &gt; 1000, _label: &#x27;前移&#x27;, _dispatch: &#x27;pvEarlier&#x27;, _defaultFocused: false}"/>
+</block>
+<block>
+<style><width value="68px"/><marginLeft value="8px"/></style>
+<bind name="instance" value="&#x27;DefaultButton&#x27;; {_width: &#x27;68px&#x27;, _name: &#x27;btn_plan_later&#x27;, _enabled: pvReady &amp;&amp; pvIndex &lt; pvExtent * 1000, _label: &#x27;后移&#x27;, _dispatch: &#x27;pvLater&#x27;, _defaultFocused: false}"/>
+</block>
+</block>
+</block>
+<block>
+<style><width value="530px"/><height value="42px"/><align value="middle"/><hitTest value="false"/></style>
+<bind name="visible" value="pvHas3"/>
+<bind name="transition" value="!pvFocused; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;点击上方船卡即可添加，再次点击可修改局数。&#x27;"/>
+</block>
+</block>
+</block>
+<block>
+<style><width value="116px"/><marginRight value="12px"/></style>
+<bind name="instance" value="&#x27;DefaultButton&#x27;; {_width: &#x27;116px&#x27;, _name: &#x27;btn_plan_cancel&#x27;, _enabled: true, _label: &#x27;取消&#x27;, _dispatch: &#x27;pvBack&#x27;, _defaultFocused: false}"/>
+</block>
+<block>
+<style><width value="124px"/></style>
+<bind name="instance" value="&#x27;DefaultButton&#x27;; {_width: &#x27;124px&#x27;, _name: &#x27;btn_plan_apply&#x27;, _enabled: !pvFocused || pvInputValid, _label: &#x27;确定&#x27;, _dispatch: &#x27;pvApply&#x27;, _defaultFocused: false}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><width value="924px"/><height value="48px"/><flow value="horizontal"/><align value="middle"/><marginLeft value="14px"/></style>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="106px"/></style>
+<styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="&#x27;出战顺序&#x27;"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="544px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="pvTotal &gt; 0 ? &#x27;上下拖动整行，左右拖动船卡&#x27; : &#x27;&#x27;"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="244px"/><textAlign value="right"/></style>
+<styleClass value="$TextDefaultBold19NM"/><bind name="class" value="&#x27;$FontColorGolden&#x27;"/>
+<bind name="text" value="pvTotal &gt; 0 ? &#x27;共 &#x27; + pvTotal + &#x27; 局&#x27; : &#x27;尚未安排&#x27;"/>
+</block>
+</block>
+<block>
+<style><width value="924px"/><height value="76px"/><overflow value="hidden"/></style>
+<bind name="transition" value="pvPair; 0.22; {height: 76}; {height: 160}; {height: 76}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="924px"/><height value="76px"/><align value="middle"/><backgroundColor value="0x99081A2D"/><hitTest value="false"/></style>
+<bind name="transition" value="pvTotal == 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="924px"/><textAlign value="center"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;选择上方模式，再为舰船分配局数。&#x27;"/>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><width value="924px"/><height value="76px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvSum1 &gt; 0"/>
+<bind name="transition" value="pvRow1 != 1 &amp;&amp; pvPair; 0.24; {top: 0}; {top: 84}; {top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="transition" value="pvSum1 &gt; 0; 0.17; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="924px"/><height value="76px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvDrag &lt; 10"/>
+<bind name="instance" value="&#x27;AutoTaskPlanRow&#x27;; {_title: &#x27;非对称战斗&#x27;, _number: pvRow1 == 1 ? &#x27;01&#x27; : &#x27;02&#x27;, _asset: &#x27;PCVE027&#x27;, _qty: pvSum1, _key: 1, _chosen: pvEdit == 1, _press: pvEdit == 1 ? &#x27;pvApply&#x27; : &#x27;pvOpen1&#x27;, _busy: pvDrag &gt; 0, _sortable: pvPair, _receiving: pvDrag == 2, _blocked: false, _qty1: pvQty11, _rank1: pvRank11, _qty2: pvQty12, _rank2: pvRank12, _qty3: pvQty13, _rank3: pvRank13}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank11 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank11 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvRank11 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
+<bind name="transition" value="pvRank11 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvQty11, _lane: 1, _key: 11, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvRank11 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 1, _press: &#x27;pvModify11&#x27;}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank12 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank12 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvRank12 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
+<bind name="transition" value="pvRank12 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvQty12, _lane: 1, _key: 12, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvRank12 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 2, _press: &#x27;pvModify12&#x27;}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank13 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank13 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvRank13 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
+<bind name="transition" value="pvRank13 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvQty13, _lane: 1, _key: 13, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvRank13 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 3, _press: &#x27;pvModify13&#x27;}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="216px"/><height value="76px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanHead&#x27;; {_key: 1, _pair: pvPair, _receiving: pvPair &amp;&amp; pvDrag == 2}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanDrop&#x27;; {_key: (pvRank11 == 1000 ? 11 : pvRank12 == 1000 ? 12 : pvRank13 == 1000 ? 13 : 0), _lane: 1, _seat: 1, _pair: pvPair, _receiving: pvDrag == 2 || (pvDrag == 11 || pvDrag == 12 || pvDrag == 13)}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="452px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanDrop&#x27;; {_key: (pvRank11 == 2000 ? 11 : pvRank12 == 2000 ? 12 : pvRank13 == 2000 ? 13 : 0), _lane: 1, _seat: 2, _pair: pvPair, _receiving: pvDrag == 2 || (pvDrag == 11 || pvDrag == 12 || pvDrag == 13)}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="684px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanDrop&#x27;; {_key: (pvRank11 == 3000 ? 11 : pvRank12 == 3000 ? 12 : pvRank13 == 3000 ? 13 : 0), _lane: 1, _seat: 3, _pair: pvPair, _receiving: pvDrag == 2 || (pvDrag == 11 || pvDrag == 12 || pvDrag == 13)}"/>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><width value="924px"/><height value="76px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvSum2 &gt; 0"/>
+<bind name="transition" value="pvRow1 != 2 &amp;&amp; pvPair; 0.24; {top: 0}; {top: 84}; {top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="transition" value="pvSum2 &gt; 0; 0.17; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="924px"/><height value="76px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvDrag &lt; 10"/>
+<bind name="instance" value="&#x27;AutoTaskPlanRow&#x27;; {_title: &#x27;联合作战&#x27;, _number: pvRow1 == 2 ? &#x27;01&#x27; : &#x27;02&#x27;, _asset: &#x27;CooperativeBattle&#x27;, _qty: pvSum2, _key: 2, _chosen: pvEdit == 2, _press: pvEdit == 2 ? &#x27;pvApply&#x27; : &#x27;pvOpen2&#x27;, _busy: pvDrag &gt; 0, _sortable: pvPair, _receiving: pvDrag == 1, _blocked: false, _qty1: pvQty21, _rank1: pvRank21, _qty2: pvQty22, _rank2: pvRank22, _qty3: pvQty23, _rank3: pvRank23}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank21 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank21 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvRank21 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
+<bind name="transition" value="pvRank21 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvQty21, _lane: 2, _key: 21, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvRank21 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 1, _press: &#x27;pvModify21&#x27;}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank22 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank22 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvRank22 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
+<bind name="transition" value="pvRank22 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvQty22, _lane: 2, _key: 22, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvRank22 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 2, _press: &#x27;pvModify22&#x27;}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank23 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="pvRank23 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; pvRank23 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
+<bind name="transition" value="pvRank23 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvQty23, _lane: 2, _key: 23, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvRank23 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 3, _press: &#x27;pvModify23&#x27;}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="216px"/><height value="76px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanHead&#x27;; {_key: 2, _pair: pvPair, _receiving: pvPair &amp;&amp; pvDrag == 1}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanDrop&#x27;; {_key: (pvRank21 == 1000 ? 21 : pvRank22 == 1000 ? 22 : pvRank23 == 1000 ? 23 : 0), _lane: 2, _seat: 1, _pair: pvPair, _receiving: pvDrag == 1 || (pvDrag == 21 || pvDrag == 22 || pvDrag == 23)}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="452px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanDrop&#x27;; {_key: (pvRank21 == 2000 ? 21 : pvRank22 == 2000 ? 22 : pvRank23 == 2000 ? 23 : 0), _lane: 2, _seat: 2, _pair: pvPair, _receiving: pvDrag == 1 || (pvDrag == 21 || pvDrag == 22 || pvDrag == 23)}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="684px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanDrop&#x27;; {_key: (pvRank21 == 3000 ? 21 : pvRank22 == 3000 ? 22 : pvRank23 == 3000 ? 23 : 0), _lane: 2, _seat: 3, _pair: pvPair, _receiving: pvDrag == 1 || (pvDrag == 21 || pvDrag == 22 || pvDrag == 23)}"/>
+</block>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><width value="924px"/><marginTop value="12px"/></style>
+<bind name="appear" value="&#x27;addedToStage&#x27;; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+<bind name="appear" value="&#x27;lagAfterAddedToStage&#x27;; 0.19; 0.242; {alpha: 0, top: 9}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+<bind name="appear" value="&#x27;startHide&#x27;; 0.14; 0.022; {alpha: 1, top: 0}; {alpha: 0, top: -6}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+		<block className="HorizontalDividerTwoPx">
+			<style>
+				<width value="100%"/>
+				<height value="2px"/>
+				<backgroundSize value="fill"/>
+				<backgroundImage value="url:../service_kit/dividers/divider_h.png"/>
+			</style>
+		</block>
+<block>
+<style><width value="924px"/><height value="36px"/><align value="middle"/><flow value="horizontal"/><marginTop value="14px"/></style>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="475px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="pvJustSaved ? &#x27;已保存&#x27; : !pvReady ? &#x27;请输入 1 至 999 局&#x27; : pvTotal == 0 ? &#x27;请选择战斗模式和舰船&#x27; : !apCanStart ? &#x27;当前编排仅支持保存，暂不能自动开局。&#x27; : apPlan ? &#x27;&#x27; : &#x27;共 &#x27; + pvTotal + &#x27; 局&#x27;"/>
+</block>
 		<block>
 			<style>
 				<width value="139px"/>
 				<marginRight value="16px"/>
 			</style>
-			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_start', _enabled: true, _label: apRunning ? '停止任务' : '开始任务', _dispatch: apRunning ? 'apHalt' : 'apStart', _focusIndex: 2, _defaultFocused: false}"/>
+			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_start', _enabled: apRunning || apCanStart, _label: apRunning ? '停止' : '开始', _dispatch: apRunning ? 'apHalt' : 'apStart', _focusIndex: 2, _defaultFocused: false}"/>
 		</block>
 		<block>
 			<style>
 				<width value="139px"/>
 				<marginRight value="16px"/>
 			</style>
-			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_save', _enabled: true, _label: '保存', _dispatch: 'apSave', _focusIndex: 3, _defaultFocused: false}"/>
+			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_save', _enabled: pvReady, _label: '保存', _dispatch: 'apSave', _focusIndex: 3, _defaultFocused: false}"/>
 		</block>
 		<block>
 			<style>
 				<width value="139px"/>
 				<marginRight value="0px"/>
 			</style>
-			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_cancel', _enabled: true, _label: '取消', _dispatch: 'apCancel', _focusIndex: 4, _defaultFocused: false}"/>
+			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_cancel', _enabled: true, _label: '关闭', _dispatch: 'apCancel', _focusIndex: 4, _defaultFocused: false}"/>
 		</block>
-	</block>
+</block>
+</block>
+</block>
+<block className="AutoTaskTab">
+<style><width value="174px"/><height value="44px"/><backgroundColor value="0xA3081D2A"/></style>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? _press : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="174px"/><height value="44px"/><hitTest value="false"/><backgroundColor value="0xBD18525B"/></style>
+<bind name="transition" value="_active; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="174px"/><height value="44px"/><hitTest value="false"/><backgroundColor value="0x294AB7CC"/></style>
+<bind name="transition" value="rollOver; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="174px"/><height value="44px"/><hitTest value="false"/><backgroundColor value="0x38011321"/></style>
+<bind name="transition" value="mouseDown; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="0px"/><top value="13px"/><width value="174px"/><textAlign value="center"/></style>
+<styleClass value="$TextDefaultBold19NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="_title"/>
+</block>
+</block>
+<block className="AutoTaskPlanMode">
+<style><width value="300px"/><height value="64px"/><backgroundColor value="0xDA0D263A"/></style>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? _press : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="alpha" value="_blocked ? 0.49 : 1"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="300px"/><height value="64px"/><hitTest value="false"/><backgroundColor value="0xCF1C555B"/></style>
+<bind name="transition" value="_active; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="300px"/><height value="64px"/><hitTest value="false"/><backgroundColor value="0x303BABC7"/></style>
+<bind name="transition" value="rollOver &amp;&amp; !_blocked; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="300px"/><height value="64px"/><hitTest value="false"/><backgroundColor value="0x36041925"/></style>
+<bind name="transition" value="mouseDown; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="300px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x527EAFBD"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="62px"/><width value="300px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+<bind name="transition" value="_active; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="6px"/><width value="52px"/><height value="52px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; &#x27;url:../service_kit/battle_types/&#x27; + _asset + &#x27;_big.png&#x27;"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><top value="11px"/><left value="74px"/></style>
+<styleClass value="$TextDefaultBold19NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="_title"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><top value="36px"/><left value="74px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="_blocked ? &#x27;待开放&#x27; : _qty &gt; 0 ? _qty + &#x27; 局&#x27; : &#x27;添加舰船&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><width value="300px"/><height value="64px"/><hitTest value="false"/></style>
+<bind name="visible" value="!_blocked &amp;&amp; !_removable"/>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><top value="21px"/><right value="18px"/></style>
+<styleClass value="$TextDefaultBold21NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;＋&#x27;"/>
+</block>
+</block>
+</block>
+<block className="AutoTaskPlanFace">
+<style><width value="222px"/><height value="60px"/><overflow value="hidden"/><hitTest value="false"/></style>
+<bind name="primaryEntityDH" value="&#x27;pvEntity&#x27;; CC.ship; _param; &#x27;evUpdate&#x27;"/>
+<bind name="watchDH" value="&#x27;pvShip&#x27;; [&#x27;pvEntity.ship.evUpdate&#x27;,&#x27;pvEntity.ship.evCurrentSkinChanged&#x27;]; pvEntity ? pvEntity.ship : null"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0xFF0B2031"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="-5px"/><width value="112px"/><height value="69px"/><hitTest value="false"/></style>
+<bind name="visible" value="!_any &amp;&amp; pvShip != null"/>
+<bind name="instance" value="&#x27;NationFlagsSmall&#x27;; {shipCountry: pvShip ? pvShip.flagName : null, _alpha: 0.86, _width: &#x27;112px&#x27;, _height: &#x27;69px&#x27;}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="32px"/><width value="222px"/><height value="28px"/><hitTest value="false"/><backgroundColor value="0xA6051220"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4474ABBB"/></style>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="11px"/><top value="6px"/></style>
+<styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="_any ? &#x27;⇄&#x27; : &#x27;X&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><right value="9px"/><top value="5px"/><width value="105px"/><height value="20px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; pvShip ? &#x27;url:&#x27; + pvShip.pathTinyIcon : &#x27;&#x27;"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><right value="10px"/><top value="35px"/></style>
+<styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="_title"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><width value="64px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="transition" value="_qty &gt; 0; 0.15; {alpha: 0, top: 4}; {alpha: 1, top: 0}; {alpha: 0, top: 4}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block type="text">
+<style><position value="absolute"/><left value="10px"/><top value="33px"/><hitTest value="false"/><multiline value="false"/></style>
+<bind name="style" value="&#x27;dropShadowFilter&#x27;; &#x27;0 0 0x28CCF2 1 7 7 2 1&#x27;"/>
+<styleClass value="$TextDefaultBold21NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="&#x27;×&#x27; + _qty"/>
+</block>
+</block>
+</block>
+<block className="AutoTaskPlanPick">
+<style><width value="222px"/><height value="60px"/><backgroundColor value="0x01000000"/></style>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? _press : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<block>
+<style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: _param, _title: _title, _any: _any, _qty: _qty}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0x2F54CDD2"/></style>
+<bind name="transition" value="rollOver; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0x1811504F"/></style>
+<bind name="transition" value="_active; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><width value="222px"/><height value="60px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="rollOver || (_active); 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="58px"/><width value="222px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="2px"/><width value="2px"/><height value="56px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="2px"/><width value="2px"/><height value="56px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+</block>
+</block>
+<block className="AutoTaskPlanCard">
+<style><width value="222px"/><height value="60px"/><backgroundColor value="0x01000000"/></style>
+<bind name="draggable" value="_sortable ? &#x27;this&#x27; : null; &#x27;apPlanFleet&#x27;; {origin: _key, lane: _lane}"/>
+<bind name="dispatch" value="&#x27;dragging&#x27; + varChanged; dragging ? &#x27;pvLift&#x27; + _key : &#x27;pvEnd&#x27; + _key; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="var" value="{pvWasDrag: false}"/>
+<bind name="catch" value="&#x27;mouseDown&#x27;; {pvWasDrag: false}"/>
+<bind name="catch" value="&#x27;dragging&#x27; + varChanged; {pvWasDrag: dragging || pvWasDrag}"/>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? !pvWasDrag &amp;&amp; !dragging &amp;&amp; !_busy ? _press : null : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<block>
+<style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: _param, _title: _title, _any: _any, _qty: _qty}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0x2F54CDD2"/></style>
+<bind name="transition" value="rollOver; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0x1811504F"/></style>
+<bind name="transition" value="_active; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><width value="222px"/><height value="60px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="rollOver || (_active); 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="58px"/><width value="222px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="2px"/><width value="2px"/><height value="56px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="2px"/><width value="2px"/><height value="56px"/><hitTest value="false"/><backgroundColor value="0xE7AFFFE8"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0xAD081B2B"/></style>
+<bind name="transition" value="dragging; 0.08; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+</block>
+<block className="AutoTaskPlanRow">
+<style><width value="924px"/><height value="76px"/><backgroundColor value="0x01000000"/></style>
+<bind name="draggable" value="_sortable ? &#x27;this&#x27; : null; &#x27;apPlanMode&#x27;; {origin: _key}"/>
+<bind name="dispatch" value="&#x27;dragging&#x27; + varChanged; dragging ? &#x27;pvLift&#x27; + _key : &#x27;pvEnd&#x27; + _key; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="var" value="{pvWasDrag: false}"/>
+<bind name="catch" value="&#x27;mouseDown&#x27;; {pvWasDrag: false}"/>
+<bind name="catch" value="&#x27;dragging&#x27; + varChanged; {pvWasDrag: dragging || pvWasDrag}"/>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? !pvWasDrag &amp;&amp; !dragging &amp;&amp; !_busy ? _press : null : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="924px"/><height value="76px"/><hitTest value="false"/><backgroundColor value="0xCF102A3E"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="8px"/><width value="206px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0xC2184052"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="924px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4978AEBD"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="924px"/><height value="76px"/><hitTest value="false"/><backgroundColor value="0x2A55CCD2"/></style>
+<bind name="transition" value="rollOver; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="8px"/><width value="206px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0x3037CBC8"/></style>
+<bind name="transition" value="_chosen; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="11px"/><top value="27px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="11px"/><top value="32px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="11px"/><top value="37px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="11px"/><top value="42px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="11px"/><top value="47px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="27px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="32px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="37px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="42px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="47px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xCEABC9D6"/></style>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="28px"/><top value="29px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="_number"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="58px"/><top value="15px"/><width value="46px"/><height value="46px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; &#x27;url:../service_kit/battle_types/&#x27; + _asset + &#x27;_big.png&#x27;"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="111px"/><top value="18px"/></style>
+<styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="_title"/>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="111px"/><top value="43px"/></style>
+<styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="_qty + &#x27; 局&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="_rank1 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="_rank1 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="transition" value="_rank1 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: _qty1}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="_rank2 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="_rank2 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="transition" value="_rank2 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: _qty2}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="8px"/><width value="222px"/><height value="60px"/></style>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="_rank3 &gt;= 2000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><top value="0px"/><width value="222px"/><height value="60px"/></style>
+<bind name="transition" value="_rank3 &gt;= 3000; 0.23; {left: 0}; {left: 232}; {left: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="transition" value="_rank3 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: _qty3}"/>
+</block>
+</block>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><width value="924px"/><height value="76px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="_receiving; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="924px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="74px"/><width value="924px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="2px"/><width value="2px"/><height value="72px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="922px"/><top value="2px"/><width value="2px"/><height value="72px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="924px"/><height value="76px"/><hitTest value="false"/><backgroundColor value="0xAD061A28"/></style>
+<bind name="transition" value="dragging; 0.08; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+</block>
+<block className="AutoTaskPlanHead">
+<style><width value="216px"/><height value="76px"/><backgroundColor value="0x01000000"/></style>
+<bind name="droppable" value="&#x27;this&#x27;; [&#x27;apPlanMode&#x27;]; [&#x27;apPlanMode&#x27;]; &#x27;dropResult&#x27;"/>
+<bind name="dispatch" value="&#x27;dropResult&#x27; + varChanged; dropResult == &#x27;accept&#x27; &amp;&amp; dropResultData &amp;&amp; _pair &amp;&amp; dropResultData[&#x27;origin&#x27;] != _key ? &#x27;pvMove&#x27; + dropResultData[&#x27;origin&#x27;] + &#x27;To&#x27; + _key : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="style" value="&#x27;hitTest&#x27;; _receiving"/>
+<block>
+<style><position value="absolute"/><width value="216px"/><height value="76px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="_receiving &amp;&amp; dropResult == &#x27;fadeIn&#x27;; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="216px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="74px"/><width value="216px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="2px"/><width value="2px"/><height value="72px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="214px"/><top value="2px"/><width value="2px"/><height value="72px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+</block>
+</block>
+<block className="AutoTaskPlanDrop">
+<style><width value="222px"/><height value="60px"/><backgroundColor value="0x01000000"/></style>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="droppable" value="&#x27;this&#x27;; [&#x27;apPlanFleet&#x27;, &#x27;apPlanMode&#x27;]; [&#x27;apPlanFleet&#x27;, &#x27;apPlanMode&#x27;]; &#x27;dropResult&#x27;"/>
+<bind name="dispatch" value="&#x27;dropResult&#x27; + varChanged; dropResult == &#x27;accept&#x27; &amp;&amp; dropResultData &amp;&amp; (dropResultData[&#x27;origin&#x27;] &lt; 10 ? _pair &amp;&amp; dropResultData[&#x27;origin&#x27;] != _lane : _key &gt; 0 &amp;&amp; dropResultData[&#x27;lane&#x27;] == _lane &amp;&amp; dropResultData[&#x27;origin&#x27;] != _key) ? &#x27;pvMove&#x27; + dropResultData[&#x27;origin&#x27;] + &#x27;To&#x27; + (dropResultData[&#x27;origin&#x27;] &lt; 10 ? _lane : _key) : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="style" value="&#x27;hitTest&#x27;; _receiving"/>
+<block>
+<style><position value="absolute"/><width value="222px"/><height value="60px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="_receiving &amp;&amp; _key &gt; 0 &amp;&amp; (rollOver || dropResult == &#x27;fadeIn&#x27;); 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="58px"/><width value="222px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="2px"/><width value="2px"/><height value="56px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="220px"/><top value="2px"/><width value="2px"/><height value="56px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+</block>
+</block>
+
+<block className="AutoTaskSettingHit">
+    <styleClass value="$Fullsize"/>
+    <bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
+    <bind name="soundSet" value="'check_box'"/>
+    <bind name="dispatch" value="'click'; _toggle; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+    <bind name="transition" value="rollOver; 0.11; {alpha: 0.01}; {alpha: 1}"/>
+    <style><backgroundColor value="0x201CA8A2"/></style>
+</block>
+
+<block className="AutoTaskCountKey">
+    <style><width value="32px"/><height value="32px"/><backgroundColor value="0x01000000"/></style>
+    <bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
+    <bind name="name" value="_name"/>
+    <bind name="style" value="'hitTest'; _enabled"/>
+    <bind name="soundSet" value="_enabled ? 'button_secondary' : ''"/>
+    <bind name="dispatch" value="'click'; _enabled ? _stepEvent : ''; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+    <bind name="alpha" value="_enabled ? 1 : 0.36"/>
+    <block>
+        <styleClass value="$FullsizeAbsolute"/>
+        <style><hitTest value="false"/><backgroundColor value="0xFF9DCCEA"/></style>
+        <bind name="alpha" value="!_enabled ? 0 : mouseDown ? 0.32 : rollOver ? 0.17 : 0"/>
+    </block>
+    <block>
+        <styleClass value="$FullsizeAbsolute"/>
+        <style><hitTest value="false"/></style>
+        <bind name="alpha" value="rollOver &amp;&amp; _enabled ? 1 : 0.65"/>
+<block><style>
+            <position value="absolute"/><left value="0px"/><top value="0px"/>
+            <width value="32px"/><height value="1px"/>
+            <backgroundColor value="0xFFD7E7F1"/><hitTest value="false"/>
+        </style></block><block><style>
+            <position value="absolute"/><left value="0px"/><top value="31px"/>
+            <width value="32px"/><height value="1px"/>
+            <backgroundColor value="0xFFD7E7F1"/><hitTest value="false"/>
+        </style></block><block><style>
+            <position value="absolute"/><left value="0px"/><top value="1px"/>
+            <width value="1px"/><height value="30px"/>
+            <backgroundColor value="0xFFD7E7F1"/><hitTest value="false"/>
+        </style></block><block><style>
+            <position value="absolute"/><left value="31px"/><top value="1px"/>
+            <width value="1px"/><height value="30px"/>
+            <backgroundColor value="0xFFD7E7F1"/><hitTest value="false"/>
+        </style></block>
+    </block>
+    <block><style>
+            <position value="absolute"/><left value="11px"/><top value="15px"/>
+            <width value="10px"/><height value="2px"/>
+            <backgroundColor value="0xFFFFFFFF"/><hitTest value="false"/>
+        </style></block>
+    <block>
+        <styleClass value="$FullsizeAbsolute"/>
+        <style><hitTest value="false"/></style>
+        <bind name="visible" value="_plus"/>
+        <block><style>
+            <position value="absolute"/><left value="15px"/><top value="11px"/>
+            <width value="2px"/><height value="10px"/>
+            <backgroundColor value="0xFFFFFFFF"/><hitTest value="false"/>
+        </style></block>
+    </block>
 </block>
 <block className="AutoTaskModalWindow">
 		<styleClass value="$Fullsize"/>

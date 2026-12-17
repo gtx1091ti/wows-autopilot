@@ -147,6 +147,47 @@ class ResultsFlowTests(unittest.TestCase):
         self.assertEqual(clicks,[(1100,910)])
         self.assertTrue(receipt['verified_port'])
 
+    def test_final_spectator_requires_stable_independent_readings_and_never_requeues(self):
+        for mode in ('sunk','moved','gone','stale','failed_before_down'):
+            with self.subTest(mode=mode):
+                live=self.exit_view()
+                clock=[live['at']]
+                flow=Mock(build='13699633')
+                io=Mock()
+                clicks=[]
+                def tick(delay):
+                    clock[0]+=delay
+                    if mode!='stale':
+                        live.update(at=clock[0],seq=live['seq']+1)
+                def click(point,before_press):
+                    before_press()
+                    clicks.append(point)
+                    live.update(self.first,in_battle=False,seq=325,at=clock[0])
+                io.click.side_effect=click
+                flow.observe.return_value='port_verified',None
+                measures=[]
+                def measure(snapshot):
+                    measures.append(snapshot['seq'])
+                    if mode=='moved' and len(measures)%2==0:return 812,543
+                    if mode=='gone' or mode=='failed_before_down' and len(measures)>2:return None
+                    return 807,543
+                def finish():
+                    return finish_in_port(1,flow,io,Mock(),Mock(),lambda:self.state(deepcopy(live)),
+                        Mock(side_effect=AssertionError('must not click text')),Mock(),clock=lambda:clock[0],
+                        pause=tick,timeout=5,measure_exit=measure)
+                with patch('tools.queue_asymmetric_port.time.sleep',side_effect=tick), \
+                     patch('tools.queue_asymmetric_port.time.monotonic',side_effect=lambda:clock[0]):
+                    if mode=='sunk':
+                        result=finish()
+                        self.assertEqual(result,dict(verified_port=True,queue_clicks=0,battle_serial=1))
+                        self.assertGreater(measures[1],measures[0])
+                        self.assertEqual(clicks,[(807,543)])
+                    else:
+                        with self.assertRaises((RuntimeError,TimeoutError)):
+                            finish()
+                        self.assertEqual(clicks,[])
+                io.key_pulse.assert_not_called()
+
     def test_quit_before_spectator_button_appears_rechecks_both_result_observations(self):
         before=self.exit_view()
         self.assertTrue(review_terminal(self.state(before),serial=1,now=before['at'],build='13699633'))

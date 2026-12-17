@@ -25,7 +25,7 @@ from .weapon_orders import Target,Opportunity,plan_weapon_orders,choose_view_tas
 from .weapon_ui import decode_main_ui
 from .execution_arbitration import choose_input
 from .ammunition_feedback import AmmunitionFeedback
-from .training_execution import TrainingExecutionGate, NavigationHandoff
+from .training_execution import TrainingExecutionGate, NavigationHandoff, NavigationCheckExpired
 from .windows_input import InputPreconditionRejected,InputFocusUnavailable
 from .consumable_observation import decode_consumable_observation
 from .navigation_validation import maneuver_only_hold,validate_navigation
@@ -189,6 +189,8 @@ class CombatLoop:
     def prepare(self,frame,now,now_utc=None,*,main_projection_reply=None,main_camera_moving=False,main_final_lead=None,planning_only=False,motion_sample=None,execution_feedback=None,resource_state=None):
         if self.decision_provider is not None and not planning_only:raise ValueError('foundation integration is offline planning only')
         world=self.builder.build(frame,now_utc)
+        if planning_only and self.training_gate is not None and not 0<=world.age_seconds<=self.training_gate.scope.max_source_age:
+            raise ObservationExpired('planning input already expired')
         info=component_rows(frame,'battleInfo')[0]
         if (frame['game_version'].split(',')[-1]!=self.arena['build'] or self.profile['build']!=self.arena['build'] or
             info['mapName']!=self.arena['map'] or info['scenario']!=self.arena['scenario']):raise ValueError('arena/model context mismatch')
@@ -540,8 +542,17 @@ class CombatLoop:
             assessment=self.tactics.assess(world,current_frame)
             if resource not in ('navigation','camera'):self.support.update(world,current_frame,now)
             secondary_focus=decision.get('tactical_intent',{}).get('secondary_focus_id',decision['focus_id'])
-            action=(self.support.propose(world,current_frame,assessment,self.binding,now,secondary_focus,resource=resource)
-                    if resource else self.support.propose(world,current_frame,assessment,self.binding,now,secondary_focus))
+            # A keep order describes the marker on the decision frame. A
+            # newer ACK can legitimately put it on another ship. Do not turn
+            # that state change into permission to undo the intervening click.
+            accepted=getattr(self.training_gate,'accepted_secondary_order',None) if resource=='secondary_lock' else None
+            if (accepted and accepted.get('action') in ('keep_priority','hold')
+                    and accepted.get('source_frame',world.sequence)<world.sequence):
+                self.support.last_secondary_reason='await_fresh_priority_lock'
+                action=None
+            else:
+                action=(self.support.propose(world,current_frame,assessment,self.binding,now,secondary_focus,resource=resource)
+                        if resource else self.support.propose(world,current_frame,assessment,self.binding,now,secondary_focus))
             if resource in (None,'navigation'):self.feedback.acknowledge(current,world.sequence,now,getattr(world,'jammed_axes',()))
             task=(decision.get('weapon_preparation') or {}).get('view_task')
             if resource and resource!='camera':view_action=None
@@ -803,16 +814,29 @@ class CombatLoop:
         first=None
         clock=self.training_gate.clock
         start=clock()
+        if current_world is not None and decision.get('execution_resource_seq')!=current_world.sequence:
+            decision['execution_resource_seq']=current_world.sequence
+            decision['execution_resource_ms']={}
         for resource in resources:
-            elapsed=max(0.,clock()-start)
-            fresh=replace(current_world,age_seconds=current_world.age_seconds+elapsed) if current_world else None
             if not self.training_gate.current(decision):break
-            if fresh is not None and (fresh.age_seconds>self.training_gate.scope.max_source_age or
-                                      self.training_gate.times()['now_game']-fresh.game_clock>self.training_gate.scope.max_source_age):
-                break
-            action=self._execute_one(decision,io,now+elapsed,current_world=fresh,current_frame=current_frame,
-                allow_navigation=resource=='navigation',allow_auxiliary=resource not in ('navigation','camera'),
-                allow_secondary_lock=resource=='secondary_lock',resource=resource)
+            elapsed=max(0.,clock()-start)
+            fresh=current_world
+            if current_world is not None:
+                # A previous resource (including a Ctrl+click in another execute
+                # call) may have taken >150 ms. Carry the observed controls up
+                # to the actual start of this check. Never retime an old proof.
+                live_age=self.training_gate.times()['now_game']-current_world.game_clock
+                age=max(current_world.age_seconds+elapsed,live_age)
+                if not 0<=live_age<=age<=self.training_gate.scope.max_source_age:break
+                fresh=replace(current_world,age_seconds=age)
+            started=clock()
+            try:
+                action=self._execute_one(decision,io,now+elapsed,current_world=fresh,current_frame=current_frame,
+                    allow_navigation=resource=='navigation',allow_auxiliary=resource not in ('navigation','camera'),
+                    allow_secondary_lock=resource=='secondary_lock',resource=resource)
+            finally:
+                times=decision.setdefault('execution_resource_ms',{})
+                times[resource]=round(times.get(resource,0.)+1000*(clock()-started),2)
             if action:first=first or action
         return first
 
@@ -857,7 +881,20 @@ class CombatLoop:
         if navigation_only and (plan.get('action') or {}).get('kind')!='navigation':return None
         if guarded and plan.get('action',{} ) and plan['action']['kind']=='navigation':
             if self.independent_controls and plan['navigation_validation'].get('authorized_axis_keys'):
-                self.training_gate.authorize_helm(plan['action']['keys'],plan['navigation_validation'])
+                try:
+                    self.training_gate.authorize_helm(plan['action']['keys'],plan['navigation_validation'])
+                except NavigationCheckExpired as error:
+                    # No key was authorized. Only the helm proof expired; let
+                    # independently checked resources proceed on this frame.
+                    proof=plan['navigation_validation']
+                    self.resource_frames['navigation']=plan['identity']
+                    self.last_execution_outcome=dict(state='navigation_expired_before_authorization',
+                        identity=plan['identity'],reason=str(error),input_inserted=False)
+                    decision['navigation']['unsent_check']=dict(source_frame=proof['source_sequence'],
+                        order_frame=decision['world'].sequence,keys=list(plan['action']['keys']),
+                        age_at_check_ms=round(proof['observation_age_seconds']*1000,2),
+                        elapsed_ms=round((self.training_gate.times()['now_game']-proof['validation_game_clock'])*1000,2))
+                    return None
             else:self.training_gate.authorize_navigation(plan['action']['key'],plan['navigation_validation'])
         if guarded and plan.get('action',{} ) and plan['action']['kind']=='secondary_lock':
             try:

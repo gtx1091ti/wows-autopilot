@@ -28,9 +28,15 @@ class AutoTask(object):
         self.prefs = None
         self.in_battle = False
         self.battle_seq = 0
+        self.battle_ended = False
         self.error = None
         self.last_write = -1.0
         self.external = False
+        self.ship_choice = 0
+        self.prefs_ready = False
+        self.selection_clear = False
+        self.selection_entity = None
+        self.next_request = self.last_request = 0
         self.request = None
         self.external_run = 0
         self.external_halt = 0
@@ -46,9 +52,11 @@ class AutoTask(object):
         self._prefs = self.guarded(self.read_prefs)
         self._tick = self.guarded(self.tick)
         self._shown = self.guarded(self.battle_shown)
+        self._ended = self.guarded(self.battle_end)
         self._quit = self.guarded(self.battle_quit)
         for register, handler in ((None if self.external and not self.keys else getattr(events, 'onUserPrefsChanged', None), self._prefs),
                                   (getattr(events, 'onBattleShown', None), self._shown),
+                                  (getattr(events, 'onBattleEnd', None), self._ended),
                                   (getattr(events, 'onBattleQuit', None), self._quit)):
             try:
                 if register:
@@ -92,6 +100,10 @@ class AutoTask(object):
         if (settings.get('schema') != 1 or type(count) is not int or not 0 <= count <= 999
                 or any(type(settings.get(k)) is not bool for k in ('login_start','exit_when_done','guard'))):
             raise ValueError('invalid external settings')
+        self.ship_choice = int(settings.get('ship_choice',0))
+        if self.ship_choice not in (0,1,2):
+            raise ValueError('invalid preferred ship')
+        self.prefs_ready = True
         action = settings.get('action')
         at = settings.get('at')
         if (action in ('start','stop') and settings.get('session') == self.session
@@ -102,7 +114,7 @@ class AutoTask(object):
                 self.external_halt += 1
             elif not self.in_battle and settings.get('battle_seq') == self.battle_seq:
                 self.external_run += 1
-        return (settings['login_start'],settings['exit_when_done'],settings['guard'],count,
+        return (settings['login_start'],settings['exit_when_done'],settings['guard'],max(1,count),
                 self.external_run,self.external_halt)
 
     def load_keys(self):
@@ -223,9 +235,10 @@ class AutoTask(object):
 
     def read_prefs(self, *args):
         self.binding_prefs()
+        previous_choice = self.ship_choice
         if self.external:
             prefs = self.external_prefs()
-            if prefs != self.prefs:
+            if prefs != self.prefs or previous_choice != self.ship_choice:
                 self.prefs = prefs
                 self.seq += 1
                 self.write()
@@ -234,6 +247,7 @@ class AutoTask(object):
         section = None
         if entity:
             section = entity[self.cc.userPrefs].userPrefs.get(SECTION)
+            self.prefs_ready = True
         if not isinstance(section, dict):
             section = {}
         def number(key, default):
@@ -241,26 +255,114 @@ class AutoTask(object):
                 return int(section.get(key, default))
             except Exception:
                 return default
+        self.ship_choice = number('gtxap_ship',0)
         prefs = (section.get('gtxap_login') == 1, section.get('gtxap_exit') == 1, section.get('gtxap_guard') != 0,
-                 max(0, min(999, number('gtxap_count', 0))), number('gtxap_run', 0), number('gtxap_halt', 0))
-        if prefs != self.prefs:
+                 max(1, min(999, number('gtxap_count', 1))), number('gtxap_run', 0), number('gtxap_halt', 0))
+        if prefs != self.prefs or previous_choice != self.ship_choice:
             self.prefs = prefs
             self.seq += 1
             self.write()
 
     def battle_shown(self, *args):
+        # Keep the same transition rule as PortObserver.enter. The client
+        # can show the same unfinished match again after reconnecting.
+        if self.in_battle and not self.battle_ended:
+            return
         self.in_battle = True
+        self.battle_ended = False
         self.battle_seq += 1
         self.seq += 1
         self.write()
 
+    def battle_end(self, *args):
+        if self.in_battle:
+            self.battle_ended = True
+
     def battle_quit(self, *args):
+        if not self.in_battle:
+            return
         self.in_battle = False
         self.seq += 1
         self.write()
 
+    def port_selection(self, now):
+        # Single-use bounded selection requests.
+        if self.in_battle or now < self.next_request or not hasattr(self.cc,'mods_DataComponent'):
+            return
+        self.next_request = now + .15
+        path = self.root + '/port-request.json'
+        op = None
+        if utils.isFile(path):
+            req = self.read_local(path)
+            issued = req.get('at')
+            if (req.get('session') == self.session and req.get('serial') == self.battle_seq
+                    and type(issued) in (float, int) and 0 <= epoch()-issued <= 2
+                    and issued > self.last_request):
+                self.last_request = issued
+                op = self.allowed_selection(req)
+        if op is None and self.selection_clear:
+            return
+        data = op or {'shipId': 0, 'modeId': 0}
+        if self.selection_entity is None or not ui.hasComponent(self.selection_entity, self.cc.mods_DataComponent):
+            self.selection_entity = ui.createUiElement()
+            ui.addDataComponentWithId(self.selection_entity, 'autotask.selection', data)
+        else:
+            ui.updateUiElementData(self.selection_entity, data)
+        self.selection_clear = not op
+
+    def allowed_selection(self, req):
+        cc = self.cc
+        def part(name):
+            rows = dataHub.getEntityCollections(name)
+            if rows is not None and len(rows)==1:
+                return rows[0][getattr(cc,name)]
+        windows = part('windowManager').windowQueue
+        if (not len(windows) or windows[len(windows)-1] != 'ChatNotificationsPanel'
+                or len(dataHub.getEntityCollections('division')) != 0
+                or len(dataHub.getEntityCollections('surveyData')) != 0
+                or part('gamefaceGlobalState').gamefaceHasControl is not False):
+            return
+        # UI can change between the worker's final read and this tick.
+        routes = {}
+        for e in dataHub.getEntityCollections('route'):
+            route=e[cc.route]
+            routes[route.name]=route.isActive
+        if (routes.get('port') is not True or routes.get('main') is not True
+                or routes.get('battle_type_chooser_hide') is not True
+                or any(routes.get(k) is not False for k in ('balancer','research','ship_preview',
+                       'default_ship_preview','collection_preview','custom_ship_preview','management',
+                       'exterior','profile','battle_type_chooser_show'))
+                or len(dataHub.getEntityCollections('webBrowserGlobalState')) != 0):
+            return
+        current = part('shipSelection').currentShipId
+        if current != req.get('from_ship') or dock.getActiveShipId() != current:
+            return
+        modes = [e[cc.battleType] for e in dataHub.getEntityCollections('battleType')]
+        selected = [m for m in modes if m.selected is True]
+        if len(selected)!=1 or selected[0].battleTypeGameParamId != req.get('from_mode'):
+            return
+        if req.get('action') == 'ship':
+            ship = req.get('ship')
+            preferred = (None,4074714928,3319740208)[self.ship_choice]
+            if (ship not in (4074714928,3319740208) or ship == current or
+                    (preferred and ship!=preferred) or selected[0].battleTypeGameParamId!=4266503088):
+                return
+            for e in dataHub.getEntityCollections('ownShip'):
+                if e[cc.ship].id == ship and e[cc.ownShip].isLocked is False:
+                    return {'shipId': float(ship), 'modeId': 0}
+        if req.get('action') == 'mode':
+            choices = [m for m in modes if m.type == 'EventBattle' and
+                       m.battleTypeGameParamId == 4266503088 and m.status == 0 and m.selected is False]
+            if len(choices)==1 and any(e[cc.battleType].battleTypeGameParamId==4266503088 and
+                    e[cc.eventBattleState].name=='PCVE027' for e in dataHub.getEntityCollections('battleType')):
+                return {'shipId': 0, 'modeId': float(choices[0].battleTypeGameParamId)}
+
     def tick(self, *args):
         now = utils.getTimeFromGameStart()
+        try:
+            self.port_selection(now)
+        except Exception as exc:
+            self.error = 'port selection: ' + str(exc)
         if self.wait_release is not None and now >= self.release_limit:
             self.wait_release = None
             self.write()
@@ -312,10 +414,11 @@ class AutoTask(object):
 
     def write(self):
         self.last_write = utils.getTimeFromGameStart()
-        login, exit_done, guard, count, run, halt = self.prefs or (False, False, True, 0, 0, 0)
+        login, exit_done, guard, count, run, halt = self.prefs or (False, False, True, 1, 0, 0)
         state = {'schema': 3, 'login_start': login, 'exit_when_done': exit_done, 'guard': guard, 'count': count,
                  'toggle_vk': self.saved, 'key_capture': bool(self.deadline) or self.wait_release is not None,
                  'control_mode': 'external' if self.external else 'internal',
+                 'prefs_ready': self.prefs_ready, 'ship_choice': self.ship_choice, 'native_selection': 1,
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
                  'in_battle': self.in_battle, 'battle_seq': self.battle_seq,
                  'session': self.session, 'seq': self.seq, 'at': epoch(), 'error': self.error}

@@ -77,6 +77,7 @@ class OperatorInput:
         self.clock = clock
         self._lock = threading.Lock()
         self._last = None
+        self.client_click = None
         self._thread = None
         self._thread_id = None
         self._ready = threading.Event()
@@ -124,7 +125,15 @@ class OperatorInput:
                     event = C.cast(data, C.POINTER(MSLLHOOKSTRUCT)).contents
                     kind = mouse_interaction(message, event.flags)
                     if kind:
-                        self.record(kind, (int(event.pt.x), int(event.pt.y)))
+                        xy = (int(event.pt.x), int(event.pt.y))
+                        # Classify at mouse-down: the window may have moved
+                        # by the time the task thread sees the event.
+                        try:
+                            inside = self.client_click is None or self.client_click(xy)
+                        except Exception:
+                            inside = True  # an unknown click still yields to the operator
+                        if inside:
+                            self.record(kind, xy)
             except Exception:
                 pass
             return user.CallNextHookEx(None, code, message, data)

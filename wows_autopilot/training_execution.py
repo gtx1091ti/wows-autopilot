@@ -27,6 +27,10 @@ class ObservationLeaseExpired(ObservationExpired):
     """An original navigation/camera order expired before the next operation."""
 
 
+class NavigationCheckExpired(ObservationLeaseExpired):
+    """A completed geometric check aged out before any axis was authorized."""
+
+
 class TrainingExecutionGate:
     def __init__(self, scope, *, clock=time.monotonic):
         if not isinstance(scope, BoundedTrainingScope):
@@ -225,7 +229,10 @@ class TrainingExecutionGate:
                 or proof.get('desired_controls')!=self.accepted_controls):
             raise ValueError('helm group does not match current validation and strategy')
         checked=proof['validation_game_clock']
-        if not 0<=t['now_game']-checked<=.15:raise ObservationLeaseExpired('helm group path check expired')
+        if not 0<=t['now_game']-checked<=.15:
+            if t['now_game']-checked>.15:
+                raise NavigationCheckExpired('helm group path check expired')
+            raise ObservationLeaseExpired('invalid helm group path check time')
         for key in keys:
             axis=helm_axis(key)
             current=self.world.telegraph if axis=='telegraph' else self.world.rudder_command

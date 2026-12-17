@@ -13,6 +13,7 @@ from scipy.spatial import cKDTree
 from .land_distance import field_cache_path
 from .map_visualization import MapVisualizationAssets
 from .navigation_map_binding import validate_navigation_map_binding
+from .observation_expiry import ObservationExpired
 
 HALF_BEAM=.0336
 STATIONS=np.linspace(-.28205+HALF_BEAM,.28205-HALF_BEAM,17)
@@ -144,11 +145,26 @@ class TerrainBinding:
     rect: object=None
     alpha: object=None
 
-    def use_proxy(self,reason):
-        self.source='proxy';self.reason=str(reason);self.field=None;self.edges=None;self.field_id=None
-        self.mask=None;self.rect=None;self.alpha=None
-        self.occupied=None;self.exit_since=None;self.previous_gap=None
+    def reject(self, reason):
+        # An unverified frame cannot authorize a path. Keep the proven geometry
+        # and the occupied shoreline identity for revalidation on a fresh frame.
+        self.source='unavailable'
+        self.reason=str(reason)
         return self.source
+
+    def _check_frame(self, world):
+        age=world.age_seconds
+        if type(age) not in (float,int) or not math.isfinite(age) or not 0<=age<=.75:
+            raise ObservationExpired('fresh navigation observation required')
+        if world.sequence<self.last_seq:
+            raise ObservationExpired('navigation observation superseded')
+
+    def _verify(self, report, arena, world, frame):
+        receipt=validate_navigation_map_binding(report,world,frame,public_map=arena)
+        identity=(world.source_session,world.battle_serial,world.map_name,receipt['frozen_map_identity'])
+        if self.field is not None and identity!=self.identity:
+            raise ValueError('bound navigation map changed')
+        return identity
 
     def contact(self,pose,clock,*,obstructed,confirmed):
         gap=float(capsule_clearance(self.field,[pose])[0])
@@ -168,41 +184,34 @@ class TerrainBinding:
             self.occupied=OccupiedShore(self,pose)
 
     def match_worker(self,receipt,sequence):
-        """A mismatched proposal must be discarded before requesting a proxy plan."""
-        if self.source=='field' and (not isinstance(receipt,dict) or receipt.get('source')!='field'
-                or receipt.get('field_id')!=self.field_id or receipt.get('sequence')!=sequence):
-            self.use_proxy('worker and execution field bindings differ')
-            return False
-        return isinstance(receipt,dict) and receipt.get('source')==self.source and receipt.get('sequence')==sequence
+        return (self.source=='field' and bool(self.field_id) and isinstance(receipt,dict)
+                and receipt.get('source')=='field' and receipt.get('field_id')==self.field_id
+                and type(receipt.get('sequence')) is int and receipt['sequence']==sequence)
 
     def recheck(self,world,frame):
         """Re-verify the bound transform on a newer frame without a planner submission (no IO).
 
         Live battle 4: while the planner worker was busy the binding stayed one frame behind the
         execution frame and every navigation key was refused for 28 s under fire. The same
-        validate_navigation_map_binding check as observe() runs here; a failure latches proxy.
+        validate_navigation_map_binding check as observe() runs here. Out-of-date
+        samples cannot mutate the binding or move the sequence high-water mark.
         """
         if self.source!='field' or getattr(self,'_recheck_inputs',None) is None:return self.source
+        self._check_frame(world)
         report,arena=self._recheck_inputs
         try:
-            receipt=validate_navigation_map_binding(report,world,frame,public_map=arena)
-            identity=(world.source_session,world.battle_serial,world.map_name,receipt['frozen_map_identity'])
-            if identity!=self.identity or world.sequence<self.last_seq:raise ValueError('bound map or frame order changed')
+            self._verify(report,arena,world,frame)
             self.last_seq=world.sequence
         except (ValueError,KeyError,TypeError) as e:
-            return self.use_proxy(e)
+            return self.reject(e)
         return self.source
 
     def observe(self,root,world,frame,report,arena,manifest):
-        """One instance per battle. Any downgrade remains latched for its lifetime."""
-        if self.source=='proxy':return self.source
+        # Age and sequence describe an observation, never the map itself.
+        self._check_frame(world)
         try:
-            receipt=validate_navigation_map_binding(report,world,frame,public_map=arena)
-            identity=(world.source_session,world.battle_serial,world.map_name,receipt['frozen_map_identity'])
-            self._recheck_inputs=(report,arena)
-            if self.source=='field':
-                if identity!=self.identity or world.sequence<self.last_seq:raise ValueError('bound map or frame order changed')
-            else:
+            identity=self._verify(report,arena,world,frame)
+            if self.field is None:
                 root=Path(root);visual=MapVisualizationAssets(root).resolve(world.map_name,frame=frame)
                 w,h=arena['widthKm'],arena['heightKm'];path=field_cache_path(root,visual,w,h)
                 if path is None:raise ValueError('no bound shoreline field')
@@ -223,12 +232,19 @@ class TerrainBinding:
                 if (f.width,f.height)!=(w,h) or not np.isfinite(f.field).all():raise ValueError('field geometry mismatch')
                 f.field.setflags(write=False)
                 with Image.open(img['path']) as image:mask=np.asarray(image.getchannel('A'))>0
-                self.field=f;self.edges=ShoreEdges(mask,visual['drawRect'],w,h);self.field_id=entry['sha256']
-                mask.setflags(write=False);self.mask=mask;self.rect=dict(visual['drawRect'])
                 from .alpha_capsule import AlphaCapsule
-                self.alpha=AlphaCapsule(f,self.edges,mask,self.rect)
-                self.identity=identity;self.source='field'
+                edges=ShoreEdges(mask,visual['drawRect'],w,h)
+                mask.setflags(write=False)
+                rect=dict(visual['drawRect'])
+                alpha=AlphaCapsule(f,edges,mask,rect)
+                # Do not publish a partially constructed field on load failure.
+                self.field,self.edges,self.field_id=f,edges,entry['sha256']
+                self.mask,self.rect,self.alpha=mask,rect,alpha
+                self.identity=identity
+            self._recheck_inputs=(report,arena)
             self.last_seq=world.sequence
+            self.source='field'
+            self.reason=None
         except (ValueError,OSError,KeyError,TypeError) as e:
-            return self.use_proxy(e)
+            return self.reject(e)
         return self.source

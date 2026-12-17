@@ -1,6 +1,6 @@
-"""Choose a visible ship card or mode only in the verified solo dock."""
+"""Resolve native dock actions. Legacy card helpers are for offline recognition tests."""
 from .port_observation import _one, chooser_hidden
-from .ship_identity import PORT_SHIPS, supported_ship
+from .ship_identity import PORT_SHIPS, supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF
 
 
 def visible_ship_card(rows, width, height):
@@ -23,19 +23,7 @@ def preparation_step(snapshot, row, opened):
         return None
     current=snapshot['changes'][-1]
     fields=current['fields']
-    route=fields.get('port_routes') or {}
-    flags=route.get('flags') or {}
-    if (route.get('state')!='observed' or fields.get('division')!='empty'
-            or fields.get('preparing_for_battle') is True or flags.get('port') is not True
-            or flags.get('main') is not True or any(flags.get(k) is not False for k in
-                ('balancer','research','ship_preview','default_ship_preview','collection_preview',
-                 'custom_ship_preview','management','exterior','profile'))):
-        return None
-    for name in ('surveyData','battleResultsStructured','webBrowserGlobalState'):
-        component=fields.get(name) or {}
-        if component.get('state')!='empty' or component.get('count')!=0:return None
-    if (_one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is not False
-            or (_one(fields,'windowManager').get('windows') or {}).get('top')!='ChatNotificationsPanel'):
+    if not ready_for_selection(fields):
         return None
     ship=_one(fields,'shipSelection').get('currentShipId')
     mode=_one(fields,'battleType',selected=True)
@@ -43,6 +31,7 @@ def preparation_step(snapshot, row, opened):
     if (type(ship) is not int or ship<=0 or fields.get('active_ship')!=ship
             or mode.get('selected') is not True or type(mode_id) is not int):
         return None
+    flags=fields['port_routes']['flags']
     if row['reason']=='mode_chooser':
         if (opened is not None and current['seq']>opened[0] and ship==opened[1] and
                 mode_id==opened[2] and flags.get('battle_type_chooser_show') is True
@@ -75,3 +64,61 @@ def choice_point(step, rows, width, height):
     else:
         return None
     return points[0] if len(points)==1 else None
+
+
+def ready_for_selection(fields):
+    route=fields.get('port_routes') or {}
+    flags=route.get('flags') or {}
+    if (route.get('state')!='observed' or fields.get('division')!='empty'
+            or fields.get('preparing_for_battle') is True or flags.get('port') is not True
+            or flags.get('main') is not True or any(flags.get(k) is not False for k in
+                ('balancer','research','ship_preview','default_ship_preview','collection_preview',
+                 'custom_ship_preview','management','exterior','profile'))):
+        return False
+    for name in ('surveyData','battleResultsStructured','webBrowserGlobalState'):
+        component=fields.get(name) or {}
+        if component.get('state')!='empty' or component.get('count')!=0:return False
+    if (_one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is not False
+            or (_one(fields,'windowManager').get('windows') or {}).get('top')!='ChatNotificationsPanel'):
+        return False
+    return True
+
+
+def native_selection(snapshot, row, preference):
+    'Resolve an action by the current inventory, never by tile position.'
+    if row.get('reason') not in ('unmatched_observed_pair','matches_observed_port_requires_independent_confirmation',
+                                 'availability_differs'):
+        return None
+    fields=snapshot['changes'][-1]['fields']
+    current=row.get('ship_id')
+    if not current or row.get('active_ship')!=current:
+        return None
+    inventory=fields.get('inventory') or {}
+    if type(preference) is not int or preference not in (0,1,2):
+        raise RuntimeError('invalid preferred ship')
+    modes=inventory.get('modes',[])
+    event=[m for m in modes if m.get('type')=='EventBattle' and m.get('event')=='PCVE027']
+    if len(event)!=1 or event[0].get('battleTypeGameParamId')!=4266503088 or event[0].get('status')!=0:
+        return ('wait_for_mode',None)
+    wanted=(None,SCHLIEFFEN,VON_ZUCKERHOFF)[preference]
+    if row['phase']=='port_candidate' and (not wanted or wanted==current):
+        return None
+    if not ready_for_selection(fields) or not chooser_hidden(fields['port_routes']['flags']):
+        return ('wait_for_dock',None)
+    available=[s.get('id') for s in inventory.get('ships',[]) if s.get('locked') is False]
+    if wanted and wanted!=current and available.count(wanted)!=1:
+        return ('wait_for_ship',None)
+    if row.get('mode_id')!=4266503088:
+        return ('native_mode',4266503088)
+    if _one(fields,'battleType',selected=True).get('type')!='EventBattle':
+        return ('wait_for_mode',None)
+    if row['reason']=='availability_differs' and (wanted==current or not wanted and supported_ship(current)):
+        return ('wait_for_ship',None)
+    if not preference and supported_ship(current):
+        return None
+    if wanted==current:
+        return None
+    for ship in PORT_SHIPS:
+        if (not wanted or wanted==ship) and available.count(ship)==1:
+            return ('native_ship',ship)
+    return ('wait_for_ship',None)

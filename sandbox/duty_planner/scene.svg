@@ -1,0 +1,68 @@
+<svg class="harbor" viewBox="0 0 1800 1100" preserveAspectRatio="xMidYMid slice" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+   <linearGradient id="sky" x2="0.25" y2="1">
+     <stop stop-color="#081d31"/><stop offset=".26" stop-color="#244866"/><stop offset=".5" stop-color="#6890a0"/><stop offset=".59" stop-color="#c1a48a"/><stop offset=".68" stop-color="#567289"/><stop offset="1" stop-color="#09243a"/>
+   </linearGradient>
+   <radialGradient id="sunset">
+     <stop stop-color="#ffd698" stop-opacity=".75"/><stop offset=".45" stop-color="#df9e7a" stop-opacity=".46"/><stop offset="1" stop-color="#d78966" stop-opacity="0"/>
+   </radialGradient>
+   <linearGradient id="sea" x2=".08" y2="1"><stop stop-color="#637985"/><stop offset=".4" stop-color="#30536c"/><stop offset="1" stop-color="#061829"/></linearGradient>
+   <linearGradient id="hull" x1="0" y1="0" x2="1" y2=".3"><stop stop-color="#365265"/><stop offset=".6" stop-color="#132a3e"/><stop offset="1" stop-color="#091826"/></linearGradient>
+   <linearGradient id="windowGlint" x2="0" y2="1"><stop stop-color="#ffd27a"/><stop offset="1" stop-color="#ff9843" stop-opacity="0"/></linearGradient>
+   <radialGradient id="lamp"><stop stop-color="#fffedd"/><stop offset=".16" stop-color="#ffe594"/><stop offset=".42" stop-color="#f8a041" stop-opacity=".48"/><stop offset="1" stop-color="#ee8f42" stop-opacity="0"/></radialGradient>
+   <pattern id="windows" width="39" height="31" patternUnits="userSpaceOnUse"><path fill="#f2bf74" d="M2 1h7v6H2zM11 1h6v6h-6zM26 17h7v6h-7z"/><path fill="#d7e8da" d="M14 17h5v6h-5z"/></pattern>
+   <pattern id="ice" width="375" height="321" patternUnits="userSpaceOnUse"><g fill="#b0d8ec"><circle cx="22" cy="25" r="1.1"/><circle cx="44" cy="288" r="2"/><circle cx="196" cy="60" r="1.6"/><circle cx="273" cy="154" r="1"/><circle cx="101" cy="231" r=".8"/><circle cx="311" cy="288" r="2.4"/><circle cx="145" cy="169" r="1.5"/></g></pattern>
+   <filter id="cloud"><feTurbulence type="fractalNoise" baseFrequency=".003 .014" numOctaves="4" seed="15"/><feColorMatrix type="saturate" values="0"/></filter>
+   <filter id="ripples"><feTurbulence baseFrequency=".007 .19" numOctaves="3" seed="12"/><feDisplacementMap in="SourceGraphic" scale="31" xChannelSelector="R" yChannelSelector="G"/></filter>
+   <filter id="film"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3" stitchTiles="stitch" seed="100"/><feColorMatrix type="saturate" values="0"/></filter>
+   <filter id="bloom"><feGaussianBlur stdDeviation="5"/></filter>
+   <g id="dockCrane" fill="#172c3b">
+     <path d="M-62 0l34-151 15-4 -3 148h-16l2-84 -19 91ZM57 0L21-162 4-159 23-5h12L25-87 42 0Z"/>
+     <path d="M-61-163h102v17H-61zM-43-197h51v36h-51zM-12-210h32v39h-32zM-163-275l207 92 -4 15 -201-95ZM-7-201l26-88 5 2 -13 98"/>
+     <g stroke="#172c3b" stroke-width="3" fill="none"><path d="M-160-270L20-285L58-162H-157M-156-267v105M26-165l-64 123 80-2 -70-91 49 6 -46 76M-31-198l49-85M-43-198l-3-33H6v35"/><path d="M-156-266l9 137v22M-159-265v140l12 8 M-12-201L-154-266"/></g>
+     <path fill="#e9c48f" d="M-5-203H5v8H-5zM8-203h8v8H8z"/>
+     <circle cx="21" cy="-284" r="7" fill="url(#lamp)"/>
+   </g>
+   <g id="waterReflection">
+    <rect width="60" height="215" fill="url(#windowGlint)" opacity=".55"/>
+    <path fill="#0d1d32" opacity=".55" d="M0 27h39v6H0zM24 60h36v4H24zM0 86h27v12H0zM0 116h50v5H0zM33 145h25v5H33zM0 168h53v11H0z"/>
+   </g>
+ </defs>
+ <g class="landscape">
+   <rect width="1800" height="1100" fill="url(#sky)"/>
+   <ellipse cx="1560" cy="571" rx="727" ry="470" fill="url(#sunset)"/>
+   <rect width="1800" height="660" filter="url(#cloud)" opacity=".24" style="mix-blend-mode:screen"/>
+   <path fill="#415f70" d="M0 427L73 405 132 415 214 385 265 415 336 392 423 432 588 371 764 449 968 330 1168 422 1380 478 1472 442 1529 462 1620 400 1703 443 1800 401V674H0Z"/>
+   <path fill="#233f54" d="M0 493L92 446 187 505 228 488 283 511 362 461 569 521 721 490 1050 541 1212 460 1412 547 1508 502 1640 571 1730 497 1800 478V675H0Z"/>
+   <g fill="#193344"><path d="M0 592H87V555h74V594h64v-31h125v41h75v-18h65v39l644-2v-76h78v20h105v49h80v-67h117v45h64v-25h75v23h59v-57h55v39h83v110H0Z"/>
+   <path fill="url(#windows)" d="M0 613H385v43H0zM1302 610h498v37h-498zM1650 574h70v38h-70zM115 560h39v44h-39z"/>
+   <use href="#dockCrane" transform="translate(1422 666) scale(.69)"/>
+   <use href="#dockCrane" transform="translate(1668 673) scale(1.29)"/>
+   <use href="#dockCrane" transform="translate(1788 679) scale(.69)"/>
+   <path d="M1380 647h420v44h-430zM1421 629l56-37 64 29v43h-119zM1682 641l50-31 71 22v41h-121z"/>
+   </g>
+   <rect y="678" width="1800" height="422" fill="url(#sea)"/>
+   <g filter="url(#ripples)" opacity=".72">
+    <path fill="#1a3446" d="M0 688l420 9-52 192H30zM1380 673h420v155l-180-54z"/>
+    <use href="#waterReflection" transform="translate(83 695) scale(.49 1.6)"/>
+    <use href="#waterReflection" transform="translate(236 691) scale(.32 1.4)"/>
+    <use href="#waterReflection" transform="translate(1510 688) scale(.65 1.7)"/>
+    <use href="#waterReflection" transform="translate(1602 686) scale(.46 1.18)"/>
+    <use href="#waterReflection" transform="translate(1712 686) scale(.95 2)"/>
+    <use href="#waterReflection" transform="translate(1774 695) scale(.35 1)"/>
+   </g>
+   <path d="M1304 593q356 96 500 29M1580 614l210-35M0 420Q105 501 244 467" fill="none" stroke="#152837" stroke-width="3"/>
+   <g fill="url(#lamp)"><circle cx="1513" cy="656" r="39"/><circle cx="1609" cy="646" r="23"/><circle cx="1727" cy="654" r="42"/><circle cx="1777" cy="646" r="14"/><circle cx="1545" cy="636" r="12"/><circle cx="1692" cy="663" r="24"/><circle cx="74" cy="650" r="14"/><circle cx="228" cy="644" r="16"/></g>
+   <g transform="translate(-22 70)" fill="url(#hull)">
+    <path d="M-80 589L25 560l30-34h121l6-116h13v-30h15v-38h31v48h50v155l170 8 5 151-550 1Z"/>
+    <path d="M172 466h137l-7 18H166zM174 458v-16h130v16H174M181 419v-22h104v21H181M199 381h69v-18h-69zM213 353v-27h47v27zM219 283h34v40h-34zM211 273h46v7h-46zM339 542l16-156h65l4 153Z"/>
+    <path stroke="#173040" stroke-width="7" d="M209 360l22-164 20 160M232 199V111M175 242h129M192 212h79M188 310h98M133 535l11-172M28 541L22 393"/>
+    <path d="M25 399l205-244 196 185M226 167l-79 194-8 178M22 408l165 86M228 139l174 404M300 243L222 159M277 296l-43-133M15 533h169v20H15M237 113v-38" fill="none" stroke="#112d41" stroke-width="2.5"/>
+    <path d="M-10 564L466 534l15 187L63 733 12 677Z" fill="url(#hull)"/>
+    <g fill="#f7d598"><path d="M191 404h14v7h-14zM213 404h11v7h-11zM253 404h14v7h-14zM229 339h13v5h-13z"/><circle cx="71" cy="601" r="5"/><circle cx="91" cy="597" r="5"/><circle cx="145" cy="599" r="5"/><circle cx="201" cy="592" r="5"/></g>
+    <g fill="url(#lamp)"><circle cx="230" cy="109" r="14"/><circle cx="140" cy="502" r="17"/><circle cx="214" cy="408" r="26"/><circle cx="265" cy="446" r="14"/><circle cx="76" cy="599" r="31"/></g>
+   </g>
+   <g opacity=".82" filter="url(#bloom)"><circle cx="78" cy="993" r="32" fill="url(#lamp)"/><circle cx="201" cy="904" r="22" fill="url(#lamp)"/><circle cx="1689" cy="987" r="26" fill="url(#lamp)"/></g>
+ </g>
+ <rect width="1800" height="1100" fill="url(#ice)" opacity=".14"/>
+</svg>

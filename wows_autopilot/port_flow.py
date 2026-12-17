@@ -3,17 +3,22 @@ from datetime import datetime, timezone
 import json
 import time
 
-from .port_observation import disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes, known_survey
+from .port_observation import _one, disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes, known_survey
 from .port_button import solo_dock
-from .port_preparation import preparation_step
-from .ship_identity import supported_ship
+from .port_preparation import preparation_step, native_selection
+from .ship_identity import supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF
 
 
 WAIT = ('unknown', None)
 
 
+class PortPreparationBlocked(RuntimeError):
+    """A known unavailable target or unresolved UI action terminates this task."""
+
+
 class PortFlow:
-    def __init__(self, source, *, clock=time.time, report=None, prepare=False):
+    def __init__(self, source, *, clock=time.time, report=None, prepare=False, native=False):
+        self.sent_request = None
         self.path = source.parent/'PortObserver'/'port-observation.json'
         self.task = source.parent/'AutoTask'/'auto-task.json'
         self.clock = clock
@@ -26,11 +31,16 @@ class PortFlow:
         self.pending = None
         self.survey_request = None
         self.survey_escape = None
+        self.native = native
+        self.choice = None
+        self.native_pending = None
+        self.blocked = None
         self.prepare = prepare
         self.prepared = set()
         self.opened_modes = None
         self.requested_ship = None
         self.returned = False
+        self.closed_rewards = set()
         self.last_report = None
 
     @classmethod
@@ -96,6 +106,14 @@ class PortFlow:
             row = inspect_port(sample,session=session,now=now,build=self.build)
             if row['phase']=='unknown' or sample['seq']<self.last_seq:
                 return None
+            if self.native:
+                if task.get('prefs_ready') is False:return None
+                choice=task.get('ship_choice',0)
+                if task.get('native_selection')!=1 or type(choice) is not int or choice not in (0,1,2):
+                    raise RuntimeError('native port module or preference unavailable')
+                if self.choice is None:self.choice=choice
+                if self.choice!=choice:raise RuntimeError('preferred ship changed during preparation')
+                self.owner=task['session']
             self.session = session
             self.last_seq = sample['seq']
             if terminal:
@@ -123,6 +141,10 @@ class PortFlow:
                         or current[0]['changes'][-1]['at']<self.pending.issued_at):
                     self.previous=None
                     return WAIT
+            elif status=='reward_page_changed':
+                self.pending=None
+                self.previous=None
+                self.returned=False
             elif status != 'port_observed':
                 raise RuntimeError('port return '+status)
             else:
@@ -134,7 +156,7 @@ class PortFlow:
             return WAIT
         sample,row = current
         phase = row['phase']
-        self.report_once(phase+' '+row['reason'])
+        if not self.blocked:self.report_once(phase+' '+row['reason'])
         if phase == 'battle':
             raise RuntimeError('port task already in battle')
         if self.requested_ship is not None:
@@ -170,14 +192,48 @@ class PortFlow:
                 self.previous=None
                 return WAIT
         step=None
-        if self.prepare and staged_return and not return_only:
+        selection=None
+        if self.native and staged_return and not return_only:
+            if self.native_pending:
+                kind,target,seq,serial,issued=self.native_pending
+                if sample.get('battle_serial')!=serial or disconnect_since(sample,seq):
+                    raise RuntimeError('session changed during selection')
+                if self.clock()-issued>12:
+                    raise PortPreparationBlocked('unconfirmed_'+kind)
+                if row['reason'] not in ('surveyData','survey_unknown') and phase!='daily_rewards':
+                    if (sample['changes'][-1]['seq']<=seq or
+                            (kind=='native_mode' and row.get('mode_id')!=target) or
+                            (kind=='native_ship' and (row.get('active_ship')!=target or row.get('ship_id')!=target))):
+                        self.previous=None
+                        return WAIT
+                    self.report_once('confirmed '+kind+' '+str(target))
+                    self.native_pending=None
+                    self.previous=None
+            selection=native_selection(sample,row,self.choice)
+            if selection and selection[0].startswith('wait_for'):
+                reason=selection[0]
+                self.previous=None
+                self.report_once(reason)
+                key=(reason,row.get('ship_id'),row.get('mode_id'),sample.get('battle_serial'))
+                if not self.blocked or self.blocked[0]!=key:
+                    self.blocked=key,sample['seq'],self.clock()
+                elif (reason in ('wait_for_mode','wait_for_ship') and sample['seq']>self.blocked[1]
+                      and self.clock()-self.blocked[2]>=6):
+                    raise PortPreparationBlocked(reason)
+                return WAIT
+            self.blocked=None
+        elif self.prepare and staged_return and not return_only:
             step=preparation_step(sample,row,self.opened_modes)
         signature = self.signature(row),sample.get('battle_serial')
+        if self.native and phase in ('port_candidate','other_selection','review') and row['reason'] not in ('surveyData','survey_unknown'):
+            if selection is not None:signature+=(selection,)
+            elif phase!='port_candidate':return WAIT
+            elif self.choice and row.get('ship_id')!=(None,SCHLIEFFEN,VON_ZUCKERHOFF)[self.choice]:return WAIT
         if step:
             signature += (sample['changes'][-1]['seq'],step)
         previous = self.previous
         self.previous = signature,sample['seq']
-        if not step and phase in ('loading','transition','offline','overlay','other_selection'):
+        if not step and not selection and phase in ('loading','transition','offline','overlay','other_selection'):
             return WAIT
         if phase in ('port_candidate','daily_rewards') and 'active_ship' not in row:
             return WAIT
@@ -185,7 +241,10 @@ class PortFlow:
             return WAIT
         if previous[1]==sample['seq']:
             return None  # Repeated read of the same heartbeat. Not another observation.
-        if step:
+        if selection:
+            if selection[0] in self.prepared:raise RuntimeError('native selection lost')
+            action=selection
+        elif step:
             if step in self.prepared:return WAIT
             action=visual(step)
             if action[0]!=step or action[1] is None:return WAIT
@@ -197,6 +256,7 @@ class PortFlow:
             if self.survey_escape is None and row['reason']=='surveyData' and known_survey(sample):
                 action=('close_survey',None)
             else:
+                if self.native:return WAIT
                 action=visual('survey')
                 if action[0]!='dismiss_survey' or action[1] is None:
                     return WAIT
@@ -212,6 +272,7 @@ class PortFlow:
             if phase=='port_candidate' and staged_return and header is not None and solo_dock(sample):
                 point=header(sample)
             # Distinct action types cannot lend one another a second observation.
+            if self.native and point is None:return WAIT
             action = ('queue_header',point) if point is not None else visual(phase)
             if action[0]=='queue_header' and point is None:
                 return WAIT
@@ -230,6 +291,8 @@ class PortFlow:
 
     def _can_return(self,sample,phase):
         if phase=='daily_rewards':
+            top=_one(sample['changes'][-1]['fields'],'windowManager').get('windows',{}).get('top')
+            if top in self.closed_rewards and self.pending is None:return False
             # The observed Almanacs overlay may cover an active dock. No
             # shortcut when matchmaking or a preview route is uncertain.
             return (type(sample.get('battle_serial')) is int and sample['battle_serial']>=0
@@ -243,6 +306,13 @@ class PortFlow:
         current = self.read()
         if current is None:raise RuntimeError('port state changed before action')
         signature=self.signature(current[1]),current[0].get('battle_serial')
+        if self.native and action[0] in ('native_ship','native_mode','queue_header'):
+            selection=native_selection(*current,self.choice)
+            if selection:signature+=(selection,)
+            if action[0]=='queue_header' and selection is not None:
+                raise RuntimeError('port no longer ready')
+            if action[0]!='queue_header' and selection!=action:
+                raise RuntimeError('port selection changed')
         if action[0] in ('open_modes','choose_asymmetric','choose_ship'):
             step=preparation_step(*current,self.opened_modes)
             if not self.prepare or step!=action[0]:raise RuntimeError('port state changed before preparation')
@@ -261,6 +331,47 @@ class PortFlow:
         if action[0]=='queue_header' and not solo_dock(current[0]):
             raise RuntimeError('dock route or division changed before queue')
         return current
+
+    def send_selection(self,action,check):
+        if not self.native or action[0] not in ('native_ship','native_mode') or action[0] in self.prepared:
+            raise RuntimeError('unbound selection')
+        check()
+        sample,row=self.recheck(action)
+        name='ship' if action[0]=='native_ship' else 'mode'
+        issued=self.clock()
+        req=dict(session=self.owner,serial=sample['battle_serial'],at=issued,
+                 action=name,from_ship=row['ship_id'],from_mode=row['mode_id'])
+        if name=='ship':req['ship']=action[1]
+        self.prepared.add(action[0])
+        self.native_pending=action[0],action[1],sample['seq'],sample['battle_serial'],issued
+        self.previous=None
+        path=self.task.with_name('port-request.json')
+        tmp=path.with_suffix('.tmp')
+        raw=json.dumps(req).encode('ascii')
+        tmp.write_bytes(raw)
+        try:
+            check()
+            self.recheck(action)
+            tmp.replace(path)
+            self.sent_request=(path,raw)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.report_once('requested '+action[0]+' '+str(action[1]))
+
+    def unposted_intent(self):
+        # No client observation, monotonic sequence or queue receipt is
+        # rewound. Save only provisional state changed by guard/send_selection.
+        from copy import copy
+        return {k:copy(getattr(self,k)) for k in (
+            'survey_escape','survey_request','pending','returned','closed_rewards',
+            'prepared','opened_modes','requested_ship','native_pending')}
+
+    def discard_screen(self, pending=None):
+        if pending is not None:
+            for k,v in pending.items():
+                setattr(self,k,v)
+        self.previous=None
+        self.accepted=None
 
     def guard(self, action):
         current=self.recheck(action)
@@ -286,6 +397,7 @@ class PortFlow:
                                               issued_at=self.clock(),build=self.build,
                                               origin='results' if action[0]=='close_results' else 'daily_rewards',
                                               require_routes=action[0]!='daily_return')
+            if action[0]=='close_daily':self.closed_rewards.add(current[1]['top'])
             self.returned = True
             self.previous = None
         return current[0]

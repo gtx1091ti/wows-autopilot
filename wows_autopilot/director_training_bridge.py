@@ -17,6 +17,7 @@ from .foundation_replay_bridge import FoundationReplayBridge, FoundationWorker
 from .torpedo_tracking import TorpedoTracker
 from .carrier_search import CarrierSearch
 from .world_state import component_rows
+from .observation_expiry import ObservationExpired
 from .weapon_ui import decode_main_ui
 from .control_rollout import MotionParameters
 
@@ -109,24 +110,15 @@ class DirectorWorker(FoundationWorker):
         binding=getattr(self,'binding',None)
         if binding is None or proposal.get('status')!='planning_proposal':return proposal
         sequence=packet['sequence']
-        same=binding.match_worker(proposal['strategy'].get('terrainModel'),sequence)
-        if same and binding.source=='field':
-            incoming=(proposal['strategy'].get('navigationGuard') or {}).get('inheritedShoreEdges')
-            occupied=binding.occupied
-            if (incoming is None)!=(occupied is None) or (occupied and set(incoming or [])!=occupied.initial):
-                binding.use_proxy('local shoreline identity differs')
-                same=False
-        if same:return proposal
-        # Re-evaluate the same immutable observation once on a fresh proxy director.
-        # The Python observation history and target commitment advance only once.
-        self.terrain_packet=dict(source='proxy',reason=binding.reason)
-        packet['navigationTerrain']=self.terrain_packet
-        packet['retryProxySequence']=sequence
-        fallback=super().request(packet)
-        if fallback.get('status')!='planning_proposal' or not binding.match_worker(
-                fallback['strategy'].get('terrainModel'),sequence):
-            raise ValueError('no shared terrain binding for this proposal')
-        return fallback
+        if not binding.match_worker(proposal['strategy'].get('terrainModel'),sequence):
+            binding.reject('worker and execution field bindings differ')
+            raise ValueError('worker and execution field bindings differ')
+        incoming=(proposal['strategy'].get('navigationGuard') or {}).get('inheritedShoreEdges')
+        occupied=binding.occupied
+        if (incoming is None)!=(occupied is None) or (occupied and set(incoming or [])!=occupied.initial):
+            binding.reject('local shoreline identity differs')
+            raise ValueError('local shoreline identity differs')
+        return proposal
 
 
 class DirectorTrainingBridge(FoundationReplayBridge):
@@ -181,33 +173,37 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         self.worker.navigation_verdict=dict(verdict) if verdict else None
 
     def observe(self, world, frame, motion, current, assessment, objective, legacy_focus):
-        if getattr(self,'field_report',None) is not None:
-            from .terrain_field import export_worker_field
-            binding=self.field_binding
-            self.worker.binding=binding
-            source=binding.observe(self.root,world,frame,self.field_report,self.public_map,self.field_manifest)
-            if source=='field' and self.field_descriptor is None:
-                try:self.field_descriptor=export_worker_field(self.root/'output/map-distance-fields/packed',binding)
-                except (OSError,ValueError) as exc:source=binding.use_proxy(exc)
-            self.worker.terrain_packet=(dict(self.field_descriptor,source='field') if source=='field'
-                                        else dict(source='proxy',reason=binding.reason))
-            if source=='field':
-                pose=(motion.x-world.map_width_km/2,motion.north-world.map_height_km/2,motion.heading_deg)
-                confirmed=getattr(self,'shore_contact_observation',None)==(world.source_session,world.battle_serial,world.sequence)
-                binding.contact(pose,world.game_clock,obstructed=motion.obstructed,confirmed=confirmed)
-            self.cached=None
-        self.worker.terminal_destination=getattr(self,'terminal_destination',None)
-        self.worker.terminal_veto=getattr(self,'_terminal_veto',False)
-        if self.worker.terminal_destination is not None:
-            self.cached=None
+        # A late sample must not change the active terrain, contacts, clocks,
+        # or worker. This check precedes every stateful operation (Rio 411-412).
         if not 0 <= world.age_seconds <= .75:
-            raise ValueError('fresh whole-battle observation required')
+            raise ObservationExpired('fresh whole-battle observation required')
         if world.map_name != self.public_map['mapName']:
             raise ValueError('observed map name differs from public map')
         for observed, supplied in ((world.map_width_km, self.public_map['widthKm']),
                                    (world.map_height_km, self.public_map['heightKm'])):
             if observed is None or not math.isclose(observed, supplied, rel_tol=0, abs_tol=1e-6):
                 raise ValueError('observed map dimensions differ from public map')
+        if getattr(self,'field_report',None) is not None:
+            from .terrain_field import export_worker_field
+            binding=self.field_binding
+            self.worker.binding=binding
+            source=binding.observe(self.root,world,frame,self.field_report,self.public_map,self.field_manifest)
+            self.cached=None
+            if source!='field':
+                raise ValueError('verified navigation field unavailable: '+str(binding.reason))
+            if self.field_descriptor is None:
+                try:self.field_descriptor=export_worker_field(self.root/'output/map-distance-fields/packed',binding)
+                except (OSError,ValueError) as exc:
+                    binding.reject(exc)
+                    raise
+            self.worker.terrain_packet=dict(self.field_descriptor,source='field')
+            pose=(motion.x-world.map_width_km/2,motion.north-world.map_height_km/2,motion.heading_deg)
+            confirmed=getattr(self,'shore_contact_observation',None)==(world.source_session,world.battle_serial,world.sequence)
+            binding.contact(pose,world.game_clock,obstructed=motion.obstructed,confirmed=confirmed)
+        self.worker.terminal_destination=getattr(self,'terminal_destination',None)
+        self.worker.terminal_veto=getattr(self,'_terminal_veto',False)
+        if self.worker.terminal_destination is not None:
+            self.cached=None
         # ModsAPI.constants.RIBBON_SECONDARY_CALIBER. A hit is evidence of
         # useful output even when no main turret can bear on this posture.
         self.worker.secondary_hit_at=max((r['game_clock'] for r in (frame.get('ribbon_capture') or {}).get('events',[])
@@ -284,7 +280,9 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         except TimeoutError:
             previous=self.worker
             if getattr(self,'field_report',None) is not None:
-                self.field_binding.use_proxy('worker timeout')
+                # Worker lifetime is independent of the verified field. Re-export
+                # and verify it on the next fresh observation before any new order.
+                self.field_descriptor=None
                 self.worker=DirectorWorker(self.root,self.public_map,self.motion_bundle,offline_field=True)
             else:self.worker=DirectorWorker(self.root,self.public_map,self.motion_bundle) if self.motion_bundle is not None else DirectorWorker(self.root,self.public_map)
             self.worker.line_layout=previous.line_layout

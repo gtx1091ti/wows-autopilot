@@ -241,6 +241,76 @@ class DirectorNavigationExecutionTests(unittest.TestCase):
             CombatRuntime._continue_navigation_after_ack(rt,f.io,world.game_clock+.058)
             self.assertEqual([r['key'] for r in f.raw.events],['w'] if obstacle else ['w','w'])
 
+    def test_helm_after_slow_independent_secondary_projects_up_to_real_check_start(self):
+        # 41_Conquest observations 695, 777 and 795. The Ctrl+click finished
+        # after ~170-256 ms. The old code timestamped a new helm check at
+        # the beginning of that click and then never allowed its key.
+        for delay in (.17035,.2563,.21104):
+            with self.subTest(delay=delay):
+                f=self.fixture(desired=Controls(4,2),independent=True)
+                def pulses(keys,before,after):
+                    for k in keys:
+                        before(k);f.raw.key_pulse(k);after(k)
+                f.raw.helm_pulses=pulses
+                f.clock.now+=delay
+                self.assertEqual(self.execute(f)['keys'],['w','e'])
+                self.assertAlmostEqual(f.validations[-1]['observation_age_seconds'],delay)
+                self.assertEqual(f.validations[-1]['source_sequence'],f.current_world.sequence)
+                self.assertEqual([x['key'] for x in f.raw.events],['w','e'])
+
+    def test_stale_observation_does_not_get_retimestamped_into_a_fresh_helm_check(self):
+        f=self.fixture(desired=Controls(4,2),independent=True)
+        f.clock.now+=.751
+        self.assertIsNone(self.execute(f))
+        self.assertEqual(f.validations,[])
+        self.assertEqual(f.raw.events,[])
+
+    def test_expiry_before_group_authorization_is_local_and_never_issues_a_key(self):
+        from wows_autopilot.combat_runtime import CombatRuntime
+        f=self.fixture(desired=Controls(4,2),independent=True)
+        validate=f.controller.navigation_validator
+        def overloaded(*args,**kwargs):
+            path=validate(*args,**kwargs)
+            f.clock.now+=.16
+            return path
+        f.controller.navigation_validator=overloaded
+        f.raw.helm_pulses=Mock(side_effect=AssertionError('input after expiry'))
+        self.assertIsNone(self.execute(f))
+        self.assertEqual(f.controller.last_execution_outcome['state'],'navigation_expired_before_authorization')
+        self.assertIsNone(f.gate.navigation_permit)
+        self.assertEqual(f.scope.budget['reserved']['navigation_inputs'],0)
+        self.assertTrue(f.gate.current(f.decision))
+        self.assertFalse(f.controller.feedback.pending_commands())
+        rt=NS(events=[])
+        CombatRuntime._record_helm_expiry(rt,f.decision,'execution')
+        self.assertEqual(rt.events[0]['timing']['keys'],['w','e'])
+        self.assertEqual(rt.events[0]['timing']['elapsed_ms'],160.)
+        self.assertEqual(rt.events[0]['kind'],'navigation_check_expired')
+        # Never retry against the same stale check. A fresh frame can advance.
+        self.assertIsNone(self.execute(f))
+        self.assertEqual(len(f.validations),1)
+        f.controller.navigation_validator=validate
+        self.synthetic_latest(f)
+        def pulses(keys,before,after):
+            for k in keys:
+                before(k);f.raw.key_pulse(k);after(k)
+        f.raw.helm_pulses=pulses
+        self.assertEqual(self.execute(f)['keys'],['w','e'])
+        self.assertEqual(len(f.validations),2)
+
+    def test_new_marker_ack_cannot_convert_a_keep_order_into_a_click(self):
+        f=self.fixture(desired=Controls(0,0),independent=True)
+        old=f.decision['world']
+        f.gate.accepted_secondary_order=dict(weapon='secondary',action='keep_priority',
+            source_frame=old.sequence,target_id=f.decision['focus_id'])
+        self.synthetic_latest(f)
+        f.controller.support.propose=Mock(side_effect=AssertionError('no new priority order'))
+        plan=f.controller.preview_execution(f.decision,f.clock.now,current_world=f.current_world,
+            current_frame=f.current_frame,allow_navigation=False,resource='secondary_lock')
+        self.assertIsNone(plan['action'])
+        self.assertEqual(f.controller.support.last_secondary_reason,'await_fresh_priority_lock')
+        self.assertTrue(f.gate.current(f.decision))
+
     def test_formal_helm_posts_two_steps_and_advances_only_acknowledged_axis(self):
         f=self.fixture(desired=Controls(4,2),independent=True)
         from wows_autopilot.motion_dynamics import ShipMotionModel

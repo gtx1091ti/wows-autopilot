@@ -125,6 +125,9 @@ function createSecondaryAllocation(bundle) {
     stats.cacheEntries=cache.size;
     return compact;
   };
+  // For a single source packet, identical poses, contacts and priority
+  // produce the same physical allocation. Counters measure actual calls.
+  allocation.poseDeterministic=true;
   reset({});
   return {reset,allocation,diagnostics:()=>({...stats,rangeKm:range,declaredRangeKm:declaredRange,rangeSource:rangeRole,
     rangeKnown:range!==null,cacheScope:'one_source_packet_exact_inputs',cacheLimit:20000,
@@ -296,11 +299,11 @@ class DirectorFoundation extends DecisionFoundation {
     if(this.testTerrainField){
       const source=this.fieldBinding.observe(path.resolve('output/map-distance-fields/packed'),
         packet.battleId,packet.sequence,packet.navigationTerrain);
-      if(source==='field'&&!this.fieldRouter){
-        this.fieldRouter=new FieldRouter(this.fieldBinding.field,measuredRouteClearance());
-        this.director.setFieldRouter(this.fieldRouter);
-      }else if(source==='proxy'&&this.fieldRouter){
-        this.director.setFieldRouter(null);this.fieldRouter=null;
+      if(source!=='field')throw Error('verified navigation field required');
+      if(!this.fieldRouter){
+        const router=new FieldRouter(this.fieldBinding.field,measuredRouteClearance());
+        this.director.setFieldRouter(router);
+        this.fieldRouter=router;
       }
     }
     this.stopGoal=packet.terminalDestination||null;
@@ -439,7 +442,7 @@ class DirectorFoundation extends DecisionFoundation {
 if (require.main === module) {
   const {model} = JSON.parse(fs.readFileSync('output/board-planner-input.json', 'utf8'));
   const catalog = loadSurfaceShipCatalog();
-  let adapter=null,motionSignature=null,lastSequence=null,proxyRestarted=false;
+  let adapter=null,motionSignature=null;
   const requireShared=process.argv.includes('--require-shared-motion');
   readline.createInterface({input: process.stdin}).on('line', line => {
     try {
@@ -454,19 +457,13 @@ if (require.main === module) {
         if(bundle.schema!==1 || bundle.identity?.ship_parameter_id!==modelId || bundle.identity?.build!==p.build)
           throw Error('motion model/ship/build mismatch');
       }
-      if(request.packet.retryProxySequence!==undefined){
-        if(!adapter?.testTerrainField||proxyRestarted||request.packet.navigationTerrain?.source!=='proxy'||
-           request.packet.retryProxySequence!==lastSequence||request.packet.sequence!==lastSequence||
-           signature!==motionSignature)throw Error('invalid terrain fallback retry');
-        adapter=null;proxyRestarted=true;
-      }
+      if(request.packet.retryProxySequence!==undefined)throw Error('proxy retry disabled');
       if(!adapter){
         const configured=bundle?{...model,motion:{...bundle.parameters,turning_radius_km:bundle.kinematics.turning_radius_km,yaw_tau:bundle.kinematics.yaw_tau_s},sharedMotion:bundle}:model;
         adapter=new DirectorFoundation(configured,catalog);
         adapter.testTerrainField=process.argv.includes('--offline-terrain-field');
         motionSignature=signature;
       }else if(signature!==motionSignature)throw Error('motion bundle changed inside worker lifetime');
-      lastSequence=request.packet.sequence;
       process.stdout.write(JSON.stringify(adapter.prepare(request.packet, request.now))+'\n');
     } catch (error) {
       process.stdout.write(JSON.stringify({status:'observation_rejected', error:error.message,

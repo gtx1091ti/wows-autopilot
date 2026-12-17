@@ -1,16 +1,8 @@
 """Generate the port "自动任务" button and its native-style settings window.
 
-Layout (feedback.md 40, rev. 3): the vanilla PortSwitcher block is read from the selected build
-and kept intact as the first child of the override (no controller on the override root: a
-shared-scope controller made the vanilla port button highlight with ours). The button is its
-own className (own scope, own controller). Clicking it sets the user preference
-chatBoxWidth.gtxap_open=1, which opens AutoTaskWindow through the window tooltip layer; the
-window copies the "兑换银币" pattern: SmallModalWindow (blurred mask, short header, staggered
-appear/hide animations) around AutoTaskWindowContent with native CheckBox rows, a
-text_input_stepper for the battle count and three DefaultButtons (开始任务/停止任务, 保存, 取消).
-Draft values live in a local var until 保存/开始任务 write them as gtxap_* preferences; 开始任务
-also bumps gtxap_run, 停止任务 bumps gtxap_halt. The AutoTask mod mirrors them for the guest
-daemon and publishes the daemon status as the 'autotask.state' data entity.
+The vanilla PortSwitcher is preserved. A single native modal hosts the plan,
+the three basic settings, and one command bar. Old single-ship tasks can still
+be run from a compatible plan. Preview-only schedules cannot arm a login run.
 Never modifies the client.
 """
 import argparse
@@ -19,6 +11,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, 'D:/code/wows_battle_intel')
 OUT = ROOT / 'sandbox/AutoTask/gui/unbound/mods/AutoTask/port.xml'
 SECTION = 'chatBoxWidth'
@@ -36,6 +29,14 @@ PREFS = """\t\t<bind name="collectionDH" value="CC.userPrefs; 'apPrefsCollection
 \t\t<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
 """.format(s=SECTION)
 
+SELECTION = '''<bind name="primaryEntityDH" value="'apSelectionSource'; CC.mods_DataComponent; 'autotask.selection'"/>
+	<bind name="watchDH" value="'apSelection'; ['apSelectionSource.mods_DataComponent.evDataChanged']; apSelectionSource &amp;&amp; apSelectionSource.mods_DataComponent ? apSelectionSource.mods_DataComponent.data : null"/>
+	<bind name="watch" value="'apShipId'; apSelection ? apSelection.shipId : 0"/>
+	<bind name="watch" value="'apModeId'; apSelection ? apSelection.modeId : 0"/>
+	<bind name="changeDispatch" value="apShipId; 'apSelectReady'"/>
+	<bind name="action" value="'apSelectReady'; apShipId &gt; 0 ? 'selectShip' : null; {shipId: apShipId}"/>
+	<bind name="changeDispatch" value="apModeId; 'apModeReady'"/>
+	<bind name="action" value="'apModeReady'; apModeId &gt; 0 ? 'setBattleType' : null; {battleType: SC.Common.BATTLE_TYPES.EVENT_BATTLE, battleTypeGameParamId: apModeId}"/>'''
 BUTTON = """<block className="AutoTaskButton">
 \t<bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
 \t<bind name="name" value="'buttonAutoTask'"/>
@@ -76,13 +77,6 @@ BUTTON = """<block className="AutoTaskButton">
 """.format(s=SECTION)
 
 
-def appear(order):
-    return ("\t\t<bind name=\"appear\" value=\"'addedToStage'; 0; 0; {{alpha: 0}}; {{alpha: 0}}; {e}.OUT_QUAD\"/>\n"
-            "\t\t<bind name=\"appear\" value=\"'lagAfterAddedToStage'; 0.15; {o}*0.075; {{alpha: 0, top: 10}}; {{alpha: 1, top: 0}}; {e}.OUT_QUAD\"/>\n"
-            "\t\t<bind name=\"appear\" value=\"'startHide'; 0.15; {o}*0.055; {{alpha: 1, top: 0}}; {{alpha: 0, top: -10}}; {e}.IN_QUAD\"/>\n"
-            ).format(o=order, e=EASE)
-
-
 DIVIDER = """\t\t<block className="HorizontalDividerTwoPx">
 \t\t\t<style>
 \t\t\t\t<width value="100%"/>
@@ -94,30 +88,142 @@ DIVIDER = """\t\t<block className="HorizontalDividerTwoPx">
 """
 
 
-def check_row(order, var, event, label, hint):
-    return "\t<block>\n" + appear(order) + (
-            "\t\t<style>\n\t\t\t<width value=\"100%\"/>\n\t\t\t<marginBottom value=\"14px\"/>\n\t\t</style>\n"
-            "\t\t<bind name=\"catch\" value=\"'{ev}'; {{{v}: !({v})}}\"/>\n"
-            "\t\t<block>\n"
-            "\t\t\t<bind name=\"instance\" value=\"'CheckBox'; {{_isChecked: {v}, _label: '{label}', _dispatch: '{ev}', _maxTfWidth: 420}}\"/>\n"
-            "\t\t</block>\n"
-            "\t\t<block type=\"text\">\n"
-            "\t\t\t<style>\n\t\t\t\t<marginLeft value=\"28px\"/>\n\t\t\t\t<marginTop value=\"2px\"/>\n"
-            "\t\t\t\t<width value=\"440px\"/>\n\t\t\t\t<multiline value=\"true\"/>\n\t\t\t</style>\n"
-            "\t\t\t<styleClass value=\"$TextDefault13NM\"/>\n"
-            "\t\t\t<bind name=\"class\" value=\"'$FontColorStrongBlueish'\"/>\n"
-            "\t\t\t<bind name=\"text\" value=\"'{hint}'\"/>\n"
-            "\t\t</block>\n"
-            "\t</block>\n").format(v=var, ev=event, label=label, hint=hint)
+def field_caption(label, hint, width):
+    """Keep each label and its hint on the same left edge."""
+    return f"""<block>
+            <style><width value="{width}px"/><hitTest value="false"/></style>
+            <block type="text">
+                <styleClass value="$TextDefault17NM"/>
+                <style><width value="100%"/><multiline value="false"/></style>
+                <bind name="text" value="'{label}'"/>
+            </block>
+            <block type="text">
+                <styleClass value="$TextDefault13NM"/>
+                <style><width value="100%"/><marginTop value="9px"/><fontSize value="14"/><multiline value="true"/></style>
+                <bind name="class" value="'$FontColorStrongBlueish'"/>
+                <bind name="text" value="'{hint}'"/>
+            </block>
+        </block>
+"""
 
 
-def save(pref, expr):
-    return "\t<bind name=\"action\" value=\"'{{ev}}'; 'setUserPref'; {{{{name: '{s}', subName: '{p}', value: {x}}}}}\"/>\n".format(
-        s=SECTION, p=pref, x=expr)
+def check_row(var, event, label, hint, width=300, margin=12):
+    return '<block>\n' + f"""
+        <style><width value="{width}px"/><height value="64px"/><marginRight value="{margin}px"/>
+            <align value="middle"/></style>
+        <block>
+            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
+            {field_caption(label,hint,width-32)}
+            <block>
+                <style><width value="20px"/><height value="20px"/><hitTest value="false"/></style>
+                <bind name="instance" value="'CheckBox'; {{_isChecked: {var}}}"/>
+            </block>
+        </block>
+        <block>
+            <styleClass value="$FullsizeAbsolute"/>
+            <bind name="instance" value="'AutoTaskSettingHit'; {{_toggle: '{event}'}}"/>
+        </block>
+    </block>
+"""
 
 
-SAVES = (save('gtxap_login', 'apDLogin ? 1 : 0') + save('gtxap_exit', 'apDExit ? 1 : 0') +
-         save('gtxap_guard', 'apDGuard ? 1 : 0') + save('gtxap_count', 'apDCount'))
+def quantity_rect(x, y, width, height, color):
+    """Decorative line in the same logical pixels as the input."""
+    return f"""<block><style>
+            <position value="absolute"/><left value="{x}px"/><top value="{y}px"/>
+            <width value="{width}px"/><height value="{height}px"/>
+            <backgroundColor value="{color}"/><hitTest value="false"/>
+        </style></block>"""
+
+
+# Match the Armory signal quantity selector. Its web view and the port
+# use different renderers, so draw the outline and signs in Unbound.
+COUNT_KEY = """
+<block className="AutoTaskCountKey">
+    <style><width value="32px"/><height value="32px"/><backgroundColor value="0x01000000"/></style>
+    <bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
+    <bind name="name" value="_name"/>
+    <bind name="style" value="'hitTest'; _enabled"/>
+    <bind name="soundSet" value="_enabled ? 'button_secondary' : ''"/>
+    <bind name="dispatch" value="'click'; _enabled ? _stepEvent : ''; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+    <bind name="alpha" value="_enabled ? 1 : 0.36"/>
+    <block>
+        <styleClass value="$FullsizeAbsolute"/>
+        <style><hitTest value="false"/><backgroundColor value="0xFF9DCCEA"/></style>
+        <bind name="alpha" value="!_enabled ? 0 : mouseDown ? 0.32 : rollOver ? 0.17 : 0"/>
+    </block>
+    <block>
+        <styleClass value="$FullsizeAbsolute"/>
+        <style><hitTest value="false"/></style>
+        <bind name="alpha" value="rollOver &amp;&amp; _enabled ? 1 : 0.65"/>
+""" + ''.join(quantity_rect(*rect, '0xFFD7E7F1') for rect in (
+    (0, 0, 32, 1), (0, 31, 32, 1), (0, 1, 1, 30), (31, 1, 1, 30)
+)) + """
+    </block>
+    """ + quantity_rect(11, 15, 10, 2, '0xFFFFFFFF') + """
+    <block>
+        <styleClass value="$FullsizeAbsolute"/>
+        <style><hitTest value="false"/></style>
+        <bind name="visible" value="_plus"/>
+        """ + quantity_rect(15, 11, 2, 10, '0xFFFFFFFF') + """
+    </block>
+</block>
+"""
+
+
+def count_control():
+    """Single finite Armory-style counter with native digit entry."""
+    control = """
+        <block>
+            <style><width value="132px"/><height value="32px"/><flow value="horizontal"/>
+                <align value="middle"/><backgroundColor value="0x4704111B"/></style>
+            <block>
+                <style><width value="32px"/><height value="32px"/></style>
+                <bind name="instance" value="'AutoTaskCountKey'; {_name: 'btn_pv_decrease', _plus: false, _enabled: Number(pvInput) &gt; 1, _stepEvent: 'pvDecrease'}"/>
+            </block>
+            <block>
+                <style><width value="68px"/><height value="32px"/><overflow value="hidden"/></style>
+                <block className="text_input_stepper" type="native">
+                    <style><position value="absolute"/><top value="-6px"/><left value="0px"/>
+                        <width value="68px"/><height value="42px"/></style>
+                    <params>
+                        <param name="actAsButton" value="true"/>
+                        <param name="maxChars" value="3"/>
+                        <param name="restrict" value="0-9"/>
+                        <param name="enabled" value="true"/>
+                        <param name="maxCheckEnabled" value="true"/>
+                    </params>
+                    <bind name="text" value="pvInput"/>
+                    <bind name="sync" value="'text'; 'change'; 'pvInput'"/>
+                    <bind name="maxValue" value="999"/>
+                    <bind name="ubFocus" value="1; false; true; true"/>
+                    <bind name="name" value="'AutoTaskPlanCountInput'"/>
+                    <bind name="catch" value="'focusIn'; {pvEditing: true}"/>
+                    <bind name="catch" value="'click'; {pvEditing: true}"/>
+                    <bind name="catch" value="'focusOut'; {pvEditing: false}"/>
+                    <bind name="alpha" value="pvEditing ? 1 : 0.01"/>
+                </block>
+                <block>
+                    <styleClass value="$FullsizeAbsolute"/>
+                    <style><hitTest value="false"/><align value="middle"/></style>
+                    <bind name="visible" value="!pvEditing"/>
+                    <block type="text">
+                        <styleClass value="$TextDefault17NM"/>
+                        <style><width value="68px"/><marginLeft value="3px"/><multiline value="false"/><textAlign value="center"/>
+                            <textColor value="0xC8D1DD"/><hitTest value="false"/></style>
+                        <bind name="text" value="'' + pvInput"/>
+                    </block>
+                </block>
+                """ + quantity_rect(0, 0, 68, 1, '0x8AD7E7F1') + """
+                """ + quantity_rect(0, 31, 68, 1, '0x8AD7E7F1') + """
+            </block>
+            <block>
+                <style><width value="32px"/><height value="32px"/></style>
+                <bind name="instance" value="'AutoTaskCountKey'; {_name: 'btn_pv_increase', _plus: true, _enabled: Number(pvInput) &lt; 999, _stepEvent: 'pvIncrease'}"/>
+            </block>
+        </block>
+"""
+    return control
 
 
 def button(label, event, name, focus, enabled='true', margin='16px'):
@@ -125,6 +231,35 @@ def button(label, event, name, focus, enabled='true', margin='16px'):
             "\t\t\t<bind name=\"instance\" value=\"'DefaultButton'; {{_width: '139px', _name: '{n}', _enabled: {en}, "
             "_label: {l}, _dispatch: {ev}, _focusIndex: {f}, _defaultFocused: false}}\"/>\n\t\t</block>\n"
             ).format(m=margin, n=name, en=enabled, l=label, ev=event, f=focus)
+
+
+# Use the same per-ship data and renderer as the native snowflake selection row.
+# Do not instantiate ShipRowSelectableElement itself: it also changes event reward selections.
+def ship_bindings():
+    from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF
+    ships = [(1, SCHLIEFFEN), (2, VON_ZUCKERHOFF)]
+    items = []
+    for slot, ship in ships:
+        items.append(f"""
+    <bind name="primaryEntityDH" value="'apOwn{slot}'; CC.ownShip; {ship}.0"/>
+    <bind name="watchDH" value="'apHas{slot}'; ['apOwn{slot}.ownShip.evUpdateLock']; apOwn{slot} != null &amp;&amp; apOwn{slot}.ownShip != null &amp;&amp; apOwn{slot}.ownShip.isLocked == false"/>
+""")
+    items.append("""
+    <bind name="watch" value="'apHasFleet'; apHas1 || apHas2"/>
+""")
+    return ''.join(items)
+
+
+SETTING_HIT = """
+<block className="AutoTaskSettingHit">
+    <styleClass value="$Fullsize"/>
+    <bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
+    <bind name="soundSet" value="'check_box'"/>
+    <bind name="dispatch" value="'click'; _toggle; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+    <bind name="transition" value="rollOver; 0.11; {alpha: 0.01}; {alpha: 1}"/>
+    <style><backgroundColor value="0x201CA8A2"/></style>
+</block>
+"""
 
 
 WINDOW = """<block className="AutoTaskWindow">
@@ -142,114 +277,7 @@ WINDOW = """<block className="AutoTaskWindow">
 \t<bind name="instance" value="apWindowOpen ? 'AutoTaskModalWindow' : null; apWindowOpen ? {_headerText: '自动任务', _hideDivider: true, _contentElement: 'AutoTaskWindowContent'} : null"/>
 </block>
 <block className="AutoTaskWindowContent">
-""" + PREFS.replace('\t\t', '\t') + """\t<bind name="var" value="{apDLogin: apSection != null &amp;&amp; apSection.gtxap_login == 1, apDExit: apSection != null &amp;&amp; apSection.gtxap_exit == 1, apDGuard: apSection == null || apSection.gtxap_guard != 0, apDCount: apSection != null &amp;&amp; apSection.gtxap_count &gt; 0 ? apSection.gtxap_count : 0}"/>
-\t<bind name="watch" value="'apNextRun'; (apSection != null &amp;&amp; apSection.gtxap_run &gt; 0 ? apSection.gtxap_run : 0) % 1000 + 1"/>
-\t<bind name="watch" value="'apNextHalt'; (apSection != null &amp;&amp; apSection.gtxap_halt &gt; 0 ? apSection.gtxap_halt : 0) % 1000 + 1"/>
-""" + SAVES.format(ev='apSave') + SAVES.format(ev='apStart') + """\t<bind name="action" value="'apStart'; 'setUserPref'; {name: '%(s)s', subName: 'gtxap_run', value: apNextRun}"/>
-\t<bind name="action" value="'apHalt'; 'setUserPref'; {name: '%(s)s', subName: 'gtxap_halt', value: apNextHalt}"/>
-\t<bind name="action" value="'apCommitClose'; 'setUserPref'; {name: '%(s)s', subName: 'gtxap_open', value: 0}"/>
-\t<bind name="dispatch" value="'apSave'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-\t<bind name="dispatch" value="'apStart'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-\t<bind name="dispatch" value="'apHalt'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-\t<bind name="dispatch" value="'apCancel'; 'apClosing'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
-\t<bind name="dispatch" value="'apSave'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-\t<bind name="dispatch" value="'apStart'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-\t<bind name="dispatch" value="'apHalt'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-\t<bind name="dispatch" value="'apCancel'; 'apCommitClose'; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0.35"/>
-\t<bind name="lag" value="'lagAfterAddedToStage'; null; true; 0.4; 'addedToStage'; 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
-\t<style>
-\t\t<width value="472"/>
-\t\t<align value="center"/>
-\t</style>
-\t<block>
-""" % {'s': SECTION} + appear(1.5) + """\t\t<style>
-\t\t\t<width value="100%"/>
-\t\t\t<marginBottom value="18px"/>
-\t\t\t<flow value="horizontal"/>
-\t\t</style>
-\t\t<block type="text">
-\t\t\t<styleClass value="$TextDefault"/>
-\t\t\t<bind name="class" value="'$FontColorStrongBlueish'"/>
-\t\t\t<style><multiline value="false"/></style>
-\t\t\t<bind name="text" value="'当前状态：'"/>
-\t\t</block>
-\t\t<block type="text">
-\t\t\t<styleClass value="$TextDefault"/>
-\t\t\t<bind name="class" value="apRunning ? '$FontColorTurquoise' : '$FontColorWhite'"/>
-\t\t\t<style><multiline value="false"/></style>
-\t\t\t<bind name="text" value="apStatus"/>
-\t\t</block>
-\t</block>
-""" + check_row(2, 'apDLogin', 'apTglLogin', '登录即开启自动任务', '进入港口后自动开始任务，无需再点开始。') \
-    + check_row(2.5, 'apDExit', 'apTglExit', '打完自动退出游戏', '达到设定局数后关闭游戏客户端。') \
-    + check_row(3, 'apDGuard', 'apTglGuard', '前台守护', "任务运行期间保持游戏窗口在前台并持有焦点。局外按 ' + (apData != null &amp;&amp; apData.toggleKey ? apData.toggleKey : 'Insert') + ' 立即停止任务，需重新开始。") \
-    + """\t<block>
-""" + appear(3.5) + """\t\t<style>
-\t\t\t<flow value="horizontal"/>
-\t\t\t<width value="100%"/>
-\t\t\t<height value="40px"/>
-\t\t\t<marginTop value="2px"/>
-\t\t</style>
-\t\t<block type="text">
-\t\t\t<styleClass value="$TextDefault17NM"/>
-\t\t\t<style>
-\t\t\t\t<marginTop value="9px"/>
-\t\t\t\t<multiline value="false"/>
-\t\t\t\t<alpha value="0.9"/>
-\t\t\t</style>
-\t\t\t<bind name="text" value="'一次打多少局'"/>
-\t\t</block>
-\t\t<block>
-\t\t\t<style>
-\t\t\t\t<marginLeft value="12px"/>
-\t\t\t</style>
-\t\t\t<block className="text_input_stepper" type="native">
-\t\t\t\t<style>
-\t\t\t\t\t<width value="120px"/>
-\t\t\t\t</style>
-\t\t\t\t<params>
-\t\t\t\t\t<param name="actAsButton" value="true"/>
-\t\t\t\t\t<param name="maxChars" value="3"/>
-\t\t\t\t\t<param name="restrict" value="0-9"/>
-\t\t\t\t\t<param name="enabled" value="true"/>
-\t\t\t\t\t<param name="maxCheckEnabled" value="true"/>
-\t\t\t\t</params>
-\t\t\t\t<bind name="sync" value="'text'; 'changedWithCorrection'; 'apDCount'"/>
-\t\t\t\t<bind name="maxValue" value="999"/>
-\t\t\t\t<bind name="ubFocus" value="1; false; true; true"/>
-\t\t\t\t<bind name="name" value="'AutoTaskCountInput'"/>
-\t\t\t</block>
-\t\t</block>
-\t</block>
-\t<block type="text">
-""" + appear(3.5) + """\t\t<style>
-\t\t\t<marginTop value="4px"/>
-\t\t\t<marginBottom value="20px"/>
-\t\t\t<width value="440px"/>
-\t\t\t<multiline value="true"/>
-\t\t</style>
-\t\t<styleClass value="$TextDefault13NM"/>
-\t\t<bind name="class" value="'$FontColorStrongBlueish'"/>
-\t\t<bind name="text" value="apDCount &gt; 0 ? '打满 ' + apDCount + ' 局后结束任务；填 0 表示不限局数。' : '当前为不限局数，直到手动停止；填写数字可限定局数。'"/>
-\t</block>
-\t<block>
-""" + appear(3.5) + """\t\t<style>
-\t\t\t<width value="100%"/>
-\t\t\t<marginBottom value="-2px"/>
-\t\t</style>
-""" + DIVIDER + """\t</block>
-\t<block>
-""" + appear(4) + """\t\t<style>
-\t\t\t<marginTop value="16px"/>
-\t\t\t<width value="100%"/>
-\t\t\t<align value="center"/>
-\t\t\t<flow value="horizontal"/>
-\t\t</style>
-""" + button("apRunning ? '停止任务' : '开始任务'", "apRunning ? 'apHalt' : 'apStart'", 'btn_ap_start', 2) \
-    + button("'保存'", "'apSave'", 'btn_ap_save', 3) \
-    + button("'取消'", "'apCancel'", 'btn_ap_cancel', 4, margin='0px') + """\t</block>
-</block>
-"""
+""" + PREFS.replace('\t\t', '\t')
 
 
 def vanilla_block(markup, name):
@@ -269,6 +297,7 @@ def vanilla_block(markup, name):
 
 
 def build(markup):
+    from tools import auto_task_plan_ui as plan
     for name in ('SmallModalWindow', 'CheckBox', 'DefaultButton', 'HorizontalDividerTwoPx'):
         if '<block className="%s"' % name not in markup:
             raise ValueError('client markup lacks ' + name)
@@ -294,7 +323,8 @@ def build(markup):
             '\t' + inner + '\n'
             '\t<block>\n\t\t<style>\n\t\t\t<width value="1280:16,1920:32aw"/>\n\t\t</style>\n\t</block>\n'
             '\t<block>\n\t\t<bind name="instance" value="\'AutoTaskButton\'; {}"/>\n\t</block>\n'
-            '</block>\n' + BUTTON + WINDOW + modal + '\n</ui>\n')
+            '</block>\n' + BUTTON.replace('<bind name="name" value="\'buttonAutoTask\'"/>', '<bind name="name" value="\'buttonAutoTask\'"/>\n\t'+SELECTION) + WINDOW
+            + plan.contents(sys.modules[__name__]) + SETTING_HIT + COUNT_KEY + modal + '\n</ui>\n')
 
 
 def compile_bindings(xml_bytes):

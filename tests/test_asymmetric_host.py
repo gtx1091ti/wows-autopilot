@@ -286,7 +286,9 @@ class AsymmetricPlanTests(unittest.TestCase):
                 stack.enter_context(patch.object(runner.subprocess,'run'))
                 stack.enter_context(patch.object(runner.host,'read',return_value=plan))
                 core=stack.enter_context(patch.object(runner.host,'main'))
+                warm=stack.enter_context(patch.object(runner,'_warm_geometry',return_value=1.2))
                 runner.main(['--execute',*flags])
+                self.assertEqual(warm.call_count,int('--auto-queue' in flags))
                 self.assertEqual('--torpedo-cycle-trial' in core.call_args.args[0],enabled)
 
     def test_formal_installed_fields_cannot_disable_journal_or_map_observations(self):

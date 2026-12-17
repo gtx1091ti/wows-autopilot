@@ -1,5 +1,7 @@
-"""Verify hashes, fallback latching, midships coverage, local edge scope and cross-language parity."""
+"""Verify hashes, non-degrading recovery, midships coverage, local edge scope and cross-language parity."""
+from dataclasses import replace
 from datetime import datetime,timezone
+from wows_autopilot.observation_expiry import ObservationExpired
 import json
 from pathlib import Path
 import subprocess
@@ -26,14 +28,62 @@ class TerrainFieldTests(unittest.TestCase):
     def observe(self,b,frame=None,manifest=None):
         return b.observe(ROOT,self.world,self.frame if frame is None else frame,self.env['report'],self.env['public_map'],
                          self.manifest if manifest is None else manifest)
-    def test_initial_and_midbattle_fallback_remain_latched(self):
+    def test_kernel_warmup_cannot_bind_a_map_and_matches_the_frozen_mask(self):
+        from wows_autopilot.alpha_capsule import warm_readonly_kernel, _gap
         b=TerrainBinding()
-        self.assertEqual(self.observe(b,manifest=[]),'proxy')
-        self.assertEqual(self.observe(b),'proxy')
+        warm_readonly_kernel()
+        compiled=set(_gap.signatures)
+        self.assertTrue(compiled)
+        self.assertEqual(b.source,'unbound')
+        self.assertIsNone(b.field_id)
+        self.assertEqual(self.observe(b,manifest=[]),'unavailable')
+        self.assertEqual(self.observe(b),'field')
+        self.assertFalse(b.mask.flags.writeable)
+        self.assertEqual(set(_gap.signatures),compiled)
+
+    def test_missing_digest_or_changed_session_never_enables_an_approximate_route(self):
+        b=TerrainBinding()
+        self.assertEqual(self.observe(b,manifest=[]),'unavailable')
+        self.assertIsNone(b.field)
+        self.assertEqual(self.observe(b),'field')
+        identity,geometry=b.identity,b.field
+        self.assertEqual(self.observe(b,dict(self.frame,session='another')),'unavailable')
+        self.assertFalse(b.match_worker(dict(source='field',sequence=b.last_seq,field_id=b.field_id),b.last_seq))
+        self.assertEqual(self.observe(b),'field')
+        self.assertEqual(b.identity,identity)
+        self.assertIs(b.field,geometry)
+
+    def test_late_or_old_frames_do_not_change_the_verified_field(self):
         b=TerrainBinding()
         self.assertEqual(self.observe(b),'field')
-        self.assertEqual(self.observe(b,dict(self.frame,session='another')),'proxy')
-        self.assertEqual(self.observe(b),'proxy')
+        before=(b.last_seq,b.field_id,b.identity)
+        for stale in [replace(self.world,age_seconds=.795),replace(self.world,age_seconds=-.001),
+                      replace(self.world,sequence=self.world.sequence-1)]:
+            with self.assertRaises(ObservationExpired):b.recheck(stale,self.frame)
+            with self.assertRaises(ObservationExpired):
+                b.observe(ROOT,stale,self.frame,self.env['report'],self.env['public_map'],self.manifest)
+            self.assertEqual((b.last_seq,b.field_id,b.identity),before)
+            self.assertEqual(b.source,'field')
+        self.assertEqual(self.observe(b),'field')
+
+    def test_verified_js_field_survives_a_bad_frame_without_reverting_to_circles(self):
+        b=TerrainBinding();self.assertEqual(self.observe(b),'field')
+        with TemporaryDirectory() as folder:
+            descriptor=dict(source='field',**export_worker_field(folder,b))
+            script=(
+                "const {BattleTerrainBinding}=require('./wows_autopilot/terrain_field.js');"
+                "const assert=require('node:assert/strict');"
+                "const {dir,b}=JSON.parse(require('fs').readFileSync(0,'utf8'));"
+                "const a=new BattleTerrainBinding();"
+                "assert.throws(()=>a.observe(dir,'rio',408,{source:'proxy'}));"
+                "assert.equal(a.observe(dir,'rio',410,b),'field');const actual=a.field;"
+                "for(const [n,x] of [[411,null],[409,b],[412,{...b,sha256:'0'.repeat(64)}]])"
+                "{assert.throws(()=>a.observe(dir,'rio',n,x));assert.equal(a.field,actual);}"
+                "assert.equal(a.observe(dir,'rio',413,b),'field');assert.equal(a.field,actual);"
+                "assert.equal(a.receipt().sequence,413);"
+            )
+            subprocess.run(['node','-e',script],input=json.dumps(dict(dir=folder,b=descriptor)),
+                           cwd=STAGE_ROOT,text=True,capture_output=True,check=True)
     def test_verified_worker_and_python_sweeps_match_on_real_map(self):
         b=TerrainBinding();self.assertEqual(self.observe(b),'field')
         p=np.array([[0.,0.,359.],[.02,.05,1.],[3.,-4.,130.],[20.99,20.99,15.]])
@@ -49,13 +99,15 @@ class TerrainFieldTests(unittest.TestCase):
             packed=Path(tmp)/(descriptor['sha256']+'.bin')
             with packed.open('r+b') as f:f.write(b'0000')
             self.assertNotEqual(run().returncode,0)
-    def test_worker_failure_discards_current_order_and_latches_proxy(self):
+    def test_wrong_worker_result_cannot_authorize_this_or_the_next_frame(self):
         b=TerrainBinding();self.assertEqual(self.observe(b),'field')
         seq=self.world.sequence
         self.assertTrue(b.match_worker(dict(sequence=seq,field_id=b.field_id,source='field'),seq))
         self.assertFalse(b.match_worker(dict(sequence=seq-1,field_id=b.field_id,source='field'),seq))
-        self.assertEqual(self.observe(b),'proxy')
+        self.assertFalse(b.match_worker(dict(sequence=seq,source='proxy'),seq))
         self.assertFalse(b.match_worker(dict(sequence=seq,source='field'),seq))
+        self.assertEqual(self.observe(b),'field')
+        self.assertTrue(b.match_worker(dict(sequence=seq,field_id=b.field_id,source='field'),seq))
     def test_same_island_protrusion_is_a_new_boundary(self):
         mask=np.zeros((100,100),bool);mask[:45,10:90]=True;mask[45:55,65:68]=True
         r=dict(x=0.,y=0.,width=1.,height=1.)
@@ -77,9 +129,9 @@ class TerrainFieldTests(unittest.TestCase):
         self.assertEqual(b.occupied.initial,frozenset())
         b.contact((0,0,0),1.5,obstructed=False,confirmed=False)
         self.assertIsNone(b.occupied)
-        b.use_proxy('fixture')
+        b.reject('fixture')
         self.assertFalse(b.match_worker(dict(source='proxy',sequence=2),3))
-        self.assertTrue(b.match_worker(dict(source='proxy',sequence=3),3))
+        self.assertFalse(b.match_worker(dict(source='proxy',sequence=3),3))
     def test_midships_one_pixel_is_detected_between_clear_tips(self):
         r=dict(x=0.,y=0.,width=1.,height=1.)
         m=np.zeros((100,100),bool);m[50,50]=True

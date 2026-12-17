@@ -121,13 +121,17 @@ class CombatRuntime:
         self.fire_mode=fire_mode
         arena=getattr(controller,'arena',None)
         declared_arena=dict(arena,source=arena.get('source','caller_supplied_arena_dimensions')) if isinstance(arena,dict) else None
-        self.clock=clock;self.worker=TacticalWorker(controller);self.builder=WorldBuilder(map_dimensions=declared_arena,
+        self.clock=clock;self.worker=TacticalWorker(controller,clock);self.builder=WorldBuilder(map_dimensions=declared_arena,
             static_maps=load_default_static_maps())
         self.exchange=ProjectionExchange(capture_id);self.owner=None;self.closed=False
         self.world=self.frame=self.decision=None;self.identity=None;self.submitted_identity=None
         self.anchor_game=self.anchor_mono=None;self.context=None;self.target_context=None;self.mode=None
         self.lock=None;self.events=[];self.accepted_decisions=0;self.discarded_decisions=0;self.projections=0
         self.viewport_discarded_jobs=0
+        self.frame_timing={}
+        self._late_identity=None
+        self._missed_orders=0
+        self._stage='observation'
         self.reload_view=reload_view_cycle if reload_view_cycle is not None else getattr(acquisition,'reload_cycle',None)
         self.reload_unit_validation=reload_unit_validation
         self.controller.reload_unit_validation=reload_unit_validation
@@ -183,6 +187,30 @@ class CombatRuntime:
         if self.owner is None:self.owner=identity
         if identity!=self.owner:raise RuntimeError('combat runtime called from another input thread')
 
+    def _source_age(self):
+        if self.world is None or self.anchor_mono is None:return 0.
+        return self.anchor_game-self.world.game_clock+self.clock()-self.anchor_mono
+
+    def _current_sample(self,stage):
+        """An execution stall may consume a sample after the host's initial age check."""
+        self._stage=stage
+        if self.training_gate is None:return True
+        if self._late_identity==self.identity:return False
+        cutoff=getattr(self.training_gate.scope,'max_source_age',.75)
+        age=self._source_age()
+        if 0<=age<=cutoff:return True
+        self._late_identity=self.identity
+        self.frame_timing.update(expired_stage=stage,age_ms=round(age*1000,2))
+        raise ObservationExpired('latest source expired before '+stage)
+
+    def _missed_plan(self,reason,sequence):
+        self.discarded_decisions+=1
+        self._missed_orders+=1
+        timing=getattr(self.worker,'last_timing',None) or {}
+        self.events.append(dict(kind='tactical_result_expired',reason=reason,source_frame=sequence,
+            observed_frame=self.world.sequence,consecutive=self._missed_orders,
+            timing=timing if timing.get('source_frame')==sequence else None))
+
     def step(self,frame,projection_packet,io,*,now_utc=None):
         try:
             return self._step(frame,projection_packet,io,now_utc=now_utc)
@@ -201,7 +229,8 @@ class CombatRuntime:
             self.actor.pause_for_order_refresh()
             self.acquisition.trajectory.halt();self.acquisition.route=None
             self.exchange.pending=None;self._waiting_for_new_lease=True
-            self.events.append({'kind':'waiting_for_fresh_order','reason':str(error),'source_frame':self.world.sequence if self.world else None})
+            self.events.append(dict(kind='waiting_for_fresh_order',reason=str(error),stage=self._stage,
+                source_frame=self.world.sequence if self.world else None,age_ms=round(self._source_age()*1000,2)))
         except Exception as error:
             # User ruling (feedback.md 33): the model must be able to take over any mid-battle state, so one failed
             # decision or input only discards that decision. Exit only for operator stop, a closed runtime or
@@ -307,6 +336,8 @@ class CombatRuntime:
                 if self.context is None:self.context=identity[:2]
                 if identity[:2]!=self.context:raise ValueError('runtime battle changed')
                 self.world,self.frame,self.identity=world,frame,identity
+                self._stage='observation'
+                self.frame_timing=dict(source_frame=world.sequence,received_ms=round(world.age_seconds*1000,2))
                 self.anchor_mono=self.clock();self.anchor_game=world.game_clock+world.age_seconds
                 own=next((s for s in world.ships if s.own and s.entity_id==world.own_id),None)
                 if self.input_handoff is None and own is not None and (own.alive is False or own.hp==0):
@@ -346,6 +377,7 @@ class CombatRuntime:
                 self.events.append({'kind':'full_observation_wait','source_frame':self.world.sequence})
             return
         if now_game<self.world.game_clock:raise ValueError('future runtime observation')
+        if not self._current_sample('observation'):return
         if new_frame:
             self.observe_own_motion(self.world)
             if getattr(self.controller,'independent_controls',False):
@@ -387,10 +419,19 @@ class CombatRuntime:
             self.actor.reload_placement_window=bool(self.reload_status.get('phase')=='scope_preaim' and
                 isinstance(self.reload_status.get('remaining_seconds'),(int,float)) and
                 0<self.reload_status['remaining_seconds']<=.8)
+        self._stage='decision'
         try:
             result=self.worker.poll()
+        except ObservationExpired:
+            # The job may belong to an older observation than the frame polling it.
+            # Drop only that result, then submit the latest frame in this same pass.
+            timing=getattr(self.worker,'last_timing',None) or {}
+            self._missed_plan('planning_source_expired',timing.get('source_frame'))
+            result=None
         except TimeoutError as error:
-            self.events.append({'kind':'tactical_worker_timeout','source_frame':self.world.sequence,'reason':str(error)})
+            timing=getattr(self.worker,'last_timing',None) or {}
+            self.events.append(dict(kind='tactical_worker_timeout',source_frame=timing.get('source_frame',self.world.sequence),
+                observed_frame=self.world.sequence,reason=str(error),timing=timing))
             result=None
         if self.worker.future is None and self._pending_map_proof is not None:
             self.controller.builder.accept_map_projection_calibration(self._pending_map_proof)
@@ -404,11 +445,13 @@ class CombatRuntime:
             obsolete=(world.sequence<=self._discard_through_sequence or
                       proposal is not None and proposal.get('sourceSequence',world.sequence)<=self._discard_through_sequence)
             if obsolete or not 0<=now_game-world.game_clock<=1.5 or proposal_expired:
-                self.discarded_decisions+=1
-                self.events.append({'kind':'tactical_result_expired','source_frame':world.sequence})
+                self._missed_plan('superseded' if obsolete else 'proposal_expired' if proposal_expired
+                                  else 'observation_expired',world.sequence)
             else:
                 if self.training_gate is not None:self.training_gate.accept(result)
-                self.decision=result;self.accepted_decisions+=1
+                self._stage='execution'
+                self.decision=result;self.accepted_decisions+=1;self._missed_orders=0
+                self.frame_timing['planner']=getattr(self.worker,'last_timing',None)
                 # No prepare task is running now. Execute uses fresh control and
                 # screen data before the next worker task may be submitted.
                 action=None
@@ -436,11 +479,18 @@ class CombatRuntime:
                     self.events.append({'kind':'helm_held_for_torpedo_mode','source_frame':world.sequence})
                 consumed=getattr(self.controller,'executed_frame',None)==self.identity
                 if (self.allow_navigation or self.allow_auxiliary) and (not consumed or getattr(self.controller,'independent_controls',False)):
-                    action=self.controller.execute(result,io,self.clock(),
-                        current_world=replace(self.world,age_seconds=now_game-self.world.game_clock),current_frame=self.frame,
-                        allow_navigation=navigation_allowed_now,allow_auxiliary=self.allow_auxiliary,
-                        resource_only='navigation' if self.helm_only else 'non_view' if slot_pending else None,
-                        allow_secondary_lock=not slot_pending and self._secondary_budget_available() and self._secondary_click_ready())
+                    execution_started=self.clock()
+                    try:
+                        action=self.controller.execute(result,io,execution_started,
+                            current_world=replace(self.world,age_seconds=now_game-self.world.game_clock),current_frame=self.frame,
+                            allow_navigation=navigation_allowed_now,allow_auxiliary=self.allow_auxiliary,
+                            resource_only='navigation' if self.helm_only else 'non_view' if slot_pending else None,
+                            allow_secondary_lock=not slot_pending and self._secondary_budget_available() and self._secondary_click_ready())
+                    finally:
+                        self.frame_timing.update(execution_ms=round(1000*(self.clock()-execution_started),2),
+                                                 resources_ms=dict(result.get('execution_resource_ms',{})))
+                        CombatRuntime._record_helm_expiry(self,result,'execution')
+                    if not self._current_sample('after_execution'):return
                 # The helm and consumables can consume time or invalidate this lease.
                 # Recheck the clock and ownership after their inputs have completed.
                 if self.slot_trial is not None and self.training_gate.current(result):
@@ -482,18 +532,23 @@ class CombatRuntime:
                 cycle.tick_camera(io,self.frame,now_game)
             else:
                 cycle.camera.halt()
+        now_game=self.anchor_game+self.clock()-self.anchor_mono
         yielding=False if slot_busy else self._secondary_priority_step(io,now_game,new_frame)
         if result is None and not yielding and self.worker.future is None and not self._waiting_for_new_lease:
             if new_frame or (getattr(self.controller,'independent_controls',False)
                     and self.controller.feedback.take_interval_wakeup(self.world.sequence,self.clock())):
-                self._continue_navigation_after_ack(io,now_game)
+                self._continue_navigation_after_ack(io,self.anchor_game+self.clock()-self.anchor_mono)
         if self.worker.future is None and self.submitted_identity!=self.identity:
+            if not self._current_sample('submission'):return
+            self.frame_timing['submission_age_ms']=round(1000*self._source_age(),2)
             feedback=next(({'target':str(shot['target_id']),'at':shot['input_game_clock']}
                 for shot in reversed(self.actor.shots) if shot.get('input_inserted') and shot.get('reload_transition_verified')
                 and tuple(shot['context'])==self.context),None)
             options={'execution_feedback':feedback} if feedback is not None else {}
             if self.worker.submit(self.frame,self.clock(),now_utc,self._motion_sample,**options):self.submitted_identity=self.identity
         if self.helm_only or self.decision is None or yielding or slot_busy:return
+        if not self._current_sample('camera'):return
+        now_game=self.anchor_game+self.clock()-self.anchor_mono
         decision=self.decision;report=decision.get('weapon_preparation') or {};view=report.get('view_task')
         if self.training_gate is not None and not self.training_gate.current(decision):
             if not self._waiting_for_new_lease:
@@ -815,6 +870,12 @@ class CombatRuntime:
             if getattr(self,'torpedo_cycle',None) is not None:
                 self.torpedo_cycle=TrainingTorpedoCycle()
 
+    def _record_helm_expiry(self,decision,stage):
+        proof=decision.get('navigation',{}).pop('unsent_check',None)
+        if proof is not None:
+            self.events.append(dict(kind='navigation_check_expired',stage=stage,
+                source_frame=proof['source_frame'],timing=proof,reason='no_axis_authorized'))
+
     def _continue_navigation_after_ack(self,io,now_game):
         """Use a fresh ACK to advance the still-current order before starting the next planning task."""
         decision=self.decision
@@ -838,9 +899,17 @@ class CombatRuntime:
         def picture(world):
             return {(ship.entity_id,ship.alive,ship.hp if ship.own else None) for ship in world.ships}
         if previous.collision_warning_level!=self.world.collision_warning_level or picture(previous)!=picture(self.world):return
-        action=self.controller.execute(decision,io,self.clock(),
-            current_world=replace(self.world,age_seconds=now_game-self.world.game_clock),current_frame=self.frame,
-            allow_navigation=True,allow_auxiliary=False,allow_secondary_lock=False,navigation_only=True)
+        started=self.clock()
+        self._stage='ack_navigation'
+        try:
+            action=self.controller.execute(decision,io,started,
+                current_world=replace(self.world,age_seconds=now_game-self.world.game_clock),current_frame=self.frame,
+                allow_navigation=True,allow_auxiliary=False,allow_secondary_lock=False,navigation_only=True)
+        finally:
+            if hasattr(self,'frame_timing'):
+                self.frame_timing.update(ack_review_ms=round(1000*(self.clock()-started),2),
+                    ack_start_age_ms=round(1000*(now_game-self.world.game_clock),2))
+            CombatRuntime._record_helm_expiry(self,decision,'ack_navigation')
         if action:self.events.append({'kind':'acknowledged_navigation_step','source_frame':self.world.sequence,
                                       'order_frame':previous.sequence,'input':action})
 

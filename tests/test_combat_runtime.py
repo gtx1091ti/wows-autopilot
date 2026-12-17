@@ -148,6 +148,62 @@ class CombatRuntimeTests(unittest.TestCase):
         f['components']['visible_entities']['7']={'screenPosition':{'behindCamera':False,'position':{'x':960,'y':400}}}
         return f,utc
 
+    def test_rio_execution_consuming_780ms_never_resubmits_the_old_frame(self):
+        from datetime import timedelta
+        from unittest.mock import Mock
+        from wows_autopilot.training_execution import ScopedTrainingInput
+        clock=[10.]
+        def delay(*args,**kwargs):
+            clock[0]+=.780
+        c=Controller()
+        c.execute=delay
+        c.main_executor.pause_for_order_refresh=Mock()
+        c.training_gate=Mock(scope=NS(allowed_actions={'navigation'},max_source_age=.75))
+        io=ScopedTrainingInput(c.training_gate,Input())
+        rt=CombatRuntime(c,Acquisition(),'runtime-test',lambda _:None,lambda _:None,
+                         clock=lambda:clock[0],allow_navigation=True)
+        self.addCleanup(rt.close,io)
+        rt.worker.close()
+        submitted=[]
+        def done():
+            return {'world':rt.world,'focus_id':None,'navigation':{},'weapon_preparation':{}}
+        rt.worker=NS(future=None,poll=done,close=lambda:None,last_timing={'source_frame':410},
+                     submit=lambda f,*a,**kw:submitted.append(f['sequence']) or True)
+        f,stamp=self.frame(411)
+        rt.step(f,None,io,now_utc=stamp+timedelta(milliseconds=15))
+        self.assertEqual(rt.frame_timing['expired_stage'],'after_execution')
+        self.assertAlmostEqual(rt.frame_timing['age_ms'],795,delta=.1)
+        self.assertAlmostEqual(rt.frame_timing['execution_ms'],780,delta=.1)
+        self.assertEqual(rt.accepted_decisions,1)
+        rt.worker.poll=lambda:None
+        rt.step(f,None,io,now_utc=stamp+timedelta(milliseconds=800))
+        self.assertEqual(submitted,[])
+        c.main_executor.pause_for_order_refresh.assert_called_once()
+        fresh,utc=self.frame(412)
+        rt.step(fresh,None,io,now_utc=utc+timedelta(milliseconds=307))
+        self.assertEqual(submitted,[412])
+        self.assertEqual(rt.recovered_errors,0)
+        self.assertEqual(rt.frame_timing['source_frame'],412)
+
+    def test_expired_planning_input_does_not_discard_the_polling_frame(self):
+        from wows_autopilot.observation_expiry import ObservationExpired
+        c=Controller();io=Input();submitted=[]
+        rt=CombatRuntime(c,Acquisition(),'runtime-test',lambda _:None,lambda _:None)
+        self.addCleanup(rt.close,io)
+        rt.worker.close()
+        def late():
+            raise ObservationExpired('planning input already expired')
+        rt.worker=NS(future=None,poll=late,close=lambda:None,
+                     last_timing={'source_frame':411,'planning_ms':1.25},
+                     submit=lambda f,*a,**kw:submitted.append(f['sequence']) or True)
+        f,utc=self.frame(412);rt.step(f,None,io,now_utc=utc)
+        self.assertEqual(submitted,[412])
+        self.assertEqual((rt.recovered_errors,rt.discarded_decisions),(0,1))
+        gap,=[e for e in rt.events if e['kind']=='tactical_result_expired']
+        self.assertEqual((gap['source_frame'],gap['observed_frame'],gap['consecutive']),(411,412,1))
+        self.assertEqual(gap['timing']['planning_ms'],1.25)
+        self.assertFalse(c.executed_threads)
+
     def test_one_unverified_sample_invalidates_input_without_zoom_reset(self):
         from unittest.mock import Mock
         c=Controller()

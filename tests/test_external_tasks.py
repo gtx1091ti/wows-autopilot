@@ -70,6 +70,13 @@ class ExternalTasks(unittest.TestCase):
             constants=NS(UiComponents=NS()),dataHub=self.hub,events=NS(),
             callbacks=NS(perTick=lambda fn:1)))['instance']
 
+    def test_saved_unlimited_count_migrates_to_one_without_issuing_a_start(self):
+        mod = self.load()
+        for saved, expected in ((0, 1), (1, 1), (999, 999)):
+            state = dict(schema=1, count=saved, guard=True, login_start=False, exit_when_done=False)
+            (self.folder/'external-task.json').write_text(json.dumps(state), encoding='utf8')
+            self.assertEqual(mod.external_prefs(), (False, False, True, expected, 0, 0))
+
     def test_external_commands_use_current_session_once_and_never_require_gui(self):
         mod=self.load()
         def update(action,**extra):

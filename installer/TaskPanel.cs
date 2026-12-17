@@ -12,6 +12,7 @@ internal sealed class TaskPanel : Form {
     readonly Label mode, status;
     readonly Button toggle, save, start, stop;
     readonly NumericUpDown count;
+    readonly ComboBox ship;
     readonly CheckBox login, guard, exit;
     readonly Timer timer = new Timer {Interval=800};
     bool external;
@@ -52,7 +53,7 @@ internal sealed class TaskPanel : Form {
         external=IsExternal(game);
         Text="WoWS Autopilot  ·  任务控制";
         Font=new Font("Microsoft YaHei UI",10);
-        ClientSize=new Size(536,368);
+        ClientSize=new Size(536,410);
         BackColor=Color.FromArgb(244,248,250);
         FormBorderStyle=FormBorderStyle.FixedDialog;
         StartPosition=FormStartPosition.CenterParent;
@@ -63,18 +64,23 @@ internal sealed class TaskPanel : Form {
         toggle=Put(new Button(),330,14,180,37);
         Put(new Label{Text="切换入口前请退出游戏。局外模式不注册港口按钮，仍需状态模组。",
             ForeColor=Color.SlateGray},24,62,488,46);
-        Put(new Label{Text="局数（0 为不限）"},24,115,162,30);
-        count=Put(new NumericUpDown{Minimum=0,Maximum=999,Value=1},190,111,97,32);
+        Put(new Label{Text="值守局数"},24,115,162,30);
+        count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},190,111,97,32);
         guard=Put(new CheckBox{Text="保持游戏前台",Checked=true},326,110,180,30);
         login=Put(new CheckBox{Text="登录游戏后自动开始"},24,154,254,30);
         exit=Put(new CheckBox{Text="完成后退出游戏"},326,154,180,30);
-        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},24,208,480,69);
-        save=Put(new Button{Text="保存设置"},24,299,145,42);
-        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},193,299,149,42);
-        stop=Put(new Button{Text="停止任务"},365,299,145,42);
+        Put(new Label{Text="出战舰船"},24,201,150,28);
+        ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},190,196,310,32);
+        ship.Items.AddRange(new object[]{"自动选择","施里芬","冯·祖克霍夫"});
+        ship.SelectedIndex=0;
+        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},24,247,480,69);
+        save=Put(new Button{Text="保存设置"},24,341,145,42);
+        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},193,341,149,42);
+        stop=Put(new Button{Text="停止任务"},365,341,145,42);
         if(File.Exists(config)){
             var s=Read(config);
-            count.Value=Convert.ToInt32(s["count"]); guard.Checked=(bool)s["guard"];
+            if(s.ContainsKey("ship_choice"))ship.SelectedIndex=Convert.ToInt32(s["ship_choice"]);
+            count.Value=Math.Max(1,Convert.ToInt32(s["count"])); guard.Checked=(bool)s["guard"];
             login.Checked=(bool)s["login_start"];exit.Checked=(bool)s["exit_when_done"];
         }
         toggle.Click+=(s,e)=>ChangeMode();
@@ -112,7 +118,7 @@ internal sealed class TaskPanel : Form {
     void RefreshState() {
         mode.Text=external?"当前入口    局外控制":"当前入口    游戏内控制";
         toggle.Text=external?"切换到游戏内":"切换到局外";
-        count.Enabled=guard.Enabled=login.Enabled=exit.Enabled=save.Enabled=external;
+        ship.Enabled=count.Enabled=guard.Enabled=login.Enabled=exit.Enabled=save.Enabled=external;
         start.Enabled=stop.Enabled=false;
         if(!external){status.Text="当前通过港口的「自动任务」设置。两种入口的设置独立保存。";return;}
         try{
@@ -151,7 +157,7 @@ internal sealed class TaskPanel : Form {
                     throw new InvalidOperationException("请在任务空闲、游戏位于港口时开始");
                 session=(string)state["session"];seq=(int)state["battle_seq"];
             }
-            Store(config,new {schema=1,count=(int)count.Value,guard=guard.Checked,
+            Store(config,new {schema=1,ship_choice=ship.SelectedIndex,count=(int)count.Value,guard=guard.Checked,
                 login_start=login.Checked,exit_when_done=exit.Checked,action,session,battle_seq=seq,at=Now()});
             if(action=="start"){
                 var owner=Owner;Close();

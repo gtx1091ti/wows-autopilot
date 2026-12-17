@@ -214,7 +214,7 @@ class TaskHotkeyTests(unittest.TestCase):
                     self.poll()
                     self.poll(0x2D)
                     self.assertEqual(d.task['completed'],0)
-                    self.assertEqual(d.task['count'],limit)
+                    self.assertEqual(d.task['count'],max(1,limit))
                     self.assertTrue(d.task['stop_after_battle'])
                     self.assertTrue(settings['exit_when_done'])
                     self.state['in_battle']=completion=='own_ship_destroyed'
@@ -232,6 +232,7 @@ class TaskHotkeyTests(unittest.TestCase):
     def test_short_press_in_child_report_alone_also_stops_at_end(self):
         d=self.daemon
         d.start_task(dict(count=0),'window')
+        self.assertEqual(d.task['count'],1)
         d.child_kind='take_over'
         d.battle_key=('g',3)
         self.finish_child('own_ship_destroyed',source='hotkey')

@@ -11,6 +11,16 @@ from tools import run_director_training as host
 from wows_autopilot.queue_return import QueueReturned
 
 
+def _warm_geometry():
+    # Compilation needs no capture, no simulated pose and no game input. It
+    # overlaps the separate port worker rather than consuming the first lease.
+    from time import perf_counter
+    start=perf_counter()
+    from wows_autopilot.alpha_capsule import warm_readonly_kernel
+    warm_readonly_kernel()
+    return round((perf_counter()-start)*1000,2)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--execute',action='store_true')
@@ -43,15 +53,26 @@ def main(argv=None):
         staged_id=host.read(staged_path).get('capture_id')
         try:
             if args.auto_queue:
-                vision_python=ROOT/'.venv/Scripts/python.exe'
-                try:
-                    subprocess.run([str(vision_python),'-X','utf8','-X','faulthandler','-u',
-                                    str(ROOT/'tools/queue_asymmetric_port.py'),staged_id,'--source',str(host.SOURCE)],
-                                   check=True,stdout=sys.stderr,stderr=subprocess.STDOUT,
-                                   creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-                except subprocess.CalledProcessError as exc:
-                    print(f'port worker exit: {exc.returncode} (0x{exc.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
-                    raise
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=1,thread_name_prefix='shore-kernel') as pool:
+                    warm=pool.submit(_warm_geometry)
+                    vision_python=ROOT/'.venv/Scripts/python.exe'
+                    try:
+                        subprocess.run([str(vision_python),'-X','utf8','-X','faulthandler','-u',
+                                        str(ROOT/'tools/queue_asymmetric_port.py'),staged_id,'--source',str(host.SOURCE)],
+                                       check=True,stdout=sys.stderr,stderr=subprocess.STDOUT,
+                                       creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                    except subprocess.CalledProcessError as exc:
+                        print(f'port worker exit: {exc.returncode} (0x{exc.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
+                        raise
+                    try:
+                        elapsed=warm.result()
+                    except Exception as exc:
+                        # This job holds no map. The normal bound geometry
+                        # constructor still has to succeed before steering.
+                        print('Shore kernel precompile failed',type(exc).__name__,str(exc),file=sys.stderr,flush=True)
+                    else:
+                        print(json.dumps({'shore_kernel_warm_ms':elapsed}),flush=True)
             bound=await_binding(staged_path,args.queue_wait_seconds)
         except QueueReturned as returned:
             # A return is terminal even if cleanup fails. Never turn it into

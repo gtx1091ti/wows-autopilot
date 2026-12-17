@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock,patch
+from tests.menu_transport import deliver_menu_press
 
 from tools.queue_asymmetric_port import process_port
 from tools.queue_asymmetric_port import classify
@@ -53,8 +54,8 @@ class PreparePortTests(unittest.TestCase):
         self.publish()
         clicked=[]
         pending=[]
-        def click(point,before_press):
-            before_press()
+        def click(point,**checks):
+            deliver_menu_press(point,**checks)
             clicked.append(point)
             pending.append(point)
         def advance(_):
@@ -227,7 +228,7 @@ class PreparePortTests(unittest.TestCase):
             else:self.publish(False)
         io=Mock()
         io.key_pulse.side_effect=key
-        io.click.side_effect=lambda point,before_press:(before_press(),events.append(point))
+        io.click.side_effect=lambda point,**checks:(deliver_menu_press(point,**checks),events.append(point))
         with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
             process_port('capture',self.root/'attempt.json',io,Mock(),Mock(),self.visual,flow=self.flow,
                          staged_return=True,header=self.head)

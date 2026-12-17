@@ -183,6 +183,16 @@ def inspect_port(snapshot, *, session, now, build):
         return outcome('unknown', 'no_unique_selection')
     if type(info['ship_id']) is not int or type(info['mode_id']) is not int:
         return outcome('unknown', 'ids_unreadable')
+    # Reward dismissal has no matchmaking precondition. Never let a
+    # covered ship/mode prevent the window from being dismissed.
+    if top in ('ModalWindowAlmanacs','ModalWindowDailyRewardsSplashScreen'):
+        if (info['ship_id']<=0 or info.get('active_ship')!=info['ship_id']
+                or _one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is not False
+                or not isinstance(fields.get('webBrowserGlobalState'),dict)
+                or (fields['webBrowserGlobalState'].get('state')!='empty'
+                    and _one(fields,'webBrowserGlobalState').get('browserHasControl') is not False)):
+            return outcome('review','unconfirmed_window')
+        return outcome('daily_rewards','rewards_cover_port')
     if not supported_ship(info['ship_id']) or info['mode_id'] != 4266503088 or mode.get('type') != 'EventBattle':
         return outcome('other_selection', 'unmatched_observed_pair')
     if type(reasons) is not int or reasons < 0 or type(mode.get('status')) is not int:
@@ -197,8 +207,6 @@ def inspect_port(snapshot, *, session, now, build):
     if visible_results:
         info['selection_ready']=True
         return outcome('results','visible_results')
-    if top == 'ModalWindowAlmanacs':
-        return outcome('daily_rewards', 'rewards_cover_port')
     if top != 'ChatNotificationsPanel':
         return outcome('review', 'unconfirmed_window')
     return outcome('port_candidate', 'matches_observed_port_requires_independent_confirmation')
@@ -323,10 +331,25 @@ class PortReturnReceipt:
                 or disconnect_since(snapshot,self.before['seq'])):
             self.result='context_changed'
             return self.result
-        if row['phase'] in ('offline','battle','other_selection') or row['reason']=='selection_sources_disagree':
+        if (self.origin=='daily_rewards' and self.before['top']=='ModalWindowDailyRewardsSplashScreen'
+                and row.get('top')=='ModalWindowAlmanacs' and row['phase']=='daily_rewards'
+                and row.get('active_ship')==self.before['active_ship'] and row.get('mode_id')==self.before['mode_id']
+                and row['change_seq']>self.before['seq'] and snapshot['changes'][-1]['at']>=self.issued_at
+                and (verified_routes(snapshot,port=True) or verified_routes(snapshot,port=False))):
+            self.result='reward_page_changed'
+            return self.result
+        dock_after_daily=(self.origin=='daily_rewards' and row.get('top')=='ChatNotificationsPanel'
+                          and row['phase'] in ('other_selection','port_candidate','review')
+                          and row['reason'] in ('unmatched_observed_pair','matches_observed_port_requires_independent_confirmation','availability_differs')
+                          and row.get('ship_id')==self.before.get('ship_id')==row.get('active_ship')
+                          and row.get('mode_id')==self.before.get('mode_id'))
+        if (self.origin=='daily_rewards' and row['phase']=='port_candidate' and not dock_after_daily):
             self.result='context_changed'
             return self.result
-        if (row['phase']!='port_candidate' or 'active_ship' not in row
+        if (not dock_after_daily and row['phase'] in ('offline','battle','other_selection')) or row['reason']=='selection_sources_disagree':
+            self.result='context_changed'
+            return self.result
+        if ((row['phase']!='port_candidate' and not dock_after_daily) or 'active_ship' not in row
                 or (self.require_routes and not verified_routes(snapshot,port=True))
                 or row['change_seq']<=self.before['seq']
                 or snapshot['changes'][-1]['at']<self.issued_at):

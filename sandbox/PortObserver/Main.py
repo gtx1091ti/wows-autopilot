@@ -82,6 +82,39 @@ def port_routes(hub, cc):
         return {'state': 'unavailable'}
 
 
+def port_inventory(hub, cc):
+    # Read only the two supported identities and the mode descriptors.
+    out = {}
+    try:
+        entities = hub.getEntityCollections('ownShip')
+        if entities is not None and 0 < len(entities) <= 4096:
+            ships = []
+            for entity in entities:
+                ship = entity[cc.ship].id
+                if ship in (4074714928, 3319740208):
+                    ships.append(dict(id=ship, locked=scalar(entity[cc.ownShip].isLocked)))
+            out['ships'] = ships
+    except Exception:
+        pass
+    try:
+        entities = hub.getEntityCollections('battleType')
+        if entities is not None and 0 < len(entities) <= 32:
+            modes = []
+            for entity in entities:
+                part = entity[cc.battleType]
+                mode = extract(part, ('type','battleTypeGameParamId','status'))
+                if mode.get('type') == 'EventBattle':
+                    try:
+                        mode['event'] = scalar(entity[cc.eventBattleState].name)
+                    except Exception:
+                        pass
+                modes.append(mode)
+            out['modes'] = modes
+    except Exception:
+        pass
+    return out
+
+
 def sample(hub, cc, terminal=False):
     out = {}
     # DefaultDock/ResultsScreen branch on division, the spectator dialog on
@@ -95,6 +128,7 @@ def sample(hub, cc, terminal=False):
         out[name] = 'unknown'
     if not terminal:
         out['port_routes'] = port_routes(hub, cc)
+        out['inventory'] = port_inventory(hub, cc)
         # A positive preparing flag vetoes interpreting a route change as a
         # return to dock. Never collect player lists, counts, or queue times.
         try:

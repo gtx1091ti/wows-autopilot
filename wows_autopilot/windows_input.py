@@ -65,6 +65,10 @@ class InputFocusUnavailable(RuntimeError):
     """The window exists but is not the foreground input recipient."""
 
 
+class ForegroundUnavailable(InputFocusUnavailable):
+    """The bound game temporarily lost foreground; discard any pre-press screen measurement."""
+
+
 class OperatorTakeover(InputFocusUnavailable):
     """A new manual interval invalidates every old input, even after a quick toggle back."""
 
@@ -234,9 +238,9 @@ class Win32Backend:
             self.user.GetWindowThreadProcessId(prior.hwnd,C.byref(pid))
             same=pid.value==prior.pid
         hwnd=self.user.GetForegroundWindow()
+        if same and (hwnd!=prior.hwnd or self.user.IsIconic(prior.hwnd)):
+            raise ForegroundUnavailable('game lost focus; waiting for foreground')
         if not hwnd:raise RuntimeError('no foreground game window after client reload')
-        if same and hwnd!=prior.hwnd:
-            raise InputFocusUnavailable('game lost focus; waiting for foreground')
         self.user.GetWindowThreadProcessId(hwnd,C.byref(pid))
         if same and pid.value!=prior.pid:
             raise RuntimeError('window process identity changed')
@@ -259,14 +263,15 @@ class Win32Backend:
 
     def _assert_target_in_context(self):
         b = self.binding
-        if not self.user.IsWindow(b.hwnd) or not self.user.IsWindowVisible(b.hwnd) or self.user.IsIconic(b.hwnd):
+        if not self.user.IsWindow(b.hwnd):
             raise RuntimeError('game window unavailable')
         if self.user.GetAsyncKeyState(0x7B) & 0x8000:  # F12 emergency stop
             raise RuntimeError('F12 emergency stop')
         if self.stop_on_escape and self.user.GetAsyncKeyState(0x1B) & 0x8000:
             raise RuntimeError('Escape emergency stop')
-        if self.user.GetForegroundWindow() != b.hwnd:
-            raise InputFocusUnavailable('game lost focus; waiting for foreground')
+        if (self.user.GetForegroundWindow() != b.hwnd or self.user.IsIconic(b.hwnd)
+                or not self.user.IsWindowVisible(b.hwnd)):
+            raise ForegroundUnavailable('game lost focus; waiting for foreground')
         pid = DWORD()
         self.user.GetWindowThreadProcessId(b.hwnd, C.byref(pid))
         if pid.value != b.pid:
@@ -358,6 +363,13 @@ class Win32Backend:
             if not child or self.user.GetAncestor(child,2)!=hwnd:
                 raise InputFocusUnavailable('menu point covered by another window')
             return True
+
+    def menu_origin(self):
+        with self._coordinate_context():
+            point=POINT()
+            if not self.user.ClientToScreen(self.binding.hwnd,C.byref(point)):
+                raise RuntimeError('client coordinate conversion failed')
+            return point.x,point.y
 
     def menu_cursor_matches(self, position):
         """For menus an unavailable cursor or covered button must prevent the press."""
@@ -805,7 +817,13 @@ are always attempted even after focus loss to avoid leaving a modifier held.
 class MenuInput(BoundedInput):
     """Absolute menu controls only. Never retry a move or click after uncertain delivery."""
 
-    def click(self, position, *, before_press=None):
+    def click(self, position, *, before_press=None, reserve_press=None):
+        """A menu reservation belongs to a down attempt, not to a cursor move.
+
+        reserve_press is called exclusively after the hover and final port guard.
+        Its return value can revoke this exact reservation only while the transport
+        has not yet been reached. A failed or partial send is never replayed.
+        """
         if len(position)!=2 or any(type(v) is not int for v in position):
             raise ValueError('integer menu position required')
         position=tuple(position)
@@ -817,13 +835,43 @@ class MenuInput(BoundedInput):
                 if self.clock()>=deadline:
                     raise RuntimeError('menu cursor did not arrive; no press issued')
                 self._wait(.01)
-            # Let the UI process the hover separately from the button down.
+            # No second move. Allow a transient guest pointer resync to settle
+            # within the same bounded hover, never follow a moving pointer.
+            hover_deadline = self.clock() + .25
             self._wait(.12)
+            if reserve_press is not None:
+                if not self.backend.menu_cursor_matches(position):
+                    while self.clock() < hover_deadline:
+                        self._wait(.01)
+                        if self.backend.menu_cursor_matches(position):
+                            self._wait(.025)
+                            if self.backend.menu_cursor_matches(position):
+                                break
+                    else:
+                        raise RuntimeError('menu cursor moved before press; no press issued')
             if before_press is not None:before_press()
+
             def settled():
                 if not self.backend.menu_cursor_matches(position):
                     raise RuntimeError('menu cursor moved before press; no press issued')
-            self._down('mouse','left',settled)
+
+            if reserve_press is None:
+                self._down('mouse','left',settled)
+            else:
+                self.check()
+                settled()
+                revoke = reserve_press()
+                try:
+                    # File I/O may have delayed us. Fail closed if the client,
+                    # user, point or dock changed while writing the receipt.
+                    if before_press is not None:before_press()
+                    self.check()
+                    settled()
+                except BaseException:
+                    revoke()
+                    raise
+                # From here on, an exception cannot establish non-delivery.
+                self._send_active('mouse_down','left')
             self._wait(.08)
 
         self._action(perform)

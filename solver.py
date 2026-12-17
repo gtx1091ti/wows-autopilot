@@ -47,6 +47,8 @@ def install_mod_files(base, *, backup_existing=True, control_mode=None):
            'PnFMods/AutoTask/Main.py':(src/'AutoTask/Main.py').read_bytes()}
     from wows_autopilot.key_settings import settings_files
     files.update(settings_files(base))
+    from wows_autopilot.native_carousel import selection_files
+    files.update(selection_files(base,mode))
     observer=src/'PortObserver/Main.py'
     if observer.is_file():
         files['PnFMods/PortObserver/Main.py']=observer.read_bytes()

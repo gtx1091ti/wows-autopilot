@@ -11,9 +11,9 @@ for the port button and window. A task runs N battles (0 = unlimited):
   a port visit; the daemon then waits (up to the queue wait) for that battle and takes it over;
 * front-window guard (optional): while a task runs, the game window is kept foreground/focused;
 * The takeover key outside active play stops the task. F12 stays the hard stop;
-* outside a battle (port, queue, post-battle screens) any mouse click of the operator ("leave
-  battle", or any other interactive place; input the system does not mark as injected) stops the
-  task the same way (user 2026-12-13);
+* an operator click in the game client outside combat stops the task. While guarded,
+  window-manager clicks (moving the frame or activating a different app) belong
+  to the foreground guard. Without guarding, all outside-play clicks still stop;
   inside a battle the same key toggles control and always makes this the last match;
 * "login start": a fresh client session starts a task by itself; "exit when done": the client is
   closed after the last battle;
@@ -45,6 +45,8 @@ from wows_autopilot.runtime_paths import build_directory, game_executable, repla
 from wows_autopilot.sandbox_replay_codec import REPLAY_NAMES
 from wows_autopilot.replay_finalizer import ReplayFinalizer
 from wows_autopilot.operator_presence import OperatorInput, TaskStopKeys
+from wows_autopilot.windows_input import (GUITHREADINFO, POINT, RECT,
+    configure_thread_dpi_api, physical_client_coordinates)
 from wows_autopilot.error_log import record
 from wows_autopilot.continuation import Continuation, review_results
 from wows_autopilot.port_flow import PortFlow
@@ -77,6 +79,15 @@ INTERVENTION_RESULT = '已人工干预（局外操作），任务已停止，请
 user = C.WinDLL('user32', use_last_error=True)
 kernel = C.WinDLL('kernel32', use_last_error=True)
 user.GetForegroundWindow.restype = W.HWND
+user.WindowFromPoint.argtypes = [POINT]
+user.WindowFromPoint.restype = W.HWND
+user.GetAncestor.argtypes = [W.HWND,W.UINT]
+user.GetAncestor.restype = W.HWND
+user.ScreenToClient.argtypes = [W.HWND,C.POINTER(POINT)]
+user.GetClientRect.argtypes = [W.HWND,C.POINTER(RECT)]
+user.GetGUIThreadInfo.argtypes = [W.DWORD,C.POINTER(GUITHREADINFO)]
+user.IsChild.argtypes = [W.HWND,W.HWND]
+configure_thread_dpi_api(user)
 user.GetWindowThreadProcessId.argtypes = [W.HWND, C.POINTER(W.DWORD)]
 user.IsWindow.argtypes = user.IsWindowVisible.argtypes = user.IsIconic.argtypes = [W.HWND]
 user.ShowWindow.argtypes = [W.HWND, C.c_int]
@@ -169,10 +180,18 @@ def bring_to_front(hwnd, expected_pid=None):
         return False
     if expected_pid is not None and pid.value != expected_pid:
         return False
-    if user.GetForegroundWindow() == hwnd:
-        return False
     if user.IsIconic(hwnd):
         user.ShowWindow(hwnd, 9)  # SW_RESTORE
+    elif user.GetForegroundWindow() == hwnd:
+        # A moved window can already be in front with no keyboard focus.
+        # Leave the active menu, IME, in-progress move and child controls alone.
+        gui=GUITHREADINFO()
+        gui.cbSize=C.sizeof(gui)
+        tid=user.GetWindowThreadProcessId(hwnd,None)
+        if (not tid or not user.GetGUIThreadInfo(tid,C.byref(gui)) or
+                gui.hwndMoveSize or gui.hwndMenuOwner or gui.hwndCaret or
+                gui.hwndFocus==hwnd or (gui.hwndFocus and user.IsChild(hwnd,gui.hwndFocus))):
+            return False
     foreground = user.GetForegroundWindow()
     mine = kernel.GetCurrentThreadId()
     other = user.GetWindowThreadProcessId(foreground, None) if foreground else 0
@@ -300,7 +319,9 @@ class Daemon:
         self.task_started_at = 0.0
         threading.Thread(target=self.watch_stop_keys, daemon=True).start()
         try:
-            self.operator = OperatorInput().start()
+            self.operator = OperatorInput()
+            self.operator.client_click = self.client_click
+            self.operator.start()
         except Exception as error:  # Hotkeys remain available without a mouse hook.
             record(ROOT, 'operator_init', traceback.format_exc())
             self.operator = None
@@ -374,6 +395,26 @@ class Daemon:
         self.task['exit_when_done']=False
         self.note('stop_after_battle',source=source)
 
+    def client_click(self, xy):
+        task=self.task
+        hwnd=self.play_hwnd
+        if not task or not task.get('guard') or not hwnd:
+            return True
+        # The hook provides a physical screen point. Test it before a drag
+        # changes the client origin. No other window's identity is recorded.
+        with physical_client_coordinates(user):
+            pt=POINT(*xy)
+            hit=user.WindowFromPoint(pt)
+            if not hit:
+                return True
+            root=user.GetAncestor(hit,2)  # GA_ROOT
+            if root and root!=hwnd:
+                return False
+            bounds=RECT()
+            if not root or not user.ScreenToClient(hwnd,C.byref(pt)) or not user.GetClientRect(hwnd,C.byref(bounds)):
+                return True
+            return 0<=pt.x<bounds.right and 0<=pt.y<bounds.bottom
+
     def outside_intervention(self, state):
         """An operator click/key press while the task is outside a battle (port, queue, post-battle)."""
         now = time.monotonic()
@@ -441,7 +482,7 @@ class Daemon:
 
     # ---- task lifecycle ----------------------------------------------------------------------
     def start_task(self, state, origin):
-        self.task = dict(origin=origin, started=now_iso(), count=int(state.get('count') or 0), completed=0,
+        self.task = dict(origin=origin, started=now_iso(), count=max(1, min(999, int(state.get('count') or 1))), completed=0,
                          stop_after_battle=False,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
         self.task_started_at, self.outside_since = time.monotonic(), None
@@ -519,7 +560,10 @@ class Daemon:
             arguments = (['--execute', '--take-over', '--queue-wait-seconds', '120'] if kind == 'take_over' else
                          ['--execute', '--next-battle', '--auto-queue', '--queue-wait-seconds', '600'])
             command = [str(PYTHON), '-u', str(ROOT / 'tools/run_asymmetric_battle.py'), *arguments]
-        environment = dict(os.environ, WOWS_AUTO_TASK='1', PYTHONUTF8='1')
+        environment = dict(os.environ, WOWS_AUTO_TASK='1', PYTHONUTF8='1',
+                           WOWS_FOCUS_SESSION=self.session or '',
+                           WOWS_FOCUS_RUN=str(self.run_seen if self.run_seen is not None else 0),
+                           WOWS_FOCUS_HALT=str(self.halt_seen if self.halt_seen is not None else 0))
         if kind=='final_port':environment['WOWS_FINAL_SESSION']=self.battle_key[0]
         command[1:1] = ['-X','utf8','-X','faulthandler']
         with self.child_log.open('wb') as handle:
@@ -587,7 +631,7 @@ class Daemon:
             self.schedule_replay(text)
         captures = sorted(set(CAPTURE.findall(text)))
         tail = text[-600:]
-        if code != 0:
+        if code != 0 and completion!='port_preparation_blocked':
             record(ROOT,'run_exit',text,run=kind,code=code,graceful_stop=graceful,
                    pid=self.child.pid,attempt=self.failures+1)
         self.note('run_exit', run=kind, code=code, completion=completion, graceful_stop=graceful,
@@ -623,6 +667,15 @@ class Daemon:
             return
         if no_decisions:
             self.end_task('本局决策连续异常且未接管，已停止后续排队，请检查异常日志')
+            return
+        if kind == 'next_battle' and completion == 'port_preparation_blocked':
+            reason=summary.get('reason')
+            message={'wait_for_ship':'指定舰船未拥有或当前不可用',
+                     'port_not_verified':'无法确认港口或加入战斗按钮',
+                     'wait_for_mode':'未找到当前开放的非对称战斗',
+                     'unconfirmed_native_mode':'客户端未确认模式切换',
+                     'unconfirmed_native_ship':'客户端未确认选船'}.get(reason,'港口准备未完成')
+            self.end_task(message+'，已停止任务')
             return
         if kind == 'next_battle' and completion == 'matchmaking_returned':
             self.end_task('匹配后已回到港口，任务已停止，未重复排队')
@@ -666,7 +719,7 @@ class Daemon:
             if state and self.battle_key == (state.get('session'),state.get('battle_seq')):
                 # onBattleQuit may already have fired while ResultsScreen is still on top.
                 self.dead_exit = key
-            if self.task['count'] and self.task['completed'] >= self.task['count']:
+            if self.task['completed'] >= self.task['count']:
                 if not state or not self.battle_key or self.battle_key!=(state.get('session'),state.get('battle_seq')):
                     self.end_task('已完成 %d 局，回港会话已变更' % self.task['completed'])
                     return
@@ -703,15 +756,61 @@ class Daemon:
             self.note('run_terminated', reason='graceful stop timeout', pid=self.child.pid)
             self.child.wait(10)
 
+    def maintain_foreground(self, window):
+        task=self.task
+        if (not window or not task or not task.get('guard') or self.stop_keys.signal.is_set()
+                or not bound_game_window(window)):
+            return
+        if task.get('stop_after_battle') and self.child_kind in ('next_battle','take_over'):
+            status=read_json(ROOT/'output/live-battle-status.json') or {}
+            if (status.get('operator_control') or {}).get('manual') is True:
+                return
+        if bring_to_front(*window):
+            self.focus_attempts+=1
+            restored=user.GetForegroundWindow()==window[0] and bound_game_window(window)
+            if restored:self.focus_restores+=1
+            if restored or self.focus_attempts==1 or self.focus_attempts%10==0:
+                self.note('foreground_guard',phase=self.child_kind or ('continuation' if self.continuation else 'between_runs'),
+                          restored=bool(restored),attempts=self.focus_attempts)
+
+    def wait_for_next_step(self):
+        # Keep the fast foreground path alive even in the gaps between
+        # short-lived owners. The usual heartbeat/publish cadence stays 2 Hz.
+        deadline=time.monotonic()+.5
+        while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0:return
+            task=self.task
+            guarded=task and task.get('guard') and self.play_hwnd
+            if self.stop_keys.signal.wait(min(.1,remaining) if guarded else remaining):return
+            if not guarded or self.task is not task:return
+            if user.GetForegroundWindow()==self.play_hwnd and not user.IsIconic(self.play_hwnd):continue
+            # The primary step deals with halt tokens, session changes and
+            # operator intervention before any new child can be launched.
+            state=read_json(STATE)
+            if (not isinstance(state,dict) or state.get('session')!=self.session
+                    or state.get('halt_token')!=self.halt_seen or state.get('guard') is not True
+                    or type(state.get('at')) not in (int,float) or not -1<=time.time()-state['at']<=FRESH_SECONDS
+                    or self.outside_intervention(state)):
+                return
+            self.maintain_foreground((self.play_hwnd,self.play_pid))
+
     # ---- main step ---------------------------------------------------------------------------
     def step(self):
         window = game_window()
         if window is None and self.task is not None and self.play_hwnd is not None:
             time.sleep(.012)
             again=game_window()
-            if again==(self.play_hwnd,self.play_pid):
+            prior=(self.play_hwnd,self.play_pid)
+            if again==prior:
                 window=again
                 self.note('game_window_read_recovered')
+            elif (again is None and self.task.get('guard') and user.IsWindow(prior[0])
+                  and bound_game_window(prior) and self.client==(prior[1],process_start_ns(prior[1]))):
+                # A still-owned HWND can be hidden briefly during a move.
+                # Keep checking its live heartbeat. Never rebind via a
+                # different foreground application or a replacement process.
+                window=prior
         self.play_hwnd = window[0] if window else None
         self.play_pid = window[1] if window else None
         state = self.state(window)
@@ -726,6 +825,10 @@ class Daemon:
                     self.end_task('游戏会话已更换，任务结束')
                 self.session = state['session']
                 self.run_seen, self.halt_seen = run, halt
+                self.await_login_prefs=True
+            if getattr(self,'await_login_prefs',False) and (state.get('prefs_ready',True)
+                    or run!=self.run_seen or halt!=self.halt_seen or self.task is not None):
+                self.await_login_prefs=False
                 if state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS:
                     self.pending_start = (time.monotonic() + 1.0, 'login')
             if run != self.run_seen:
@@ -758,10 +861,7 @@ class Daemon:
             self.end_task(INTERVENTION_RESULT, intervention=intervention)
             return state, window
         self.task['guard'] = state.get('guard') is not False
-        if self.task['guard'] and bring_to_front(*window):
-            self.focus_attempts += 1
-            if user.GetForegroundWindow() == window[0] and bound_game_window(window):
-                self.focus_restores += 1
+        self.maintain_foreground(window)
         if self.task.get('final_port'):
             # Terminal state: no transition to continuation, takeover or queue.
             if (self.battle_key!=(state.get('session'),state.get('battle_seq')) or
@@ -823,7 +923,7 @@ class Daemon:
         if self.task is None:
             return self.result if self.result != '运行中' else '未开始'
         done = self.task['completed']
-        total = '%d/%d' % (done, self.task['count']) if self.task['count'] else '%d/不限' % done
+        total = '%d/%d' % (done, self.task['count'])
         guard = ' · 前台守护' if self.task['guard'] else ''
         if self.task.get('final_port'):
             return '已完成 %s · 正在返回港口%s' % (total,guard)
@@ -899,7 +999,11 @@ class Daemon:
             except Exception as error:  # the daemon itself never exits on a step failure
                 record(ROOT,'daemon_step_error',traceback.format_exc(),run=self.child_kind)
                 self.note('daemon_step_error', error=repr(error))
-            self.stop_keys.signal.wait(.5)
+            try:
+                self.wait_for_next_step()
+            except Exception:
+                record(ROOT,'focus_guard_error',traceback.format_exc(),run=self.child_kind)
+                self.stop_keys.signal.wait(.5)
 
 
 if __name__ == '__main__':

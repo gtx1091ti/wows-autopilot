@@ -28,6 +28,18 @@ class DeltaTests(unittest.TestCase):
         build([self.base],self.new,self.d)
         self.patch = self.d/'delta-1.0.4-to-1.0.5.zip'
 
+    def test_changed_launcher_is_included_without_duplicate_payload(self):
+        name='WoWSAutopilot/updater.bin'
+        for package,content in ((self.base,b'old launcher'),(self.new,b'new launcher')):
+            with zipfile.ZipFile(package,'a') as z:
+                z.writestr(name,content)
+        folder=self.d/'launcher'
+        folder.mkdir()
+        build([self.base],self.new,folder)
+        with zipfile.ZipFile(folder/self.patch.name) as z:
+            self.assertEqual(z.read(name),b'new launcher')
+            self.assertNotIn('WoWSAutopilot/data/unchanged',z.namelist())
+
     def test_inventory_omits_unchanged_payload_and_retired_names(self):
         with zipfile.ZipFile(self.patch) as z:
             self.assertEqual(set(z.namelist()),{'files.sha256','WoWSAutopilot/new','WoWSAutopilot/version.txt'})

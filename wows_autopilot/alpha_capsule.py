@@ -59,6 +59,18 @@ def _gap(x,n,heading,edges,starts,items,gx0,gn0,ncx,ncn,mask,mx0,mn0,mdx,mdn,wid
         cap*=2.
 
 
+def warm_readonly_kernel():
+    """Compile the production signature only. No artificial terrain or identity."""
+    from numba import types
+    f, i = types.float64, types.int64
+    # ShoreEdges, CSR offsets, edge ids and the *immutable* verified mask.
+    # A writable mask would compile a different kernel at first contact.
+    _gap.compile((f, f, f, types.Array(f, 3, 'C'), types.Array(i, 1, 'C'),
+                  types.Array(i, 1, 'C'), f, f, i, i,
+                  types.Array(types.boolean, 2, 'C', readonly=True),
+                  f, f, f, f, f, f, f, f))
+
+
 class AlphaCapsule:
     def __init__(self,field,edges,mask,rect,*,half_length_km=.28205,half_beam_km=RADIUS):
         if not np.isfinite(half_length_km) or not 0<half_beam_km<half_length_km:

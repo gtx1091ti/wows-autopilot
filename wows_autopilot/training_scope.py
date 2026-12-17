@@ -11,6 +11,7 @@ from math import isfinite
 from pathlib import Path
 
 from .world_state import component_rows
+from .observation_expiry import ObservationExpired
 from .training_profile import resolve_training_profile, validate_profile_capture, consumable_profile_limits, FULL, ASYMMETRIC
 from .map_catalog import canonical_space
 from .island_training_binding import VerifiedShoreMap
@@ -266,13 +267,13 @@ class BoundedTrainingScope:
         if sequence < self._last_sequence or self._last_game_clock is not None and clock < self._last_game_clock:
             raise ValueError('training source regressed')
         if not 0 <= age <= self._source_age or not 0 <= game-clock <= self._source_age:
-            raise ValueError('training source expired or future')
+            raise ObservationExpired('training source expired or future')
         source = self._sources.get(sequence)
         if source is not None:
             if source['clock'] != clock:
                 raise ValueError('source sequence changed game clock')
             if mono-source['received']+source['age'] > self._source_age:
-                raise ValueError('training source expired on monotonic clock')
+                raise ObservationExpired('training source expired on monotonic clock')
         else:
             if sequence == self._last_sequence or self._last_game_clock is not None and clock <= self._last_game_clock:
                 raise ValueError('new source must advance game clock')

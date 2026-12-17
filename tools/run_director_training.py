@@ -585,6 +585,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     parser.add_argument('--full-battle', action='store_true')
     parser.add_argument('--wait-seconds', type=int, default=300)
     args = parser.parse_args(argv)
+    if formal and args.proxy_terrain:
+        raise ValueError('formal navigation requires the verified shoreline field')
     if args.helm_only and (formal or not args.navigation or args.shots or args.secondary or args.consumables
                            or args.full_battle or args.torpedo_cycle_trial or args.torpedo_slot_trial):
         raise ValueError('helm-only requires short navigation training without any other inputs')
@@ -744,6 +746,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             display_state['decision_totals']={'accepted':getattr(runtime,'accepted_decisions',0),
                                               'viewport_discarded':getattr(runtime,'viewport_discarded_jobs',0),
                                               'expired':getattr(runtime,'discarded_decisions',0)}
+            display_state['frame_timing']=dict(getattr(runtime,'frame_timing',{}))
             display_state['input_handoff']=getattr(runtime,'input_handoff',None)
             display_state['operator_control']=operator_control.receipt() if operator_control is not None else None
             display_state['operations']=display_operations+pending_ui_receipts
@@ -771,8 +774,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_operations.append({k:v for k,v in event.items() if k in (
                     'kind','part','source_frame','generation','width','height','dpi','stage_width_ui',
                     'stage_height_ui','client_width_px','client_height_px','logical_size_rounded')})
-            if event.get('kind') in ('tactical_result_expired','tactical_worker_timeout'):
-                display_operations.append(dict(kind=event['kind'],source_frame=event.get('source_frame')))
+            if event.get('kind') in ('tactical_result_expired','tactical_worker_timeout','waiting_for_fresh_order','navigation_check_expired','full_observation_wait','full_observation_resumed'):
+                display_operations.append({k:event[k] for k in ('kind','source_frame','observed_frame','stage',
+                    'age_ms','reason','consecutive','timing') if k in event})
             if event.get('kind')=='map_projection_calibration_verified':
                 display_builder.accept_map_projection_calibration(event['calibration'])
             if event.get('kind') in ('support_acknowledgment','torpedo_slot_trial','torpedo_cycle',
@@ -859,10 +863,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             motion_profile=read(ROOT/'output/live-motion-profile.json')
             shared_motion,motion_bundle=load_shared_motion(ROOT,motion_profile,
                 'output/controlled-motion-candidate-v9.json' if formal else None)
-            # WP14 (2026-12-09): the exact shoreline field is the live default for formal battles; a failed
-            # binding downgrades to the proxy for the whole battle and is reported, never silent.
+            if formal and not isinstance(plan.get('public_map_report'),dict):
+                raise ValueError('verified navigation report required before formal planning')
             provider = DirectorTrainingBridge(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
-                offline_terrain_report=plan['public_map_report'] if formal and not args.proxy_terrain else None)
+                offline_terrain_report=plan['public_map_report'] if formal else None)
             emit({'kind':'static_execution_models_preloaded','gameplay_inputs':0,'motion_model':motion_bundle['identity']})
             while True:
                 now = time.monotonic()
@@ -870,6 +874,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     raise TimeoutError('bounded wait for matching observed HUD expired')
                 observed_binding=binding
                 resized=False
+                foreground_missing=False
                 try:raw_io.check()
                 except ViewportChanged as change:
                     if viewport is None:raise
@@ -880,19 +885,28 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     if not focus_wait:
                         if runtime is not None:runtime.suspend_inputs(io,'waiting for game focus')
                         emit({'kind':'input_focus_wait'})
-                    focus_wait=True
-                    if (SOURCE/'pause.json').exists():raise ValueError('probe paused while waiting for focus')
-                    if active_start is not None and now-active_start>=args.seconds:
-                        completion='asymmetric_limit_reached_unfinished' if formal else 'bounded_duration_complete'
-                        break
-                    time.sleep(.05);continue
-                if focus_wait:
+                    focus_wait=foreground_missing=True
+                    if not (SOURCE/'pause.json').exists():
+                        stop=stop_reason(raw_io,calibration=not (formal or args.full_battle))
+                        if stop:
+                            raw_io.stop()
+                            raise ValueError(stop)
+                        if active_start is not None and now-active_start>=args.seconds:
+                            completion='asymmetric_limit_reached_unfinished' if formal else 'bounded_duration_complete'
+                            break
+                        time.sleep(.05);continue
+                    # A final battle receipt can arrive during a move. Only
+                    # the read-only terminal verification below may proceed.
+                if focus_wait and not foreground_missing:
                     emit({'kind':'input_focus_resumed'});focus_wait=False
                 stop=stop_reason(raw_io,calibration=not (formal or args.full_battle))
                 if stop:
                     raw_io.stop()
                     raise ValueError(stop)
-                if (SOURCE/'pause.json').exists():
+                paused_now=(SOURCE/'pause.json').exists()
+                if foreground_missing and not paused_now:
+                    time.sleep(.05);continue
+                if paused_now:
                     pause_evidence={'pause_record':read(SOURCE/'pause.json'),
                         'paused_status':read(SOURCE/'paused-status.json')}
                     (folder/'probe-pause-observed.json').write_text(json.dumps(pause_evidence,ensure_ascii=False,indent=2),encoding='utf8')
@@ -919,7 +933,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 if active_start is not None and age>.75:
                     if not stale_observation:
                         runtime.suspend_inputs(io,'waiting for fresh battle observation')
-                        emit({'kind':'full_observation_wait','source_frame':frame['sequence'],'age_s':age})
+                        emit(dict(kind='full_observation_wait',source_frame=frame['sequence'],
+                                  stage='observation',age_ms=round(age*1000,2),age_s=age))
                     stale_observation=True
                     time.sleep(.025);continue
                 if stale_observation:

@@ -11,6 +11,7 @@ from .control_rollout import Controls, MotionParameters, MotionState, rollout, s
 from .control_feedback import FORECAST_ACK_INTERVAL, available_controls
 from .director_training_bridge import checked_public_map
 from .world_state import own_navigation_position
+from .swept_clearance import PathBounds
 
 
 HORIZON_SECONDS = 16.
@@ -29,7 +30,9 @@ SHIP_GAP_KM = float(_MARGINS['envelope_tracking_km'])
 # centre-distance rule cannot be met inside a 383 m fan gap and vetoed every comb while the latched order
 # sailed into two torpedoes.
 TORPEDO_GAP_KM = 0.
-TORPEDO_PROGRAM_MAX_SECONDS = 24.
+# A committed passage can outlast the 24 s trigger scan. The same
+# physical time span must be checked here and in torpedo_evasion.js.
+TORPEDO_PROGRAM_MAX_SECONDS = 36.
 
 
 def _point_segment(px, py, ax, ay, bx, by):
@@ -210,6 +213,9 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             'observed_map_dimension_relative_tolerance': .02,
         }}
     try:
+        if terrain_binding is not None and terrain_binding.source!='field':
+            result['terrain_source']=terrain_binding.source
+            raise ValueError('verified navigation field required')
         arena = checked_public_map(public_map)
         width, height = arena['widthKm'], arena['heightKm']
         if (world.map_name != arena['mapName'] or
@@ -405,21 +411,40 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
         exact = terrain_binding is not None and terrain_binding.source == 'field'
         ship_threshold = SHIP_GAP_KM if exact else SHIP_CLEARANCE_KM
         boundary_threshold = SHIP_GAP_KM if exact else CENTER_CLEARANCE_KM
-        def contact_minimum(path, contact):
-            best = None
-            for (t0, a), (t1, b) in zip(path, path[1:]):
-                d = contact_step_gap(contact, age, t0, a, t1, b, exact)
-                best = d if best is None else min(best, d)
-            return best
-        def torpedo_minimum(path, track):
-            best = None
-            for (t0, a), (t1, b) in zip(path, path[1:]):
-                d = torpedo_step_gap(a, b, track, age+t0, age+t1)-track['uncertainty']-.01*(age+t1)
-                best = d if best is None else min(best, d)
-            return best
+        def scan_path(path, ships, torps, *, baseline=False):
+            # Compute swept gaps once. The hold branch needs an exact minimum
+            # per object. For an input branch only the global minima and all
+            # possible threshold crossings can affect evidence or a veto.
+            ship_rows = [[] for _ in path]
+            torp_rows = [[] for _ in path]
+            ship_min, torp_min = {}, {}
+            bounds = PathBounds(path, age, HULL_AXIS_KM, HULL_HALF_BEAM_KM) if (ships and exact) or torps else None
+            if ships:
+                indices = (bounds.ships(ships, None if baseline else ship_threshold, baseline) if exact else
+                           ((i, j) for i in range(len(path)) for j in range(len(ships))))
+                for i, j in indices:
+                    contact = ships[j]
+                    t0, a = path[max(0, i-1)]
+                    t1, b = path[i]
+                    d = contact_step_gap(contact, age, t0, a, t1, b, exact)
+                    ship_rows[i].append((contact, d))
+                    if i:
+                        cid = contact['id']
+                        ship_min[cid] = min(ship_min.get(cid, d), d)
+            if torps:
+                for i, j in bounds.torpedoes(torps, None if baseline else TORPEDO_GAP_KM, baseline):
+                    track = torps[j]
+                    t0, a = path[max(0, i-1)]
+                    t1, b = path[i]
+                    d = torpedo_step_gap(a, b, track, age+t0, age+t1)-track['uncertainty']-.01*(age+t1)
+                    torp_rows[i].append((track, d))
+                    if i:
+                        tid = tuple(track['id'])
+                        torp_min[tid] = min(torp_min.get(tid, d), d)
+            return ship_rows, torp_rows, ship_min, torp_min
+
         def torpedo_worst(path):
-            values = [torpedo_minimum(path, t) for t in tracks]
-            return min(values) if values else None
+            return min(scan_path(path, (), tracks)[3].values(), default=None)
         hold_minimum = {}
         hold_torpedo_minimum = {}
         hold_torpedo_worst = None
@@ -449,10 +474,9 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             hold_path = [(0., actuation)]+rollout(actuation, [(current, HORIZON_SECONDS)], params,
                 dt=.25, initial_controls=current, feedback_period=FORECAST_ACK_INTERVAL, throttle_period=FORECAST_ACK_INTERVAL,
                 step_function=advance)
-            hold_minimum = {c['id']: contact_minimum(hold_path, c) for c in contacts}
+            _, _, hold_minimum, hold_torpedo_minimum = scan_path(hold_path, contacts, tracks, baseline=True)
             # Same rule for torpedoes (live battle 15): a change of orders is charged with a torpedo path only when
             # it brings that torpedo closer than holding the current controls would.
-            hold_torpedo_minimum = {tuple(t['id']): torpedo_minimum(hold_path, t) for t in tracks}
             if program_worst is None and hold_torpedo_minimum:
                 hold_torpedo_worst = min(hold_torpedo_minimum.values())
             if exact:
@@ -460,15 +484,16 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 result['hold_baseline'] = {'boundary_km': hold_boundary, 'path': [
                     dict(x=state.x, north=state.north, heading_degrees=state.heading_deg) for _, state in hold_path]}
         if hold_minimum:
-            result['ship_path_hold_baseline_km'] = {str(k): v for k, v in hold_minimum.items()}
+            result['ship_path_hold_baseline_km'] = {str(c['id']): hold_minimum[c['id']] for c in contacts}
         if hold_torpedo_minimum:
-            result['torpedo_hold_baseline_km'] = {str(list(k)): v for k, v in hold_torpedo_minimum.items()}
+            result['torpedo_hold_baseline_km'] = {str(t['id']): hold_torpedo_minimum[tuple(t['id'])] for t in tracks}
 
         for label,target,trajectory,platform in trajectories():
-            no_worse_than_hold = {c['id'] for c in contacts
-                if hold_minimum.get(c['id']) is not None and contact_minimum(trajectory, c) >= hold_minimum[c['id']]-1e-6}
+            ship_rows, torp_rows, ship_min, torp_min = scan_path(trajectory, contacts, tracks)
+            no_worse_than_hold = {cid for cid, gap in ship_min.items()
+                                 if cid in hold_minimum and gap >= hold_minimum[cid]-1e-6}
             # Battle 3: compare the worst torpedo gap with holding, never torpedo by torpedo.
-            branch_worst = program_worst if program_worst is not None else torpedo_worst(trajectory)
+            branch_worst = program_worst if program_worst is not None else min(torp_min.values(), default=None)
             torpedo_no_worse = (branch_worst is not None and hold_torpedo_worst is not None and
                                 branch_worst >= hold_torpedo_worst-1e-6)
             torpedo_charged = branch_worst is not None and branch_worst < TORPEDO_GAP_KM and not torpedo_no_worse
@@ -507,7 +532,17 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                         braking_relief[index]={'start_km':start,'minimum_km':minimum,'end_km':finish,
                             'current_input_minimum_km':baseline_minimum,
                             'basis':'reduces_existing_drive_without_worsening_inherited_overlap_forecast'}
-            for t, state in trajectory:
+            # Legacy circle minima are still logged, even on the exact
+            # field path. Distance to a circle is 1-Lipschitz: a whole
+            # segment inside the reach disc cannot improve a smaller
+            # initial minimum or cross the boundary if farther than reach.
+            reach = max(hypot(s.x-actuation.x, s.north-actuation.north) for _, s in trajectory)
+            nearest = min((hypot(actuation.x-o['x'], actuation.north-o['n'])-o['radius']
+                           for o in obstacles), default=0.)
+            possible = [(i, o) for i, o in enumerate(obstacles)
+                        if hypot(actuation.x-o['x'], actuation.north-o['n'])-o['radius']
+                        <= reach + max(nearest, CENTER_CLEARANCE_KM) + 1e-8]
+            for step_idx, (t, state) in enumerate(trajectory):
                 clearance = boundary_gap(state, width, height) if exact else min(state.x, width-state.x, state.north, height-state.north)
                 metrics['map_clearance_km'] = min(metrics['map_clearance_km'], clearance)
                 if clearance < boundary_threshold:
@@ -515,14 +550,13 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                         waive('map_boundary', None, t, clearance, hold_boundary)
                     else:
                         hazard('map_boundary', None, t, clearance)
-                for index, obstacle in enumerate(obstacles):
+                for index, obstacle in possible:
                     clearance = segment_distance(previous.x-obstacle['x'], previous.north-obstacle['n'],
                         state.x-obstacle['x'], state.north-obstacle['n'])-obstacle['radius']
                     metrics['map_clearance_km'] = min(metrics['map_clearance_km'], clearance)
                     if clearance < CENTER_CLEARANCE_KM and index not in escape_clearances and index not in braking_relief:
                         hazard('public_obstacle', index, previous_time, clearance)
-                for contact in contacts:
-                    clearance = contact_step_gap(contact, age, previous_time, previous, t, state, exact)
+                for contact, clearance in ship_rows[step_idx]:
                     metrics['ship_clearance_km'] = clearance if metrics['ship_clearance_km'] is None else min(metrics['ship_clearance_km'], clearance)
                     if clearance < ship_threshold and contact['id'] not in no_worse_than_hold:
                         hazard('visible_ship_path', contact['id'], previous_time, clearance,
@@ -534,9 +568,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                                            'seconds': previous_time, 'clearance_km': clearance,
                                            'hold_minimum_km': hold_minimum[contact['id']],
                                            'reason': 'change_of_orders_no_worse_than_holding'})
-                for track in tracks:
-                    clearance = (torpedo_step_gap(previous, state, track, age+previous_time, age+t)-
-                                 track['uncertainty']-.01*(age+t))
+                for track, clearance in torp_rows[step_idx]:
                     metrics['torpedo_clearance_km'] = clearance if metrics['torpedo_clearance_km'] is None else min(metrics['torpedo_clearance_km'], clearance)
                     if program_worst is not None:
                         continue

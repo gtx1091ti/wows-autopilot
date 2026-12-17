@@ -21,7 +21,10 @@ const SATURATION_KM=.15;       // robust gaps above this are equally safe; ties 
 const WAVE_KM=.30;             // raw gap under hold/strategy that makes a torpedo part of the wave
 const CONTACT_KM=.02;          // raw gap: the committed program now predicts contact -> replan
 const REPLAN_GAIN_KM=.03;      // a replan replaces the committed program only when this much better
-const MIN_HORIZON_S=6,MAX_HORIZON_S=24,PASS_MARGIN_KM=.15;
+// Discovery remains limited to 24 s. For a confirmed wave only, check
+// candidate hulls until the torpedoes pass, with a separate computation
+// bound shared with navigation_validation.TORPEDO_PROGRAM_MAX_SECONDS.
+const MIN_HORIZON_S=6,MAX_HORIZON_S=24,MAX_PASSAGE_S=36,PASS_MARGIN_KM=.15;
 
 function pointSegment(px,py,ax,ay,bx,by){
   const dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy,u=l?Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/l)):0;
@@ -64,9 +67,12 @@ function pathGaps(points,tracks,age){
 // Phases: [{at, telegraph, rudder}] with at=0 first, seconds after actuation. Inputs are paced like the Python
 // rollout(): one notch per ACK interval, first at ACK, telegraph before rudder.
 function phaseAt(phases,t){let p=phases[0];for(const q of phases)if(q.at<=t+1e-9)p=q;return p;}
-function project(model,start,current,phases,seconds){
+function project(model,start,current,phases,seconds,passage=null){
   const points=[start];let c={telegraph:current.telegraph,rudder:current.rudder},s=start,nextInput=ACK_SECONDS;
-  for(let i=0;i<Math.round(seconds/DT);i++){
+  const steps=Math.round(seconds/DT);
+  const limit=passage?.tracks.length?Math.max(steps,Math.floor(passage.limit/DT)):steps;
+  for(let i=0;i<limit;i++){
+    if(i>=steps&&passage.tracks.every(k=>passed(s,k,passage.age+i*DT)))break;
     const t=i*DT;
     if(t>=nextInput-1e-9){
       const goal=phaseAt(phases,t);
@@ -124,12 +130,14 @@ function precedes(a,b){for(let i=0;i<a.length;i++)if(Math.abs(a[i]-b[i])>1e-9)re
 // Scored against every usable track (never evade into another torpedo); the horizon covers the wave only.
 function planEvasion(model,ctx,wish,{terrainCheck=null,tracks=null,wave=null}={}){
   const start=advanceAge(model,ctx),all=tracks||usableTracks(ctx);
-  const horizon=waveHorizon(start,wave?all.filter(t=>wave.has(JSON.stringify(t.id))):all,ctx.age);
+  const members=wave?all.filter(t=>wave.has(JSON.stringify(t.id))):all;
+  const scan=waveHorizon(start,members,ctx.age);
+  const passage={tracks:members,age:ctx.age,limit:MAX_PASSAGE_S};
   const reverseAllowed=Math.abs(start.speed_knots)<=9.5;
   let best=null,evaluated=0,rejected=0;
   const scored=[];
   for(const p of programs(ctx.current,{reverseAllowed})){
-    const points=project(model,start,ctx.current,p.phases,horizon),g=pathGaps(points,all,ctx.age);evaluated++;
+    const points=project(model,start,ctx.current,p.phases,scan,passage),g=pathGaps(points,all,ctx.age);evaluated++;
     scored.push({...p,points,raw:g.raw,robust:g.robust,byId:g.byId});
   }
   scored.forEach(c=>c.rank=rank(c,wish,ctx.current));
@@ -139,7 +147,8 @@ function planEvasion(model,ctx,wish,{terrainCheck=null,tracks=null,wave=null}={}
     best=c;break;
   }
   // No navigable programme: defer to the normal navigation guard.
-  return {best,evaluated,rejected,horizon,start};
+  const horizon=best?(best.points.length-1)*DT:scan;
+  return {best,evaluated,rejected,horizon,start,scan};
 }
 function summary(c){
   return {phases:c.phases,rawGapKm:c.raw,robustGapKm:c.robust,
@@ -161,12 +170,29 @@ class TorpedoEvasion {
         const t=a.lastTracks.get(id);if(!t)return false;
         return !passed(start,t,ctx.age+(now-t.clock));
       });
-      if(!remaining.length||clock-a.startedAt>=a.horizon)return this.finish(!remaining.length?'wave_passed':'horizon_elapsed',clock);
+      if(!remaining.length)return this.finish('wave_passed',clock);
       const elapsed=clock-a.startedAt;
+      const observed=remaining.map(id=>known.get(id)).filter(Boolean);
+      if(elapsed>=a.horizon&&!observed.length)return this.finish('horizon_elapsed',clock);
+      if(elapsed>=MAX_PASSAGE_S){
+        // Renew from current observations only. Never run on an expired
+        // commitment or grant a free strategic tick in front of a new wave.
+        this.reset();
+        return this.update(model,ctx,wish,now,{terrainCheck});
+      }
       const rest=a.phases.filter(p=>p.at>elapsed+1e-9).map(p=>({...p,at:p.at-elapsed}));
       const now0=phaseAt(a.phases,elapsed);
       const phases=[{at:0,telegraph:now0.telegraph,rudder:now0.rudder},...rest];
-      const keep=project(model,start,ctx.current,phases,Math.max(MIN_HORIZON_S,a.horizon-elapsed));
+      // At sea_hope 573 the minimum was at the very last sample. A
+      // countdown to the original endpoint hid the collision for 19 s.
+      // Check the remainder against the moving hull on *this* observation.
+      const remainingTime=Math.max(MIN_HORIZON_S,a.horizon-elapsed);
+      const keep=project(model,start,ctx.current,phases,remainingTime,
+        {tracks:observed,age:ctx.age,limit:MAX_PASSAGE_S-elapsed});
+      // Publish the evaluated end to the execution guard, including the
+      // minimum review window. Sub-step rounding must not extend a lease.
+      const checkedUntil=Math.min(MAX_PASSAGE_S,elapsed+(keep.length-1)*DT);
+      if(observed.length&&checkedUntil>a.horizon+DT/2)a.horizon=checkedUntil;
       const g=pathGaps(keep,tracks,ctx.age);
       const fresh=tracks.filter(t=>!a.wave.has(JSON.stringify(t.id))&&g.byId[JSON.stringify(t.id)].raw<WAVE_KM);
       if(terrainCheck&&!terrainCheck(keep,phases))replan='committed_path_no_longer_navigable';
@@ -202,7 +228,7 @@ class TorpedoEvasion {
   commit(plan,clock,reason,wave,lastTracks,now,extra={}){
     const b=plan.best;
     this.active={phases:b.phases,startedAt:clock,horizon:plan.horizon,wave,lastTracks,checks:0,reason,
-      planned:{...summary(b),evaluated:plan.evaluated,terrainRejected:plan.rejected,...extra},latest:null};
+      planned:{...summary(b),evaluated:plan.evaluated,terrainRejected:plan.rejected,scanSeconds:plan.scan,passageSeconds:plan.horizon,...extra},latest:null};
     return this.order(b.phases[0],reason==='strategic_order_within_torpedo_margin'?'planned':'replanned',clock);
   }
   order(phase,state,clock){
@@ -219,4 +245,4 @@ class TorpedoEvasion {
   }
 }
 module.exports={TorpedoEvasion,planEvasion,project,pathGaps,trackGap,stepGap,axisSegmentDistance,programs,waveHorizon,
-  advanceAge,TRIGGER_KM,SATURATION_KM,WAVE_KM,CONTACT_KM,HALF_BEAM,AXIS,ACK_SECONDS,DT};
+  advanceAge,TRIGGER_KM,SATURATION_KM,WAVE_KM,CONTACT_KM,HALF_BEAM,AXIS,ACK_SECONDS,DT,MAX_PASSAGE_S};

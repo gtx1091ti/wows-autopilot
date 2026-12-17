@@ -96,20 +96,18 @@ class TerrainField{
 class BattleTerrainBinding{
   constructor(){this.source='unbound';this.reason=null;this.field=null;this.lastSequence=-1;}
   observe(directory,battle,sequence,binding){
-    if(this.source==='proxy'){this.lastSequence=sequence;return this.source;}
-    try{
-      if(!binding||binding.source!=='field')throw Error(binding?.reason||'no_verified_field');
-      if(this.source==='field'){
-        if(this.battle!==battle||sequence<this.lastSequence||binding.sha256!==this.digest||binding.field_id!==this.field.fieldId)
-          throw Error('stale_or_changed_field_binding');
-      }else{
-        this.field=new TerrainField(directory,binding);this.battle=battle;
-        this.digest=binding.sha256;this.source='field';
-      }
-      this.lastSequence=sequence;
-    }catch(e){
-      this.lastSequence=sequence;this.field=null;this.source='proxy';this.reason=String(e.message);
+    if(!binding||binding.source!=='field')throw Error('verified shoreline required');
+    if(!Number.isInteger(sequence)||sequence<0)throw Error('invalid shoreline sequence');
+    if(this.source==='field'){
+      if(this.battle!==battle||sequence<this.lastSequence||binding.sha256!==this.digest||
+         binding.field_id!==this.field.fieldId)throw Error('stale_or_changed_field_binding');
+    }else{
+      // Only a verified payload can replace the initial unbound state. A stale
+      // or mismatched observation cannot erase or replace a known good map.
+      const field=new TerrainField(directory,binding);
+      this.field=field;this.battle=battle;this.digest=binding.sha256;this.source='field';
     }
+    this.lastSequence=sequence;
     return this.source;
   }
   receipt(){return {source:this.source,field_id:this.field?.fieldId||null,reason:this.reason,sequence:this.lastSequence};}

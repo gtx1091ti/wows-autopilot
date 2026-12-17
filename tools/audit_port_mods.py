@@ -53,6 +53,13 @@ def scan(base):
         if not p.is_file():note('error','component_missing',rel)
         elif not p.resolve().is_relative_to(base) or p.stat().st_size>2**20 or p.read_bytes()!=(ROOT/'sandbox'/name/'Main.py').read_bytes():
             note('warning','different_version_or_same_name',rel)
+    if mode=='external' and (base.parent/'idx/gui.idx').is_file():
+        from wows_autopilot.native_carousel import CAROUSEL, selection_files
+        if not (base/CAROUSEL).is_file():
+            note('error','missing_native_carousel',CAROUSEL)
+        else:
+            try:selection_files(base,mode)
+            except (OSError,ValueError):note('error','changed_native_carousel',CAROUSEL)
     if not (base/'PnFModsLoader.py').is_file():note('error','loader_missing','PnFModsLoader.py')
     for rel in ('gui/unbound/markup.xml','gui/unbound/styles.xml','gui/unbound2/pc/port','cameras.xml','camera.xml'):
         if (base/rel).exists():note('review','shared_layout_or_camera',rel)

@@ -5,11 +5,12 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import survey_action
-from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.port_flow import PortFlow, PortPreparationBlocked
 from wows_autopilot.port_button import header_region, measure_header
 from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.queue_return import queue_origin
 from wows_autopilot.viewport_contract import image_content_rect
+from wows_autopilot.task_focus import DutyMenuInput, ForegroundUnavailable, menu_owner, resume_menu
 
 
 def port_letterbox(image):
@@ -333,8 +334,8 @@ def run(capture,source):
     plan=json.loads((ROOT/'output/asymmetric-battle-staged-plan.json').read_bytes())
     if plan['capture_id']!=capture or plan.get('deployed') is not True or plan.get('status')=='cancelled_before_start':
         raise ValueError('a matching deployed asymmetric stage is required')
-    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes()))).after_client_reload()
-    io=MenuInput(backend)
+    backend,io=menu_owner(Win32Backend(WindowBinding(**json.loads(
+        (ROOT/'evidence/live-window.json').read_bytes()))),ROOT,source)
     folder=ROOT/'evidence/telemetry/trials'/capture;receipt=folder/'port-queue-attempt.json'
     def check():
         io.check()
@@ -350,7 +351,12 @@ def run(capture,source):
             used={}
         if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
             raise ValueError('stage changed, paused, or already entered battle')
-    flow=PortFlow.installed(source,report=stage,prepare=True)
+    return prepare_dock(source,io,backend,check,stage,capture=capture,receipt=receipt)
+
+
+def prepare_dock(source,io,backend,check,stage,*,capture=None,receipt=None):
+    flow=PortFlow.installed(source,report=stage,prepare=True,native=True)
+    if flow is None:raise RuntimeError('PortObserver is required for OCR-free startup')
     def header(sample):
         rect=header_region(sample,backend.binding,now=time.time(),build=flow.build)
         if rect is None:return None
@@ -360,8 +366,25 @@ def run(capture,source):
         if measured is not None:
             stage('verified solo dock header geometry')
             return measured['center_px']
-    return process_port(capture,receipt,io,backend,check,port_reader(backend,check,stage),flow=flow,
-                        staged_return=flow is not None,header=header if flow else None,timeout=90 if flow else 30)
+    try:
+        return process_port(capture,receipt,io,backend,check,lambda phase:('unknown',None),flow=flow,
+                            staged_return=True,header=header,timeout=90,preview=capture is None)
+    except PortPreparationBlocked as exc:
+        print(json.dumps(dict(completion='port_preparation_blocked',reason=str(exc),
+                              queue_clicks=0,ocr_loaded='rapidocr_onnxruntime' in sys.modules)),flush=True)
+        raise SystemExit(3) from None
+
+
+def preview(source):
+    # Exercise the same port owner up to, but never including, queue reservation.
+    from wows_autopilot.windows_input import MenuInput,Win32Backend,WindowBinding
+    backend=Win32Backend(WindowBinding(**json.loads((ROOT/'evidence/live-window.json').read_bytes()))).after_client_reload()
+    io=MenuInput(backend)
+    def check():
+        io.check()
+        if not (source/'pause.json').is_file() or (ROOT/'output/auto-task-stop.json').exists():
+            raise RuntimeError('preview requires idle task and paused capture')
+    print(json.dumps(prepare_dock(source,io,backend,check,lambda s:print('[preview]',s,flush=True))))
 
 
 def return_only(source,*,timeout=30):
@@ -392,107 +415,164 @@ def return_only(source,*,timeout=30):
     print(json.dumps(dict(verified_port=True,queue_clicks=0)))
 
 
+def reserve_queue_press(receipt, reservation):
+    """Claim once, and revoke only this unchanged file on proven non-delivery."""
+    payload = json.dumps(reservation).encode('utf8')
+    with receipt.open('xb') as fp:
+        fp.write(payload)
+        fp.flush()
+        owner = os.fstat(fp.fileno())
+
+    def revoke():
+        if not os.path.samestat(owner, receipt.stat()) or receipt.read_bytes() != payload:
+            raise RuntimeError('queue reservation changed before press')
+        receipt.unlink()
+    return revoke
+
+
 def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None,
-                 close_results=None,staged_return=False,header=None,settle_port=0):
+                 close_results=None,staged_return=False,header=None,settle_port=0,preview=False):
     if not 0<timeout<=90:raise ValueError('bounded port wait required')
-    if staged_return and (not capture or receipt is None or flow is None or return_only or close_results is not None):
+    if preview and (not staged_return or capture is not None or receipt is not None or not flow or not flow.native):
+        raise ValueError('preview cannot own a queue')
+    if staged_return and ((not preview and (not capture or receipt is None)) or flow is None or return_only or close_results is not None):
         raise ValueError('staged return requires a bound queue owner')
     stable_since=None
     previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
-            if flow is not None:
-                check()
-                action=flow.observe(observe,return_only=return_only,idle_close=close_results is not None,
-                                    staged_return=staged_return,header=header)
-                if action is None:
-                    time.sleep(.1)
-                    continue
-                if action[0]=='port_verified' and return_only:
-                    check()
-                    flow.guard(action)
-                    if stable_since is None:stable_since=time.monotonic()
-                    if time.monotonic()-stable_since>=settle_port:return
-                    time.sleep(.2)
-                    continue
-                stable_since=None
-            else:
-                action=observe()
-            if time.monotonic()>=deadline:break
-            if action==previous and action[0]!='unknown':
-                kind,point=action[:2]
-                before_press=check
+            pending=None
+            try:
                 if flow is not None:
                     check()
-                    origin=flow.guard(action)
-                    def before_press():
-                        check()
-                        flow.recheck(action)
-                if kind=='close_survey':
-                    if flow is None:raise RuntimeError('missing survey confirmation')
-                    io.key_pulse('escape',duration=.06,before_press=before_press)
-                    previous=None;time.sleep(.5);continue
-                if kind in ('open_modes','choose_asymmetric','choose_ship'):
-                    if not staged_return or flow is None:raise RuntimeError('unbound port preparation')
-                    io.click(point,before_press=before_press)
-                    previous=None;time.sleep(.6);continue
-                if kind in ('close_results','close_daily'):
-                    if flow is None or returned:
-                        raise RuntimeError('unverified or duplicate return request')
-                    if staged_return:
-                        io.key_pulse('escape',duration=.06,before_press=before_press)
-                    elif return_only and close_results is not None and capture is None:
-                        close_results(before_press)
-                    else:
-                        raise RuntimeError('missing port return owner')
-                    returned=True;previous=None;time.sleep(.5);continue
-                elif kind=='clear_hover':
-                    if not hover_cleared:
-                        check()
-                        backend.send('move_absolute',*point)
-                        hover_cleared=True
-                        previous=None
-                        time.sleep(.5)
+                    action=flow.observe(observe,return_only=return_only,idle_close=close_results is not None,
+                                        staged_return=staged_return,header=header)
+                    if action is None:
+                        time.sleep(.1)
                         continue
-                elif kind=='dismiss_survey' and not survey_closed:
-                    # Never select a rating or submit an opinion for the user.
-                    io.click(point,before_press=before_press)
-                    survey_closed=True;previous=None;time.sleep(.5);continue
-                elif kind=='daily_return' and flow is not None:
-                    io.click(point,before_press=before_press)
-                    previous=None;time.sleep(.5);continue
-                elif kind in ('queue','queue_header'):
-                    if return_only:
-                        if settle_port:raise RuntimeError('final return requires verified port heartbeat')
+                    if action[0]=='port_verified' and return_only:
                         check()
-                        return
-                    if kind=='queue_header' and not (staged_return and flow and header):
-                        raise RuntimeError('unbound header observation')
-                    # Reserve before mouse-down: an ambiguous click cannot be repeated on retry.
-                    reservation=dict(capture_id=capture,point=point,state='reserved',
-                                     detector='solo_header' if kind=='queue_header' else 'ocr',
-                                     ocr_loaded='rapidocr_onnxruntime' in sys.modules)
+                        flow.guard(action)
+                        if stable_since is None:stable_since=time.monotonic()
+                        if time.monotonic()-stable_since>=settle_port:return
+                        time.sleep(.2)
+                        continue
+                    stable_since=None
+                else:
+                    action=observe()
+                if time.monotonic()>=deadline:break
+                if action==previous and action[0]!='unknown':
+                    kind,point=action[:2]
+                    before_press=check
                     if flow is not None:
-                        reservation['origin']=queue_origin(origin,time.time())
-                        if flow.requested_ship:
-                            reservation['selected_ship_id']=flow.requested_ship[0]
-                    with receipt.open('x',encoding='utf8') as fp:json.dump(reservation,fp)
-                    io.click(point,before_press=before_press)
-                    return
-                elif kind=='return' and not returned:
-                    io.click(point,before_press=before_press)
-                    returned=True;previous=None;time.sleep(.5);continue
-            previous=action;time.sleep(.15)
+                        check()
+                        if isinstance(io,DutyMenuInput):
+                            # guard() reserves a few single-use transitions. An
+                            # interruption before transport must not consume one.
+                            pending=flow.unposted_intent()
+                        origin=flow.guard(action)
+                        def before_press():
+                            check()
+                            flow.recheck(action)
+                    if kind in ('native_ship','native_mode'):
+                        if not staged_return or flow is None:raise RuntimeError('missing selection owner')
+                        flow.send_selection(action,check)
+                        previous=None;time.sleep(.25);continue
+                    if kind=='close_survey':
+                        if flow is None:raise RuntimeError('missing survey confirmation')
+                        io.key_pulse('escape',duration=.06,before_press=before_press)
+                        previous=None;time.sleep(.5);continue
+                    if kind in ('open_modes','choose_asymmetric','choose_ship'):
+                        if not staged_return or flow is None:raise RuntimeError('unbound port preparation')
+                        io.click(point,before_press=before_press)
+                        previous=None;time.sleep(.6);continue
+                    if kind in ('close_results','close_daily'):
+                        if flow is None or (returned and (kind!='close_daily' or not flow.closed_rewards)):
+                            raise RuntimeError('unverified or duplicate return request')
+                        if staged_return:
+                            io.key_pulse('escape',duration=.06,before_press=before_press)
+                        elif return_only and close_results is not None and capture is None:
+                            close_results(before_press)
+                        else:
+                            raise RuntimeError('missing port return owner')
+                        returned=True;previous=None;time.sleep(.5);continue
+                    elif kind=='clear_hover':
+                        if not hover_cleared:
+                            check()
+                            backend.send('move_absolute',*point)
+                            hover_cleared=True
+                            previous=None
+                            time.sleep(.5)
+                            continue
+                    elif kind=='dismiss_survey' and not survey_closed:
+                        # Never select a rating or submit an opinion for the user.
+                        io.click(point,before_press=before_press)
+                        survey_closed=True;previous=None;time.sleep(.5);continue
+                    elif kind=='daily_return' and flow is not None:
+                        io.click(point,before_press=before_press)
+                        previous=None;time.sleep(.5);continue
+                    elif kind in ('queue','queue_header'):
+                        if return_only:
+                            if settle_port:raise RuntimeError('final return requires verified port heartbeat')
+                            check()
+                            return
+                        if kind=='queue_header' and not (staged_return and flow and header):
+                            raise RuntimeError('unbound header observation')
+                        if preview:
+                            before_press()
+                            if kind!='queue_header':raise RuntimeError('preview requires a verified native header')
+                            return dict(ready=True,ship=origin['changes'][-1]['fields']['active_ship'],
+                                        mode=origin['changes'][-1]['fields']['battleType']['rows'][0]['battleTypeGameParamId'],
+                                        queue_clicks=0,ocr_loaded='rapidocr_onnxruntime' in sys.modules)
+                        # Reserve before mouse-down: an ambiguous click cannot be repeated on retry.
+                        reservation=dict(capture_id=capture,point=point,state='reserved',
+                                         detector='solo_header' if kind=='queue_header' else 'ocr',
+                                         ocr_loaded='rapidocr_onnxruntime' in sys.modules)
+                        if flow is not None:
+                            reservation['origin']=queue_origin(origin,time.time())
+                            if flow.native:
+                                reservation['selected_ship_id']=origin['changes'][-1]['fields']['active_ship']
+                            elif flow.requested_ship:
+                                reservation['selected_ship_id']=flow.requested_ship[0]
+                        if receipt.exists():
+                            raise FileExistsError('queue attempt already reserved')
+                        io.click(point, before_press=before_press,
+                                 reserve_press=lambda: reserve_queue_press(receipt, reservation))
+                        return
+                    elif kind=='return' and not returned:
+                        io.click(point,before_press=before_press)
+                        returned=True;previous=None;time.sleep(.5);continue
+                previous=action;time.sleep(.15)
+            except ForegroundUnavailable as lost:
+                # DutyMenuInput keeps completed down/up pairs committed.
+                # Here no down was issued. Discard all old screen points and
+                # re-read the same session, mode, ship and client on resume.
+                resume_menu(io,lost,remaining=deadline-time.monotonic())
+                if flow is not None:
+                    flow.discard_screen(pending)
+                previous=stable_since=None
+                continue
+        if flow is not None and flow.native:
+            raise PortPreparationBlocked('port_not_verified')
         raise TimeoutError('verified Schlieffen/asymmetric port button was not observed')
-    finally:io.release_all()
+    finally:
+        io.release_all()
+        if flow is not None and flow.native is True and flow.sent_request:
+            path,raw=flow.sent_request
+            try:
+                if path.read_bytes()==raw:path.unlink()
+            except OSError:
+                pass  # Already consumed, or expires in the client after two seconds.
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('capture',nargs='?');p.add_argument('--source',type=Path)
     modes=p.add_mutually_exclusive_group()
+    modes.add_argument('--preview',action='store_true')
     modes.add_argument('--diagnose',action='store_true')
     modes.add_argument('--return-only',action='store_true')
     args=p.parse_args()
-    if args.diagnose and args.capture is None and args.source is None:diagnose()
+    if args.preview and not args.capture and args.source:preview(args.source)
+    elif args.diagnose and args.capture is None and args.source is None:diagnose()
     elif args.return_only and args.source and not args.capture:return_only(args.source)
-    elif not args.return_only and not args.diagnose and args.capture and args.source:run(args.capture,args.source)
-    else:p.error('use --diagnose, --return-only with --source, or a capture and --source')
+    elif not args.preview and not args.return_only and not args.diagnose and args.capture and args.source:run(args.capture,args.source)
+    else:p.error('use --diagnose, --preview or --return-only with --source, or a capture and --source')

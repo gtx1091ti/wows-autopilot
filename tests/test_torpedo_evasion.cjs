@@ -160,3 +160,61 @@ test('Greece: an accepted route is rechecked when a coast enters the horizon',()
   assert.equal(blocked.report.reason,'no_navigable_program');
   assert.equal(ev.active,null);
 });
+
+
+const seaHope=require('./fixtures/sea_hope_crossing.json');
+test('Sea Hope 573: a positive clearance at 24s can be a contact at 27s',()=>{
+  const {ctx,wish}=seaHope;
+  const start=E.advanceAge(model,ctx);
+  assert.equal(E.waveHorizon(start,ctx.tracks,ctx.age),24);
+  const braking=[{at:0,telegraph:0,rudder:-2}];
+  const clipped=E.pathGaps(E.project(model,start,ctx.current,braking,24),ctx.tracks,ctx.age);
+  const complete=E.pathGaps(E.project(model,start,ctx.current,braking,36),ctx.tracks,ctx.age);
+  assert(clipped.raw>.37 && complete.raw<0);
+  const ev=new E.TorpedoEvasion(),r=ev.update(model,ctx,wish,100.);
+  assert.equal(r.report.planned.scanSeconds,24);
+  assert(r.report.horizonSeconds>27&&r.report.horizonSeconds<=E.MAX_PASSAGE_S);
+  assert.equal(r.report.planned.passageSeconds,r.report.horizonSeconds);
+  const full=E.project(model,start,ctx.current,r.report.phases,36);
+  const gaps=E.pathGaps(full,ctx.tracks,ctx.age);
+  assert(gaps.raw>.2);
+  assert(Math.abs(gaps.raw-r.report.planned.rawGapKm)<1e-6);
+  assert(gaps.robust>complete.robust);
+});
+test('extension is bounded, uses the moving hull and does not enlarge the activation zone',()=>{
+  const {ctx,wish}=seaHope;
+  const far=ctx.tracks.map(t=>({...t,x:t.x-12*t.vx,n:t.n-12*t.vn}));
+  assert.equal(new E.TorpedoEvasion().update(model,{...ctx,tracks:far},wish,100),null);
+  const points=E.project(model,ctx.initial,ctx.current,[{at:0,...ctx.current}],24,
+    {tracks:far,age:0,limit:E.MAX_PASSAGE_S});
+  assert.equal((points.length-1)*E.DT,E.MAX_PASSAGE_S);
+  const aft=[{x:ctx.initial.x+2,n:ctx.initial.north,vx:.16,vn:0}];
+  const passed=E.project(model,ctx.initial,ctx.current,[{at:0,...ctx.current}],6,
+    {tracks:aft,age:0,limit:E.MAX_PASSAGE_S});
+  assert.equal((passed.length-1)*E.DT,6);
+});
+test('the execution path of a long wave is checked against terrain beyond the initial lookahead',()=>{
+  const {ctx,wish}=seaHope;
+  const attempted=[];
+  const result=new E.TorpedoEvasion().update(model,ctx,wish,100.,{
+    terrainCheck:pts=>{attempted.push((pts.length-1)*E.DT);return false;}
+  });
+  assert(attempted.length>0 && attempted.some(t=>t>24));
+  assert.equal(result.order,null);
+  assert.equal(result.report.reason,'no_navigable_program');
+});
+test('a committed passage that slips past its old deadline is reviewed before release',()=>{
+  const {ctx,wish}=seaHope;
+  const ev=new E.TorpedoEvasion();
+  const init=ev.update(model,ctx,wish,100);
+  assert(init.order);
+  // Simulate delayed movement by keeping the ship back along the torpedo's
+  // course. The previous short deadline cannot clear a still incoming fan.
+  ev.active.horizon=1;
+  const later=ev.update(model,ctx,wish,101.25);
+  assert(later.order);
+  assert(later.report.horizonSeconds>1.25);
+  assert(later.report.horizonSeconds<=E.MAX_PASSAGE_S);
+  const clear=ctx.tracks.map(t=>({...t,x:t.x+60*t.vx,n:t.n+60*t.vn}));
+  assert.equal(ev.update(model,{...ctx,tracks:clear},wish,102).report.reason,'wave_passed');
+});

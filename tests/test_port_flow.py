@@ -7,6 +7,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from tests.menu_transport import deliver_menu_press
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
 from PIL import Image
@@ -32,6 +33,7 @@ class FlowTests(unittest.TestCase):
         self.seq=300
         self.flow=PortFlow.installed(self.source,clock=lambda:self.now)
         self.io=Mock()
+        self.io.click.side_effect=deliver_menu_press
         self.receipt=self.root/'attempt.json'
         self.visual=Mock(return_value=('queue',(960,30)))
 
@@ -256,7 +258,6 @@ class FlowTests(unittest.TestCase):
     def test_solo_dock_requires_two_geometry_observations_and_no_ocr(self):
         self.solo_port()
         header=Mock(return_value=(960,30))
-        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
         def advance(_):
             self.now+=.5
             self.solo_port()
@@ -304,7 +305,6 @@ class FlowTests(unittest.TestCase):
                 tile.paste('white',(x,19,x+6,41))
                 tile.paste('white',(x,19,x+20,23))
             return tile
-        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
         with patch.object(worker,'ROOT',root),patch.object(worker,'read_client',side_effect=grab) as capture, \
                 patch.object(worker.PortFlow,'installed',return_value=self.flow), \
                 patch('wows_autopilot.windows_input.Win32Backend') as backend, \
@@ -388,7 +388,6 @@ class FlowTests(unittest.TestCase):
     def test_auto_queue_first_closes_daily_then_rechecks_dock_and_queue(self):
         self.publish_dock()
         self.io.key_pulse.side_effect=lambda key,**kw:kw['before_press']()
-        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
         def advance(_):
             self.now+=.5
             if self.io.key_pulse.called:self.publish_dock('port',change=dict(seq=304,at=151.5))
@@ -549,7 +548,6 @@ class FlowTests(unittest.TestCase):
             if self.seq>318:raise AssertionError('unexpected loop')
             self.publish('survey' if self.seq<309 else 'port')
         self.visual.side_effect=lambda phase: ('dismiss_survey',(950,710)) if phase=='survey' else ('queue',(960,30))
-        self.io.click.side_effect=lambda point,**kw:kw['before_press']()
         with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
             process_port('trial',self.receipt,self.io,Mock(),Mock(),self.visual,flow=self.flow,staged_return=True)
         self.assertEqual([call.args[0] for call in self.io.click.call_args_list],[(950,710),(960,30)])
