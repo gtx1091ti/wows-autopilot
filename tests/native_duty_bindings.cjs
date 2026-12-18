@@ -5,11 +5,13 @@ const fs = require('node:fs');
 const binding = JSON.parse(fs.readFileSync(0,'utf8'));
 const compile = expr => Function('scope', 'with (scope) { return ('+expr+'); }');
 const handlers = new Map(), fields = [], watches = [], writes = [];
+const reveal = new Map();
 for (const [verb,src] of binding) {
   if (verb === 'var') { fields.push(compile(src));continue; }
   const [rawName,body,action] = src.split(';');
   const name = rawName.trim().slice(1,-1);
   if (verb === 'catch') handlers.set(name,compile(body));
+  if (verb === 'dispatch') reveal.set(name,compile(action));
   if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext)/.test(name)) watches.push([name,compile(body)]);
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
@@ -32,6 +34,48 @@ function modal(prefs={}, owned=[true,true]){
   return {scope,act};
 }
 const prefs={gtxap_guard:0,gtxap_count:6,gtxap_ship:2,gtxap_plan_first:1};
+// All inventory masks, including holes, locked variants and no playable ship.
+// Order 3 is the legacy "any ship" identifier and appears at the end.
+const fleet = [1,2,4,5,6,7];
+assert.equal(reveal.size,14);
+for(let mask=0;mask<64;++mask) {
+  const owned=fleet.map((_,i)=>!!(mask&(1<<i)));
+  const visible=fleet.filter((_,i)=>owned[i]);
+  if(visible.length) visible.push(3);
+  const ui=modal({},owned);
+  const state=ui.act('pvOpen1');
+  const rows=Math.ceil(visible.length/3);
+  assert.equal(state.pvPoolSize,visible.length);
+  assert.equal(state.pvPoolRows,rows);
+  for(const [h,limit] of [[480,1],[687,1],[688,2],[720,2],[767,2],[768,3],[864,3],[1080,3],[4320,3]]) {
+    ui.act({stageHeight:h});
+    const shown=Math.max(1,Math.min(rows,limit));
+    assert.equal(state.pvRowsShown,shown);
+    assert.equal(state.pvOverflow,rows>shown);
+    assert.equal(state.pvSheetHeight,145+(shown-1)*68);
+    assert.ok(14+shown*68<=85+state.pvPickExtra);
+    assert.ok(85+state.pvPickExtra+42<=state.pvSheetHeight-7);
+    assert.ok((400+state.pvSheetHeight)*state.pvScale+64<=h);
+    visible.forEach((slot,i)=>{
+      for(const mode of [1,2]) {
+        const row=reveal.get('pvModify'+mode+slot)(state);
+        assert.equal(row,Math.floor(i/3));
+        const start=Math.min(row,Math.max(0,rows-shown));
+        assert.ok(i>=start*3 && i<(start+shown)*3);
+      }
+    });
+  }
+}
+const changing=modal({},fleet.map(()=>true));
+changing.act({stageHeight:720},'pvOpen1','pvPick3','pvIncrease','pvApply','pvOpen2','pvPick1');
+assert.equal(changing.scope.pvRowsShown,2);
+assert.equal(changing.scope.pvOverflow,true);
+changing.act({stageHeight:864});
+assert.equal(changing.scope.pvRowsShown,3);
+assert.equal(changing.scope.pvOverflow,false);
+changing.act({apHas7:false,apHas6:false,apHas5:false,apHas4:false});
+assert.equal(changing.scope.pvRowsShown,1);
+assert.deepEqual([changing.scope.pvTotal,changing.scope.pvFocus,changing.scope.pvEdit],[3,1,2]);
 const {act,scope:s}=modal(prefs);
 act('apPlanPage','pvOpen1','pvPick1','pvIncrease','pvIncrease','pvPick3',{pvInput:'4'},'pvApply');
 assert.deepEqual([s.pvCode11,s.pvCode13,s.pvTotal],[1003,2004,7]);

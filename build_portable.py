@@ -101,7 +101,7 @@ def build(destination):
     destination.mkdir(parents=True, exist_ok=False)
     root = destination/'WoWSAutopilot'
     deploy.stage(root)
-    (root/'version.txt').write_text('1.0.22',encoding='ascii')
+    (root/'version.txt').write_text('1.0.23',encoding='ascii')
     subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
                     deploy.ROOT/'installer/Build.ps1','-UpdaterOnly','-Output',root/'updater.bin'],check=True)
     (root/'Update.cmd').write_text(

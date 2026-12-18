@@ -190,6 +190,13 @@
 <bind name="watch" value="&#x27;pvHas6&#x27;; apHas6"/>
 <bind name="watch" value="&#x27;pvHas7&#x27;; apHas7"/>
 <bind name="watch" value="&#x27;pvHas3&#x27;; apHasFleet"/>
+<bind name="watch" value="&#x27;pvPoolSize&#x27;; (pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0) + (pvHas7 ? 1 : 0) + (pvHas3 ? 1 : 0)"/>
+<bind name="watch" value="&#x27;pvPoolRows&#x27;; ((pvPoolSize + 2) - (pvPoolSize + 2) % 3) / 3"/>
+<bind name="watch" value="&#x27;pvRowLimit&#x27;; stageHeight &gt;= 768 ? 3 : stageHeight &gt;= 688 ? 2 : 1"/>
+<bind name="watch" value="&#x27;pvOverflow&#x27;; pvPoolRows &gt; pvRowLimit"/>
+<bind name="watch" value="&#x27;pvRowsShown&#x27;; pvOverflow ? pvRowLimit : pvPoolRows &gt; 0 ? pvPoolRows : 1"/>
+<bind name="watch" value="&#x27;pvPickExtra&#x27;; (pvRowsShown - 1) * 68"/>
+<bind name="watch" value="&#x27;pvSheetHeight&#x27;; 145 + pvPickExtra"/>
 <bind name="watch" value="&#x27;pvRaw11&#x27;; pvHas1 &amp;&amp; pvCode11 &gt;= 1001 &amp;&amp; pvCode11 &lt; 8000 &amp;&amp; pvCode11 % 1 == 0 &amp;&amp; pvCode11 % 1000 &gt; 0 ? pvCode11 - pvCode11 % 1000 : 0"/>
 <bind name="watch" value="&#x27;pvRaw12&#x27;; pvHas2 &amp;&amp; pvCode12 &gt;= 1001 &amp;&amp; pvCode12 &lt; 8000 &amp;&amp; pvCode12 % 1 == 0 &amp;&amp; pvCode12 % 1000 &gt; 0 ? pvCode12 - pvCode12 % 1000 : 0"/>
 <bind name="watch" value="&#x27;pvRaw14&#x27;; pvHas4 &amp;&amp; pvCode14 &gt;= 1001 &amp;&amp; pvCode14 &lt; 8000 &amp;&amp; pvCode14 % 1 == 0 &amp;&amp; pvCode14 % 1000 &gt; 0 ? pvCode14 - pvCode14 % 1000 : 0"/>
@@ -695,10 +702,11 @@
 </block>
 <block>
 <style><width value="924px"/><height value="0px"/><overflow value="hidden"/></style>
-<bind name="transition" value="pvSheet; 0.22; {height: 0, alpha: 0}; {height: 145, alpha: 1}; {height: 0, alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="transition" value="pvSheet ? pvSheetHeight : 0; 0.22; {height: 0, alpha: 0}; {height: pvSheetHeight, alpha: 1}; {height: 0, alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSheet"/>
 <block>
-<style><width value="924px"/><height value="138px"/><marginTop value="7px"/><backgroundColor value="0xDC0C2434"/></style>
+<style><width value="924px"/><marginTop value="7px"/><backgroundColor value="0xDC0C2434"/></style>
+<bind name="style" value="&#x27;height&#x27;; pvSheetHeight - 7"/>
 <block type="text">
 <style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="16px"/><top value="23px"/></style>
 <styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
@@ -710,48 +718,80 @@
 <bind name="text" value="&#x27;选择舰船&#x27;"/>
 </block>
 <block>
-<style><position value="absolute"/><left value="198px"/><top value="14px"/><width value="714px"/><height value="60px"/></style>
-<bind name="visible" value="pvHas3"/>
-<styleClass value="$DefaultScrollBar"/><block>
-<style><width value="694px"/><flow value="htile"/></style>
+<style><position value="absolute"/><left value="150px"/><top value="14px"/><width value="38px"/><height value="60px"/></style>
+<bind name="visible" value="pvSheet &amp;&amp; pvOverflow"/>
 <block>
-<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="28px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPoolUp&#x27;; {_press: &#x27;pvFleetScrollPrev&#x27;, _blocked: !pvSheet || !pvOverflow || pvDrag &gt; 0}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="32px"/><width value="38px"/><height value="28px"/></style>
+<bind name="instance" value="&#x27;AutoTaskPoolDown&#x27;; {_press: &#x27;pvFleetScrollNext&#x27;, _blocked: !pvSheet || !pvOverflow || pvDrag &gt; 0}"/>
+</block>
+</block>
+<block>
+<bind name="visible" value="pvHas3"/>
+<styleClass value="$DefaultScrollBar"/><style><position value="absolute"/><left value="198px"/><top value="14px"/><width value="714px"/><backgroundColor value="0x01000000"/></style>
+<bind name="style" value="&#x27;height&#x27;; pvRowsShown * 68"/>
+<bind name="style" value="&#x27;hitTest&#x27;; pvSheet"/>
+<bind name="scrollController" value="&#x27;pvFleet&#x27;; 68; 1"/>
+<bind name="dispatch" value="&#x27;pvOpen1&#x27;; &#x27;pvFleetScrollToTop&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvOpen2&#x27;; &#x27;pvFleetScrollToTop&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify11&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (0 - 0 % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify21&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (0 - 0 % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify12&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0)) - ((pvHas1 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify22&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0)) - ((pvHas1 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify14&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify24&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify15&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify25&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify16&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify26&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify17&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify27&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify13&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0) + (pvHas7 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0) + (pvHas7 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;pvModify23&#x27;; &#x27;pvFleetScrollToIndex&#x27;; (((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0) + (pvHas7 ? 1 : 0)) - ((pvHas1 ? 1 : 0) + (pvHas2 ? 1 : 0) + (pvHas4 ? 1 : 0) + (pvHas5 ? 1 : 0) + (pvHas6 ? 1 : 0) + (pvHas7 ? 1 : 0)) % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<block>
+<style><width value="694px"/><flow value="htile"/><align value="left"/></style>
+<bind name="style" value="&#x27;height&#x27;; pvPoolRows * 68"/>
+<block>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas1"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.031 : 0"/>
 <bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvPicker1, _blocked: false, _press: &#x27;pvPick1&#x27;, _active: pvFocus == 1}"/>
 </block>
 <block>
-<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas2"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.062 : 0"/>
 <bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvPicker2, _blocked: false, _press: &#x27;pvPick2&#x27;, _active: pvFocus == 2}"/>
 </block>
 <block>
-<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas4"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
 <bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: pvPicker4, _blocked: false, _press: &#x27;pvPick4&#x27;, _active: pvFocus == 4}"/>
 </block>
 <block>
-<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas5"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
 <bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: pvPicker5, _blocked: false, _press: &#x27;pvPick5&#x27;, _active: pvFocus == 5}"/>
 </block>
 <block>
-<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas6"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
 <bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: pvPicker6, _blocked: false, _press: &#x27;pvPick6&#x27;, _active: pvFocus == 6}"/>
 </block>
 <block>
-<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas7"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
 <bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: pvPicker7, _blocked: false, _press: &#x27;pvPick7&#x27;, _active: pvFocus == 7}"/>
 </block>
 <block>
-<style><width value="222px"/><height value="60px"/><marginRight value="8px"/></style>
+<style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas3"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
 <bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvPicker3, _blocked: false, _press: &#x27;pvPick3&#x27;, _active: pvFocus == 3}"/>
@@ -767,7 +807,8 @@
 </block>
 </block>
 <block>
-<style><position value="absolute"/><left value="16px"/><top value="85px"/><width value="896px"/><height value="42px"/><flow value="horizontal"/><align value="middle"/></style>
+<style><position value="absolute"/><left value="16px"/><width value="896px"/><height value="42px"/><flow value="horizontal"/><align value="middle"/></style>
+<bind name="style" value="&#x27;top&#x27;; 85 + pvPickExtra"/>
 <block>
 <style><width value="638px"/><height value="42px"/></style>
 <block>
@@ -1416,6 +1457,156 @@
 <styleClass value="$TextDefaultBold21NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
 <bind name="text" value="&#x27;×&#x27; + _qty"/>
 </block>
+</block>
+</block>
+<block className="AutoTaskPoolUp">
+<style><width value="38px"/><height value="28px"/><backgroundColor value="0xA3184252"/></style>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? _press : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="name" value="&#x27;btn_pv_pool_up&#x27;"/>
+<bind name="alpha" value="_blocked ? 0.36 : 1"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="28px"/><hitTest value="false"/><backgroundColor value="0x384AB7CC"/></style>
+<bind name="transition" value="rollOver &amp;&amp; !_blocked; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="28px"/><hitTest value="false"/><backgroundColor value="0x49041925"/></style>
+<bind name="transition" value="mouseDown &amp;&amp; !_blocked; 0.06; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><width value="38px"/><height value="28px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="rollOver &amp;&amp; !_blocked; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="27px"/><width value="38px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="26px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="37px"/><top value="1px"/><width value="1px"/><height value="26px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x507EAFBD"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="12px"/><top value="16px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="13px"/><top value="15px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="14px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="15px"/><top value="13px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="12px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="17px"/><top value="11px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="18px"/><top value="10px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="19px"/><top value="11px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="20px"/><top value="12px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="21px"/><top value="13px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="22px"/><top value="14px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="23px"/><top value="15px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="24px"/><top value="16px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+</block>
+<block className="AutoTaskPoolDown">
+<style><width value="38px"/><height value="28px"/><backgroundColor value="0xA3184252"/></style>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? _press : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<bind name="name" value="&#x27;btn_pv_pool_down&#x27;"/>
+<bind name="alpha" value="_blocked ? 0.36 : 1"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="28px"/><hitTest value="false"/><backgroundColor value="0x384AB7CC"/></style>
+<bind name="transition" value="rollOver &amp;&amp; !_blocked; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="28px"/><hitTest value="false"/><backgroundColor value="0x49041925"/></style>
+<bind name="transition" value="mouseDown &amp;&amp; !_blocked; 0.06; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><width value="38px"/><height value="28px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="rollOver &amp;&amp; !_blocked; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="27px"/><width value="38px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="26px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="37px"/><top value="1px"/><width value="1px"/><height value="26px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="38px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x507EAFBD"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="12px"/><top value="10px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="13px"/><top value="11px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="12px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="15px"/><top value="13px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="16px"/><top value="14px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="17px"/><top value="15px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="18px"/><top value="16px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="19px"/><top value="15px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="20px"/><top value="14px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="21px"/><top value="13px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="22px"/><top value="12px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="23px"/><top value="11px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="24px"/><top value="10px"/><width value="2px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFFE3F7FA"/></style>
 </block>
 </block>
 <block className="AutoTaskPlanPick">

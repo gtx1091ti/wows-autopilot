@@ -72,6 +72,9 @@ assert.equal(prefs.gtxap_login,0);
 assert(!Object.hasOwn(prefs,'gtxap_run'));
 for(const [w,h] of [[640,480],[1280,960],[1600,900],[1920,1080],[7680,4320]]){
   const next=create(w,h);
+  assert.equal(next.v.pvPoolRows,7);
+  assert.equal(next.v.pvRowsShown,h===480 ? 1 : 3);
+  assert(next.v.pvOverflow);
   assert.deepEqual(next.rows(1),identity);
   assert.deepEqual(next.rows(2),rows(2));
   for(let i=1;i<=N-2;i++){

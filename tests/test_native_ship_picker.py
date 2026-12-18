@@ -48,6 +48,61 @@ class ShipPickerTests(TestCase):
         self.assertEqual(len(saves),2)
         self.assertTrue(all('value: apDShip' in v and 'apCanStart' in v for v in saves))
 
+    def test_gutter_arrows_control_only_the_native_picker_scroller(self):
+        def px(node, attr):
+            return int(node.find('style/' + attr).get('value').removesuffix('px'))
+
+        fleet, = [b for b in self.panel.iter('block')
+                  if b.find("styleClass[@value='$DefaultScrollBar']") is not None]
+        self.assertEqual(self.bindings(fleet, 'scrollController'), ["'pvFleet'; 68; 1"])
+        self.assertIn("'height'; pvRowsShown * 68", self.bindings(fleet, 'style'))
+        self.assertIn("'height'; pvPoolRows * 68", self.bindings(fleet, 'style'))
+        self.assertIn("'hitTest'; pvSheet", self.bindings(fleet, 'style'))
+        grid, = fleet.findall('./block')
+        self.assertEqual(grid.find('style/flow').get('value'), 'htile')
+        card = grid.find('./block')
+        self.assertEqual(px(card, 'height') + px(card, 'marginBottom'), 68)
+        self.assertEqual(px(grid, 'width') // (px(card, 'width') + px(card, 'marginRight')), 3)
+        self.assertLess(px(grid, 'width'), px(fleet, 'width'))
+        self.assertFalse(any('AutoTaskPool' in x for x in self.bindings(fleet, 'instance')))
+
+        # 125% reference screenshot: the marked area starts at x=240 and
+        # the first ship at x=308. Neither target may overlap a ship card.
+        gutter, = [b for b in self.panel.iter('block')
+                   if any(v.get('value') == 'pvSheet && pvOverflow' for v in b.findall('bind'))]
+        left = px(gutter, 'left')
+        right = left + px(gutter, 'width')
+        self.assertGreaterEqual(60 + 1.25 * left, 240)
+        self.assertLessEqual(60 + 1.25 * right, 300)
+        self.assertGreaterEqual(px(fleet, 'left') - right, 8)
+        self.assertEqual(px(gutter, 'top'), px(fleet, 'top'))
+        up, down = gutter.findall('block')
+        self.assertLess(px(up, 'top') + px(up, 'height'), px(down, 'top'))
+        self.assertEqual(px(down, 'top') + px(down, 'height'), px(card, 'height'))
+        for target, name, step in [(up, 'AutoTaskPoolUp', 'Prev'), (down, 'AutoTaskPoolDown', 'Next')]:
+            command, = self.bindings(target, 'instance')
+            self.assertIn(name, command)
+            self.assertIn("_press: 'pvFleetScroll" + step + "'", command)
+            self.assertIn('!pvSheet || !pvOverflow || pvDrag > 0', command)
+            part = self.views[name]
+            self.assertEqual(px(part, 'width'), px(gutter, 'width'))
+            self.assertEqual(px(part, 'height'), px(target, 'height'))
+            self.assertTrue(self.bindings(part, 'controller'))
+            click, = self.bindings(part, 'dispatch')
+            self.assertIn("'click'; (!_blocked) ? _press", click)
+            self.assertFalse(self.bindings(part, 'action'))
+            self.assertFalse(self.bindings(part, 'draggable'))
+
+    def test_picker_grows_with_editor_and_only_resets_on_open(self):
+        styles = self.bindings(self.panel, 'style')
+        self.assertIn("'top'; 85 + pvPickExtra", styles)
+        self.assertIn("'height'; pvSheetHeight - 7", styles)
+        self.assertTrue(any('height: pvSheetHeight' in x for x in self.bindings(self.panel, 'transition')))
+        events = self.bindings(self.panel, 'dispatch')
+        self.assertEqual([x.split(';')[0] for x in events if 'pvFleetScrollToTop' in x],
+                         ["'pvOpen1'", "'pvOpen2'"])
+        self.assertFalse(any('pvPick' in x and 'ScrollTo' in x for x in events))
+
     def test_count_input_and_buttons_share_one_numeric_preference(self):
         field, = self.panel.findall(".//block[@className='text_input_stepper']")
         params = {item.get('name'):item.get('value') for item in field.findall('params/param')}

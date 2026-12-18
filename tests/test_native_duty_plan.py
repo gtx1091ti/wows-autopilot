@@ -117,6 +117,8 @@ class PlanMarkupTests(TestCase):
         # Test the bindings we ship, not another copy of the sorting algorithm.
         declared = [[b.get('name'), b.get('value')] for b in self.modal.findall('bind')
                     if b.get('name') in ('var', 'watch', 'catch', 'action')]
+        declared.extend(['dispatch', src] for src in bindings(self.modal, 'dispatch')
+                        if "'pvFleetScrollToIndex'" in src)
         harness = ROOT / 'tests' / 'native_duty_bindings.cjs'
         result = subprocess.run(['node', str(harness)], input=json.dumps(declared).encode(),
                                 cwd=ROOT, timeout=15, capture_output=True)

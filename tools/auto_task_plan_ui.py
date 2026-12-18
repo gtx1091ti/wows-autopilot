@@ -13,7 +13,15 @@ MODES = {1:('非对称战斗', 'PCVE027'), 2:('联合作战', 'CooperativeBattle
 # 13/23 are the persisted any-ship cells. They must not turn into Libertad.
 SLOTS = {1:SCHLIEFFEN, 2:VON_ZUCKERHOFF,
          **{n+1:ship for n,ship in enumerate(SHIP_CHOICES) if n>=3}, 3:None}
-VISIBLE = 3
+VISIBLE = 3  # Drag seats per queue row, independent of the ship picker.
+
+PICK_COLUMNS = 3
+PICK_HEIGHT = 60
+PICK_GAP = 8
+PICK_STEP = PICK_HEIGHT + PICK_GAP
+PICK_SCROLL = 'pvFleet'
+PICK_LEFT = 198
+ARROW_WIDTH, ARROW_HEIGHT = 38, 28
 
 
 def cell_id(mode, slot):
@@ -325,6 +333,24 @@ def saved_cells():
     return {f'pvCode{c}': f'pvLive{c}' for c in CELLS}
 
 
+def picker_fields():
+    # Size by unlocked cards (including "any"), never by queue length. Keep
+    # room for both queue rows even when the second mode is still empty, so
+    # picking the first ship in that mode cannot move the card under the mouse.
+    count = ' + '.join(f'(pvHas{s} ? 1 : 0)' for s in SLOTS)
+    out = watch('pvPoolSize', count)
+    n = f'(pvPoolSize + {PICK_COLUMNS-1})'
+    out += watch('pvPoolRows', f'({n} - {n} % {PICK_COLUMNS}) / {PICK_COLUMNS}')
+    # Logical stage units, as used by stageSize and the modal's own scaler.
+    # The full two-mode panel is 545, 613 or 681 px before the native header.
+    out += watch('pvRowLimit', 'stageHeight >= 768 ? 3 : stageHeight >= 688 ? 2 : 1')
+    out += watch('pvOverflow', 'pvPoolRows > pvRowLimit')
+    out += watch('pvRowsShown', 'pvOverflow ? pvRowLimit : pvPoolRows > 0 ? pvPoolRows : 1')
+    out += watch('pvPickExtra', f'(pvRowsShown - 1) * {PICK_STEP}')
+    out += watch('pvSheetHeight', '145 + pvPickExtra')
+    return out
+
+
 def plan_fields():
     # Stored cell = rank * 1000 + 1..999 matches. Absent = 0. rank is normalized
     # from owned, available cells on read, so losing a ship never leaves a gap.
@@ -357,6 +383,7 @@ def plan_fields():
     out += watch('pvCount', 'pvInputValid ? Number(pvInput) : 1')
     for s in SLOTS:
         out += watch(f'pvHas{s}', 'apHasFleet' if SLOTS[s] is None else f'apHas{s}')
+    out += picker_fields()
     for m in MODES:
         for s in SLOTS:
             c = cell_id(m, s)
@@ -621,6 +648,58 @@ def mode_tabs():
     return block(items, style(width=WIDTH, height=64, flow='horizontal'))
 
 
+def picker_navigation():
+    # One native scroll position for the wheel, thumb and the two buttons.
+    # The controller needs both a nonzero item size and a row count. One
+    # vertical step here means one complete line of the tiled child.
+    out = bind('scrollController', f"'{PICK_SCROLL}'; {PICK_STEP}; 1")
+    for m in MODES:
+        out += bind('dispatch', f"'pvOpen{m}'; '{PICK_SCROLL}ScrollToTop'; {{}}; {NONE}; 0")
+    # Opening a queued card should reveal it in inventory order, even if the
+    # player moved it to a different position in the queue. Normal card clicks
+    # must not reset a wheel/drag in progress.
+    preceding = []
+    for s in SLOTS:
+        before = '(' + ' + '.join(preceding) + ')' if preceding else '0'
+        row = f'({before} - {before} % {PICK_COLUMNS}) / {PICK_COLUMNS}'
+        for m in MODES:
+            out += bind('dispatch', f"'pvModify{m}{s}'; '{PICK_SCROLL}ScrollToIndex'; {row}; {NONE}; 0")
+        preceding.append(f'(pvHas{s} ? 1 : 0)')
+    return out
+
+
+def picker_arrow(up):
+    # One hit surface per arrow. Draw the chevron in logical pixels just like
+    # the Armory counter, so it does not depend on fallback fonts.
+    w, h = ARROW_WIDTH, ARROW_HEIGHT
+    body = interactive()
+    body += bind('name', "'btn_pv_pool_up'" if up else "'btn_pv_pool_down'")
+    body += bind('alpha', '_blocked ? 0.36 : 1')
+    body += shade(w, h, '0x384AB7CC', 'rollOver && !_blocked')
+    body += shade(w, h, '0x49041925', 'mouseDown && !_blocked', duration=.06)
+    body += frame(w, h, ACTIVE, 'rollOver && !_blocked', line=1)
+    body += rect(w, 1, 0, 0, '0x507EAFBD')
+    for x in range(-6, 7):
+        y = 10 + abs(x) if up else 16 - abs(x)
+        body += rect(2, 2, w//2 - 1 + x, y, '0xFFE3F7FA')
+    return block(body, style(width=w, height=h, backgroundColor='0xA3184252'),
+                 cls='AutoTaskPoolUp' if up else 'AutoTaskPoolDown')
+
+
+def picker_buttons():
+    # Fixed gutter between the caption and first card, outside the scroll
+    # clipping area. Both arrows together are exactly one card high.
+    controls = ''
+    for direction, step, top in [('Up', 'Prev', 0), ('Down', 'Next', PICK_HEIGHT - ARROW_HEIGHT)]:
+        action = instance('AutoTaskPool' + direction, _press=quoted(PICK_SCROLL + 'Scroll' + step),
+                          _blocked='!pvSheet || !pvOverflow || pvDrag > 0')
+        controls += block(action, style(position='absolute', left=0, top=top,
+                                        width=ARROW_WIDTH, height=ARROW_HEIGHT))
+    return block(controls, style(position='absolute', left=PICK_LEFT-10-ARROW_WIDTH, top=14,
+                                 width=ARROW_WIDTH, height=PICK_HEIGHT),
+                 visible='pvSheet && pvOverflow')
+
+
 def editor(ui):
     cards = ''
     for s in SLOTS:
@@ -629,17 +708,25 @@ def editor(ui):
         entrance = tween('pvSheet', dict(alpha=0, top=7), dict(alpha=1, top=0),
                          .17, f'pvSheet ? {min(s, VISIBLE)*.031:.3f} : 0')
         cards += block(entrance + instance('AutoTaskPlanPick', **args),
-                       style(width=222, height=60, marginRight=8), visible=f'pvHas{s}')
+                       style(width=222, height=PICK_HEIGHT, marginRight=PICK_GAP,
+                             marginBottom=PICK_GAP), visible=f'pvHas{s}')
     title = label("pvEdit == 2 ? '联合作战' : '非对称战斗'", 'TextDefaultBold17NM',
                   position='absolute', left=16, top=23)
     title += label("'选择舰船'", 'TextDefault17NM', DIM, position='absolute', left=16, top=49)
-    # Native wrapping + scroll bar. Extra ships stay inside the picker.
-    grid = style(width=694, flow='htile') if len(SLOTS)>VISIBLE else style(width=694, height=60, flow='horizontal')
+    title += picker_buttons()
+    # Match the stock port selector. An almost transparent background keeps
+    # the space between cards inside the wheel hit area. Account for the last
+    # gutter in both heights to avoid a spurious partial row at the bottom.
+    grid = block(bind('style', f"'height'; pvPoolRows * {PICK_STEP}") + cards,
+                 style(width=PICK_COLUMNS*(222+PICK_GAP)+4, flow='htile', align='left'))
     fleet = block('<styleClass value="$DefaultScrollBar"/>'
-                  + block(cards, grid),
-                  style(position='absolute', left=198, top=14, width=714, height=60), visible='pvHas3')
+                  + style(position='absolute', left=PICK_LEFT, top=14, width=714,
+                          backgroundColor='0x01000000')
+                  + bind('style', f"'height'; pvRowsShown * {PICK_STEP}")
+                  + bind('style', "'hitTest'; pvSheet") + picker_navigation() + grid,
+                  visible='pvHas3')
     none = label("'当前没有可用的受支持舰船'", 'TextDefault17NM', DIM,
-                 position='absolute', left=198, top=35)
+                 position='absolute', left=PICK_LEFT, top=35)
     names = {s:quoted(PORT_SHIPS.get(param, '任意舰船')) for s, param in SLOTS.items()}
     selected = label(choose('pvFocus', names, "''"), 'TextDefaultBold17NM', width=154)
     selected += label("'值守局数'", 'TextDefault17NM', DIM, width=86)
@@ -658,11 +745,14 @@ def editor(ui):
     actions = block(selected + prompt, style(width=638, height=42))
     actions += button("'取消'", 'cancel', 'pvBack', 116, marginRight=12)
     actions += button("'确定'", 'apply', 'pvApply', 124, enabled='!pvFocused || pvInputValid')
-    actions = block(actions, style(position='absolute', left=16, top=85, width=896,
-                                   height=42, flow='horizontal', align='middle'))
+    actions = block(bind('style', "'top'; 85 + pvPickExtra") + actions,
+                    style(position='absolute', left=16, width=896, height=42,
+                          flow='horizontal', align='middle'))
     contents = title + fleet + block(none, visible='!pvHas3') + actions
-    inner = block(contents, style(width=WIDTH, height=138, marginTop=7, backgroundColor='0xDC0C2434'))
-    shell = (tween('pvSheet', dict(height=0, alpha=0), dict(height=145, alpha=1), .22)
+    inner = block(bind('style', "'height'; pvSheetHeight - 7") + contents,
+                  style(width=WIDTH, marginTop=7, backgroundColor='0xDC0C2434'))
+    shell = (tween('pvSheet ? pvSheetHeight : 0', dict(height=0, alpha=0),
+                   dict(height='pvSheetHeight', alpha=1), .22)
              + bind('style', "'hitTest'; pvSheet") + inner)
     return block(shell, style(width=WIDTH, height=0, overflow='hidden'))
 
@@ -792,4 +882,5 @@ def contents(ui):
                 + bind('style', "'hitTest'; !apClosingNow") + style(width=WIDTH, align='center')
                 + header() + pages(ui) + footer(ui))
     return (controls + '</block>\n' + tab_tile() + mode_tile() + ship_face()
+            + picker_arrow(True) + picker_arrow(False)
             + ship_tile(drag=False) + ship_tile(drag=True) + mode_line() + mode_drop() + drop_zone())
