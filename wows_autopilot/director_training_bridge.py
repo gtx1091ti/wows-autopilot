@@ -177,6 +177,12 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         # or worker. This check precedes every stateful operation (Rio 411-412).
         if not 0 <= world.age_seconds <= .75:
             raise ObservationExpired('fresh whole-battle observation required')
+        if getattr(self,'fleet_models',None) is not None:
+            model,bundle=self.fleet_models.for_world(world)
+            if (self.motion_bundle or {}).get('identity')!=bundle['identity']:
+                self.cached=None
+            self.motion_bundle=self.worker.motion_bundle=bundle
+            self.guard_parameters=model.parameters
         if world.map_name != self.public_map['mapName']:
             raise ValueError('observed map name differs from public map')
         for observed, supplied in ((world.map_width_km, self.public_map['widthKm']),
@@ -210,14 +216,16 @@ class DirectorTrainingBridge(FoundationReplayBridge):
             if r.get('ribbon_id')==13 and type(r.get('game_clock')) in (int,float) and r['game_clock']<=world.game_clock),default=None)
         info=component_rows(frame,'battleInfo')
         self.worker.base_pressure=None
-        if len(info)==1 and info[0].get('scenario')=='asymm_2point_coop':
+        coop=(len(info)==1 and info[0].get('battleType')=='CooperativeBattle'
+              and info[0].get('battleTypeGameParamsId')==0 and info[0].get('isReplayPlaying') is False)
+        if len(info)==1 and (info[0].get('scenario')=='asymm_2point_coop' or coop):
             from .capture_zones import capture_zones
             zones=capture_zones(frame,world)
             if len(zones)==2:
                 self.worker.base_pressure=[
                     dict(x=(z['x']-.5)*world.map_width_km,n=(.5-z['y'])*world.map_height_km,
                          enemy=z['invader']=='enemy',contested=z['contested']) for z in zones]
-        if self.worker.line_layout is None and len(info)==1 and info[0].get('battleTypeGameParamsId') in (4273843120,4266503088):
+        if self.worker.line_layout is None and len(info)==1 and (coop or info[0].get('battleTypeGameParamsId') in (4273843120,4266503088)):
             own=next(s for s in world.ships if s.own)
             team=[s.map_xy for s in world.ships if s.team_id==own.team_id and s.map_xy is not None]
             if own.map_xy is not None and team:

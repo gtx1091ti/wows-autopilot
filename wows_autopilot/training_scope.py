@@ -11,6 +11,7 @@ from math import isfinite
 from pathlib import Path
 
 from .world_state import component_rows
+from .duty_plan import ASYM, COOP, COOP_SOURCE, check_mode, dock_matches
 from .observation_expiry import ObservationExpired
 from .training_profile import resolve_training_profile, validate_profile_capture, consumable_profile_limits, FULL, ASYMMETRIC
 from .map_catalog import canonical_space
@@ -22,7 +23,7 @@ _ASYMMETRIC_MODES = {4273843120: ('PCVE020_EV23AsymCoop', 'AsymBattles'),
 _BATTLE_FIELDS = ('battleType', 'battleTypeGameParamsId', 'mapName', 'scenario', 'isReplayPlaying')
 
 
-def validate_asymmetric_battle_binding(binding, *, build, map_name, catalog=None):
+def validate_asymmetric_battle_binding(binding, *, build, map_name, catalog=None, duty_mode=None):
     """Bind an explicitly observed battle to local mode/map/scenario facts.
 
     The provider strings are local GameParams facts, not guessed UI battleType
@@ -35,7 +36,15 @@ def validate_asymmetric_battle_binding(binding, *, build, map_name, catalog=None
             binding['mapName'] != map_name or binding['isReplayPlaying'] is not False):
         raise ValueError('bound non-replay asymmetric battle/map/scenario required')
     mode = binding['battleTypeGameParamsId']
-    if type(mode) is not int or mode not in _ASYMMETRIC_MODES:
+    # Generic readers re-verify an already bound record. A fresh, unmarked
+    # frame may opt into ordinary Co-op only through an explicit duty step.
+    if duty_mode is None:
+        duty_mode = COOP if binding.get('source') == COOP_SOURCE else ASYM
+    check_mode(duty_mode)
+    if duty_mode == COOP:
+        if not dock_matches(binding['battleType'], mode, COOP):
+            raise ValueError('unsupported cooperative mode type or parameter')
+    elif type(mode) is not int or mode not in _ASYMMETRIC_MODES or binding['battleType']=='CooperativeBattle':
         raise ValueError('unsupported asymmetric mode parameter')
     if catalog is None:
         payload = (Path(__file__).resolve().parents[1]/'output/map-catalog.json').read_bytes()
@@ -44,6 +53,27 @@ def validate_asymmetric_battle_binding(binding, *, build, map_name, catalog=None
         payload = json.dumps(catalog, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
     if not isinstance(catalog, dict) or catalog.get('build') != str(build):
         raise ValueError('asymmetric mode catalog build mismatch')
+    if duty_mode == COOP:
+        # Ordinary Co-op is a built-in client mode, not an event in GameParams.
+        # Never borrow event scenarios to make it pass. Require the exact local
+        # map and pin the live scenario for every subsequent HUD and input check.
+        if not isinstance(map_name,str) or str(build)!='13699633':
+            raise ValueError('unsupported co-op map/build')
+        key=canonical_space(map_name)
+        entry=(catalog.get('maps') or {}).get(key) or {}
+        terrain=entry.get('terrain') or {}
+        scenario=binding['scenario'].strip()
+        def is_digest(value):
+            return isinstance(value,str) and len(value)==64 and all(c in '0123456789abcdef' for c in value)
+        if (not entry.get('resource_space') or canonical_space(entry['resource_space'])!=key or
+                not is_digest(terrain.get('sha256')) or not is_digest(catalog.get('gameparams_sha256')) or
+                scenario.lower().startswith(('asymm','st_test','training')) or
+                len(scenario)>128 or scenario!=binding['scenario']):
+            raise ValueError('co-op map/scenario not bound to local terrain')
+        return {**{key: binding[key] for key in _BATTLE_FIELDS}, 'build': str(build),
+            'source': COOP_SOURCE, 'mode_parameter_name': 'CooperativeBattle',
+            'mode_provider': 'CooperativeBattle', 'gameparams_sha256': catalog['gameparams_sha256'],
+            'terrain_sha256':terrain['sha256'],'catalog_sha256':hashlib.sha256(payload).hexdigest()}
     expected_name, provider = _ASYMMETRIC_MODES[mode]
     definitions = [row for row in catalog.get('local_mode_definitions', []) if row.get('parameter_id') == mode]
     if (len(definitions) != 1 or definitions[0].get('parameter_name') != expected_name or
@@ -151,12 +181,12 @@ class BoundedTrainingScope:
             raise ValueError('navigation permission and budget must agree')
         if ('secondary_lock' in actions) != (secondary > 0):
             raise ValueError('secondary priority permission and budget must agree')
-        consumables=dict(damage_control=0,repair=0,hydro=0)
+        consumable_caps=consumable_profile_limits(caps.name,own_parameter_id)
+        consumables=dict.fromkeys(consumable_caps,0)
         if consumable_limits is not None:
             if not isinstance(consumable_limits,dict) or not set(consumable_limits)<=set(consumables):
                 raise ValueError('named consumable budgets required')
             consumables.update(consumable_limits)
-        consumable_caps=consumable_profile_limits(caps.name)
         for name,value in consumables.items():
             _integer(value,name+' uses',0,consumable_caps[name])
         if ('consumable' in actions)!=any(consumables.values()):
@@ -174,6 +204,10 @@ class BoundedTrainingScope:
         self._actions, self._modes = actions, modes
         self._limits = {'navigation_inputs': nav, 'fire_events': events, 'physical_clicks': clicks,
                         'secondary_locks': secondary}
+        if caps.name==ASYMMETRIC and actions & {'weapon_selection','torpedo_trial'}:
+            from .fleet_weapons import battery
+            if not battery(own_parameter_id)['torpedo']:
+                raise ValueError('no torpedo battery on bound hull')
         if 'torpedo_trial' in actions:
             if not {'camera','weapon_selection'}<=actions:
                 raise ValueError('torpedo mode requires view and weapon-selection ownership')

@@ -9,6 +9,38 @@ import datetime
 
 SECTION = 'chatBoxWidth'
 HEARTBEAT = 2.0
+# Mirrors ship_identity.SHIP_CHOICES. Preserve the persisted 0/1/2 choices.
+SHIP_CHOICES = (None,4074714928,3319740208,4284429648,3760109296,3676223216,3539908432)
+
+
+# Slot 3 has always meant "any". Ranks are per mode, not global.
+SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6)
+
+
+def daily_schedule(section, choice, count):
+    if 'gtxap_plan_first' not in section:
+        return [{'mode': 1, 'ship_choice': choice, 'count': count}]
+    first = section['gtxap_plan_first']
+    if type(first) not in (int, float) or first not in (1, 2):
+        return []
+    cards = []
+    for m in (int(first), 3-int(first)):
+        ordered = []
+        for slot, ship in enumerate(SLOT_CHOICES, 1):
+            code = section.get('gtxap_plan_c%d%d' % (m, slot), 0)
+            if type(code) not in (int, float) or not 0 <= code < (len(SLOT_CHOICES)+1)*1000 or code != int(code):
+                return []
+            if code:
+                rank, amount = divmod(int(code), 1000)
+                if not rank or not amount:
+                    return []
+                ordered.append((rank, ship, amount))
+        for expected, item in enumerate(sorted(ordered), 1):
+            rank, ship, amount = item
+            if rank != expected:
+                return []
+            cards.append({'mode': m, 'ship_choice': ship, 'count': amount})
+    return cards
 
 
 def epoch():
@@ -33,6 +65,7 @@ class AutoTask(object):
         self.last_write = -1.0
         self.external = False
         self.ship_choice = 0
+        self.daily_plan = []
         self.prefs_ready = False
         self.selection_clear = False
         self.selection_entity = None
@@ -101,8 +134,11 @@ class AutoTask(object):
                 or any(type(settings.get(k)) is not bool for k in ('login_start','exit_when_done','guard'))):
             raise ValueError('invalid external settings')
         self.ship_choice = int(settings.get('ship_choice',0))
-        if self.ship_choice not in (0,1,2):
+        if self.ship_choice not in range(len(SHIP_CHOICES)):
             raise ValueError('invalid preferred ship')
+        self.daily_plan = settings.get('daily_plan', [{'mode':1, 'ship_choice':self.ship_choice, 'count':max(1,count)}])
+        if not isinstance(self.daily_plan,list) or len(self.daily_plan)>2*len(SHIP_CHOICES):
+            self.daily_plan = []
         self.prefs_ready = True
         action = settings.get('action')
         at = settings.get('at')
@@ -236,9 +272,10 @@ class AutoTask(object):
     def read_prefs(self, *args):
         self.binding_prefs()
         previous_choice = self.ship_choice
+        previous_plan = self.daily_plan
         if self.external:
             prefs = self.external_prefs()
-            if prefs != self.prefs or previous_choice != self.ship_choice:
+            if prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan:
                 self.prefs = prefs
                 self.seq += 1
                 self.write()
@@ -258,7 +295,8 @@ class AutoTask(object):
         self.ship_choice = number('gtxap_ship',0)
         prefs = (section.get('gtxap_login') == 1, section.get('gtxap_exit') == 1, section.get('gtxap_guard') != 0,
                  max(1, min(999, number('gtxap_count', 1))), number('gtxap_run', 0), number('gtxap_halt', 0))
-        if prefs != self.prefs or previous_choice != self.ship_choice:
+        self.daily_plan = daily_schedule(section, self.ship_choice, prefs[3])
+        if prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan:
             self.prefs = prefs
             self.seq += 1
             self.write()
@@ -339,21 +377,45 @@ class AutoTask(object):
             return
         modes = [e[cc.battleType] for e in dataHub.getEntityCollections('battleType')]
         selected = [m for m in modes if m.selected is True]
-        if len(selected)!=1 or selected[0].battleTypeGameParamId != req.get('from_mode'):
+        if (len(selected)!=1 or selected[0].battleTypeGameParamId != req.get('from_mode')
+                or selected[0].type != req.get('from_type')):
+            return
+        step = req.get('step')
+        if step is not None:
+            if not isinstance(step,dict):
+                return
+            index = step.get('index')
+            if type(index) is not int or not 0 <= index < len(self.daily_plan):
+                return
+            card = self.daily_plan[index]
+            if any(card.get(k)!=step.get(k) for k in ('mode','ship_choice','count')):
+                return
+            choice = card['ship_choice']
+            mode = card['mode']
+        else:
+            choice = self.ship_choice
+            mode = 1
+        if choice not in range(len(SHIP_CHOICES)) or mode not in (1,2):
+            return
+        kind, param = ('CooperativeBattle',0) if mode==2 else ('EventBattle',4266503088)
+        choices = [m for m in modes if m.type == kind and m.battleTypeGameParamId == param and m.status == 0]
+        if len(choices)!=1:
             return
         if req.get('action') == 'ship':
             ship = req.get('ship')
-            preferred = (None,4074714928,3319740208)[self.ship_choice]
-            if (ship not in (4074714928,3319740208) or ship == current or
-                    (preferred and ship!=preferred) or selected[0].battleTypeGameParamId!=4266503088):
+            preferred = SHIP_CHOICES[choice]
+            if (ship not in SHIP_CHOICES[1:] or ship == current or
+                    (preferred and ship!=preferred) or choices[0].selected is not True):
                 return
             for e in dataHub.getEntityCollections('ownShip'):
                 if e[cc.ship].id == ship and e[cc.ownShip].isLocked is False:
                     return {'shipId': float(ship), 'modeId': 0}
-        if req.get('action') == 'mode':
-            choices = [m for m in modes if m.type == 'EventBattle' and
-                       m.battleTypeGameParamId == 4266503088 and m.status == 0 and m.selected is False]
-            if len(choices)==1 and any(e[cc.battleType].battleTypeGameParamId==4266503088 and
+        if req.get('action') == 'mode' and choices[0].selected is False:
+            if mode==2:
+                # 0 is reserved for an idle selection channel. The UI dispatch
+                # converts -1 to CooperativeBattle with its real parameter 0.
+                return {'shipId': 0, 'modeId': -1}
+            if any(e[cc.battleType].battleTypeGameParamId==4266503088 and
                     e[cc.eventBattleState].name=='PCVE027' for e in dataHub.getEntityCollections('battleType')):
                 return {'shipId': 0, 'modeId': float(choices[0].battleTypeGameParamId)}
 
@@ -419,6 +481,7 @@ class AutoTask(object):
                  'toggle_vk': self.saved, 'key_capture': bool(self.deadline) or self.wait_release is not None,
                  'control_mode': 'external' if self.external else 'internal',
                  'prefs_ready': self.prefs_ready, 'ship_choice': self.ship_choice, 'native_selection': 1,
+                 'daily_plan': self.daily_plan,
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
                  'in_battle': self.in_battle, 'battle_seq': self.battle_seq,
                  'session': self.session, 'seq': self.seq, 'at': epoch(), 'error': self.error}

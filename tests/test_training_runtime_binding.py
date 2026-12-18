@@ -21,7 +21,7 @@ class TrainingRuntimeBindingTests(unittest.TestCase):
             old.binding, old.blocked, verify_loadout=False, decision_provider=object(), training_gate=gate)
         controller.main_executor = NS(core=NS(prepare=lambda *a, **k: {'projection_decision': None, 'state': 'waiting'}),
             context=None, moving=False, pending=None, candidate=None, shots=[], max_shots=0,
-            interrupt=lambda *a: None, synchronize=lambda *a: None, stop=lambda: None,
+            pause_for_order_refresh=lambda: None,interrupt=lambda *a: None, synchronize=lambda *a: None, stop=lambda: None,
             tick=lambda io, now: io.aim_step(8, 0), drain_events=lambda: [])
         controller.weapons = NS(main_lock_decoder=NS(observe=lambda _: None))
         return controller
@@ -36,7 +36,7 @@ class TrainingRuntimeBindingTests(unittest.TestCase):
         # This fixture supplies a mock world/plan and no kinematic measurements.
         f.controller.motion=NS(sample=lambda world:None)
         f.acquisition_calls = []
-        f.acquisition = NS(trajectory=NS(key=None), events=[], reset=lambda: None, bind=lambda *a: None,
+        f.acquisition = NS(trajectory=NS(key=None,halt=lambda:None), events=[], reset=lambda: None, bind=lambda *a: None,
             tick=lambda io, now: (f.acquisition_calls.append(now), io.aim_step(12, 0)),
             decision=lambda *a: None, observe=lambda *a: None)
         return f
@@ -126,8 +126,9 @@ class TrainingRuntimeBindingTests(unittest.TestCase):
             self.assertTrue(f.gate.current())
             # feedback.md 33: a stale source sends no input and is recovered; the battle continues.
             runtime.step(f.frame, None, f.io)
-            recovered=[e for e in runtime.drain_events() if e['kind']=='runtime_error_recovered']
-            self.assertTrue(recovered and 'source expired' in recovered[-1]['error'])
+            recovered=[e for e in runtime.drain_events() if e['kind']=='waiting_for_fresh_order']
+            self.assertTrue(recovered and 'source expired' in recovered[-1]['reason'])
+            self.assertTrue(runtime._waiting_for_new_lease)
             self.assertEqual(f.backend.events[:len(before)], before)
             self.assertFalse([e for e in f.backend.events[len(before):] if 'down' in str(e).lower() or 'move' in str(e).lower()])
         finally:

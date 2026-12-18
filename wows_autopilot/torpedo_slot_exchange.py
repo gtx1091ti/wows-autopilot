@@ -1,7 +1,8 @@
-"""Nonblocking Schlieffen weapon-slot handoff using fresh game HUD receipts."""
+"""Nonblocking weapon-slot handoff using fresh game HUD receipts."""
 from math import isfinite
 
 from .weapon_ui import observed_weapon_mode
+from .fleet_weapons import own_id, shell_type, battery
 
 
 class TorpedoSlotExchange:
@@ -54,9 +55,11 @@ class TorpedoSlotExchange:
             self.phase = 'context_changed'
             return self.phase
         if self.phase == 'idle':
-            if mode != 0 or shell not in (4171219760,4172268336):
+            kind=shell_type(own_id(frame),shell)
+            if mode!=0 or not kind or not battery(own_id(frame))['torpedo']:
                 return self.phase
             self.context, self.target, self.shell = identity, target, shell
+            self.return_key='2' if kind=='AP' else '1'
             self.phase, self.deadline = 'waiting_torpedo', now+2
             self.last_requested_mode = 2
             send_key('3')
@@ -74,7 +77,7 @@ class TorpedoSlotExchange:
             if mode == 2 and self.cancelled:
                 self.phase, self.deadline = 'waiting_main', now+2
                 self.last_requested_mode = 0
-                send_key('2' if self.shell == 4171219760 else '1')
+                send_key(self.return_key)
             elif mode == 2:
                 self.phase = 'torpedo_selected'
             elif self.phase == 'torpedo_selected':

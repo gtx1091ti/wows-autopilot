@@ -2,7 +2,21 @@
 
 SCHLIEFFEN = 4074714928
 VON_ZUCKERHOFF = 3319740208
-PORT_SHIPS = {SCHLIEFFEN: '施里芬', VON_ZUCKERHOFF: '冯·祖克霍夫'}
+LIBERTAD = 4284429648
+NAPOLI = 3760109296
+NAPOLI_B = 3676223216
+LATOUCHE_TREVILLE = 3539908432
+PORT_SHIPS = {SCHLIEFFEN: '施里芬', VON_ZUCKERHOFF: '冯·祖克霍夫',
+              LIBERTAD: '自由', NAPOLI: '那不勒斯', NAPOLI_B: '那不勒斯B',
+              LATOUCHE_TREVILLE: '拉图什·特雷维尔'}
+# Stable player preferences, independent of the visual order of UI rows.
+SHIP_CHOICES = (None,SCHLIEFFEN,VON_ZUCKERHOFF,LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE)
+
+
+def desired_ship(choice):
+    if type(choice) is not int or not 0<=choice<len(SHIP_CHOICES):
+        raise ValueError('unknown duty ship choice')
+    return SHIP_CHOICES[choice]
 
 
 def reviewed_ui_ship(frame, reference, build, formal_ui):
@@ -10,6 +24,12 @@ def reviewed_ui_ship(frame, reference, build, formal_ui):
     observed = ((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
     if formal_ui is None:
         return type(observed) is int and observed == reference
+    # Reuse only same-build UI semantics after the formal plan binds an
+    # actual hull and ammunition. This never aliases its steering profile.
+    actual=getattr(formal_ui,'parameter_id',None)
+    if actual is not None:
+        return (build=='13699633' and reference in (SCHLIEFFEN,actual) and supported_ship(actual)
+                and observed==actual and formal_ui.matches(frame))
     return profile_matches(observed, reference, build) and formal_ui.matches(frame)
 
 

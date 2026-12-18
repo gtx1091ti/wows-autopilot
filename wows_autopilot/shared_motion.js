@@ -59,8 +59,17 @@ function createDynamics(bundle){
     }
     return {speed_knots:speed,engine_power:power,engine_previous_gear:gear,engine_downshift:down,engine_cruising:cruising};
   }
+  const shape=k.fleet_response;
+  function hullGain(speed,rudder){
+    const u=Math.min(1.6,Math.abs(speed)/shape.reference_speed);
+    const gain=Math.min(1,u/.60)**shape.low_power*(shape.peak-shape.drop/(1+Math.exp((.785-u)*20)));
+    const amount=1/(1+Math.exp((.69-u)*19));
+    const force=1-(shape.transient||0)*(.0802*(1-Math.abs(rudder))+.0461/(1+Math.exp((.81-u)*20)));
+    return gain*(1+(1-Math.abs(rudder))*(shape.partial_gain+.13*amount))*force;
+  }
   function yawRateLimit(speed){
     let rate=deg(speed*scale/normalRadius);
+    if(shape)rate*=hullGain(speed,1);
     if(k.yaw_gain_saturation_knots)rate*=Math.min(1,Math.abs(speed)/k.yaw_gain_saturation_knots)**k.low_speed_yaw_power;
     return Math.abs(rate);
   }
@@ -87,12 +96,29 @@ function createDynamics(bundle){
     const exponent=rudderExponent+lowSpeedExponent*(1-Math.min(Math.abs(speed)/normalSpeed,1));
     const radius=alternate?platform[2]:normalRadius;
     let targetYaw=deg(speed*scale/radius)*signedPow(rudder,exponent);
+    let driftLimit;
+    if(shape){
+      targetYaw*=hullGain(speed,rudder);
+      const u=Math.min(1.6,Math.abs(speed)/shape.reference_speed);
+      const full=shape.drift_deg/(1+Math.exp((shape.drift_center-u)*shape.drift_slope))+3.065104*u**1.016968;
+      driftLimit=full*Math.min(1,u/.25)*(1+.0284*(shape.transient||0));
+      if(shape.transient){
+        const transient=clamp(rudder-s.course_slip_deg/Math.max(deg(.05),driftLimit),-.6,.6);
+        targetYaw+=deg(speed*scale/radius)*shape.feedback*transient*Math.min(1,u/.68);
+      }
+    }
     if(k.yaw_gain_saturation_knots)targetYaw*=Math.min(1,Math.abs(speed)/k.yaw_gain_saturation_knots)**k.low_speed_yaw_power;
     const yaw=targetYaw+(s.yaw_rate_deg_s-targetYaw)*yawDecay(dt),average=(s.yaw_rate_deg_s+yaw)*.5;
     let slip=average*courseLag,nextSlip=slip;
     if(k.course_slip_tau_s){
-      const lag=k.course_lag_base_s+k.course_lag_at_30kn_s*(Math.abs(speed)/30)**k.course_lag_speed_power;
-      const desired=average*lag;nextSlip=desired+(s.course_slip_deg-desired)*slipDecay(dt);slip=(s.course_slip_deg+nextSlip)*.5;
+      let desired;
+      if(shape){
+        desired=driftLimit*rudder;
+      }else{
+        const lag=k.course_lag_base_s+k.course_lag_at_30kn_s*(Math.abs(speed)/30)**k.course_lag_speed_power;
+        desired=average*lag;
+      }
+      nextSlip=desired+(s.course_slip_deg-desired)*slipDecay(dt);slip=(s.course_slip_deg+nextSlip)*.5;
     }
     const course=s.heading_deg+average*dt*.5-slip,travel=speed*scale*dt;
     return {speed_knots:next.speed_knots,engine_power:next.engine_power,

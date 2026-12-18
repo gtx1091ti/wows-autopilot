@@ -42,9 +42,9 @@ class PathBounds:
         # between any two points on the axes gives an upper bound.
         x, n, vx, vn, sx, sn, radius, growth = np.asarray([
             (c['x'], c['n'], c['vx'], c['vn'],
-             self.axis*sin(radians(c['h'])) if c['h'] is not None else 0.,
-             self.axis*cos(radians(c['h'])) if c['h'] is not None else 0.,
-             2*self.beam+(self.axis if c['h'] is None else 0.),
+             c.get('hull',(self.axis,))[0]*sin(radians(c['h'])) if c['h'] is not None else 0.,
+             c.get('hull',(self.axis,))[0]*cos(radians(c['h'])) if c['h'] is not None else 0.,
+             self.beam+c.get('hull',(0,self.beam))[1]+(c.get('hull',(self.axis,))[0] if c['h'] is None else 0.),
              .01 if c['known'] else .15) for c in contacts], dtype=float).T
         dx = x + vx*self.time - self.x
         dn = n + vn*self.time - self.n

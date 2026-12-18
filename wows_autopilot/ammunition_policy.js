@@ -63,7 +63,7 @@ function estimateAmmo(input,ammo,model,options,changing){
     const next=nextSalvo(model,bank,relative,cursor,earliest,deadline,options.maxSalvoWaitSeconds??2);
     if(!next)break;
     for(let i=0;i<bank.length;i++)bank[i]=next.projected[i];
-    const damage=base.nominalMainSalvoDamage*next.barrels/8,arrival=next.at+base.projectileFlightSeconds;
+    const damage=base.nominalMainSalvoDamage*next.barrels/Math.max(1,model.mounts.reduce((n,m)=>n+m.barrels,0)),arrival=next.at+base.projectileFlightSeconds;
     shots.push({releaseIn:next.at-now,impactIn:arrival-now,barrels:next.barrels,mountIndices:next.ready,assumedDamage:damage});
     if(damage>0)impacts.push({t:arrival-now,damage,source:'future_hypothetical_salvo'});
     for(const i of next.ready)bank[i].readyAt=next.at+bank[i].reloadSeconds;

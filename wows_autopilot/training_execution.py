@@ -16,7 +16,8 @@ from .training_scope import BoundedTrainingScope
 from .weapon_ui import observed_weapon_mode
 from .windows_input import CTRL_HOVER_MS, InputPreconditionRejected, WindowBinding
 from .world_state import component_rows, number, vector
-from .consumable_observation import CONSUMABLE_BINDINGS, VALID_STATE, decode_consumable_observation, acknowledge_consumable
+from .consumable_observation import VALID_STATE, decode_consumable_observation, acknowledge_consumable, CONSUMABLE_BINDINGS
+from .combat_instruction import INSTRUCTION, clear_secondary_target
 
 
 class NavigationHandoff(InputPreconditionRejected):
@@ -367,14 +368,21 @@ class TrainingExecutionGate:
             raise ValueError('secondary priority permit no longer matches accepted strategy/frame/window')
         self._check_secondary(permit['action'],self.world,self.frame,binding,permit['secondary_range_km'])
 
-    def authorize_consumable(self, action, world, frame):
-        """Bind one R/T proposal to the current own state, never to camera aim."""
-        self.consumable_permit=None
-        if not isinstance(action,dict) or action.get('kind')!='consumable' or action.get('name') not in ('damage_control','repair','hydro'):
-            raise ValueError('only declared damage-control/repair/hydro actions are supported')
+    def _check_special(self,action,observation):
         name=action['name']
-        if action.get('key')!=CONSUMABLE_BINDINGS[name]['key']:
-            raise ValueError('consumable key differs from declared slot binding')
+        if name in (INSTRUCTION,'auxiliary_boost'):
+            target=clear_secondary_target(self.decision,self.world,observation)
+            if target is None or action.get('secondary_opportunity_id')!=target:
+                raise InputPreconditionRejected('no current clear target inside the secondary opportunity')
+        if name=='engine_boost' and ((self.decision.get('navigation') or {}).get('control') or {}).get('telegraph')!=4:
+            raise InputPreconditionRejected('speed boost requires a current full-ahead order')
+
+    def authorize_consumable(self, action, world, frame):
+        """Bind one observed support command to this frame and its ownship."""
+        self.consumable_permit=None
+        if not isinstance(action,dict) or action.get('kind')!='consumable' or action.get('name') not in CONSUMABLE_BINDINGS:
+            raise ValueError('only declared support actions are supported')
+        name=action['name']
         self.require('consumable',consumable_name=name)
         identity=(world.source_session,world.battle_serial,world.sequence,world.game_clock)
         if (identity!=(self.world.source_session,self.world.battle_serial,self.world.sequence,self.world.game_clock) or
@@ -384,7 +392,12 @@ class TrainingExecutionGate:
             battle_binding=self.scope.battle_binding)
         if observation['state']!=VALID_STATE or not observation['eligible']:
             raise InputPreconditionRejected('consumable currently unavailable: '+observation.get('reason',observation.get('trigger_reason','not ready')))
+        self._check_special(action,observation)
         binding=observation['binding']
+        if not binding.get('control'):
+            raise InputPreconditionRejected(observation['key_unavailable_reason'])
+        if action.get('key')!=binding['key']:
+            raise InputPreconditionRejected('consumable key differs from observed command binding')
         epoch=(name,binding['ui_entity_id'],binding['charges'])
         budget=self.scope.budget
         if (name in self.consumable_pending or epoch in self.consumable_attempted_epochs or
@@ -410,6 +423,7 @@ class TrainingExecutionGate:
             battle_binding=self.scope.battle_binding)
         if observed['state']!=VALID_STATE or not observed['eligible'] or observed['binding']!=permit['binding']:
             raise InputPreconditionRejected('consumable state, charges, or trigger changed before input')
+        self._check_special(permit['action'],observed)
         return observed
 
     def consume_consumable(self,key):
@@ -458,6 +472,10 @@ class TrainingExecutionGate:
                     input_sent=False,now_monotonic=now_monotonic)
                 self.consumable_acknowledgments.append(event);self.input_events.append(event)
                 pending['receipt']['activation_observed']=True
+                # Repeatable controls have no charge decrement. Only a real
+                # active ACK releases this epoch, never a timeout.
+                if pending['binding']['charges']==-1:
+                    self.consumable_attempted_epochs.discard((name,pending['binding']['ui_entity_id'],-1))
                 self.consumable_pending.pop(name)
             elif now_monotonic-pending['reserved_monotonic']>=3 and pending['state']!='ack_timeout':
                 pending['state']='ack_timeout'
@@ -527,11 +545,12 @@ class ScopedTrainingInput:
         return receipts
 
     def key_pulse(self, key, duration=.06):
-        if key in ('r','t','y'):
-            name={'r':'damage_control','t':'repair','y':'hydro'}[key]
+        permit=self.gate.consumable_permit
+        if permit is not None and key==permit['binding']['key']:
+            name=permit['binding']['name']
             if name not in self.gate.scope.allowed_consumables:
                 raise ValueError('key outside scoped navigation/camera/declared consumable experiment')
-            return self._consumable_key(key,duration)
+            return self._consumable_key(key,duration,name)
         action = 'navigation' if key in ('w', 's', 'q', 'e') else 'camera'
         if action == 'camera' and key not in ('shift', 'x'):
             raise ValueError('key outside scoped navigation/camera experiment')
@@ -610,10 +629,10 @@ class ScopedTrainingInput:
         receipt['input_confirmed'] = True
         gate.recorded_input('torpedo_trial_click', launchers=sorted(launchers), effect_verified=False)
 
-    def _consumable_key(self,key,duration):
+    def _consumable_key(self,key,duration,name):
         if not number(duration) or not .01<=duration<=.1:
             raise ValueError('bounded consumable key pulse required')
-        self.gate.require('consumable',io=self,consumable_name={'r':'damage_control','t':'repair','y':'hydro'}[key])
+        self.gate.require('consumable',io=self,consumable_name=name)
         permit,receipt=self.gate.consume_consumable(key)
         def check_press():
             try:self.gate.check_consumable_press(permit)

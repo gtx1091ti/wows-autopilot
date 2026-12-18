@@ -47,7 +47,8 @@ def ship_names():
     index=json.loads((Path(__file__).resolve().parents[1]/'assets/parameters/13699633/ship-index.json').read_text(encoding='utf8'))
     aliases={'PGSB210_Schlieffen':'施里芬','PGSB930_Pinata_Schliefen':'冯·祖克霍夫','PJSB018_Yamato_1944':'大和',
         'PASC020_Des_Moines_1948':'得梅因','PJSD012_Shimakaze_1943':'岛风'}
-    return {int(k):aliases.get(v['parameter_name'],v['parameter_name']) for k,v in index.items()}
+    from .ship_identity import PORT_SHIPS
+    return {int(k):PORT_SHIPS.get(int(k),aliases.get(v['parameter_name'],v['parameter_name'])) for k,v in index.items()}
 
 
 def navigation_review(proposal,decision,sequence):

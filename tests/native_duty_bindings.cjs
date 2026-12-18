@@ -14,7 +14,7 @@ for (const [verb,src] of binding) {
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
 function modal(prefs={}, owned=[true,true]){
-  const scope={stageWidth:1920,stageHeight:1080,apHas1:owned[0],apHas2:owned[1],apSection:prefs,apRunning:false};
+  const scope={stageWidth:1920,stageHeight:1080,apHas1:owned[0],apHas2:owned[1],apHas4:!!owned[2],apHas5:!!owned[3],apHas6:!!owned[4],apHas7:!!owned[5],apSection:prefs,apRunning:false};
   const refresh=()=>{ for (const [key,watch] of watches) scope[key]=watch(scope); };
   for(const f of fields) Object.assign(scope,f(scope));
   refresh();
@@ -39,7 +39,7 @@ act('pvOpen2','pvPick3','pvIncrease','pvApply');
 assert.deepEqual([s.pvQty23,s.pvTotal,s.pvRow1],[2,9,1]);
 act('pvLift2','pvEnd2','pvMove2To1');
 assert.deepEqual([s.pvRow1,s.pvTotal,s.pvDrag],[2,9,0]);
-act('pvLift13','pvMove13To11','pvEnd13');
+act('pvLift13','pvMove13ToSeat1','pvEnd13');
 assert.deepEqual([s.pvLive11,s.pvLive13,s.pvLive23],[2003,1004,1002]);
 act('pvLift2','pvEnd2','pvLift11','pvEnd11');
 assert.deepEqual([s.pvRow1,s.pvTotal,s.pvDrag],[2,9,0]);
@@ -55,10 +55,10 @@ assert.equal(s.pvCount,999);
 act('pvBack','apOptionsPage','apTglLogin','apPlanPage','apSave');
 assert.equal(s.apDLogin,true);
 assert.equal(s.apDGuard,false);
-assert.equal(s.apCanStart,false);
-assert.equal(prefs.gtxap_login,0);
-assert.equal(prefs.gtxap_count,6);
-assert.equal(prefs.gtxap_ship,2);
+assert.equal(s.apCanStart,true);
+assert.equal(prefs.gtxap_login,1);
+assert.equal(prefs.gtxap_count,2);
+assert.equal(prefs.gtxap_ship,0); // Co-op any ship is first
 assert.equal(s.pvTotal,5);
 assert.equal(prefs.gtxap_plan_login,1);
 assert(!Object.hasOwn(prefs,'gtxap_run'));
@@ -79,9 +79,9 @@ assert(!Object.hasOwn(prefs,'gtxap_run'));
 reload.act('pvRemoveMode1','apSave');
 assert.equal(modal(prefs).scope.pvTotal,0);
 assert.equal(prefs.gtxap_login,0);
-for (const ship of [0,1,2]){
+for (const ship of [0,1,2,3,4,5,6]){
   const before={gtxap_ship:ship,gtxap_count:7,gtxap_guard:1,gtxap_exit:1};
-  const mig=modal(before);
+  const mig=modal(before,[true,true,true,true,true,true]);
   assert.deepEqual([mig.scope.apPlan,mig.scope.apCanStart,mig.scope.apDCount,mig.scope.apDShip],[true,true,7,ship]);
   mig.act('apOptionsPage','apTglExit','apSave');
   assert.deepEqual([before.gtxap_count,before.gtxap_ship,before.gtxap_exit],[7,ship,0]);
@@ -95,7 +95,7 @@ assert.equal(modal(three,[false,false]).scope.pvTotal,0);
 for (const a of [1,2,3]) for (const b of [1,2,3]){
  if(a===b) continue;
  let instance=modal({...three});
- let row=instance.act('pvLift1'+a,'pvMove1'+a+'To1'+b,'pvEnd1'+a);
+ let row=instance.act('pvLift1'+a,'pvMove1'+a+'ToSeat'+b,'pvEnd1'+a);
  assert.equal(row['pvRank1'+a],1000*b);
  assert.deepEqual([row.pvRank11,row.pvRank12,row.pvRank13].sort(),[1000,2000,3000]);
  assert.deepEqual([row.pvQty11,row.pvQty12,row.pvQty13,row.pvTotal],[8,5,2,15]);

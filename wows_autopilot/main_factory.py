@@ -14,13 +14,14 @@ from .ship_components import unique_component
 from .reload_view_cycle import ReloadViewCycle
 from .surface_ship_facts import load_surface_catalog,coarse_ship_spec
 from .game_visibility import GameVisibility
+from .fleet_weapons import battery, shell_type
+from .ship_identity import SCHLIEFFEN
 
 
-def load_main_models(root):
+def load_main_models(root, *, ammo=None):
     """Preserve the detailed four exactly; other IDs get no invented armor."""
     def read(path):return json.loads((root/path).read_text(encoding='utf-8'))
-    own=read('assets/parameters/13699633/PGSB210_Schlieffen.json')
-    ammo=next(v for v in own['ammunition'].values() if v['id']==4171219760)
+    if ammo is None:ammo=battery(SCHLIEFFEN)['shells']['AP']
     models={}
     for name,hull in [('PGSB210_Schlieffen','schlieffen'),('PJSB018_Yamato_1944','yamato'),
                       ('PASC020_Des_Moines_1948','des-moines'),('PJSD012_Shimakaze_1943','shimakaze')]:
@@ -28,8 +29,9 @@ def load_main_models(root):
         hull_data=unique_component(raw,'hull');engine=unique_component(raw,'engine')
         dims=ShipDimensions(hull_data['size'][0],hull_data['deckHeight'],parameter_id=ship['parameter_id'])
         speed=PropulsionParameters.from_components(hull_data,engine,{'speedCoef':1.05}).max_forward
-        selector=ArmorAimSelector(read('assets/armor/13699633/'+hull+'-hull-armor.json'),dims,ammo)
-        models[ship['parameter_id']]=StructuredAimModel(dims,speed,selector)
+        ap=ammo['ammoType']=='AP'
+        selector=ArmorAimSelector(read('assets/armor/13699633/'+hull+'-hull-armor.json'),dims,ammo) if ap else None
+        models[ship['parameter_id']]=StructuredAimModel(dims,speed,selector,coarse_dimensions_only=not ap)
     catalog=load_surface_catalog(root)
     for key,fact in catalog['ships'].items():
         parameter_id=int(key)
@@ -44,10 +46,14 @@ def load_main_models(root):
 def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns=1,clock=None,max_engagement_range_km=None,
                        require_fast_weapon=False,exclusive_main_view=False,reload_wide_tracking=True,reload_preaim_seconds=5.,formal_ui=None):
     def read(path):return json.loads((root/path).read_text(encoding='utf-8'))
-    own=read('assets/parameters/13699633/PGSB210_Schlieffen.json')
-    models=load_main_models(root)
-    core=StructuredMainAim(models,max_engagement_range_km=max_engagement_range_km,
-                           visibility=GameVisibility(root,own['build']))
+    parameter=getattr(formal_ui,'parameter_id',SCHLIEFFEN)
+    equipment=battery(parameter)
+    ammo_id=getattr(formal_ui,'ammo_id',None) or equipment['shells']['AP']['id']
+    ammo=equipment['shells'][shell_type(parameter,ammo_id)]
+    models=load_main_models(root,ammo=ammo)
+    core=StructuredMainAim(models,ammo_id=ammo_id,max_engagement_range_km=max_engagement_range_km,
+                           visibility=GameVisibility(root,'13699633',ammo_id))
+    core.ammo_type=ammo['ammoType']
     ui_schema = read('assets/ui/13699633/weapon-ui-schema.json')
     weapons=WeaponCoordinator(FeedbackConfig(10,2,1,1,.2),ui_schema,
         load_reviewed_main_lock(root,allow_multi_target=True,formal_ui=formal_ui),load_reviewed_ranging(root,formal_ui=formal_ui),structured_main=core,
@@ -56,11 +62,9 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
     actor=MainWeaponExecutor(core,max_shots=max_shots,minimum_shot_gap=minimum_shot_gap,
                              minimum_ready_guns=minimum_ready_guns,**kwargs)
     actor.scope_camera_reference=read('output/scope-camera-response-reference.json')
-    artillery=unique_component(own['raw_ship'],'artillery')
-    delays=[value['shotDelay'] for name,value in artillery.items()
-            if name.startswith('HP_GGM_') and isinstance(value,dict) and 'shotDelay' in value]
+    delays=[m['reload'] for m in equipment['main']]
     cycle=ReloadViewCycle(max(delays) if delays else None,reload_preaim_seconds,
-        duration_source='own artillery HP_GGM_* shotDelay; estimate only') if reload_wide_tracking else None
+        duration_source='own GameParams artillery shotDelay; estimate only') if reload_wide_tracking else None
     acquisition=TargetAcquisition(models,read('output/wide-camera-response-calibration.json'),
                                   read('output/camera-response-calibration.json')['binocular_frustum_angle'],
                                   reload_cycle=cycle,scope_camera_reference=actor.scope_camera_reference)

@@ -69,7 +69,7 @@ def decode_main_ui(frame,schema):
         target=frame.get('components',{}).get('visible_entities',{}).get(str(ship.get('uiId')),{}).get('target',{})
         flags=target.get('flags')
         if type(flags) is int and flags>=0 and flags&schema['main_lock_bit_candidate']:candidates.append(ship['uiId'])
-    result.update(state='decoded_ui_observation',context=str(frame.get('session'))+'/'+str(frame.get('battle_serial')),
+    result.update(state='decoded_ui_observation',own_parameter_id=(own.get('parameter_binding') or {}).get('parameter_id'),context=str(frame.get('session'))+'/'+str(frame.get('battle_serial')),
                   source_frame=frame.get('sequence'),observed_at=frame.get('game_clock'),build=build,
                   own_binding_source='selfVehicle UI entity + camera observedShipId == own status vehicle_id; not observing',
                   main_lock_candidate_ids=candidates,

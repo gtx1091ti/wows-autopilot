@@ -27,7 +27,8 @@ from .execution_arbitration import choose_input
 from .ammunition_feedback import AmmunitionFeedback
 from .training_execution import TrainingExecutionGate, NavigationHandoff, NavigationCheckExpired
 from .windows_input import InputPreconditionRejected,InputFocusUnavailable
-from .consumable_observation import decode_consumable_observation
+from .consumable_observation import decode_consumable_observation, CONSUMABLE_BINDINGS
+from .combat_instruction import INSTRUCTION, clear_secondary_target
 from .navigation_validation import maneuver_only_hold,validate_navigation
 from .shore_escape import ShoreEscape
 from .platform_fallback import authorize_ranked_terrain_choice
@@ -70,7 +71,7 @@ def sent_helm_forecast(model,validation,steps,anchor):
 
 
 def describe_loadout(loadout, profile):
-    """Configuration differences are telemetry only. Motion uses the reference profile."""
+    """Compare the current ship with its bound equipment or a legacy reference."""
     observed = loadout if isinstance(loadout, dict) else {}
     equipment = profile.get('resolved_equipment', [])
     reference = {
@@ -78,7 +79,7 @@ def describe_loadout(loadout, profile):
         'signals': [v['id'] for v in equipment if v['kind'] == 'signal'],
         'commander_skills': profile.get('learned_skills', []),
     }
-    result = {'motion_source': 'reference_profile'}
+    result = {'motion_source': profile.get('source','reference_profile')}
     for name, expected in reference.items():
         rows = observed.get(name)
         if not isinstance(rows, list):
@@ -107,8 +108,10 @@ class CombatLoop:
         self.loadout_status = None
         self.observed_ship_parameter = None
         self.dynamics=motion_model
+        self.fleet_models=getattr(decision_provider,'fleet_models',None)
         self.params=motion_model.parameters if motion_model is not None else MotionParameters(**profile['parameters'])
         self.motion=MotionObserver(self.params,arena['width_km'],arena['height_km'],allow_moving_start=use_live_weapon_ranges,dynamics=motion_model)
+        self.motion.fleet_models=self.fleet_models
         self.planner=ControlRolloutPlanner(self.params,dynamics=motion_model);self.tactics=TacticalEvaluator(catalog)
         self.shore_escape=ShoreEscape()
         if allowed_auxiliary_kinds is None or 'consumable' in allowed_auxiliary_kinds:
@@ -226,6 +229,9 @@ class CombatLoop:
             support.secondary_range=range_observation.get('secondary_range_km') or 0.
         own=next(s for s in world.ships if s.own)
         if not own.alive or own.hp==0:return {'state':'dead','world':world}
+        active_model=self._model_for(world)
+        if self.fleet_models is not None and self.planner.dynamics is not active_model:
+            self.planner=ControlRolloutPlanner(active_model.parameters,dynamics=active_model)
         state,current=motion_sample.for_world(world) if motion_sample is not None else self.motion.update(world)
         if not self.independent_controls:self.feedback.acknowledge(current,world.sequence,now,getattr(world,'jammed_axes',()))
         assessment=self.tactics.assess(world,frame)
@@ -293,8 +299,8 @@ class CombatLoop:
         guard_reason=shore_guard.get('reason')
         if guard_reason in ('reverse_before_steering_out_of_inherited_shore_proxy','reverse_before_steering_out_of_inherited_shore_field') and (foundation or {}).get('public_map'):
             desired,release=self.shore_escape.choose(world.game_clock,current,lambda c:validate_navigation(
-                world,frame,state,c,self.params,foundation['public_map'],torpedoes,world.game_clock+world.age_seconds,
-                dynamics=self.dynamics,confirmed_contact=True,terrain_binding=getattr(self.decision_provider,'field_binding',None)))
+                world,frame,state,c,active_model.parameters if active_model else self.params,foundation['public_map'],torpedoes,world.game_clock+world.age_seconds,
+                dynamics=active_model,confirmed_contact=True,terrain_binding=getattr(self.decision_provider,'field_binding',None)))
             if asdict(desired)!=navigation['control']:
                 navigation['foundation_safety_override']='validated shore release'
             release.update(inherited_obstacles=shore_guard.get('inheritedObstacleIndices',[]),
@@ -561,6 +567,7 @@ class CombatLoop:
                 view_target=task.get('target_id') if task else decision['focus_id']
                 view_action=self.view.propose(world,current_frame,view_target,now)
         if not allow_auxiliary or (action and action['kind']=='secondary_lock' and (effective_age>.15 or not allow_secondary_lock)):action=None
+        if action and action['kind']=='consumable' and not action.get('key'):action=None
         if action and action['kind']=='consumable' and getattr(self,'training_gate',None) is not None:
             if current_frame is None or action['name'] not in self.support.allowed_consumable_names:
                 action=None
@@ -568,6 +575,12 @@ class CombatLoop:
                 observed=decode_consumable_observation(world,current_frame,world.game_clock+effective_age,action['name'],
                     battle_binding=getattr(getattr(getattr(self,'training_gate',None),'scope',None),'battle_binding',None))
                 if not observed.get('eligible'):action=None
+                elif action['name'] in (INSTRUCTION,'auxiliary_boost'):
+                    target_id=clear_secondary_target(decision,world,observed)
+                    if target_id is None:action=None
+                    else:action['secondary_opportunity_id']=target_id
+                elif action['name']=='engine_boost' and decision['navigation']['control']['telegraph']!=4:
+                    action=None
         if effective_age>.15:view_action=None
         identity=(world.source_session,world.battle_serial,world.sequence)
         if resource and self.resource_frames.get(resource)==identity:return dict(action=None,state='already_consumed',identity=identity)
@@ -655,7 +668,7 @@ class CombatLoop:
                         keys=[k];navigation_key=k;navigation_validation=single;break
             certificate=(((decision.get('foundation') or {}).get('proposal') or {}).get('execution') or {}).get('platformSafety')
             navigation_validation=authorize_ranked_terrain_choice(navigation_validation,certificate,
-                shore_release=bool(decision['navigation'].get('shore_release')),verifier=self._degraded_verifier())
+                shore_release=bool(decision['navigation'].get('shore_release')),verifier=self._degraded_verifier(world))
             terminal=(((decision.get('foundation') or {}).get('proposal') or {}).get('execution') or {}).get('terminalBrake')
             if terminal and navigation_validation['allowed']:
                 from .terminal_clearance import validate_terminal_terrain
@@ -665,7 +678,7 @@ class CombatLoop:
                        and active.get('arrival')=='stop' and terminal['sourceSequence']==world.sequence
                        and ordered.telegraph==0 and not self.execution_torpedo_tracks)
                 remaining=terminal['remainingHold']-max(0,world.game_clock+effective_age-terminal['issuedAt'])
-                proof=validate_terminal_terrain(self.dynamics,motion,current,decision['foundation']['public_map'],
+                proof=validate_terminal_terrain(self._model_for(world),motion,current,decision['foundation']['public_map'],
                     goal,terminal['approachFrom'],terminal['rudder'],max(0,remaining),initial_commit=terminal['initialCommit'],
                     receipt=terminal.get('pending')) if valid else dict(
                     allowed=False,reason='terminal_source_or_intent_changed')
@@ -701,7 +714,11 @@ class CombatLoop:
             'navigation_due':navigation_due,'urgent_navigation':urgent_navigation,'frame_consumed':False,
             'effective_observation_age':effective_age,'navigation_validation':navigation_validation}
 
-    def _degraded_verifier(self):
+    def _model_for(self,world):
+        models=getattr(self,'fleet_models',None)
+        return models.for_world(world)[0] if models is not None else getattr(self,'dynamics',None)
+
+    def _degraded_verifier(self,world=None):
         """Independent Python robust terrain bound for a degraded-mode selection."""
         provider=getattr(self,'decision_provider',None);binding=getattr(provider,'field_binding',None)
         if binding is None or binding.source!='field' or self.dynamics is None:return None
@@ -710,7 +727,7 @@ class CombatLoop:
             from .degraded_robust import certificate
             start=MotionState(**proof['actuation_motion_estimate'])
             current=Controls(**proof['observed_controls'])
-            return certificate(self.dynamics,start,current,Controls(**selected),getattr(provider,'navigation_pending_axes',None) or getattr(provider,'navigation_pending',None),
+            return certificate(self._model_for(world),start,current,Controls(**selected),getattr(provider,'navigation_pending_axes',None) or getattr(provider,'navigation_pending',None),
                                binding,self.arena['width_km'],self.arena['height_km'])
         return verify
 
@@ -805,10 +822,10 @@ class CombatLoop:
         resources=['navigation'] if allow_navigation and 'navigation' in scope.allowed_actions and available('navigation_inputs') else []
         if allow_auxiliary and not navigation_only:
             if 'consumable' in self.support.allowed_kinds and 'consumable' in scope.allowed_actions:
-                resources.extend(n for n in ('damage_control','repair','hydro') if n in self.support.allowed_consumable_names)
+                resources.extend(n for n in CONSUMABLE_BINDINGS if n in self.support.allowed_consumable_names)
             if allow_secondary_lock and 'secondary_lock' in self.support.allowed_kinds and 'secondary_lock' in scope.allowed_actions and available('secondary_locks'):resources.append('secondary_lock')
         if not navigation_only and decision.get('view_action'):resources.append('camera')
-        if resource_only=='consumables':resources=[r for r in resources if r in ('damage_control','repair','hydro')]
+        if resource_only=='consumables':resources=[r for r in resources if r in CONSUMABLE_BINDINGS]
         elif resource_only=='non_view':resources=[r for r in resources if r not in ('camera','secondary_lock')]
         elif resource_only:resources=[r for r in resources if r==resource_only]
         first=None
@@ -847,7 +864,7 @@ class CombatLoop:
         if guarded:
             # Validate ownership even for a no-input preview. Actual action
             # permission and its budget are checked again by the IO wrapper.
-            if resource in ('damage_control','repair','hydro'):
+            if resource in CONSUMABLE_BINDINGS:
                 # Actual proposals obtain their action-specific permit below. Reading
                 # whether a key is needed does not require or consume an input permit.
                 if not self.training_gate.current(decision) or getattr(io,'gate',None) is not self.training_gate:return None
@@ -925,7 +942,7 @@ class CombatLoop:
                               r['observed_sequence']==v['source_sequence'] and r.get('input_inserted')}
                     if set(receipts)==axes:
                         steps=[(axis,getattr(expected,axis),receipts[axis]['now_game']) for axis,expected,_,_ in pending]
-                        forecast=sent_helm_forecast(self.dynamics,v,steps,max(t for _,_,t in steps))
+                        forecast=sent_helm_forecast(self._model_for(plan['world']),v,steps,max(t for _,_,t in steps))
                         if forecast:
                             forecast['validation_game_clock']=v['validation_game_clock']
                             forecast['observed_controls']=v['observed_controls'].copy()

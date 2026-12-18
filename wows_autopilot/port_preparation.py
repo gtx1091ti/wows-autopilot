@@ -1,6 +1,7 @@
 """Resolve native dock actions. Legacy card helpers are for offline recognition tests."""
 from .port_observation import _one, chooser_hidden
-from .ship_identity import PORT_SHIPS, supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF
+from .duty_plan import ASYM, MODE_IDS, check_mode, dock_matches
+from .ship_identity import PORT_SHIPS, supported_ship, SHIP_CHOICES, desired_ship
 
 
 def visible_ship_card(rows, width, height):
@@ -84,7 +85,7 @@ def ready_for_selection(fields):
     return True
 
 
-def native_selection(snapshot, row, preference):
+def native_selection(snapshot, row, preference, duty_mode=ASYM):
     'Resolve an action by the current inventory, never by tile position.'
     if row.get('reason') not in ('unmatched_observed_pair','matches_observed_port_requires_independent_confirmation',
                                  'availability_differs'):
@@ -94,24 +95,26 @@ def native_selection(snapshot, row, preference):
     if not current or row.get('active_ship')!=current:
         return None
     inventory=fields.get('inventory') or {}
-    if type(preference) is not int or preference not in (0,1,2):
+    if type(preference) is not int or preference not in range(len(SHIP_CHOICES)):
         raise RuntimeError('invalid preferred ship')
     modes=inventory.get('modes',[])
-    event=[m for m in modes if m.get('type')=='EventBattle' and m.get('event')=='PCVE027']
-    if len(event)!=1 or event[0].get('battleTypeGameParamId')!=4266503088 or event[0].get('status')!=0:
+    check_mode(duty_mode)
+    event=[m for m in modes if isinstance(m,dict) and dock_matches(m.get('type'),m.get('battleTypeGameParamId'),duty_mode)
+           and (duty_mode!=ASYM or m.get('event')=='PCVE027')]
+    if len(event)!=1 or type(event[0].get('status')) is not int or event[0]['status']!=0:
         return ('wait_for_mode',None)
-    wanted=(None,SCHLIEFFEN,VON_ZUCKERHOFF)[preference]
-    if row['phase']=='port_candidate' and (not wanted or wanted==current):
+    wanted=desired_ship(preference)
+    selected=_one(fields,'battleType',selected=True)
+    correct=dock_matches(selected.get('type'),row.get('mode_id'),duty_mode)
+    if correct and row['phase']=='port_candidate' and (not wanted or wanted==current):
         return None
     if not ready_for_selection(fields) or not chooser_hidden(fields['port_routes']['flags']):
         return ('wait_for_dock',None)
     available=[s.get('id') for s in inventory.get('ships',[]) if s.get('locked') is False]
     if wanted and wanted!=current and available.count(wanted)!=1:
         return ('wait_for_ship',None)
-    if row.get('mode_id')!=4266503088:
-        return ('native_mode',4266503088)
-    if _one(fields,'battleType',selected=True).get('type')!='EventBattle':
-        return ('wait_for_mode',None)
+    if not correct:
+        return ('native_mode',MODE_IDS[duty_mode])
     if row['reason']=='availability_differs' and (wanted==current or not wanted and supported_ship(current)):
         return ('wait_for_ship',None)
     if not preference and supported_ship(current):

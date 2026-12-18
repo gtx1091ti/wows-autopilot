@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const {DecisionFoundation} = require('../wows_autopilot/decision_foundation.js');
 const {BattleDirector,supersedeSecondaryForecast} = require('../wows_autopilot/battle_director.js');
 const {createDynamics}=require('../wows_autopilot/shared_motion.js');
+const fleet=require('../wows_autopilot/fleet_weapons.js');
 const {terrainSteeringAt}=require('../wows_autopilot/sustained_tactics.js');
 const {CloseQuartersReverse}=require('../wows_autopilot/close_quarters_reverse.js');
 const {selectPlatformControl,steeringSafety,checkPath,STALL_KN,STALL_S,ESCAPE_REVERSE_HOLD_S}=require('../wows_autopilot/platform_safety.js');
@@ -27,7 +28,16 @@ const {loadSurfaceShipCatalog} = require('../wows_autopilot/surface_ship_catalog
 const {validateBundle,canBear} = require('../wows_autopilot/secondary_battery.js');
 
 const clone = value => JSON.parse(JSON.stringify(value));
-function loadSecondaryBundle(root=path.resolve(__dirname,'..')) {
+function loadSecondaryBundle(root=path.resolve(__dirname,'..'),parameter=fleet.REFERENCE) {
+  if(!fleet.reviewed(parameter)){
+    const name='assets/fleet/weapons.json',payload=fs.readFileSync(path.join(root,name));
+    const data=JSON.parse(payload),bundle=validateBundle(data.ships?.[parameter]?.secondary);
+    if(data.build!==bundle.build||bundle.parameterId!==parameter||bundle.mounts.length===0)
+      throw Error('secondary fleet identity mismatch');
+    return {bundle,provenance:{file:name,sha256:crypto.createHash('sha256').update(payload).digest('hex'),
+      gameParamsSha256:data.source_sha256,physicalMountCount:bundle.mounts.length,horizontalOnly:true,
+      liveMountAvailabilityKnown:false,effectiveDamageCalibrated:false,liveVerified:false}};
+  }
   const name='output/schlieffen-secondary-mounts.json',payload=fs.readFileSync(path.join(root,name));
   const bundle=validateBundle(JSON.parse(payload));
   if(bundle.build!=='13699633'||bundle.parameterId!==4074714928||bundle.mounts.length!==20)
@@ -217,7 +227,7 @@ class DirectorFoundation extends DecisionFoundation {
     this.directorMapSignature = null;
     this.director = null;
     this.lastDirectorDecision = null;
-    const secondary=loadSecondaryBundle();
+    const secondary=loadSecondaryBundle(undefined,model.ownParameterId);
     this.secondaryProvenance=secondary.provenance;
     this.secondaryAllocation=createSecondaryAllocation(secondary.bundle);
   }
@@ -273,7 +283,7 @@ class DirectorFoundation extends DecisionFoundation {
       this.director = new BattleDirector(this.model, map, {navigationIntervalSeconds:.5,
         secondaryAllocator:this.secondaryAllocation.allocation});
       this.director.traceTerrainRanking=this.testTerrainField;
-      this.fieldBinding=new BattleTerrainBinding();this.fieldRouter=null;
+      this.fieldBinding=new BattleTerrainBinding(this.director.planner.torpedoHull);this.fieldRouter=null;
       this.arrival=new TerminalArrival();
       this.planner = {
         decide: obs => {
@@ -447,23 +457,42 @@ if (require.main === module) {
   readline.createInterface({input: process.stdin}).on('line', line => {
     try {
       const request = JSON.parse(line);
+      if(Object.hasOwn(request.packet,'forcedTrainingRoute'))
+        throw Error('forced route is reserved for the island training host');
       const bundle=request.packet.sharedMotion||null,signature=JSON.stringify(bundle);
       if(requireShared&&!bundle)throw Error('formal director requires shared motion bundle');
       // A variant keeps its own entity ID but uses the reviewed parent profile.
       // Check on every observation, including a new battle on an existing worker.
       if(bundle){
         const p=request.packet;
-        const modelId=p.build==='13699633' && p.ownParameterId===3319740208 ? 4074714928 : p.ownParameterId;
+        const modelId=p.build==='13699633'&&p.ownParameterId===fleet.VARIANT&&bundle.identity?.ship_parameter_id===fleet.REFERENCE ? fleet.REFERENCE:p.ownParameterId;
         if(bundle.schema!==1 || bundle.identity?.ship_parameter_id!==modelId || bundle.identity?.build!==p.build)
           throw Error('motion model/ship/build mismatch');
       }
       if(request.packet.retryProxySequence!==undefined)throw Error('proxy retry disabled');
-      if(!adapter){
-        const configured=bundle?{...model,motion:{...bundle.parameters,turning_radius_km:bundle.kinematics.turning_radius_km,yaw_tau:bundle.kinematics.yaw_tau_s},sharedMotion:bundle}:model;
+      if(adapter?.context===request.packet.battleId&&adapter.ownParameterId!==request.packet.ownParameterId)
+        throw Error('own ship identity changed within battle');
+      if(!adapter||adapter.context!==request.packet.battleId){
+        const configured=fleet.ownModel(model,bundle,request.packet.ownParameterId,request.packet.mainAmmoId);
         adapter=new DirectorFoundation(configured,catalog);
         adapter.testTerrainField=process.argv.includes('--offline-terrain-field');
         motionSignature=signature;
-      }else if(signature!==motionSignature)throw Error('motion bundle changed inside worker lifetime');
+      }else if(signature!==motionSignature){
+        if(!fleet.sameInstallation(adapter.model.sharedMotion,bundle))
+          throw Error('motion bundle changed inside worker lifetime');
+        const updated=fleet.ownModel(model,bundle,request.packet.ownParameterId,adapter.model.mainAmmoId);
+        adapter.model=updated;adapter.platformDynamics=null;
+        if(adapter.director){
+          adapter.director.model=updated;
+          adapter.director.planner.updateDynamics(updated);
+        }
+        motionSignature=signature;
+      }
+      if(request.packet.mainAmmoId!=null&&adapter.model.mainAmmoId!==request.packet.mainAmmoId){
+        const update=fleet.ownModel(model,bundle,request.packet.ownParameterId,request.packet.mainAmmoId);
+        adapter.model.mainAmmoId=update.mainAmmoId;
+        if(adapter.director)adapter.director.ballistic=undefined;
+      }
       process.stdout.write(JSON.stringify(adapter.prepare(request.packet, request.now))+'\n');
     } catch (error) {
       process.stdout.write(JSON.stringify({status:'observation_rejected', error:error.message,

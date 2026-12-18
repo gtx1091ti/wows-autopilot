@@ -43,7 +43,7 @@ class QueueReturn:
                 or sample.get('in_battle') is not False):
             self.finished=True
             return None
-        row=inspect_port(sample,session=self.origin['session'],now=now,build=build)
+        row=inspect_port(sample,session=self.origin['session'],now=now,build=build,duty_mode=self.origin.get('duty_mode',1))
         if row['phase']=='unknown':
             self.dock=None
             return None

@@ -60,14 +60,14 @@ def at_rest(s,controls,i):
     return (last.telegraph==0 and c==last and abs(s.speed_knots)<REST_KN and abs(s.yaw_rate_deg_s)<REST_YAW)
 
 
-def swept_lower(a,b,ga,gb):
+def swept_lower(a,b,ga,gb,axis=AXIS):
     travel=np.hypot(b[0]-a[0],b[1]-a[1])
     yaw=radians(abs((b[2]-a[2]+180)%360-180))
-    return min(ga,gb)-.5*(travel+AXIS*yaw)
+    return min(ga,gb)-.5*(travel+axis*yaw)
 
 
 def refine(alpha,a,b,ga,gb,depth=0,skip_above=np.inf):
-    bound=swept_lower(a,b,ga,gb)
+    bound=swept_lower(a,b,ga,gb,getattr(alpha,'axis',AXIS))
     if bound>.03 or bound>=skip_above or (bound>0 and min(ga,gb)-bound<=.0005) or min(ga,gb)<=0 or depth>=12:return bound
     mid=((a[0]+b[0])/2,(a[1]+b[1])/2,a[2]+((b[2]-a[2]+180)%360-180)/2)
     gm=alpha.gap(*mid)
@@ -79,7 +79,7 @@ def certificate(model,start,current,desired,pending,binding,width,height,*,deadl
     t0=time.perf_counter();branches=[]
     for delay in DELAYS:
         controls=schedule(current,desired,pending,delay)
-        eligible=any(platform_for(c,'high') is not None for c in controls)
+        eligible=not getattr(model,'kinematics',{}).get('fleet_response') and any(platform_for(c,'high') is not None for c in controls)
         for factor in FACTORS:
             for ref in (REFS if eligible else (None,)):
                 s=start;poses=[(s.x-width/2,s.north-height/2,s.heading_deg)];i=0

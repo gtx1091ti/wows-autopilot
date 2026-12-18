@@ -1,0 +1,78 @@
+"""Build-pinned own batteries. Ship identity is never inferred from a display name."""
+import json
+from functools import lru_cache
+from pathlib import Path
+
+from .ship_identity import PORT_SHIPS,SCHLIEFFEN,supported_ship
+
+ROOT=Path(__file__).resolve().parents[1]
+BUILD='13699633'
+
+
+@lru_cache(maxsize=2)
+def weapons_catalog(root=ROOT):
+    data=json.loads((Path(root)/'assets/fleet/weapons.json').read_bytes())
+    if (data.get('schema')!=1 or data.get('build')!=BUILD or
+            set(data['ships'])!={str(k) for k in PORT_SHIPS}):
+        raise ValueError('unsupported fleet weapons catalogue')
+    for parameter,record in data['ships'].items():
+        if (record['parameter_id']!=int(parameter) or not record['main']
+                or record['secondary']['parameterId']!=int(parameter)
+                or set(record['shells'])!={'AP','HE'}):
+            raise ValueError('invalid fleet battery binding')
+    return data['ships']
+
+
+def battery(parameter=SCHLIEFFEN,root=ROOT):
+    if not supported_ship(parameter):raise ValueError('unsupported battery identity')
+    return weapons_catalog(root)[str(parameter)]
+
+
+def own_id(frame):
+    return ((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+
+
+def shell_type(parameter,ammo_id):
+    if not supported_ship(parameter) or type(ammo_id) is not int:return None
+    return next((k for k,v in battery(parameter)['shells'].items() if v['id']==ammo_id),None)
+
+
+def arc_file(ammo_id):
+    if type(ammo_id) is not int or not any(shell_type(k,ammo_id) for k in PORT_SHIPS):
+        raise ValueError('unsupported projectile')
+    return 'main-ap-arcs.json' if ammo_id==4171219760 else str(ammo_id)+'.json'
+
+
+def initial_ammo(frame):
+    parameter=own_id(frame)
+    control=(frame.get('own_ship') or {}).get('fire_control') or {}
+    ammo=(control.get('selected_ammo_ids') or {}).get('main')
+    detail=(control.get('ammo_parameters') or {}).get('main') or {}
+    if not shell_type(parameter,ammo) or detail.get('id',ammo)!=ammo:
+        raise ValueError('initial main ammunition does not belong to own battery')
+    return ammo
+
+
+def gun_count(parameter):
+    return len(battery(parameter)['main'])
+
+
+def fire_preferences(parameter):
+    mounts=battery(parameter)['main']
+    counts={m['barrels'] for m in mounts}
+    if len(counts)!=1:raise ValueError('mixed main barrel counts require a per-turret policy')
+    return len(mounts),next(iter(counts))
+
+
+@lru_cache(maxsize=12)
+def reload_validation(parameter,root=ROOT):
+    """Timing evidence for scheduling only. It cannot stand in for a READY edge."""
+    from .ship_identity import VON_ZUCKERHOFF
+    if parameter in (SCHLIEFFEN,VON_ZUCKERHOFF):
+        return json.loads((Path(root)/'assets/ui'/BUILD/'schlieffen-reload-seconds.json').read_bytes())
+    proof=json.loads((Path(root)/'assets/fleet/reload.json').read_bytes()).get(str(parameter)) or {}
+    if (proof.get('build')!=BUILD or proof.get('own_parameter_id')!=parameter
+            or proof.get('verified_ready_edges')!=gun_count(parameter) or proof.get('live_verified') is not True
+            or not proof.get('source_prefix_sha256') or max(map(abs,proof.get('ready_edge_error_s',[])),default=1.)>.75):
+        raise ValueError('missing own countdown evidence')
+    return proof

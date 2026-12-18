@@ -128,7 +128,12 @@ class CombatLoopTests(unittest.TestCase):
 
     def test_unconfirmed_consumable_is_not_repeated_or_reported_as_success(self):
         self.f['own_ship']['status']={'flooding':True}
+        self.f['own_ship']['parameter_binding']={'parameter_id':4074714928}
+        slot=next(r['data'] for r in self.f['components']['global']['battleConsumable'] if r['data']['type']==0)
+        slot.update(cmd_name='CMD_CONSUMABLE_0', command_binding={'state':'observed','command_id':100,
+                    'keys':[dict(key='u',code=22,index=0,entity_id=15,mods=0,context='watercraft')]})
         d=self.c.prepare(self.f,0,self.now);self.assertEqual(d['auxiliary']['name'],'damage_control')
+        self.assertEqual(d['auxiliary']['key'],'u')
         io=FakeInput();self.c.execute(d,io,0)
         self.f['sequence']+=1;self.f['game_clock']+=.5
         after=self.c.prepare(self.f,3.1,self.now)

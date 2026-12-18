@@ -13,6 +13,7 @@ import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
+from .consumable_keys import CONSUMABLE_VK
 
 
 DWORD, LONG, WORD = C.c_uint32, C.c_int32, C.c_uint16
@@ -381,7 +382,7 @@ class Win32Backend:
         packet = INPUT()
         if event in ('key_down', 'key_up'):
             key = values[0]
-            scan = self.user.MapVirtualKeyW(KEYS[key], 0)
+            scan = self.user.MapVirtualKeyW(KEYS[key] if key in KEYS else CONSUMABLE_VK[key], 0)
             if not scan:
                 raise ValueError('no scan code mapping')
             packet.type = 1
@@ -649,14 +650,17 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 self._drain_pulses()
 
     def key_pulse(self, key, duration=.06, *, before_press=None):
-        if key not in KEYS or not .01 <= duration <= .25:
+        mapped = key in CONSUMABLE_VK and before_press is not None
+        if key not in KEYS and not mapped or not .01 <= duration <= .25:
             raise ValueError('unsupported key or pulse duration')
         if before_press is not None and not callable(before_press):
             raise ValueError('key check must be callable')
         if key == 'escape' and getattr(self.backend, 'stop_on_escape', False):
             raise ValueError('Escape is reserved for emergency stop in this input owner')
         def perform():
-            if self.independent_pulses and key in ('w','s','q','e','r','t','y'):
+            if mapped and getattr(self.operator_control,'toggle_vk',None)==CONSUMABLE_VK[key]:
+                raise InputPreconditionRejected('consumable key conflicts with current takeover key')
+            if self.independent_pulses and (mapped or key in ('w','s','q','e','r','t','y')):
                 self._pulse_down(key, duration, before_press)
             else:
                 self._down('key', key, before_press)

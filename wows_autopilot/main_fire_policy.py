@@ -1,10 +1,12 @@
 """Per-order battery policy from current UI, never a ballistic permission.
 
-Schlieffen's four twin mounts are declared here only for barrel-count policy;
+The observed hull supplies mount count and barrels per mount;
 no unverified static hardpoint/yaw mapping is used to authorize a gun or ETA.
 """
 from copy import deepcopy
 from math import isfinite
+from .fleet_weapons import fire_preferences
+from .ship_identity import SCHLIEFFEN,supported_ship
 
 
 MAIN_GUN_IDS=(0,256,512,768)
@@ -18,16 +20,20 @@ def observed_battery(ui):
     if not isinstance(ui,dict) or ui.get('state')!='decoded_ui_observation' or ui.get('build')!='13699633' or ui.get('missing'):
         return None
     guns=ui.get('guns',[])
-    if not isinstance(guns,list) or len(guns)!=4:return None
+    ship=ui.get('own_parameter_id',SCHLIEFFEN)
+    if not supported_ship(ship):return None
+    count,barrels=fire_preferences(ship)
+    expected=tuple(i<<8 for i in range(count))
+    if not isinstance(guns,list) or len(guns)!=count:return None
     rows={g.get('ui_gun_id'):g for g in guns}
-    if set(rows)!=set(MAIN_GUN_IDS):return None
+    if set(rows)!=set(expected):return None
     states={1:'READY',2:'WORK',3:'RELOAD',4:'SWITCHING_AMMO',5:'RELOAD_STOPPED',6:'CHARGE',
             7:'CRITICAL',8:'DESTROYED',9:'SWITCHING_CRITICAL',10:'DISABLED',11:'BROKEN',12:'OVERHEATED'}
     if any(g.get('state_code') not in states or states[g['state_code']]!=g.get('state_name') for g in rows.values()):return None
-    operational=tuple(i for i in MAIN_GUN_IDS if rows[i]['state_name']!='DESTROYED')
+    operational=tuple(i for i in expected if rows[i]['state_name']!='DESTROYED')
     loaded=tuple(i for i in operational if rows[i]['state_name']=='READY' and i in ui.get('ready_ui_gun_ids',[]))
     aimed=tuple(i for i in loaded if i in ui.get('ui_ready_and_aimed_gun_ids',[]) and rows[i].get('aim_ready_from_ui') is True)
-    return {'rows':rows,'operational':operational,'loaded':loaded,'aimed':aimed}
+    return {'rows':rows,'barrels':barrels,'operational':operational,'loaded':loaded,'aimed':aimed}
 
 
 class MainFirePolicy:
@@ -69,7 +75,8 @@ class MainFirePolicy:
                proposal['issuedAt']<=now_game<=expiry and not (proposal.get('strategy') or {}).get('withholdMainForEmergency'))
         operational=battery['operational'] if battery else MAIN_GUN_IDS
         aimed=tuple(i for i in battery['aimed'] if i not in unconfirmed_gun_ids) if valid else ()
-        minimum_partial=min(2,len(operational)) if operational else 1
+        barrels=battery['barrels'] if battery else 2
+        minimum_partial=min((4+barrels-1)//barrels,len(operational)) if operational else 1
         mode='full';minimum=max(1,len(operational));allowed=False;reason='waiting_for_current_main_ui'
         wait_elapsed=max(0.,now_game-self.wait_started) if self.wait_started is not None else 0.
         eta=None
@@ -109,8 +116,8 @@ class MainFirePolicy:
             'minimum_ready_guns':minimum,'operational_gun_ids':list(operational),'ready_aligned_gun_ids':list(aimed),
             'may_prepare_final':allowed,'max_wait_seconds':self.max_wait,'wait_started_at':self.wait_started,
             'wait_elapsed_seconds':wait_elapsed,'verified_missing_reload_seconds':eta,
-            'preferred_minimum_barrels':min(4,len(operational)*2),'minimum_barrels_policy':minimum*2,
-            'barrels_per_observed_mount':2,
-            'barrel_count_basis':'Schlieffen four twin main mounts; no model hardpoint/yaw join',
+            'preferred_minimum_barrels':min(4,len(operational)*barrels),'minimum_barrels_policy':minimum*barrels,
+            'barrels_per_observed_mount':barrels,
+            'barrel_count_basis':'bound own GameParams battery and complete live UI IDs',
             'static_traverse_eta_used':False,'weapon_release_authorized':False}
         return deepcopy(self.report)

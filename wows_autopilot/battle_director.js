@@ -12,6 +12,24 @@ const {hullPairGap,hullBoundaryGap}=require('./platform_safety.js');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fieldRoutes=new WeakMap();
 
+// A ready range extension is valuable when the contact will stay inside
+// long enough for a reload. Do not spend it on the departing edge alone.
+// No forecast is required inside ordinary range or for a newly spotted ship.
+function secondaryOpportunity(obs,enemy){
+  const own=obs.own,info=obs.secondaryInstruction,track=enemy.motionEstimate;
+  const range=distance(own,enemy),until=info.fastestReloadSeconds;
+  const row={id:String(enemy.id),rangeKm:range,useful:true};
+  if(!info.ready||range<=obs.secondaryRangeKm||!track?.speedIsMeasured||
+      ![until,track.eastKmPerSecond,track.northKmPerSecond].every(Number.isFinite))return row;
+  const course=(own.h-(own.courseSlip||0))*Math.PI/180;
+  const vx=track.eastKmPerSecond-own.speed*K*Math.sin(course);
+  const vn=track.northKmPerSecond-own.speed*K*Math.cos(course);
+  const x=enemy.x-own.x,n=enemy.n-own.n;
+  const projected=Math.hypot(x+vx*until,n+vn*until);
+  const outgoing=x*vx+n*vn>0;
+  return {...row,rangeAfterReloadKm:projected,useful:!outgoing||projected<=info.prospectiveRangeKm};
+}
+
 // Execution only. Keep the strategic target, side, telegraph and nominal
 // angle intact; never feed a reduced angle back as next tick's baseline.
 function engagementTrim(obs,combo,model){
@@ -174,9 +192,20 @@ function destroyerScreen(obs){
 const torpedoBeltCards=new Map([
   [4276041424,{percent:55,source:'https://battleintel.net/Ships/4276041424'}],
 ]);
+const torpedoSpecs=new Map();
+for(const record of Object.values(require('../assets/fleet/weapons.json').ships)){
+  const racks=record.torpedo;
+  if(!racks.length)continue;
+  const first=racks[0],p=first.projectile;
+  const measured=p.id===4251337520;
+  torpedoSpecs.set(p.id,{measured,range:p.maxDist*.03,speed:p.speed*.0026854,
+    perHit:Math.floor(p.alphaDamage/3+p.damage),barrels:first.barrels,angle:first.angles[0],
+    arcs:measured?null:racks.map(r=>r.arc)});
+}
 function baseTorpedoDamageReview(ammoId, health, targetParameterId){
-  if(ammoId!==4251337520 || !Number.isFinite(health) || health<=0)return null;
-  const perHit=16533, tubesPerLauncher=4, hitsNeeded=Math.ceil(health/perHit);
+  const spec=torpedoSpecs.get(ammoId);
+  if(!spec || !Number.isFinite(health) || health<=0)return null;
+  const perHit=spec.perHit, tubesPerLauncher=spec.barrels, hitsNeeded=Math.ceil(health/perHit);
   const belt=torpedoBeltCards.get(targetParameterId);
   let allBeltHits=null;
   if(belt){
@@ -230,8 +259,8 @@ function targetPredictor(enemy,horizon=120){
     positionAt:t=>({x:at(xs,t),n:at(ns,t)}),headingAt:t=>((at(hs,t)%360)+360)%360};
 }
 // Launch from `origin` `delay` seconds from now: intercept against the predicted track.
-function interceptFrom(origin,predictor,delay=0,rangeKm=13.5){
-  const speed=schlieffenTorpedoKmPerGameSecond;let previous=null;
+function interceptFrom(origin,predictor,delay=0,rangeKm=13.5,speed=schlieffenTorpedoKmPerGameSecond){
+  let previous=null;
   for(let tick=1;tick<=Math.ceil(rangeKm/speed*2);tick++){
     const t=tick*.5,gap=distance(origin,predictor.positionAt(delay+t))-t*speed;
     if(gap<=0){const seconds=previous===null?t:t-.5+.5*previous/(previous-gap);
@@ -242,9 +271,10 @@ function interceptFrom(origin,predictor,delay=0,rangeKm=13.5){
 }
 function torpedoContactForecast(own, enemy, field, ammoId, origin='own_centre'){
   const motion=enemy.motionEstimate;
-  if(ammoId!==4251337520 || !motion?.speedIsMeasured ||
+  const spec=torpedoSpecs.get(ammoId);
+  if(!spec || !motion?.speedIsMeasured ||
      !Number.isFinite(motion.eastKmPerSecond) || !Number.isFinite(motion.northKmPerSecond))return null;
-  const speed=schlieffenTorpedoKmPerGameSecond, rangeKm=13.5;
+  const speed=spec.speed,rangeKm=spec.range;
   const start=distance(own,enemy);
   if(!(start>0 && start<=(origin==='own_centre'?4:rangeKm)))return null;
   const predictor=targetPredictor(enemy);
@@ -259,7 +289,7 @@ function torpedoContactForecast(own, enemy, field, ammoId, origin='own_centre'){
       const prior=(tick-1)*.5;
       const seconds=prior+(t-prior)*previousGap/(previousGap-gap);
       const point=positionAt(seconds);
-      return {seconds,point,rangeKm:seconds*speed,mapBearingDeg:bearing(own,point),
+      return {seconds,point,projectileSpeedKmS:speed,projectileRangeKm:rangeKm,ammoId,rangeKm:seconds*speed,mapBearingDeg:bearing(own,point),
         waterPath:torpedoWaterPath(field,own,point),origin,
         motion:(turning?'observed_constant_turn':'observed_map_velocity')+(accelerating?'_with_acceleration':''),
         accelerationKmS2:predictor.accelerationKmS2,
@@ -296,7 +326,12 @@ function unstableTurn(enemy,track){
   return across>Math.max(.12,track.rangeKm*Math.sin(fanSpanDeg*Math.PI/180));
 }
 function schlieffenFanReview(field, origin, track){
-  const lanes=measuredGameFan.map(([offsetDeg,rightKm],index)=>{
+  const spec=torpedoSpecs.get(track.ammoId??4251337520);
+  const fan=spec.measured?measuredGameFan:Array.from({length:spec.barrels},(_,i)=>{
+    const rank=(spec.barrels-1)/2-i;
+    return [rank*spec.angle/spec.barrels,0];
+  });
+  const lanes=fan.map(([offsetDeg,rightKm],index)=>{
     const angle=(track.mapBearingDeg+offsetDeg)*Math.PI/180;
     const east=Math.sin(angle),north=Math.cos(angle);
     const start={x:origin.x+rightKm*north,n:origin.n-rightKm*east};
@@ -304,18 +339,19 @@ function schlieffenFanReview(field, origin, track){
     return {id:index+1,origin:start,end};
   });
   const terrain=torpedoSpreadTerrain(field,lanes);
-  return {...terrain,model:'observed_training_fan_median',baseDamageIfAllClearLanesHit:terrain.clearCount*16533};
+  return {...terrain,model:spec.measured?'observed_training_fan_median':'nominal_narrow_fan',baseDamageIfAllClearLanesHit:terrain.clearCount*spec.perHit};
 }
 // User rule 2026-12-13: no second salvo at a target while one of our running torpedoes can still hit it.
 // "Cannot hit" is a reachability bound, not a prediction: even manoeuvring at 1.2x its base speed in any
 // direction the hull cannot come within half a hull length (+margin) of the torpedo before its run ends.
 // A torpedo whose velocity is not yet known counts as able to hit.
 const OWN_TORPEDO_REACH_KM=.2,OWN_TORPEDO_RUN_S=13.5/schlieffenTorpedoKmPerGameSecond;
-function ownTorpedoMayHit(torpedo,enemy){
+function ownTorpedoMayHit(torpedo,enemy,ammoId){
+  const type=torpedoSpecs.get(ammoId),runTime=type?type.range/type.speed:OWN_TORPEDO_RUN_S;
   if(!Number.isFinite(torpedo?.vx)||!Number.isFinite(torpedo?.vn))return true;
   const base=Number.isFinite(enemy.baseSpeedKnots)?enemy.baseSpeedKnots*1.2:enemy.policy?.speedUpperKnots;
   const vMax=(Number.isFinite(base)?base:45)*K;
-  for(let t=0;t<=OWN_TORPEDO_RUN_S;t+=.5){
+  for(let t=0;t<=runTime;t+=.5){
     const dx=enemy.x-(torpedo.x+torpedo.vx*t),dn=enemy.n-(torpedo.n+torpedo.vn*t);
     if(Math.hypot(dx,dn)-vMax*t<=OWN_TORPEDO_REACH_KM)return true;
   }
@@ -325,7 +361,7 @@ function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId,
   const candidates=[], reviewed=[], salvoInFlight=[];
   for(const enemy of enemies){
     if(!enemy.active || enemy.visible===false || (enemy.kind||enemy.profile?.binding?.kind)!=='Battleship')continue;
-    const running=ownTorpedoes.filter(t=>ownTorpedoMayHit(t,enemy)).length;
+    const running=ownTorpedoes.filter(t=>ownTorpedoMayHit(t,enemy,ammoId)).length;
     // Training U (2026-12-13): dropping the review stopped the second launcher of the same salvo.
     // The review stays (the running salvo still needs it); only a new entry is barred.
     if(running)salvoInFlight.push({id:enemy.id,runningTorpedoes:running});
@@ -352,14 +388,15 @@ function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId,
     const sideLaunchers=hasSide ? readyOn(side) : [];
     // Median over 20 Schlieffen torpedo tracks from five training launches.
     // This clock is for the current range; future target motion is evaluated separately.
-    const fixedRangeTravelSeconds=ammoId===4251337520 ? rangeKm/schlieffenTorpedoKmPerGameSecond : null;
+    const spec=torpedoSpecs.get(ammoId);
+    const fixedRangeTravelSeconds=spec ? rangeKm/spec.speed : null;
     const forecast=torpedoContactForecast(own,enemy,field,ammoId);
     const launcherPaths=sideLaunchers.map(index=>{
       const origin=moduleOrigins?.[index];
       const track=origin && Number.isFinite(origin.x) && Number.isFinite(origin.n) ?
         torpedoContactForecast(origin,enemy,field,ammoId,'observed_launcher_centre') : null;
       const spread=track?.waterPath==='water' ? schlieffenFanReview(field,origin,track) : null;
-      return {index,origin:track?origin:null,track,spread};
+      return {index,origin:track?origin:null,track,spread,...(spec?.arcs?{arc:spec.arcs[index]}:{})};
     });
     const turnUncertain=unstableTurn(enemy,forecast)||launcherPaths.some(p=>unstableTurn(enemy,p.track));
     reviewed.push({id:enemy.id,rangeKm,fixedRangeTravelSeconds,forecast,launcherPaths,currentCentreLine,side,crossSide,sideLaunchers,baseDamage:baseTorpedoDamageReview(ammoId,enemy.hpAbsolute,enemy.parameterId),source:'current_centres',releaseAuthorized:false,turnUncertain,
@@ -394,7 +431,9 @@ function torpedoPosture(own,review,preferSign=0){
   const centre=paths[0].track.mapBearingDeg;
   const shared=wrap(centre+paths.reduce((a,p)=>a+signed(p.track.mapBearingDeg-centre),0)/paths.length);
   const spread=Math.max(...paths.map(p=>Math.abs(signed(p.track.mapBearingDeg-shared))));
-  const lo=TORPEDO_JOINT_ARC.near+TORPEDO_POSTURE_MARGIN+spread,hi=TORPEDO_JOINT_ARC.far-TORPEDO_POSTURE_MARGIN-spread;
+  const near=Math.max(...paths.map(p=>p.arc?.[0]??TORPEDO_JOINT_ARC.near));
+  const far=Math.min(...paths.map(p=>p.arc?.[1]??TORPEDO_JOINT_ARC.far));
+  const lo=near+TORPEDO_POSTURE_MARGIN+spread,hi=far-TORPEDO_POSTURE_MARGIN-spread;
   const relative=signed(shared-own.h)*sign;   // positive = on the engaged side
   // A heading change d moves the relative bearing by -d*sign; the arc needs d*sign in
   // [relative-hi, relative-lo] (mod 360). Smallest |d| over both directions: on the engaged side this
@@ -421,7 +460,7 @@ class BattleDirector{
     this.searchedContacts=new Map();
     this.contactSearchDestinations=new Map();
     this.clearanceRecovery=false;
-    this.shoreRelease=new ShoreRelease();
+    this.shoreRelease=new ShoreRelease(this.planner.torpedoHull);
     this.clearanceRecoveryIntent=null;this.lastClearPosition=null;
     this.sectorObservedAt=new Map();
     this.openingLineComplete=false;
@@ -461,7 +500,7 @@ class BattleDirector{
   }
   setFieldRouter(router){
     if(router)fieldRoutes.set(this.map,router);else fieldRoutes.delete(this.map);
-    this.clearanceRecovery=false;this.clearanceRecoveryIntent=null;this.shoreRelease=new ShoreRelease();
+    this.clearanceRecovery=false;this.clearanceRecoveryIntent=null;this.shoreRelease=new ShoreRelease(this.planner.torpedoHull);
   }
   reviewBattleshipTrend(obs){
     const projected=s=>({x:s.x+16*K*(s.speed||0)*Math.sin(s.h*Math.PI/180),
@@ -760,7 +799,7 @@ class BattleDirector{
     const side=c.side||actualSide;
     const ref=closeEnemy||target,refBearing=bearing(obs.own,ref);
     const refRelative=signed(refBearing-obs.own.h),refSide=Math.sign(refRelative)||side;
-    const angles=press?[side*35,side*40]:low?[refSide*35,refSide*145]:pressureEasing?[side*35,side*40]:[relative,side*(Math.abs(relative)<=90?38:140)];
+    const angles=press?[side*35,side*40]:low?[refSide*35,refSide*145]:pressureEasing?[side*35,side*40]:[relative,side*(Math.abs(relative)<=90?this.planner.salvoPostures?.bow??38:this.planner.salvoPostures?.stern??140)];
     const candidates=[];
     for(const angle of angles)for(const gear of press||low||pressureEasing?[4,3]:[4,2]){
       const heading=wrap((press?bearing(obs.own,target):refBearing)-angle);
@@ -1165,7 +1204,7 @@ class BattleDirector{
     if(!this.line&&obs.lineLayout)this.line=new EngagementLine(obs.lineLayout,this.map);
     if(this.line)this.line.waterKm=globalThis.__WP14_NO_WATER_PROGRESS||!fieldRoutes.has(this.map)?null:  // switch: SIM A/B only
       (a,b)=>fieldRoutes.get(this.map)?.costToGo(a,b)?.km;
-    if(this.ballistic===undefined)this.ballistic=loadBallisticLine(this.map?.mapName,undefined,this.map);
+    if(this.ballistic===undefined)this.ballistic=loadBallisticLine(this.map?.mapName,undefined,this.map,this.model.mainAmmoId);
     const lineField=fieldRoutes.get(this.map)?.field||null;
     const lineOfFire=globalThis.__WP14_CIRCLE_LINE_OF_FIRE||(!lineField&&!this.ballistic)?null:  // switch: SIM A/B only
       createLineOfFire(lineField,this.map.obstacles||[],this.ballistic);
@@ -1202,7 +1241,7 @@ class BattleDirector{
          !nearbyBB.some(other=>signed(bearing(obs.own,enemy)-obs.own.h)*signed(bearing(obs.own,other)-obs.own.h)<0&&
            axis(bearing(obs.own,enemy)-bearing(obs.own,other))>=45))continue;
       const side=Math.sign(signed(bearing(obs.own,enemy)-obs.own.h))||1;
-      const combo={target:enemy.id,side,mode:'track',angle:38,gear:0};
+      const combo={target:enemy.id,side,mode:'track',angle:this.planner.salvoPostures?.bow??38,gear:0};
       let stopped=clone(obs.own);
       const applied=clone(obs.applied);
       for(let t=0;t<row.readySeconds;t+=.5)
@@ -1296,6 +1335,17 @@ class BattleDirector{
       }};
     const decision=this.planner.decide(enriched);
     decision.strategy.currentLineReview=[...lineReview.values()];
+    if(obs.secondaryInstruction){
+      // Use the same terrain model as current secondary allocation. The
+      // possible bonus range is only for a pre-activation contact check.
+      const info=obs.secondaryInstruction;
+      decision.strategy.combatInstruction=info;
+      const opportunities=obs.secondaryRangeKnown&&lineOfFire?.secondaryClear?
+        obs.enemies.filter(e=>e.active&&e.visible===true&&distance(obs.own,e)<=info.prospectiveRangeKm&&
+          lineOfFire.secondaryClear(obs.own,e)).map(e=>secondaryOpportunity(obs,e)):[];
+      decision.strategy.secondaryClearIds=opportunities.map(r=>r.id);
+      decision.strategy.secondaryBoostContacts=opportunities;
+    }
     decision.strategy.visibilityModel=this.ballistic&&lineOfFire?.arc?
       {source:'shell_arc_terrain_boxes',space:this.ballistic.space}:
       {source:lineField&&lineOfFire?'terrain_field':'circle_proxy',degraded:true};
@@ -1549,13 +1599,13 @@ class BattleDirector{
       const launchers=paths.map(p=>{
         const dx=p.origin.x-base.x,dn=p.origin.n-base.n;
         const origin={x:own.x+dx*c+dn*sn,n:own.n-dx*sn+dn*c};
-        const hit=interceptFrom(origin,predictor,t);
+        const hit=interceptFrom(origin,predictor,t,p.track?.projectileRangeKm,p.track?.projectileSpeedKmS);
         if(!hit)return {index:p.index,ok:false};
-        const relative=signed(hit.mapBearingDeg-own.h)*sign,arc=TORPEDO_ARCS[p.index]||[27,148];
+        const relative=signed(hit.mapBearingDeg-own.h)*sign,arc=p.arc||TORPEDO_ARCS[p.index]||[27,148];
         const inArc=relative>arc[0]&&relative<arc[1];
         let clear=false;
         if(inArc||t===0){
-          const track={mapBearingDeg:hit.mapBearingDeg,rangeKm:hit.seconds*schlieffenTorpedoKmPerGameSecond};
+          const track={mapBearingDeg:hit.mapBearingDeg,ammoId:p.track?.ammoId,rangeKm:hit.seconds*(p.track?.projectileSpeedKmS??schlieffenTorpedoKmPerGameSecond)};
           clear=torpedoWaterPath(field,origin,hit.point)==='water'&&(schlieffenFanReview(field,origin,track).clearCount||0)>0;
         }
         const margin=Math.min(relative-arc[0],arc[1]-relative);
@@ -1609,4 +1659,4 @@ class BattleDirector{
     return this.planner.command(own,enemies,combo,now,applied);
   }
 }
-module.exports={BattleDirector,engagementTrim,oceanTrainingTorpedoField,schlieffenFanReview,torpedoContactForecast,targetPredictor,ownTorpedoMayHit,interceptFrom,torpedoPosture,baseTorpedoDamageReview,torpedoAttackCandidates,destroyerScreen,routeTo,segmentClear,clearance,supersedeSecondaryForecast};
+module.exports={secondaryOpportunity,BattleDirector,engagementTrim,oceanTrainingTorpedoField,schlieffenFanReview,torpedoContactForecast,targetPredictor,ownTorpedoMayHit,interceptFrom,torpedoPosture,baseTorpedoDamageReview,torpedoAttackCandidates,destroyerScreen,routeTo,segmentClear,clearance,supersedeSecondaryForecast};

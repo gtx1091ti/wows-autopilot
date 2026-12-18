@@ -6,7 +6,7 @@ MOTION_KEYS={'speedCoef','engineForwardUpTime','engineBackwardUpTime','engineFor
              'engineBackwardForsagePower','engineForwardForsageMaxSpeed','engineBackwardForsageMaxSpeed','SGRudderTime'}
 
 
-def equipment_prefix(payload,entity,ship_id,index):
+def equipment_prefix(payload,entity,ship_id,index,*,property_index=47,legacy_flat=False):
     if len(payload)<43 or struct.unpack_from('<I',payload)[0]!=entity:return None
     length,=struct.unpack_from('<I',payload,38)
     if length!=len(payload)-42:return None
@@ -14,7 +14,7 @@ def equipment_prefix(payload,entity,ship_id,index):
     # Match the build's confirmed Vehicle client property index plus its length, version, bound
     # ship ID, exact word count, selected components and per-slot allowed upgrade lists.
     for i in range(43,len(payload)-14):
-        if payload[i]!=47:continue
+        if payload[i]!=property_index:continue
         length=payload[i+1];start=i+2
         if length==255:length=int.from_bytes(payload[i+2:i+5],'little');start=i+5
         if length<24 or length%4 or start+length>len(payload):continue
@@ -24,6 +24,12 @@ def equipment_prefix(payload,entity,ship_id,index):
         if pos>=len(w) or w[pos]>8:continue
         slots=w[pos];pos+=1;mods=[]
         for _ in range(slots):
+            if legacy_flat:  # Explicit 14.x offline schema, no per-slot list in that format.
+                if pos>=len(w):break
+                item=w[pos];pos+=1
+                if item and not index.get(item,'').startswith('PCM'):break
+                if item:mods.append(item)
+                continue
             if pos+2>len(w):break
             item,count=w[pos:pos+2];pos+=2
             if pos+count>len(w) or count>32 or (item and (item not in w[pos:pos+count] or

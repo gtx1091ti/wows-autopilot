@@ -49,7 +49,7 @@ def main(argv=None):
                 'current_battle_poll' if args.take_over else staged['probe_activation'],flush=True)
         staged_path=ROOT/'output/asymmetric-battle-staged-plan.json'
         if not args.take_over and not args.auto_queue:
-            print('Queue owner: operator. Return to port, verify Schlieffen and Asymmetric Battle, then click Battle. Waiting for the bound HUD.',flush=True)
+            print('Queue owner: operator. Return to port, verify the requested supported ship and Asymmetric Battle, then click Battle. Waiting for the bound HUD.',flush=True)
         staged_id=host.read(staged_path).get('capture_id')
         try:
             if args.auto_queue:
@@ -114,6 +114,10 @@ def main(argv=None):
     if plan.get('consumables_authorized') is True:call.append('--consumables')
     automatic=args.auto_queue or args.take_over
     torpedoes=automatic if args.torpedoes is None else args.torpedoes
+    if torpedoes:
+        from wows_autopilot.fleet_weapons import battery
+        parameter=(plan.get('battle_identity') or {}).get('own_parameter_id')
+        torpedoes=bool(parameter is not None and battery(parameter)['torpedo'])
     if torpedoes:call.append('--torpedo-cycle-trial')
     print('Asymmetric run: torpedo mode', 'enabled' if torpedoes else 'disabled',flush=True)
     from wows_autopilot.replay_retention import compact, snapshots

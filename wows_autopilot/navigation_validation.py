@@ -12,16 +12,18 @@ from .control_feedback import FORECAST_ACK_INTERVAL, available_controls
 from .director_training_bridge import checked_public_map
 from .world_state import own_navigation_position
 from .swept_clearance import PathBounds
+from .fleet_motion import hull_capsule
 
 
 HORIZON_SECONDS = 16.
 CENTER_CLEARANCE_KM = .5
 SHIP_CLEARANCE_KM = .45   # legacy centre distance, kept only for reports; WP14 uses the hull gap below
-# WP14: ship-to-ship clearance is the exact hull-capsule gap. Both hulls use the Schlieffen capsule
-# (one of the longest hulls in the game, so conservative for others); a contact with unknown heading
-# is a disc covering every orientation. The threshold is the measured 15 s tracking uncertainty.
+# Own and contact capsules come from their respective hull dimensions.
+# Historical frames without IDs keep the legacy dimensions below. A contact
+# without a heading is a disc enclosing all orientations.
 HULL_HALF_BEAM_KM = .0336
 HULL_AXIS_KM = .28205-HULL_HALF_BEAM_KM
+DEFAULT_HULL = (HULL_AXIS_KM,HULL_HALF_BEAM_KM)
 _MARGINS = __import__('json').loads((__import__('pathlib').Path(__file__).resolve().parents[1]/
                                      'output/wp-reports/WP14-measured-margins.json').read_text(encoding='utf8'))
 SHIP_GAP_KM = float(_MARGINS['envelope_tracking_km'])
@@ -42,13 +44,13 @@ def _point_segment(px, py, ax, ay, bx, by):
     return hypot(px-ax-u*dx, py-ay-u*dy)
 
 
-def _axis_segment_distance(l0, u0, l1, u1):
+def _axis_segment_distance(l0, u0, l1, u1, axis=DEFAULT_HULL[0]):
     if u0*u1 <= 0 and u0 != u1:
         l = l0+(l1-l0)*u0/(u0-u1)
-        if abs(l) <= HULL_AXIS_KM:
+        if abs(l) <= axis:
             return 0.
-    return min(_point_segment(-HULL_AXIS_KM, 0, l0, u0, l1, u1), _point_segment(HULL_AXIS_KM, 0, l0, u0, l1, u1),
-               _point_segment(l0, u0, -HULL_AXIS_KM, 0, HULL_AXIS_KM, 0), _point_segment(l1, u1, -HULL_AXIS_KM, 0, HULL_AXIS_KM, 0))
+    return min(_point_segment(-axis, 0, l0, u0, l1, u1), _point_segment(axis, 0, l0, u0, l1, u1),
+               _point_segment(l0, u0, -axis, 0, axis, 0), _point_segment(l1, u1, -axis, 0, axis, 0))
 
 
 def _body(state, x, n):
@@ -57,11 +59,11 @@ def _body(state, x, n):
     return dx*sin(a)+dn*cos(a), dx*cos(a)-dn*sin(a)
 
 
-def torpedo_step_gap(a, b, track, t0, t1):
+def torpedo_step_gap(a, b, track, t0, t1, hull=DEFAULT_HULL):
     """Raw hull-capsule gap while the torpedo runs from its t0 to its t1 position (same as torpedo_evasion.js)."""
     l0, u0 = _body(a, track['x']+track['vx']*t0, track['n']+track['vn']*t0)
     l1, u1 = _body(b, track['x']+track['vx']*t1, track['n']+track['vn']*t1)
-    return _axis_segment_distance(l0, u0, l1, u1)-HULL_HALF_BEAM_KM
+    return _axis_segment_distance(l0, u0, l1, u1, hull[0])-hull[1]
 
 
 def torpedo_program_schedule(program, clock, desired, horizon=TORPEDO_PROGRAM_MAX_SECONDS, refresh=1., stale=1.5):
@@ -132,30 +134,30 @@ def _segment_pair_distance(p, q, r, s):
     return min(point_segment(p, r, s), point_segment(q, r, s), point_segment(r, p, q), point_segment(s, p, q))
 
 
-def hull_gap(ax, an, ah, bx, bn, bh):
+def hull_gap(ax, an, ah, bx, bn, bh, hull=DEFAULT_HULL, other=DEFAULT_HULL):
     """Exact gap between two hull capsules (km); bh=None means unknown heading (covering disc)."""
-    a = radians(ah); ua = (HULL_AXIS_KM*sin(a), HULL_AXIS_KM*cos(a))
+    a = radians(ah); ua = (hull[0]*sin(a), hull[0]*cos(a))
     p, q = (ax-ua[0], an-ua[1]), (ax+ua[0], an+ua[1])
     if bh is None:
-        return _segment_pair_distance(p, q, (bx, bn), (bx, bn))-HULL_HALF_BEAM_KM-(HULL_AXIS_KM+HULL_HALF_BEAM_KM)
-    b = radians(bh); ub = (HULL_AXIS_KM*sin(b), HULL_AXIS_KM*cos(b))
-    return _segment_pair_distance(p, q, (bx-ub[0], bn-ub[1]), (bx+ub[0], bn+ub[1]))-2*HULL_HALF_BEAM_KM
+        return _segment_pair_distance(p, q, (bx, bn), (bx, bn))-hull[1]-(other[0]+other[1])
+    b = radians(bh); ub = (other[0]*sin(b), other[0]*cos(b))
+    return _segment_pair_distance(p, q, (bx-ub[0], bn-ub[1]), (bx+ub[0], bn+ub[1]))-(hull[1]+other[1])
 
 
-def boundary_gap(s, width, height):
+def boundary_gap(s, width, height, hull=DEFAULT_HULL):
     """Exact hull-capsule gap to the playable rectangle (corner-origin km)."""
-    a = radians(s.heading_deg); ux, un = HULL_AXIS_KM*sin(a), HULL_AXIS_KM*cos(a)
-    return min(min(x, width-x, n, height-n) for x, n in ((s.x-ux, s.north-un), (s.x+ux, s.north+un)))-HULL_HALF_BEAM_KM
+    a = radians(s.heading_deg); ux, un = hull[0]*sin(a), hull[0]*cos(a)
+    return min(min(x, width-x, n, height-n) for x, n in ((s.x-ux, s.north-un), (s.x+ux, s.north+un)))-hull[1]
 
 
-def contact_step_gap(contact, age, t0, s0, t1, s1, exact=True):
+def contact_step_gap(contact, age, t0, s0, t1, s1, exact=True, hull=DEFAULT_HULL):
     if not exact:  # legacy centre-distance path (no exact field bound)
         return segment_distance(contact['x']+contact['vx']*(age+t0)-s0.x, contact['n']+contact['vn']*(age+t0)-s0.north,
                                 contact['x']+contact['vx']*(age+t1)-s1.x, contact['n']+contact['vn']*(age+t1)-s1.north
                                 )-(.01 if contact['known'] else .15)*(age+t1)
     """Conservative swept hull gap over one step: min endpoint gap minus half the relative displacement."""
-    g0 = hull_gap(s0.x, s0.north, s0.heading_deg, contact['x']+contact['vx']*(age+t0), contact['n']+contact['vn']*(age+t0), contact['h'])
-    g1 = hull_gap(s1.x, s1.north, s1.heading_deg, contact['x']+contact['vx']*(age+t1), contact['n']+contact['vn']*(age+t1), contact['h'])
+    g0 = hull_gap(s0.x, s0.north, s0.heading_deg, contact['x']+contact['vx']*(age+t0), contact['n']+contact['vn']*(age+t0), contact['h'],hull,contact.get('hull',DEFAULT_HULL))
+    g1 = hull_gap(s1.x, s1.north, s1.heading_deg, contact['x']+contact['vx']*(age+t1), contact['n']+contact['vn']*(age+t1), contact['h'],hull,contact.get('hull',DEFAULT_HULL))
     rel = hypot((s1.x-s0.x)-contact['vx']*(t1-t0), (s1.north-s0.north)-contact['vn']*(t1-t0))
     return min(g0, g1)-rel/2-(.01 if contact['known'] else .15)*(age+t1)
 
@@ -237,6 +239,8 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
         if len(own) != 1 or own[0].alive is not True or own[0].entity_id != world.own_id:
             raise ValueError('one living observed own ship required')
         own = own[0]
+        hull=hull_capsule(getattr(own,'parameter_id',None))
+        result['assumptions']['own_hull_km']={'axis':hull[0],'beam':hull[1]}
         if (own.map_xy is None or len(own.map_xy) != 2 or not all(finite(v) for v in own.map_xy) or
                 not finite(own.heading_degrees) or not finite(world.speed_knots) or
                 not finite(world.rudder_radians) or not finite(motion.engine_power) or
@@ -306,7 +310,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             velocity = ship.map_velocity_xy
             known = velocity is not None and len(velocity) == 2 and all(finite(v) for v in velocity)
             vx, vn = (velocity[0]*width, -velocity[1]*height) if known else (0., 0.)
-            contacts.append({'id': ship.entity_id, 'x': ship.map_xy[0]*width,
+            contacts.append({'hull': hull_capsule(getattr(ship,'parameter_id',None)), 'id': ship.entity_id, 'x': ship.map_xy[0]*width,
                 'n': (1-ship.map_xy[1])*height, 'vx': vx, 'vn': vn, 'known': known,
                 'h': ship.heading_degrees if finite(ship.heading_degrees) else None,
                 'team_relation': 'ally' if ship.team_id == own.team_id else 'enemy'})
@@ -353,7 +357,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             result.setdefault('observation_gaps', []).append({'kind': 'visible_torpedo_track_missing', 'id': list(identity)})
 
         if platform_context is not None:
-            platform_context.update(width=width,height=height,initial=asdict(initial),current=asdict(current),
+            platform_context.update(ownHull=result['assumptions']['own_hull_km'],width=width,height=height,initial=asdict(initial),current=asdict(current),
                                     age=age,obstacles=obstacles,contacts=contacts,tracks=tracks,
                                     existingHazards=list(result['hazards']),jammed_axes=sorted(world.jammed_axes),
                                     confirmed_contact=bool(confirmed_contact),source_sequence=world.sequence)
@@ -418,7 +422,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             ship_rows = [[] for _ in path]
             torp_rows = [[] for _ in path]
             ship_min, torp_min = {}, {}
-            bounds = PathBounds(path, age, HULL_AXIS_KM, HULL_HALF_BEAM_KM) if (ships and exact) or torps else None
+            bounds = PathBounds(path, age, *hull) if (ships and exact) or torps else None
             if ships:
                 indices = (bounds.ships(ships, None if baseline else ship_threshold, baseline) if exact else
                            ((i, j) for i in range(len(path)) for j in range(len(ships))))
@@ -426,7 +430,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                     contact = ships[j]
                     t0, a = path[max(0, i-1)]
                     t1, b = path[i]
-                    d = contact_step_gap(contact, age, t0, a, t1, b, exact)
+                    d = contact_step_gap(contact, age, t0, a, t1, b, exact,hull)
                     ship_rows[i].append((contact, d))
                     if i:
                         cid = contact['id']
@@ -436,7 +440,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                     track = torps[j]
                     t0, a = path[max(0, i-1)]
                     t1, b = path[i]
-                    d = torpedo_step_gap(a, b, track, age+t0, age+t1)-track['uncertainty']-.01*(age+t1)
+                    d = torpedo_step_gap(a, b, track, age+t0, age+t1,hull)-track['uncertainty']-.01*(age+t1)
                     torp_rows[i].append((track, d))
                     if i:
                         tid = tuple(track['id'])
@@ -480,7 +484,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             if program_worst is None and hold_torpedo_minimum:
                 hold_torpedo_worst = min(hold_torpedo_minimum.values())
             if exact:
-                hold_boundary = min(boundary_gap(state, width, height) for _, state in hold_path)
+                hold_boundary = min(boundary_gap(state, width, height,hull) for _, state in hold_path)
                 result['hold_baseline'] = {'boundary_km': hold_boundary, 'path': [
                     dict(x=state.x, north=state.north, heading_degrees=state.heading_deg) for _, state in hold_path]}
         if hold_minimum:
@@ -511,7 +515,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 if not any(w['kind'] == kind and w['id'] == identity and w['trajectory'] == label for w in waived):
                     waived.append({'kind': kind, 'id': identity, 'trajectory': label, 'seconds': t, 'clearance_km': clearance,
                                    'hold_minimum_km': baseline, 'reason': 'change_of_orders_no_worse_than_holding'})
-            branch_boundary = min(boundary_gap(state, width, height) for _, state in trajectory) if hold_boundary is not None else None
+            branch_boundary = min(boundary_gap(state, width, height,hull) for _, state in trajectory) if hold_boundary is not None else None
             previous_time, previous = trajectory[0]
             escape_clearances={};braking_relief={}
             for index,obstacle in enumerate(obstacles):
@@ -543,7 +547,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                         if hypot(actuation.x-o['x'], actuation.north-o['n'])-o['radius']
                         <= reach + max(nearest, CENTER_CLEARANCE_KM) + 1e-8]
             for step_idx, (t, state) in enumerate(trajectory):
-                clearance = boundary_gap(state, width, height) if exact else min(state.x, width-state.x, state.north, height-state.north)
+                clearance = boundary_gap(state, width, height,hull) if exact else min(state.x, width-state.x, state.north, height-state.north)
                 metrics['map_clearance_km'] = min(metrics['map_clearance_km'], clearance)
                 if clearance < boundary_threshold:
                     if hold_boundary is not None and branch_boundary >= hold_boundary-1e-6:
@@ -589,10 +593,10 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
         if motion.obstructed or confirmed_contact:
             passive=[(0.,actuation)]+rollout(actuation,[(Controls(0,current.rudder),5.)],params,dt=.25,
                                              step_function=advance)
-            passive_tips=[_hull_tip_positions(dict(x=s.x,north=s.north,heading_degrees=s.heading_deg))
+            passive_tips=[_hull_tip_positions(dict(x=s.x,north=s.north,heading_degrees=s.heading_deg),sum(hull))
                           for _,s in passive]
             lowering=(current.telegraph>0 and desired==Controls(0,current.rudder) and key=='s')
-            apply_shore_relief(result,arena,passive_tips,lowering)
+            apply_shore_relief(result,arena,passive_tips,lowering,sum(hull))
         if terrain_binding is not None:
             result['terrain_source']=terrain_binding.source
             if terrain_binding.source=='field':
@@ -626,12 +630,12 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
     return result
 
 
-def _hull_tip_positions(point):
+def _hull_tip_positions(point,half_length=.28205):
     angle=radians(point['heading_degrees'])
-    return [(point['x']+sign*.28205*sin(angle),point['north']+sign*.28205*cos(angle)) for sign in (1,-1)]
+    return [(point['x']+sign*half_length*sin(angle),point['north']+sign*half_length*cos(angle)) for sign in (1,-1)]
 
 
-def apply_shore_relief(proposed,arena,passive_tips=None,lowering=False):
+def apply_shore_relief(proposed,arena,passive_tips=None,lowering=False,half_length=.28205):
     """Verify both hull tips for every inherited island in each five-second branch."""
     branches=proposed['trajectories']
     if not branches:return
@@ -640,7 +644,7 @@ def apply_shore_relief(proposed,arena,passive_tips=None,lowering=False):
         path=[p for p in branch['points'] if p['seconds']<=5]
         if not path or path[0]['seconds']!=0 or path[-1]['seconds']!=5:
             raise ValueError('incomplete local relief projection')
-        offsets=[_hull_tip_positions(p) for p in path];allowed=set();minimum_delta=None;end_gain=None
+        offsets=[_hull_tip_positions(p,half_length) for p in path];allowed=set();minimum_delta=None;end_gain=None
         comparisons=[]
         for i,ob in enumerate(arena['obstacles']):
             x=ob['x']+arena['widthKm']/2;n=ob['n']+arena['heightKm']/2

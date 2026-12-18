@@ -12,7 +12,16 @@ internal sealed class TaskPanel : Form {
     readonly Label mode, status;
     readonly Button toggle, save, start, stop;
     readonly NumericUpDown count;
-    readonly ComboBox ship;
+    readonly ComboBox ship, battle;
+    readonly ListBox queue;
+    readonly Button add, up, down, remove;
+    internal sealed class Card {
+        public int mode {get;set;}
+        public int ship_choice {get;set;}
+        public int count {get;set;}
+    }
+    readonly List<Card> plan=new List<Card>();
+    bool filling;
     readonly CheckBox login, guard, exit;
     readonly Timer timer = new Timer {Interval=800};
     bool external;
@@ -53,36 +62,66 @@ internal sealed class TaskPanel : Form {
         external=IsExternal(game);
         Text="WoWS Autopilot  ·  任务控制";
         Font=new Font("Microsoft YaHei UI",10);
-        ClientSize=new Size(536,410);
+        ClientSize=new Size(550,544);
         BackColor=Color.FromArgb(244,248,250);
         FormBorderStyle=FormBorderStyle.FixedDialog;
         StartPosition=FormStartPosition.CenterParent;
         AutoScaleDimensions=new SizeF(96,96);
         AutoScaleMode=AutoScaleMode.Dpi;
+        AutoScroll=true;
         MinimizeBox=MaximizeBox=false;
-        mode=Put(new Label{ForeColor=Color.FromArgb(15,36,56)},24,23,290,28);
-        toggle=Put(new Button(),330,14,180,37);
-        Put(new Label{Text="切换入口前请退出游戏。局外模式不注册港口按钮，仍需状态模组。",
-            ForeColor=Color.SlateGray},24,62,488,46);
-        Put(new Label{Text="值守局数"},24,115,162,30);
-        count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},190,111,97,32);
-        guard=Put(new CheckBox{Text="保持游戏前台",Checked=true},326,110,180,30);
-        login=Put(new CheckBox{Text="登录游戏后自动开始"},24,154,254,30);
-        exit=Put(new CheckBox{Text="完成后退出游戏"},326,154,180,30);
-        Put(new Label{Text="出战舰船"},24,201,150,28);
-        ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},190,196,310,32);
-        ship.Items.AddRange(new object[]{"自动选择","施里芬","冯·祖克霍夫"});
-        ship.SelectedIndex=0;
-        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},24,247,480,69);
-        save=Put(new Button{Text="保存设置"},24,341,145,42);
-        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},193,341,149,42);
-        stop=Put(new Button{Text="停止任务"},365,341,145,42);
+        mode=Put(new Label{ForeColor=Color.FromArgb(15,36,56)},22,19,294,28);
+        toggle=Put(new Button(),340,11,188,36);
+        Put(new Label{Text="切换入口前请退出游戏。两种入口的计划独立保存。",
+            ForeColor=Color.SlateGray},22,54,506,28);
+        Put(new Label{Text="每日计划",ForeColor=Color.FromArgb(15,36,56)},22,90,105,28);
+        add=Put(new Button{Text="添加"},238,83,70,32);
+        up=Put(new Button{Text="上移"},311,83,70,32);
+        down=Put(new Button{Text="下移"},384,83,70,32);
+        remove=Put(new Button{Text="移除"},457,83,71,32);
+        queue=Put(new ListBox{IntegralHeight=false,HorizontalScrollbar=true},22,122,506,137);
+        Put(new Label{Text="战斗模式"},22,272,134,26);
+        Put(new Label{Text="出战舰船"},176,272,180,26);
+        Put(new Label{Text="值守局数"},423,272,106,26);
+        battle=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},22,299,144,32);
+        battle.Items.AddRange(new object[]{"非对称战斗","联合作战"});
+        ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},176,299,237,32);
+        ship.Items.AddRange(new object[]{"自动选择","施里芬","冯·祖克霍夫","自由","那不勒斯","那不勒斯B","拉图什·特雷维尔"});
+        count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},423,299,105,32);
+        guard=Put(new CheckBox{Text="保持前台",Checked=true},22,345,123,30);
+        login=Put(new CheckBox{Text="登录游戏后自动开始"},149,345,194,30);
+        exit=Put(new CheckBox{Text="完成后退出游戏"},348,345,184,30);
+        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},22,391,506,78);
+        save=Put(new Button{Text="保存设置"},22,480,152,42);
+        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},198,480,154,42);
+        stop=Put(new Button{Text="停止任务"},376,480,152,42);
         if(File.Exists(config)){
             var s=Read(config);
-            if(s.ContainsKey("ship_choice"))ship.SelectedIndex=Convert.ToInt32(s["ship_choice"]);
-            count.Value=Math.Max(1,Convert.ToInt32(s["count"])); guard.Checked=(bool)s["guard"];
+            guard.Checked=(bool)s["guard"];
             login.Checked=(bool)s["login_start"];exit.Checked=(bool)s["exit_when_done"];
-        }
+            if(s.ContainsKey("daily_plan")){
+                var cards=Json.Deserialize<Card[]>(Json.Serialize(s["daily_plan"]));
+                if(cards==null || cards.Length>14)throw new InvalidDataException("值守计划无效");
+                foreach(var c in cards){
+                    if(c==null || c.mode<1 || c.mode>2 || c.ship_choice<0 || c.ship_choice>=ship.Items.Count ||
+                       c.count<1 || c.count>999)throw new InvalidDataException("值守船卡无效");
+                    plan.Add(c);
+                }
+            } else plan.Add(new Card{mode=1,ship_choice=s.ContainsKey("ship_choice")?Convert.ToInt32(s["ship_choice"]):0,
+                                      count=Math.Max(1,Convert.ToInt32(s["count"]))});
+        } else plan.Add(new Card{mode=1,ship_choice=0,count=1});
+        queue.SelectedIndexChanged+=(s,e)=>LoadCard();
+        battle.SelectedIndexChanged+=(s,e)=>EditCard();
+        ship.SelectedIndexChanged+=(s,e)=>EditCard();
+        count.ValueChanged+=(s,e)=>EditCard();
+        up.Click+=(s,e)=>MoveCard(-1);
+        down.Click+=(s,e)=>MoveCard(1);
+        add.Click+=(s,e)=>AddCard();
+        remove.Click+=(s,e)=>{
+            int i=queue.SelectedIndex;if(i<0)return;
+            plan.RemoveAt(i);ShowPlan(Math.Min(i,plan.Count-1));
+        };
+        ShowPlan(plan.Count>0?0:-1);
         toggle.Click+=(s,e)=>ChangeMode();
         save.Click+=(s,e)=>Send("save");
         start.Click+=(s,e)=>Send("start");
@@ -90,6 +129,60 @@ internal sealed class TaskPanel : Form {
         timer.Tick+=(s,e)=>RefreshState();
         FormClosed+=(s,e)=>timer.Dispose();
         RefreshState();timer.Start();
+    }
+    string Describe(int i){
+        var c=plan[i];
+        return String.Format("  {0:00}     {1}     ·     {2}    × {3}",i+1,battle.Items[c.mode-1],ship.Items[c.ship_choice],c.count);
+    }
+    void ShowPlan(int i){
+        filling=true;
+        queue.BeginUpdate();
+        try{
+            queue.Items.Clear();
+            for(int j=0;j<plan.Count;j++)queue.Items.Add(Describe(j));
+            queue.SelectedIndex=i;
+        }finally{queue.EndUpdate();filling=false;}
+        LoadCard();
+    }
+    void LoadCard(){
+        if(filling)return;
+        int i=queue.SelectedIndex;
+        filling=true;
+        try{
+            battle.SelectedIndex=i<0?-1:plan[i].mode-1;
+            ship.SelectedIndex=i<0?-1:plan[i].ship_choice;
+            count.Value=i<0?1:plan[i].count;
+        }finally{filling=false;}
+        EditState();
+    }
+    void EditState(){
+        int i=queue.SelectedIndex;
+        add.Enabled=external && plan.Count<14;
+        remove.Enabled=battle.Enabled=ship.Enabled=count.Enabled=external && i>=0;
+        up.Enabled=external && i>0;
+        down.Enabled=external && i>=0 && i+1<plan.Count;
+    }
+    void EditCard(){
+        int i=queue.SelectedIndex;
+        if(filling || i<0 || ship.SelectedIndex<0 || battle.SelectedIndex<0)return;
+        plan[i]=new Card{mode=battle.SelectedIndex+1,ship_choice=ship.SelectedIndex,count=(int)count.Value};
+        filling=true;
+        try{queue.Items[i]=Describe(i);queue.SelectedIndex=i;}finally{filling=false;}
+    }
+    void MoveCard(int by){
+        int i=queue.SelectedIndex,j=i+by;
+        if(i<0 || j<0 || j>=plan.Count)return;
+        var item=plan[i];plan[i]=plan[j];plan[j]=item;ShowPlan(j);
+    }
+    void AddCard(){
+        int current=Math.Max(0,battle.SelectedIndex);
+        for(int offset=0;offset<2;offset++){
+            int next=1+(current+offset)%2;
+            for(int i=0;i<ship.Items.Count;i++){
+                if(plan.Exists(c=>c.mode==next && c.ship_choice==i))continue;
+                plan.Add(new Card{mode=next,ship_choice=i,count=1});ShowPlan(plan.Count-1);return;
+            }
+        }
     }
     Dictionary<string,object> Live(out bool running,out string text) {
         var s=Read(Path.Combine(folder,"auto-task.json"));
@@ -118,14 +211,15 @@ internal sealed class TaskPanel : Form {
     void RefreshState() {
         mode.Text=external?"当前入口    局外控制":"当前入口    游戏内控制";
         toggle.Text=external?"切换到游戏内":"切换到局外";
-        ship.Enabled=count.Enabled=guard.Enabled=login.Enabled=exit.Enabled=save.Enabled=external;
+        queue.Enabled=guard.Enabled=login.Enabled=exit.Enabled=save.Enabled=external;
+        EditState();
         start.Enabled=stop.Enabled=false;
         if(!external){status.Text="当前通过港口的「自动任务」设置。两种入口的设置独立保存。";return;}
         try{
             bool running; string text;
             var state=Live(out running,out text);
-            status.Text=text;stop.Enabled=running;
-            start.Enabled=!running && !(bool)state["in_battle"];
+            status.Text=text;stop.Enabled=running;save.Enabled=!running;
+            start.Enabled=plan.Count>0 && !running && !(bool)state["in_battle"];
         } catch(Exception){status.Text="等待游戏和任务服务就绪。可以先保存设置。";}
     }
     void ChangeMode() {
@@ -157,8 +251,20 @@ internal sealed class TaskPanel : Form {
                     throw new InvalidOperationException("请在任务空闲、游戏位于港口时开始");
                 session=(string)state["session"];seq=(int)state["battle_seq"];
             }
-            Store(config,new {schema=1,ship_choice=ship.SelectedIndex,count=(int)count.Value,guard=guard.Checked,
-                login_start=login.Checked,exit_when_done=exit.Checked,action,session,battle_seq=seq,at=Now()});
+            if(action=="stop" && File.Exists(config)){
+                // Stop remains usable even during an unfinished edit.
+                var live=Read(config);live["action"]=action;live["session"]=session;
+                live["battle_seq"]=seq;live["at"]=Now();Store(config,live);
+            }else{
+                EditCard();
+                if(action=="start" && plan.Count==0)throw new InvalidOperationException("请先添加船卡");
+                var seen=new HashSet<int>();
+                foreach(var c in plan)if(!seen.Add(c.mode*100+c.ship_choice))
+                    throw new InvalidOperationException("同一模式的同一舰船只需一张船卡，请合并局数。");
+                var first=plan.Count==0?new Card{count=1}:plan[0];
+                Store(config,new {schema=1,ship_choice=first.ship_choice,count=first.count,daily_plan=plan,guard=guard.Checked,
+                    login_start=login.Checked && plan.Count>0,exit_when_done=exit.Checked,action,session,battle_seq=seq,at=Now()});
+            }
             if(action=="start"){
                 var owner=Owner;Close();
                 if(owner!=null)owner.WindowState=FormWindowState.Minimized;

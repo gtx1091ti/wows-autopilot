@@ -74,6 +74,20 @@ class NativeStartupTests(TestCase):
         self.tick()
         self.assertEqual(native_selection(*t.flow.read(),2)[0],'wait_for_ship')
 
+    def test_fleet_choice_matches_exact_available_id_without_substitution(self):
+        from wows_autopilot.ship_identity import SHIP_CHOICES
+        t=self.t
+        t.ship(SCHLIEFFEN)
+        t.fields['inventory']['ships']=[dict(id=v,locked=False) for v in SHIP_CHOICES[1:]]
+        self.tick()
+        for position,param in enumerate(SHIP_CHOICES[3:],3):
+            sample,row=t.flow.read()
+            self.assertEqual(native_selection(sample,row,position),('native_ship',param))
+            for v in sample['changes'][-1]['fields']['inventory']['ships']:
+                if v['id']==param:v['locked']=True
+            self.assertEqual(native_selection(sample,row,position),('wait_for_ship',None))
+        with self.assertRaises(RuntimeError):native_selection(*t.flow.read(),7)
+
     def test_unknown_event_cannot_replace_asymmetric(self):
         t=self.t
         t.fields['inventory']['modes'].reverse()

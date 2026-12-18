@@ -14,16 +14,17 @@ class AsymmetricConsumableTests(unittest.TestCase):
     def setUpClass(cls):
         fixtures.ConsumableTrainingExecutionTests.setUpClass()
 
-    def fixture(self, limits=None):
+    def fixture(self, limits=None,parameter=4074714928):
         helper=fixtures.ConsumableTrainingExecutionTests()
         f=helper.fixture();f.fixture=helper
+        f.frame['own_ship']['parameter_binding']['parameter_id']=parameter
         info=f.frame['components']['global']['battleInfo'][0]['data']
         info.update(battleType='observed-asymmetric-type',battleTypeGameParamsId=4266503088,
             scenario='asymm_2point_coop',mapName='IDS_SPACES/15_NE_NORTH',isReplayPlaying=False)
         f.frame['probe_sampling']['capture_limits'].update(purpose=ASYMMETRIC,wall_seconds=2100,samples=4200)
         f.world=helper.world(f.frame)
         f.scope=BoundedTrainingScope(capture_id='consumable-test',session=f.world.source_session,
-            battle_serial=f.world.battle_serial,build='13699633',own_parameter_id=4074714928,
+            battle_serial=f.world.battle_serial,build='13699633',own_parameter_id=parameter,
             own_entity_id=f.world.own_id,map_name=f.world.map_name,start_monotonic=50.,duration_seconds=1800,
             allowed_actions=('camera','consumable'),consumable_limits=limits or consumable_profile_limits(ASYMMETRIC),
             profile=ASYMMETRIC,capture_purpose=ASYMMETRIC,battle_binding=info)
@@ -39,6 +40,25 @@ class AsymmetricConsumableTests(unittest.TestCase):
         decision=copy.deepcopy(f.decision);decision.update(world=f.world,foundation={'proposal':proposal})
         decision['weapon_preparation']['orders'][0]['expires_at']=game_clock+2
         f.gate.accept(decision);f.proposal=proposal;f.decision=decision
+
+    def test_unlimited_charge_requires_real_activation_before_another_cycle(self):
+        from wows_autopilot.ship_identity import LIBERTAD
+        f=self.fixture(parameter=LIBERTAD)
+        f.frame['own_ship']['status']['burning']=1
+        row=next(r['data'] for r in f.frame['components']['global']['battleConsumable'] if r['data']['type']==0)
+        row.update(ident='consumable_PCY009_CrashCrewPremium')
+        f.fixture.state(f.frame,'damage_control',0,-1)
+        def press():
+            f.gate.authorize_consumable(f.fixture.action('damage_control'),f.world,f.frame)
+            f.io.key_pulse('r')
+        press()
+        with self.assertRaises(InputPreconditionRejected):press()
+        f.fixture.advance(f,2,100.5,state=3,charges=-1,name='damage_control')
+        self.assertTrue(f.gate.consumable_acknowledgments[-1]['confirmed'])
+        f.fixture.state(f.frame,'damage_control',0,-1)
+        self.ready_again(f,3,101.,4)
+        press()
+        self.assertEqual(f.scope.budget['consumable_reserved']['damage_control'],2)
 
     def test_formal_decode_requires_explicit_normalized_scope_binding(self):
         f=self.fixture()

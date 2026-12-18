@@ -83,7 +83,7 @@ def port_routes(hub, cc):
 
 
 def port_inventory(hub, cc):
-    # Read only the two supported identities and the mode descriptors.
+    # Read only the supported identities and the mode descriptors.
     out = {}
     try:
         entities = hub.getEntityCollections('ownShip')
@@ -91,7 +91,7 @@ def port_inventory(hub, cc):
             ships = []
             for entity in entities:
                 ship = entity[cc.ship].id
-                if ship in (4074714928, 3319740208):
+                if ship in (4074714928, 3319740208, 4284429648, 3760109296, 3676223216, 3539908432):
                     ships.append(dict(id=ship, locked=scalar(entity[cc.ownShip].isLocked)))
             out['ships'] = ships
     except Exception:

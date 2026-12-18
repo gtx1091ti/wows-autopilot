@@ -22,13 +22,13 @@ def stage(destination):
         p.parent.mkdir(parents=True,exist_ok=True)
         with p.open('xb') as fp:fp.write(data)
         files[name]=h
-    for folder in ('wows_autopilot','tools','schemas','assets/ballistics','sandbox/AutoTask','sandbox/TelemetryProbe','sandbox/PortObserver'):
+    for folder in ('wows_autopilot','tools','schemas','assets/ballistics','assets/fleet','sandbox/AutoTask','sandbox/TelemetryProbe','sandbox/PortObserver'):
         for p in sorted((ROOT/folder).rglob('*')):
             if folder=='sandbox/PortObserver' and p.name!='Main.py':continue
             if p.is_file() and '__pycache__' not in p.parts and p.suffix in ('.py','.js','.cjs','.json','.xml','.swf'):
                 put(p.relative_to(ROOT).as_posix(),p.read_bytes())
     for name in ('assets/battle-status.html','assets/sustained_lessons.json','requirements-runtime-vm.txt',
-                 'requirements-vision-lock.txt','requirements-vision.txt','README.md','THIRD_PARTY_NOTICES.md',
+                 'requirements-vision-lock.txt','requirements-vision.txt','README.md','FLEET_MOTION.md','THIRD_PARTY_NOTICES.md',
                  'Start.cmd','Setup.cmd','solver.py'):
         put(name,(ROOT/name).read_bytes())
     packs=ROOT/'runtime-data'

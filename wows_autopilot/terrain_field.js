@@ -4,7 +4,8 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const halfBeam=.0336,axis=.28205-halfBeam,step=2*axis/16;
 class TerrainField{
-  constructor(directory,descriptor){
+  constructor(directory,descriptor,hull){
+    this.hull=hull||{axis,beam:halfBeam};
     for(const k of ['sha256','field_id'])if(typeof descriptor[k]!=='string'||!/^[0-9a-f]{64}$/.test(descriptor[k]))
       throw Error('invalid field digest');
     const raw=fs.readFileSync(path.join(directory,descriptor.sha256+'.bin'));
@@ -24,7 +25,7 @@ class TerrainField{
       if(!g.every(Number.isFinite)||g[2]<=0||g[3]<=0)throw Error('invalid alpha geometry');
       const mask=new Uint8Array(rows*cols),bits=edgeEnd+40;
       for(let k=0;k<rows*cols;k++)mask[k]=(raw[bits+(k>>3)]>>(7-(k&7)))&1;
-      this.alpha={mask,grid:{x0:g[0],n0:g[1],dx:g[2],dn:g[3],width:cols,height:rows}};
+      this.alpha={hull:this.hull,mask,grid:{x0:g[0],n0:g[1],dx:g[2],dn:g[3],width:cols,height:rows}};
     }
     this.edgeRadius=raw.readDoubleLE(96);this.bins=new Map();this.edges=[];
     for(let i=0;i<count;i++){
@@ -59,6 +60,7 @@ class TerrainField{
     return (1-v)*((1-u)*d[pos]+u*d[pos+1])+v*((1-u)*d[next]+u*d[next+1]);
   }
   capsule(poses){
+    const {axis,beam:halfBeam}=this.hull,step=2*axis/16;
     if(!poses.length)throw Error('empty swept path');
     const g=[],interpolation=Math.hypot(this.dx,this.dn)/2;
     let previous=null;
@@ -81,6 +83,7 @@ class TerrainField{
     return g;
   }
   nearby(x,n,heading,margin){
+    const {axis,beam:halfBeam}=this.hull;
     const ids=new Set(),r=axis+halfBeam+margin+this.edgeRadius;
     const u=Math.sin(heading*Math.PI/180),v=Math.cos(heading*Math.PI/180);
     for(let i=Math.floor(2*(x-r));i<=Math.floor(2*(x+r));i++)
@@ -94,7 +97,7 @@ class TerrainField{
   }
 }
 class BattleTerrainBinding{
-  constructor(){this.source='unbound';this.reason=null;this.field=null;this.lastSequence=-1;}
+  constructor(hull){this.hull=hull;this.source='unbound';this.reason=null;this.field=null;this.lastSequence=-1;}
   observe(directory,battle,sequence,binding){
     if(!binding||binding.source!=='field')throw Error('verified shoreline required');
     if(!Number.isInteger(sequence)||sequence<0)throw Error('invalid shoreline sequence');
@@ -104,7 +107,7 @@ class BattleTerrainBinding{
     }else{
       // Only a verified payload can replace the initial unbound state. A stale
       // or mismatched observation cannot erase or replace a known good map.
-      const field=new TerrainField(directory,binding);
+      const field=new TerrainField(directory,binding,this.hull);
       this.field=field;this.battle=battle;this.digest=binding.sha256;this.source='field';
     }
     this.lastSequence=sequence;

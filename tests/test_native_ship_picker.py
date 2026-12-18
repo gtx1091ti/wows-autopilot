@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import TestCase
 from xml.etree import ElementTree
 
-from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF
+from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF, SHIP_CHOICES
 
 
 class ShipPickerTests(TestCase):
@@ -21,16 +21,17 @@ class ShipPickerTests(TestCase):
     def test_each_row_requires_ownership_and_unlocked_ship(self):
         items = [b for b in self.panel.iter('block') if any('AutoTaskPlanPick' in v.get('value','')
                  for v in b.findall('./bind'))]
-        self.assertEqual(len(items),3)
-        for slot,ship in enumerate((SCHLIEFFEN,VON_ZUCKERHOFF),1):
+        self.assertEqual(len(items),len(SHIP_CHOICES))
+        for i,ship in enumerate(SHIP_CHOICES[1:]):
+            slot=i+1 if i<2 else i+2
             self.assertIn(f"'apOwn{slot}'; CC.ownShip; {ship}.0",self.bindings(self.panel,'primaryEntityDH'))
             lock = next(v for v in self.bindings(self.panel,'watchDH') if v.startswith(f"'apHas{slot}'"))
             self.assertIn(f'apOwn{slot} != null',lock)
             self.assertIn(f'apOwn{slot}.ownShip.isLocked == false',lock)
             self.assertIn('evUpdateLock',lock)
             self.assertIn(f"'pvHas{slot}'; apHas{slot}",self.bindings(self.panel,'watch'))
-            self.assertEqual(self.bindings(items[slot-1],'visible'),[f'pvHas{slot}'])
-            item, = self.bindings(items[slot-1],'instance')
+            self.assertEqual(self.bindings(items[i],'visible'),[f'pvHas{slot}'])
+            item, = self.bindings(items[i],'instance')
             self.assertIn(f'_param: {ship}.0',item)
             self.assertIn(f"_press: 'pvPick{slot}'",item)
         self.assertIn("'pvHas3'; apHasFleet",self.bindings(self.panel,'watch'))

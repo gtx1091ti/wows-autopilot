@@ -1,0 +1,85 @@
+{
+  "3539908432": {
+    "build": "13699633",
+    "capture_id": "fleet-motion-20261218T084042108348Z",
+    "duration_s": 27.0,
+    "evidence_path": "assets/fleet/reload.json#3539908432",
+    "last_frame": 55,
+    "live_verified": true,
+    "maximum_countdown_drift_s": 0.0,
+    "own_parameter_id": 3539908432,
+    "ready_edge_error_s": [
+      0.228678,
+      0.228678,
+      0.228678
+    ],
+    "scope": "Training opening countdown only. Requires current READY and alignment for release.",
+    "seconds_per_unit": 1.0,
+    "semantics": "same_main_gun_progress_max_minus_value",
+    "source_prefix_sha256": "e0eb9b27a43363f04b8ae8da8439773f164505d9b5ef12b894e548c677ec0037",
+    "verified_ready_edges": 3
+  },
+  "3676223216": {
+    "build": "13699633",
+    "capture_id": "fleet-motion-20261218T091511229891Z",
+    "duration_s": 17.0,
+    "evidence_path": "assets/fleet/reload.json#3676223216",
+    "last_frame": 35,
+    "live_verified": true,
+    "maximum_countdown_drift_s": 0.0,
+    "own_parameter_id": 3676223216,
+    "ready_edge_error_s": [
+      0.117802,
+      0.117802,
+      0.117802
+    ],
+    "scope": "Training opening countdown only. Requires current READY and alignment for release.",
+    "seconds_per_unit": 1.0,
+    "semantics": "same_main_gun_progress_max_minus_value",
+    "source_prefix_sha256": "863ead984730634d9a11aa8cadb55f08afa51917a6ba7a1ade0d1238faea08f5",
+    "verified_ready_edges": 3
+  },
+  "3760109296": {
+    "build": "13699633",
+    "capture_id": "fleet-motion-20261218T082917482677Z",
+    "duration_s": 17.0,
+    "evidence_path": "assets/fleet/reload.json#3760109296",
+    "last_frame": 35,
+    "live_verified": true,
+    "maximum_countdown_drift_s": 0.0,
+    "own_parameter_id": 3760109296,
+    "ready_edge_error_s": [
+      0.292982,
+      0.292982,
+      0.292982
+    ],
+    "scope": "Training opening countdown only. Requires current READY and alignment for release.",
+    "seconds_per_unit": 1.0,
+    "semantics": "same_main_gun_progress_max_minus_value",
+    "source_prefix_sha256": "909ad7aecf24c856b531590a69d1cf5505752b2bb833d170010e22af8691b880",
+    "verified_ready_edges": 3
+  },
+  "4284429648": {
+    "build": "13699633",
+    "capture_id": "fleet-motion-20261218T090346830448Z",
+    "duration_s": 33.0,
+    "evidence_path": "assets/fleet/reload.json#4284429648",
+    "last_frame": 67,
+    "live_verified": true,
+    "maximum_countdown_drift_s": 0.0,
+    "own_parameter_id": 4284429648,
+    "ready_edge_error_s": [
+      0.240446,
+      0.240446,
+      0.240446,
+      0.240446,
+      0.240446,
+      0.240446
+    ],
+    "scope": "Training opening countdown only. Requires current READY and alignment for release.",
+    "seconds_per_unit": 1.0,
+    "semantics": "same_main_gun_progress_max_minus_value",
+    "source_prefix_sha256": "ef46ddc7b58c7357d0307149339ebc50d5ff93574961470f7bbf8967c02391b6",
+    "verified_ready_edges": 6
+  }
+}

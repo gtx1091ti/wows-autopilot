@@ -24,10 +24,11 @@ function segment(ax,an,bx,bn){
   const t=den?Math.max(0,Math.min(1,-(ax*dx+an*dn)/den)):0;
   return Math.hypot(ax+t*dx,an+t*dn);
 }
-// WP14: exact hull-capsule geometry (Schlieffen; conservative for other hulls), shared with
-// navigation_validation.hull_gap. Used when the measured buffer is supplied (exact field bound).
+// Match navigation_validation.hull_gap, including distinct own and contact
+// capsules. These constants apply only to records predating hull observations.
 const HALF_BEAM=.0336,AXIS=.28205-HALF_BEAM;
-function ends(x,n,h){const a=h*Math.PI/180,u=[AXIS*Math.sin(a),AXIS*Math.cos(a)];return [[x-u[0],n-u[1]],[x+u[0],n+u[1]]];}
+const LEGACY_HULL={axis:AXIS,beam:HALF_BEAM};
+function ends(x,n,h,axis=AXIS){const a=h*Math.PI/180,u=[axis*Math.sin(a),axis*Math.cos(a)];return [[x-u[0],n-u[1]],[x+u[0],n+u[1]]];}
 function pointSegment(o,a,b){
   const dx=b[0]-a[0],dn=b[1]-a[1],l=dx*dx+dn*dn,u=l?Math.max(0,Math.min(1,((o[0]-a[0])*dx+(o[1]-a[1])*dn)/l)):0;
   return Math.hypot(o[0]-a[0]-u*dx,o[1]-a[1]-u*dn);
@@ -38,13 +39,14 @@ function segmentPair(p,q,r,t){
   if(d1&&d2&&d3&&d4&&(d1>0)!==(d2>0)&&(d3>0)!==(d4>0))return 0;
   return Math.min(pointSegment(p,r,t),pointSegment(q,r,t),pointSegment(r,p,q),pointSegment(t,p,q));
 }
-function hullGap(s,c,cx,cn){
-  const [p,q]=ends(s.x,s.north,s.heading_deg);
-  if(!Number.isFinite(c.h))return segmentPair(p,q,[cx,cn],[cx,cn])-HALF_BEAM-(AXIS+HALF_BEAM);
-  const [r,t]=ends(cx,cn,c.h);return segmentPair(p,q,r,t)-2*HALF_BEAM;
+function hullGap(s,c,cx,cn,hull=LEGACY_HULL){
+  const [p,q]=ends(s.x,s.north,s.heading_deg,hull.axis);
+  const [axis,beam]=c.hull??[AXIS,HALF_BEAM];
+  if(!Number.isFinite(c.h))return segmentPair(p,q,[cx,cn],[cx,cn])-hull.beam-(axis+beam);
+  const [r,t]=ends(cx,cn,c.h,axis);return segmentPair(p,q,r,t)-(hull.beam+beam);
 }
-function boundaryGap(s,w,h){
-  return Math.min(...ends(s.x,s.north,s.heading_deg).map(([x,n])=>Math.min(x,w-x,n,h-n)))-HALF_BEAM;
+function boundaryGap(s,w,h,hull=LEGACY_HULL){
+  return Math.min(...ends(s.x,s.north,s.heading_deg,hull.axis).map(([x,n])=>Math.min(x,w-x,n,h-n)))-hull.beam;
 }
 function project(model,start,applied,target,platform){
   const points=[start];let c=applied,s=start,deadline=.5;
@@ -121,12 +123,12 @@ function checkPath(points,ctx,baseline,hold=null){
   for(let i=0;i<points.length;i++){
     const p=points[Math.max(0,i-1)],s=points[i],t=ctx.age+i*.25,prev=ctx.age+Math.max(0,i-1)*.25;
     // WP14: with the measured buffer, boundary and ship clearances are exact hull-capsule gaps.
-    const boundary=exact?boundaryGap(s,ctx.width,ctx.height):Math.min(s.x,ctx.width-s.x,s.north,ctx.height-s.north);
+    const boundary=exact?boundaryGap(s,ctx.width,ctx.height,ctx.ownHull):Math.min(s.x,ctx.width-s.x,s.north,ctx.height-s.north);
     minimumBoundary=Math.min(minimumBoundary,boundary);
     map=Math.min(map,boundary);if(boundary<(exact?ctx.fieldBufferKm:.5))hazards.add('map_boundary');
     for(const c of ctx.contacts){
       const growth=(c.known ? .01 : .15)*t;
-      const d=exact?Math.min(hullGap(p,c,c.x+c.vx*prev,c.n+c.vn*prev),hullGap(s,c,c.x+c.vx*t,c.n+c.vn*t))-
+      const d=exact?Math.min(hullGap(p,c,c.x+c.vx*prev,c.n+c.vn*prev,ctx.ownHull),hullGap(s,c,c.x+c.vx*t,c.n+c.vn*t,ctx.ownHull))-
           Math.hypot((s.x-p.x)-c.vx*(t-prev),(s.north-p.north)-c.vn*(t-prev))/2-growth:
         segment(c.x+c.vx*prev-p.x,c.n+c.vn*prev-p.north,c.x+c.vx*t-s.x,c.n+c.vn*t-s.north)-growth;
       ship=ship===null?d:Math.min(ship,d);if(d<(exact?ctx.fieldBufferKm:.45))hazards.add('visible_ship_path');
@@ -134,7 +136,7 @@ function checkPath(points,ctx,baseline,hold=null){
     }
     for(const c of ctx.tracks){
       // User ruling 2026-12-13 (battle 3): hull-capsule gap, shared with torpedo_evasion and the Python guard.
-      const d=stepGap(p,s,c,prev,t)-c.uncertainty-.01*t;
+      const d=stepGap(p,s,c,prev,t,ctx.ownHull)-c.uncertainty-.01*t;
       const id=JSON.stringify(c.id);
       torpedoBy.set(id,Math.min(torpedoBy.get(id)??Infinity,d));
       torpedo=torpedo===null?d:Math.min(torpedo,d);if(d<TORPEDO_GAP_KM)hazards.add('observed_torpedo_path');
@@ -174,7 +176,7 @@ function steeringSafety(model,ctx,desired,keepPath=false,receiptAware=false){
   for(const [name,target] of [['next_pulse_then_latched_hold',after],['ack_paced_convergence',desired]]){
     const rollout=platform=>receiptAware?projectWithReceipt(model,start,ctx,desired,platform,name==='next_pulse_then_latched_hold'):project(model,start,after,target,platform);
     const nominal=rollout(null);
-    const platform=alternative(target,nominal.at(-1).speed_knots);
+    const platform=model.kinematics?.fleet_response?null:alternative(target,nominal.at(-1).speed_knots);
     const add=(mode,points)=>branches.push({mode,...checkPath(points,ctx,baseline,hold),end:points.at(-1),
       ...(keepPath&&mode==='ack_paced_convergence'?{path:points}:{})});
     add(name,nominal);

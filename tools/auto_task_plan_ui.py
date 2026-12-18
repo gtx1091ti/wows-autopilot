@@ -1,17 +1,18 @@
 """Native port controls shared by the task window and the isolated UI preview.
 
 Use stable mode and ship identities, never slot numbers, for the drag payload.
-The planner owns the task dialog. Saving
-a mixed or unsupported draft neither starts it nor arms automatic login.
+The planner stores a ranked list for each mode. The daemon freezes it at start.
 """
 from __future__ import annotations
 
 from html import escape
 
-from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF, PORT_SHIPS
+from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF, PORT_SHIPS, SHIP_CHOICES
 
 MODES = {1:('非对称战斗', 'PCVE027'), 2:('联合作战', 'CooperativeBattle')}
-SLOTS = {1:SCHLIEFFEN, 2:VON_ZUCKERHOFF, 3:None}
+# 13/23 are the persisted any-ship cells. They must not turn into Libertad.
+SLOTS = {1:SCHLIEFFEN, 2:VON_ZUCKERHOFF,
+         **{n+1:ship for n,ship in enumerate(SHIP_CHOICES) if n>=3}, 3:None}
 VISIBLE = 3
 
 
@@ -338,8 +339,8 @@ def plan_fields():
     for c in CELLS:
         legacy = 0
         mode, slot = CELLS[c]
-        if mode == 1 and slot <= 3:
-            ship = slot if slot != 3 else 0
+        if mode == 1 and SLOTS[slot] in SHIP_CHOICES:
+            ship = SHIP_CHOICES.index(SLOTS[slot])
             # Old 0/unbounded sessions never become a new unbounded plan.
             legacy = (f'apSection && apSection.gtxap_plan_first == null && '
                       f'apSection.gtxap_count != null && (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == {ship} '
@@ -395,10 +396,17 @@ def plan_fields():
     for s in SLOTS:
         out += watch(f'pvPicker{s}', f'pvEdit == 1 ? pvQty1{s} : pvQty2{s}')
     out += watch('pvReady', '!pvFocused || pvInputValid')
-    out += watch('apDCount', 'pvSum1')
-    out += watch('apDShip', 'pvQty11 > 0 ? 1 : pvQty12 > 0 ? 2 : 0')
-    out += watch('apCanStart', 'apHasFleet && pvSize1 == 1 && pvSum2 == 0 && pvReady && '
-                 '(pvQty11 > 0 || pvQty12 > 0 || pvQty13 > 0)')
+    # Older readers only understand a single card. Mirror the first card,
+    # never the grand total, which can exceed a single-card limit.
+    selectable = {s:SHIP_CHOICES.index(p) for s,p in SLOTS.items() if p in SHIP_CHOICES}
+    heads = [(m,s,v) for m in MODES for s,v in selectable.items()]
+    def head(field):
+        return ''.join(f'pvRow1 == {m} && pvRank{m}{s} == 1000 ? {field(m,s,v)} : '
+                       for m,s,v in heads) + '0'
+    out += watch('apDCount', head(lambda m,s,v: f'pvQty{m}{s}'))
+    out += watch('apDShip', head(lambda m,s,v: v))
+    allowed = ' + '.join(f'pvQty{m}{s}' for m,s,_ in heads)
+    out += watch('apCanStart', 'apHasFleet && pvTotal > 0 && pvReady && pvTotal == (' + allowed + ')')
     for name in ('run', 'halt'):
         out += watch('apNext'+name.title(), f'(apSection && apSection.gtxap_{name} > 0 ? '
                      f'apSection.gtxap_{name} : 0) % 1000 + 1')
@@ -548,8 +556,7 @@ def user_write(event, key, value, gate=None):
 
 
 def task_actions(done):
-    # Preserve the original daemon contract for a supported single-ship
-    # schedule. A draft never turns into a different mode or an unlimited run.
+    # Commit all ranks and quantities before publishing the run token.
     draft = [('first', 'pvRow1')] + [(f'c{c}', f'pvLive{c}') for c in CELLS]
     draft += [(key, 'apD'+suffix+' ? 1 : 0') for suffix, key, _ in OPTIONS]
     out = ''
@@ -765,7 +772,7 @@ def footer(ui):
     commands += ui.button("'关闭'", "'apCancel'", 'btn_ap_cancel', 4, margin='0px')
     help_text = ("pvJustSaved ? '已保存' : !pvReady ? '请输入 1 至 999 局' : "
                  "pvTotal == 0 ? '请选择战斗模式和舰船' : "
-                 "!apCanStart ? '当前编排仅支持保存，暂不能自动开局。' : "
+                 "!apCanStart ? '请选择舰船并确认值守局数。' : "
                  "apPlan ? '' : '共 ' + pvTotal + ' 局'")
     feedback = label(help_text, 'TextDefault17NM', DIM, width=WIDTH-449)
     row = block(feedback + commands, style(width=WIDTH, height=36, align='middle',

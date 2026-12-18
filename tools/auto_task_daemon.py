@@ -2,7 +2,7 @@
 
 The AutoTask mod mirrors the window's saved settings and its start/stop tokens into
 PnFMods/AutoTask/auto-task.json; this daemon writes its status back to auto-task-daemon.json
-for the port button and window. A task runs N battles (0 = unlimited):
+for the port button and window. A task runs the finite, ordered plan saved at the start of this run:
 
 * in port: ``run_asymmetric_battle --next-battle --auto-queue``; a battle found already running:
   ``--take-over`` (at most 3 attempts per battle);
@@ -50,6 +50,7 @@ from wows_autopilot.windows_input import (GUITHREADINFO, POINT, RECT,
 from wows_autopilot.error_log import record
 from wows_autopilot.continuation import Continuation, review_results
 from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.duty_plan import freeze_plan, task_step, requires_switch, label as duty_label
 from wows_autopilot.windows_session import (console_session, current_json, local_game_pid,
                                            local_process, process_start_ns)
 
@@ -482,7 +483,14 @@ class Daemon:
 
     # ---- task lifecycle ----------------------------------------------------------------------
     def start_task(self, state, origin):
-        self.task = dict(origin=origin, started=now_iso(), count=max(1, min(999, int(state.get('count') or 1))), completed=0,
+        try:
+            cards = freeze_plan(state)
+        except ValueError as error:
+            self.result = '值守计划为空或无效，请在港口重新保存'
+            self.note('invalid_duty_plan', reason=str(error))
+            return
+        self.task = dict(origin=origin, started=now_iso(), count=sum(card['count'] for card in cards),
+                         completed=0, daily_plan=cards,
                          stop_after_battle=False,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
         self.task_started_at, self.outside_since = time.monotonic(), None
@@ -564,6 +572,11 @@ class Daemon:
                            WOWS_FOCUS_SESSION=self.session or '',
                            WOWS_FOCUS_RUN=str(self.run_seen if self.run_seen is not None else 0),
                            WOWS_FOCUS_HALT=str(self.halt_seen if self.halt_seen is not None else 0))
+        environment.pop('WOWS_DUTY_STEP',None)
+        step=task_step(self.task)
+        if kind in ('take_over','next_battle') and step:
+            environment['WOWS_DUTY_STEP']=json.dumps(step,separators=(',',':'))
+            self.note('duty_step', **{k:v for k,v in step.items() if k!='token'})
         if kind=='final_port':environment['WOWS_FINAL_SESSION']=self.battle_key[0]
         command[1:1] = ['-X','utf8','-X','faulthandler']
         with self.child_log.open('wb') as handle:
@@ -672,7 +685,8 @@ class Daemon:
             reason=summary.get('reason')
             message={'wait_for_ship':'指定舰船未拥有或当前不可用',
                      'port_not_verified':'无法确认港口或加入战斗按钮',
-                     'wait_for_mode':'未找到当前开放的非对称战斗',
+                     'wait_for_mode':'当前计划的战斗模式未开放',
+                     'schedule_changed':'值守计划已更改，请重新开始',
                      'unconfirmed_native_mode':'客户端未确认模式切换',
                      'unconfirmed_native_ship':'客户端未确认选船'}.get(reason,'港口准备未完成')
             self.end_task(message+'，已停止任务')
@@ -692,6 +706,16 @@ class Daemon:
                     verified=True
             ok=code==0 and verified
             self.note('final_port_receipt',verified=ok)
+            if ok and self.task.get('switch_port'):
+                # Only the zero-queue return receipt releases the next card.
+                # This branch must never exit the game, even for exit_when_done.
+                for field in ('switch_port','final_port','return_started'):
+                    self.task.pop(field,None)
+                self.dead_exit = self.continuation = self.continuation_flow = None
+                self.failures = 0
+                self.settle_until = self.next_launch = time.monotonic()+1.
+                self.note('card_changed', completed=self.task['completed'], next=duty_label(task_step(self.task)))
+                return
             result='已完成 %d 局，%s' % (self.task['completed'],'已返回港口' if ok else '未能确认回港，已停止')
             self.end_task(result,game_window() if ok else None,exit_game=ok and self.task['exit_when_done'])
             return
@@ -719,14 +743,16 @@ class Daemon:
             if state and self.battle_key == (state.get('session'),state.get('battle_seq')):
                 # onBattleQuit may already have fired while ResultsScreen is still on top.
                 self.dead_exit = key
-            if self.task['completed'] >= self.task['count']:
+            switch = requires_switch(self.task)
+            if switch or self.task['completed'] >= self.task['count']:
                 if not state or not self.battle_key or self.battle_key!=(state.get('session'),state.get('battle_seq')):
                     self.end_task('已完成 %d 局，回港会话已变更' % self.task['completed'])
                     return
+                if switch:self.task['switch_port']=True
                 self.task['final_port']=True
                 self.final_port_deadline=time.monotonic()+95.
                 self.continuation=self.continuation_flow=None
-                self.note('final_port_pending',battle_seq=key[1])
+                self.note('switch_port_pending' if switch else 'final_port_pending',battle_seq=key[1])
                 return
         if self.task.get('stop_after_battle'):
             self.end_task('本局控制器已结束，因局内按过 %s，不再自动接管或排队' % self.task['stop_key'])
@@ -863,7 +889,7 @@ class Daemon:
         self.task['guard'] = state.get('guard') is not False
         self.maintain_foreground(window)
         if self.task.get('final_port'):
-            # Terminal state: no transition to continuation, takeover or queue.
+            # A card change and a completed task both require verified return.
             if (self.battle_key!=(state.get('session'),state.get('battle_seq')) or
                     time.monotonic()>=self.final_port_deadline):
                 self.end_task('已完成 %d 局，回港超时或会话已变更' % self.task['completed'])
@@ -925,12 +951,14 @@ class Daemon:
         done = self.task['completed']
         total = '%d/%d' % (done, self.task['count'])
         guard = ' · 前台守护' if self.task['guard'] else ''
+        if self.task.get('switch_port'):
+            return '已完成 %s · 回港切换至%s' % (total,duty_label(task_step(self.task)))
         if self.task.get('final_port'):
             return '已完成 %s · 正在返回港口%s' % (total,guard)
         if self.task.get('stop_after_battle'):
             return '已完成 %s · 本局后停止%s' % (total,guard)
         if self.continuation is not None:
-            label = PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state)
+            label = PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state, duty_step=task_step(self.task))
             phase = '已请求继续，' + (label or '等待新对局确认')
         elif self.child_kind in ('dead_exit','results_exit'):
             phase = '正在处理战后页面'
@@ -938,13 +966,15 @@ class Daemon:
             phase = '接管当前战斗'
         elif self.child_kind == 'next_battle':
             phase = ('战斗中' if state and state.get('in_battle') else
-                     PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state) or '等待匹配确认')
+                     PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state, duty_step=task_step(self.task)) or '等待匹配确认')
         elif self.failures and time.monotonic() < self.next_launch:
             phase = '异常，%d 秒后重试' % max(1, int(self.next_launch - time.monotonic()))
         elif state and state.get('in_battle'):
             phase = '等待本局结束'
         else:
             phase = '准备排队'
+        if len(self.task.get('daily_plan',()))>1 or (task_step(self.task) or {}).get('mode')==2:
+            return '%s · %s · %s' % (total,duty_label(task_step(self.task)),phase)
         return '已完成 %s · %s%s' % (total, phase, guard)
 
     def publish(self, state, window):

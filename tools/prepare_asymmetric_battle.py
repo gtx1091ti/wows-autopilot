@@ -21,6 +21,7 @@ from wows_autopilot.battle_status import publish_waiting
 from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.ship_identity import supported_ship
+from wows_autopilot.duty_plan import validate_step, validate_requested_identity
 from wows_autopilot.queue_return import QueueReturn, QueueReturned
 from wows_autopilot.windows_input import WindowBinding,Win32Backend,InputFocusUnavailable
 from wows_autopilot.training_profile import ASYMMETRIC,training_profile_limits
@@ -60,6 +61,11 @@ def stage(args):
     capture='asymmetric-battle-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     plan=make_stage(capture,seconds=args.seconds,shots=args.shots,fire_mode=args.fire_mode,
                     secondary=not args.no_secondary,consumables=not args.no_consumables)
+    if os.environ.get('WOWS_AUTO_TASK')=='1' and (getattr(args,'auto_queue',False) or getattr(args,'take_over',False)):
+        step=os.environ.get('WOWS_DUTY_STEP')
+        if step is not None:
+            plan['duty_step']=validate_step(json.loads(step))
+            plan['authorization']='One scheduled battle only. Require the requested mode, ship and fresh HUD.'
     fields=host.read(ROOT/'sandbox/TelemetryProbe/fields.json')
     if not isinstance(fields,dict):raise ValueError('reviewed probe fields template unavailable')
     fields['wait_for_battle_shown']=True
@@ -120,7 +126,8 @@ def bind_frame(plan,frame,hud,window,static_maps,authorize,*,now_utc=None):
 def staged_hud(plan,frame,window,now_utc):
     # The proposed identity comes from this observation. bind_staged_plan
     # still establishes the original match and budgets exactly once.
-    candidate=dict(plan,battle_binding=observed_battle_binding(frame),battle_identity=observed_battle_identity(frame,window))
+    candidate=dict(plan,battle_binding=observed_battle_binding(frame,plan),battle_identity=observed_battle_identity(frame,window))
+    validate_requested_identity(plan,candidate['battle_identity']['own_parameter_id'],candidate['battle_binding'])
     return classify_hud_readiness(candidate,frame,WindowBinding(**window),now_utc)
 
 
@@ -205,6 +212,8 @@ def await_binding(staged_path,timeout):
             reason=hud['reason'];note(reason);continue
         if (isinstance(attempt,dict) and attempt.get('capture_id')==plan['capture_id']
                 and attempt.get('state')=='reserved' and 'selected_ship_id' in attempt):
+            if attempt.get('duty_step') != plan.get('duty_step'):
+                raise ValueError('queued plan differs from staged duty step')
             expected=attempt['selected_ship_id']
             if not supported_ship(expected) or hud['marker'].get('own_parameter_id')!=expected:
                 note('queued_ship_identity_mismatch')

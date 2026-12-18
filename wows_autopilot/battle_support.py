@@ -1,12 +1,12 @@
 """Structured secondary targeting and consumables, with observed acknowledgments."""
 from copy import deepcopy
 from .viewport_contract import ClientRect, hud_marker_point
-from .consumable_observation import acknowledge_consumable, consumable_trigger
+from .consumable_observation import (acknowledge_consumable, consumable_trigger,
+    CONSUMABLE_BINDINGS, consumable_identity)
+from .consumable_keys import command_for_identity
+from .combat_instruction import INSTRUCTION, observe_meter
 
-CONSUMABLES={
-    'damage_control':('PCY009_CrashCrewPremium','r'),
-    'repair':('PCY010_RegenCrewPremium','t'),
-    'hydro':('PCY016_SonarSearchPremium','y')}
+CONSUMABLES={name:spec['icon'] for name,spec in CONSUMABLE_BINDINGS.items()}
 
 SECONDARY_RETRY_SECONDS=2.  # battle 11: lock clicks are camera-neutral; a missed lock is retried quickly
 SECONDARY_ATTEMPT_RESET_SECONDS=12.
@@ -20,11 +20,13 @@ class BattleSupport:
         self.max_attempts_per_state=max_attempts_per_state;self.attempts={};self.attempt_expiry={}
         self.allowed_kinds=frozenset(('secondary_lock','consumable') if allowed_kinds is None else allowed_kinds)
         if not self.allowed_kinds<={'secondary_lock','consumable'}:raise ValueError('unknown support input kind')
+        self.last_consumable_keys={}
+        self.last_binding_frame=None
         self.allowed_consumable_names=frozenset(CONSUMABLES if allowed_consumable_names is None else allowed_consumable_names)
         if not self.allowed_consumable_names<=set(CONSUMABLES):raise ValueError('unknown allowed consumable name')
 
     def attempt_key(self,token,target_id=None,view=None):
-        if token in CONSUMABLES:return (token,self.consumables.get(CONSUMABLES[token][0],{}).get('num',0))
+        if token in CONSUMABLES:return (token,self.consumables.get(CONSUMABLES[token],{}).get('num',0))
         return (token,target_id,view)
 
     def marker_hold_seconds(self,action,world,now):
@@ -40,9 +42,16 @@ class BattleSupport:
         context=(world.source_session,world.battle_serial)
         if context!=self.context:
             self.last_marker_miss=None
+            self.last_consumable_keys.clear()
+            self.last_binding_frame=None
             self.pending.clear();self.suppressed_until.clear();self.attempts.clear();self.attempt_expiry.clear();self.confirmed_target=None;self.context=context
         own=next(s for s in world.ships if s.own)
         self.consumables={v['icon']:v for v in world.consumables}
+        # Refilling battle instructions are not API consumables. Keep only
+        # the observed readiness in this local scheduling view, never in world.
+        meter=observe_meter(frame)
+        if meter and (meter['ready'] or meter['active']):
+            self.consumables[INSTRUCTION]=dict(currentState=3 if meter['active'] else 0,num=-1)
         # Live battle 11 (363-412 s): two failed clicks per (target, view) exhausted the budget for the rest of the
         # target's life, so a later wide view never re-clicked. Failed secondary attempts now expire.
         for key,expiry in list(self.attempt_expiry.items()):
@@ -57,7 +66,7 @@ class BattleSupport:
                     self.last_marker_miss=None
                 for key in list(self.attempts):
                     if key[:2]==('secondary_lock',target):self.attempts.pop(key)
-        for name,(icon,_) in CONSUMABLES.items():
+        for name,icon in CONSUMABLES.items():
             c=self.consumables.get(icon,{})
             if c.get('currentState')==3:self.attempts.pop((name,c.get('num',0)),None)
         events=[]
@@ -78,7 +87,7 @@ class BattleSupport:
                         marked.secondary_priority is False else 0)
                 negative=pending.get('negatives',0)>=2 and now-pending['time']>=.7
             else:
-                c=self.consumables.get(CONSUMABLES[action['name']][0],{})
+                c=self.consumables.get(CONSUMABLES[action['name']],{})
                 if pending.get('consumable_binding'):
                     proof=acknowledge_consumable(pending['consumable_binding'],world,frame,world.game_clock+world.age_seconds,
                         battle_binding=pending['consumable_binding'].get('battle_binding'))
@@ -102,6 +111,20 @@ class BattleSupport:
                     # attempt caps and the battle-wide input budget still apply.
                     self.suppressed_until[retry_slot]=now+(.35 if negative else SECONDARY_RETRY_SECONDS)
                     if token=='secondary_lock':self.attempt_expiry[pending.get('attempt_key')]=now+SECONDARY_ATTEMPT_RESET_SECONDS
+        # Bindings are private to this battle and can change while the UI
+        # is open. Record transitions once, never assume a missing key.
+        if 'consumable' in self.allowed_kinds and 'components' in frame and self.last_binding_frame!=world.sequence:
+            self.last_binding_frame=world.sequence
+            parameter=((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+            for name,icon in CONSUMABLES.items():
+                if name not in self.allowed_consumable_names or icon not in self.consumables:continue
+                binding=command_for_identity(frame,consumable_identity(name,parameter))
+                key=binding.get('key') if binding else None
+                if name in self.last_consumable_keys and key!=self.last_consumable_keys[name]:
+                    events.append(dict(kind='consumable_binding_change',source_sequence=world.sequence,
+                                       name=name,key=key,previous=self.last_consumable_keys[name],
+                                       reason='observed' if key else 'no_unique_supported_command',input_sent=False))
+                self.last_consumable_keys[name]=key
         return events
 
     def propose(self,world,frame,assessment,binding,now,target_id,*,resource=None):
@@ -122,14 +145,16 @@ class BattleSupport:
             return (token not in self.pending and now>=self.suppressed_until.get(retry_slot,0)
                     and self.attempts.get(self.attempt_key(token,target_id,view),0)<self.max_attempts_per_state)
         def ready(name):
-            c=self.consumables.get(CONSUMABLES[name][0],{})
+            c=self.consumables.get(CONSUMABLES[name],{})
             return ('consumable' in self.allowed_kinds and name in self.allowed_consumable_names and
-                    available(name) and c.get('currentState')==0 and c.get('num',0)>0)
-        for name in ('damage_control','repair','hydro'):
+                    available(name) and c.get('currentState')==0 and (c.get('num',0)>0 or name in ('damage_control',INSTRUCTION) and c.get('num')==-1))
+        for name in CONSUMABLES:
             if resource in (None,name) and ready(name):
                 trigger=consumable_trigger(world,frame,name)
                 if trigger['triggered']:
-                    return {'kind':'consumable','name':name,'key':CONSUMABLES[name][1],
+                    parameter=((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+                    command=command_for_identity(frame,consumable_identity(name,parameter))
+                    return {'kind':'consumable','name':name,'key':command['key'] if command else None,
                             'reason':trigger['reason'],'trigger_evidence':trigger['evidence']}
         # Live battle 4: 68 secondary reviews returned nothing and no reason was recorded. Diagnostics only.
         if resource not in (None,'secondary_lock'):return None
@@ -161,7 +186,7 @@ class BattleSupport:
         if token in self.pending:raise ValueError('action already awaiting acknowledgment')
         attempt_key=self.attempt_key(token,action.get('target_id'),action.get('camera_view'))
         if self.attempts.get(attempt_key,0)>=self.max_attempts_per_state:raise ValueError('support attempt budget exhausted for observed state')
-        charges=self.consumables.get(CONSUMABLES[token][0],{}).get('num',0) if token in CONSUMABLES else 0
+        charges=self.consumables.get(CONSUMABLES[token],{}).get('num',0) if token in CONSUMABLES else 0
         self.attempts[attempt_key]=self.attempts.get(attempt_key,0)+1;self.attempt_expiry.pop(attempt_key,None)
         self.pending[token]={'action':action,'sequence':world.sequence,'time':now,'charges':charges,'attempt_key':attempt_key}
         if token=='secondary_lock':self.last_marker_miss=None

@@ -1,0 +1,75 @@
+"""Resolve an own-ship consumable command, without an assumed keyboard layout."""
+
+# Keep these separate from the unconditional input catalogue. A custom key
+# requires a per-action, per-observation permit. Never permit helm, weapon,
+# secondary, camera or emergency-stop keys, or a chord containing modifiers.
+SLOT_COMMANDS = frozenset('CMD_CONSUMABLE_'+str(i) for i in range(6))
+INSTRUCTION_COMMAND = 'CMD_ACTIVATE_RAGE_MODE'
+CONSUMABLE_VK = {
+    **{k: ord(k.upper()) for k in 'bfgijklnortuvyz056789'},
+    **{'f%d'%i:111+i for i in range(1,12) if i!=4},
+    **{'numpad%d'%i:96+i for i in range(10)},
+}
+
+
+def _choices(data, *, instruction=False):
+    command = data.get('command_binding')
+    name = data.get('cmd_name')
+    if (not isinstance(command,dict) or command.get('state')!='observed'
+            or not isinstance(name,str) or (name!=INSTRUCTION_COMMAND if instruction else name not in SLOT_COMMANDS)
+            or type(command.get('command_id')) is not int or command['command_id']<0
+            or not isinstance(command.get('keys'),list) or len(command['keys'])>2):
+        return []
+    choices = []
+    for item in command['keys']:
+        if (not isinstance(item,dict) or type(item.get('index')) is not int
+                or item['index'] not in (0,1) or type(item.get('entity_id')) is not int
+                or type(item.get('code')) is not int or item['code']<=0
+                or not isinstance(item.get('key'),str) or item['key'] not in CONSUMABLE_VK
+                or type(item.get('mods')) is not int or item['mods']!=0
+                or item.get('context')!=('rageMode' if instruction else 'watercraft')):
+            continue
+        choices.append(dict(command=name,command_id=command['command_id'],index=item['index'],
+                            entity_id=item['entity_id'],key=item['key'],code=item['code'],
+                            context=item['context'],mods=item['mods']))
+    return sorted(choices,key=lambda o:o['index'])
+
+
+def observed_control(ui, peers, *, instruction=False):
+    """Return the exact command & engine key identity for prepress and ACK."""
+    choices = _choices(ui, instruction=instruction)
+    if not choices:
+        return None, 'no_supported_bound_consumable_key'
+    occupied = [o for p in peers if p is not ui
+                for o in _choices(p, instruction=p.get('cmd_name')==INSTRUCTION_COMMAND)]
+    for choice in choices:
+        if (sum(o['index']==choice['index'] for o in choices)==1 and
+                not any(other[field]==choice[field] for other in occupied
+                        for field in ('command','command_id','entity_id','key','code'))):
+            return choice, None
+    return None, 'ambiguous_consumable_command_or_key'
+
+
+def command_peers(frame):
+    rows = ((frame.get('components') or {}).get('global') or {}).get('battleConsumable')
+    if not isinstance(rows,list):
+        return []
+    peers = [r['data'] for r in rows if isinstance(r,dict) and isinstance(r.get('data'),dict)]
+    instruction = (frame.get('own_ship') or {}).get('combat_instruction')
+    if isinstance(instruction,dict) and instruction.get('cmd_name')==INSTRUCTION_COMMAND:
+        peers.append(instruction)
+    return peers
+
+
+def command_for_identity(frame, identity):
+    """Intent only. Full identity, charge and lock checks precede each input."""
+    peers = command_peers(frame)
+    if identity.get('command')==INSTRUCTION_COMMAND:
+        slot=(frame.get('own_ship') or {}).get('combat_instruction')
+        if not isinstance(slot,dict) or slot not in peers or slot.get('name')!=identity['ident']:
+            return None
+        return observed_control(slot,peers,instruction=True)[0]
+    slots = [p for p in peers if p.get('ident')==identity['ident'] and p.get('id')==identity['id']]
+    if len(slots)!=1:
+        return None
+    return observed_control(slots[0],peers)[0]

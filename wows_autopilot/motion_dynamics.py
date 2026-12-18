@@ -16,7 +16,7 @@ class ShipMotionModel:
         self.kinematics=MappingProxyType(dict(kinematics or {}))
 
     def alternative_platform(self,controls,nominal_endpoint_kn):
-        if (getattr(self,'identity',None) or {}).get('basis')=='resource_motion_prior':return None
+        if (getattr(self,'identity',None) or {}).get('basis') in ('resource_motion_prior','structural_fleet_response'):return None
         if abs(controls.rudder)!=2:return None
         if controls.telegraph==2:return (2,15.75,1.0)
         if controls.telegraph==3:
@@ -56,6 +56,22 @@ class ShipMotionModel:
         radius=k.get('turning_radius_km',p.turning_radius_km);tau=k.get('yaw_tau_s',p.yaw_tau)
         if alternate:radius=platform[2]
         target_yaw=degrees(speed*scale/radius)*copysign(abs(rudder)**exponent,rudder)
+        shape=k.get('fleet_response')
+        if shape:
+            u=min(1.6,abs(speed)/shape['reference_speed'])
+            gain=min(1.,u/.60)**shape['low_power']*(shape['peak']-shape['drop']/(1+exp((.785-u)*20)))
+            # At high inflow a partial rudder retains more yaw authority
+            # than linear scaling of the saturated full helm would predict.
+            fraction=abs(rudder)
+            amount=1/(1+exp((.69-u)*19))
+            target_yaw*=gain*(1+(1-fraction)*(shape['partial_gain']+.13*amount))
+            full=shape['drift_deg']/(1+exp((shape['drift_center']-u)*shape['drift_slope']))+3.065104*u**1.016968
+            response=shape.get('transient',0.)
+            drift_limit=full*min(1.,u/.25)*(1+.0284*response)
+            if response:
+                target_yaw*=1-response*(.0802*(1-fraction)+.0461/(1+exp((.81-u)*20)))
+                transient=max(-.6,min(.6,rudder-state.course_slip_deg/max(degrees(.05),drift_limit)))
+                target_yaw+=degrees(speed*scale/radius)*shape['feedback']*transient*min(1.,u/.68)
         if k.get('yaw_gain_saturation_knots'):
             target_yaw*=min(1.,abs(speed)/k['yaw_gain_saturation_knots'])**k['low_speed_yaw_power']
         yaw=target_yaw+(state.yaw_rate_deg_s-target_yaw)*exp(-dt/tau)
@@ -64,8 +80,11 @@ class ShipMotionModel:
         slip=average*k.get('course_lag_s',p.course_lag_seconds)
         next_slip=slip
         if k.get('course_slip_tau_s'):
-            lag=k['course_lag_base_s']+k['course_lag_at_30kn_s']*(abs(speed)/30.)**k['course_lag_speed_power']
-            desired_slip=average*lag
+            if shape:
+                desired_slip=drift_limit*rudder
+            else:
+                lag=k['course_lag_base_s']+k['course_lag_at_30kn_s']*(abs(speed)/30.)**k['course_lag_speed_power']
+                desired_slip=average*lag
             next_slip=desired_slip+(state.course_slip_deg-desired_slip)*exp(-dt/k['course_slip_tau_s'])
             slip=(state.course_slip_deg+next_slip)*.5
         course=state.heading_deg+average*dt*.5-slip

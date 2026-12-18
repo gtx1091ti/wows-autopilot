@@ -136,7 +136,9 @@ def classify(image,engine,*,observations=None,review=None,phase=None):
             if confidence>=.90:result.append((text,xy))
         return result
     def ship_label(t):
-        return re.fullmatch(r'(?:X|Ⅹ|10)?(?:施里芬|冯[·・]?祖克霍夫)',t)
+        from wows_autopilot.ship_identity import PORT_SHIPS
+        label=re.sub(r'^(?:X|Ⅹ|10)','',t).replace('・','·')
+        return label in PORT_SHIPS.values() or label=='冯祖克霍夫'
     if phase in ('open_modes','choose_asymmetric','choose_ship'):
         from wows_autopilot.port_preparation import choice_point, visible_ship_card
         region={'open_modes':(.53,0,.74,.115),'choose_asymmetric':(0,.21,1,.82),
@@ -351,14 +353,14 @@ def run(capture,source):
             used={}
         if fields['capture_limits']['id']!=capture or used.get('id')==capture or (source/'pause.json').exists():
             raise ValueError('stage changed, paused, or already entered battle')
-    return prepare_dock(source,io,backend,check,stage,capture=capture,receipt=receipt)
+    return prepare_dock(source,io,backend,check,stage,capture=capture,receipt=receipt,duty_step=plan.get('duty_step'))
 
 
-def prepare_dock(source,io,backend,check,stage,*,capture=None,receipt=None):
-    flow=PortFlow.installed(source,report=stage,prepare=True,native=True)
+def prepare_dock(source,io,backend,check,stage,*,capture=None,receipt=None,duty_step=None):
+    flow=PortFlow.installed(source,report=stage,prepare=True,native=True,duty_step=duty_step)
     if flow is None:raise RuntimeError('PortObserver is required for OCR-free startup')
     def header(sample):
-        rect=header_region(sample,backend.binding,now=time.time(),build=flow.build)
+        rect=header_region(sample,backend.binding,now=time.time(),build=flow.build,duty_mode=flow.mode)
         if rect is None:return None
         check()
         measured=measure_header(read_client(backend,rect),rect)
@@ -532,6 +534,8 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                             reservation['origin']=queue_origin(origin,time.time())
                             if flow.native:
                                 reservation['selected_ship_id']=origin['changes'][-1]['fields']['active_ship']
+                                reservation['origin']['duty_mode']=flow.mode
+                                reservation['duty_step']=flow.duty_step
                             elif flow.requested_ship:
                                 reservation['selected_ship_id']=flow.requested_ship[0]
                         if receipt.exists():
@@ -554,7 +558,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                 continue
         if flow is not None and flow.native:
             raise PortPreparationBlocked('port_not_verified')
-        raise TimeoutError('verified Schlieffen/asymmetric port button was not observed')
+        raise TimeoutError('verified supported-ship asymmetric port button was not observed')
     finally:
         io.release_all()
         if flow is not None and flow.native is True and flow.sent_request:

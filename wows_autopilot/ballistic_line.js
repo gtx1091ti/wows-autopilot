@@ -105,9 +105,10 @@ function createBallisticLine(model,table,calibration=CALIBRATION){
   };
 }
 // Map name as the public map gives it (IDS_SPACES/54_FAROE); null when this client has no terrain boxes for it.
-function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null){
+function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null,ammoId=4171219760){
+  if(!Number.isInteger(ammoId)||ammoId<=0)throw Error('bound shell identity required');
   const key=String(mapName||'').split('/').pop().toLowerCase();
-  const maps=path.join(assets,'maps',BUILD),arcs=path.join(assets,'ballistics',BUILD,'main-ap-arcs.json');
+  const maps=path.join(assets,'maps',BUILD),arcs=path.join(assets,'ballistics',BUILD,ammoId===4171219760?'main-ap-arcs.json':String(ammoId)+'.json');
   if(!key||!fs.existsSync(maps)||!fs.existsSync(arcs))return null;
   const space=fs.readdirSync(maps).find(d=>d.toLowerCase()===key);
   if(!space)return null;
@@ -116,7 +117,7 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
   const model=JSON.parse(fs.readFileSync(file,'utf8'));
   const table=JSON.parse(fs.readFileSync(arcs,'utf8'));
   if(model.space!==space||model.build!==BUILD||model.schema!==2||table.build!==BUILD||
-     table.ammo_id!==4171219760||!table.flight_fit)throw Error('incompatible game visibility assets');
+     table.ammo_id!==ammoId||!table.flight_fit)throw Error('incompatible game visibility assets');
   if(map&&(!Number.isFinite(map.widthKm)||!Number.isFinite(map.heightKm)||
       Math.abs(map.widthKm-model.widthKm)>.1||Math.abs(map.heightKm-model.heightKm)>.1))return null;
   const {rangesKm:r,heightsM:h,flightSeconds:t,fractions:f}=table;

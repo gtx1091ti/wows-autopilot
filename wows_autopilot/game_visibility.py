@@ -15,13 +15,14 @@ import numpy as np
 
 
 class GameVisibility:
-    def __init__(self, root, build):
+    def __init__(self, root, build, ammo_id=4171219760):
+        from .fleet_weapons import arc_file
         assets = Path(root)/'assets'
         self.build = str(build)
         self.maps = assets/'maps'/self.build
         self.spaces = {p.name.lower():p for p in self.maps.iterdir() if p.is_dir()}
-        table = json.loads((assets/'ballistics'/self.build/'main-ap-arcs.json').read_bytes())
-        if table['build'] != self.build or table['ammo_id'] != 4171219760 or not table.get('near_display'):
+        table = json.loads((assets/'ballistics'/self.build/arc_file(ammo_id)).read_bytes())
+        if table['build'] != self.build or table['ammo_id'] != ammo_id or not table.get('near_display'):
             raise ValueError('incompatible game curve profile')
         self.ranges = table['rangesKm']
         self.heights = table['heightsM']

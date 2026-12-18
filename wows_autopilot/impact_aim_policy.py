@@ -20,10 +20,12 @@ def impact_pose(state,origin_km,flight_time,*,final=False):
         'pose_epoch':'expected_impact','origin_epoch':'firing_observation','final_acceleration_model':final}
 
 
-def candidate_groups(kind,pose):
+def candidate_groups(kind,pose,ammo_type='AP'):
     angle=pose['aspect_degrees'];distance=pose['range_km'];end=pose['exposed_end']
     if kind=='Destroyer':return [('mid_upper_hull',)]
     if kind not in ('Battleship','Cruiser','AirCarrier','AircraftCarrier'):return []
+    if ammo_type=='HE':
+        return [('superstructure',)] if kind=='Battleship' else [('mid_upper_hull',)]
     if angle<=45.+1e-8:
         if kind!='Battleship':return [(end+'_low',),('superstructure',)]
         groups=[('superstructure',)]
@@ -45,14 +47,14 @@ def candidate_groups(kind,pose):
     return [band('waterline_belt'),band('upper_belt'),('superstructure',)]
 
 
-def select_impact_region(kind,pose,selector,*,previous_part=None,switch_margin_degrees=5.,coarse_dimensions_only=False):
+def select_impact_region(kind,pose,selector,*,previous_part=None,switch_margin_degrees=5.,coarse_dimensions_only=False,ammo_type='AP'):
     if not isfinite(switch_margin_degrees) or switch_margin_degrees<0:
         raise ValueError('nonnegative region switch margin required')
     if type(coarse_dimensions_only) is not bool:
         raise ValueError('explicit boolean coarse dimension scope required')
     if coarse_dimensions_only and selector is not None:
         raise ValueError('coarse dimension policy cannot claim armor geometry')
-    groups=candidate_groups(kind,pose)
+    groups=candidate_groups(kind,pose,ammo_type)
     base={'method':'user_class_range_impact_pose_v1','target_kind':kind,'impact_pose':pose,
         'candidate_groups':groups,'selected_part':None,'expected_damage_modelled':False,
         'exact_citadel_location_known':False,'descent_is_scenario_assumption':True,

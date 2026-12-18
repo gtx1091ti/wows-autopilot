@@ -1,8 +1,8 @@
 """Generate the port "自动任务" button and its native-style settings window.
 
 The vanilla PortSwitcher is preserved. A single native modal hosts the plan,
-the three basic settings, and one command bar. Old single-ship tasks can still
-be run from a compatible plan. Preview-only schedules cannot arm a login run.
+the three basic settings, and one command bar. Old single-ship tasks are
+imported as one asymmetric card.
 Never modifies the client.
 """
 import argparse
@@ -36,7 +36,7 @@ SELECTION = '''<bind name="primaryEntityDH" value="'apSelectionSource'; CC.mods_
 	<bind name="changeDispatch" value="apShipId; 'apSelectReady'"/>
 	<bind name="action" value="'apSelectReady'; apShipId &gt; 0 ? 'selectShip' : null; {shipId: apShipId}"/>
 	<bind name="changeDispatch" value="apModeId; 'apModeReady'"/>
-	<bind name="action" value="'apModeReady'; apModeId &gt; 0 ? 'setBattleType' : null; {battleType: SC.Common.BATTLE_TYPES.EVENT_BATTLE, battleTypeGameParamId: apModeId}"/>'''
+	<bind name="action" value="'apModeReady'; apModeId == -1 || apModeId == 4266503088 ? 'setBattleType' : null; {battleType: apModeId == -1 ? SC.Common.BATTLE_TYPES.COOPERATIVE_BATTLE : SC.Common.BATTLE_TYPES.EVENT_BATTLE, battleTypeGameParamId: apModeId == -1 ? 0 : apModeId}"/>'''
 BUTTON = """<block className="AutoTaskButton">
 \t<bind name="controller" value="'lesta.unbound.controls.UbInteractiveController'"/>
 \t<bind name="name" value="'buttonAutoTask'"/>
@@ -236,16 +236,17 @@ def button(label, event, name, focus, enabled='true', margin='16px'):
 # Use the same per-ship data and renderer as the native snowflake selection row.
 # Do not instantiate ShipRowSelectableElement itself: it also changes event reward selections.
 def ship_bindings():
-    from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF
-    ships = [(1, SCHLIEFFEN), (2, VON_ZUCKERHOFF)]
+    from tools.auto_task_plan_ui import SLOTS
+    ships = [(slot,parameter) for slot,parameter in SLOTS.items() if parameter is not None]
     items = []
     for slot, ship in ships:
         items.append(f"""
     <bind name="primaryEntityDH" value="'apOwn{slot}'; CC.ownShip; {ship}.0"/>
     <bind name="watchDH" value="'apHas{slot}'; ['apOwn{slot}.ownShip.evUpdateLock']; apOwn{slot} != null &amp;&amp; apOwn{slot}.ownShip != null &amp;&amp; apOwn{slot}.ownShip.isLocked == false"/>
 """)
-    items.append("""
-    <bind name="watch" value="'apHasFleet'; apHas1 || apHas2"/>
+    available = ' || '.join(f'apHas{s}' for s, _ in ships)
+    items.append(f"""
+    <bind name="watch" value="'apHasFleet'; {available}"/>
 """)
     return ''.join(items)
 

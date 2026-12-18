@@ -60,7 +60,7 @@ function beginBranch(model,start,controls,factor,ref,ctx,field){
   const poses=[[start.x-ctx.width/2,start.north-ctx.height/2,start.heading_deg]];
   let s=start,i=0;
   for(;i<MIN_TICKS;i++){
-    const c=controls[i],n=model.advance(s,c,STEP/factor,platformFor(c,ref));
+    const c=controls[i],n=model.advance(s,c,STEP/factor,model.kinematics?.fleet_response?null:platformFor(c,ref));
     n.x=s.x+(n.x-s.x)*factor;n.north=s.north+(n.north-s.north)*factor;
     s=n;poses.push([s.x-ctx.width/2,s.north-ctx.height/2,s.heading_deg]);
   }
@@ -72,7 +72,7 @@ function finishBranch(model,ctx,field,b){
   while(i<MAX_TICKS&&!atRest(s,controls,i)){
     const until=Math.min(MAX_TICKS,i+16);
     for(;i<until;i++){
-      const c=controls[i],n=model.advance(s,c,STEP/factor,platformFor(c,ref));
+      const c=controls[i],n=model.advance(s,c,STEP/factor,model.kinematics?.fleet_response?null:platformFor(c,ref));
       n.x=s.x+(n.x-s.x)*factor;n.north=s.north+(n.north-s.north)*factor;
       s=n;poses.push([s.x-ctx.width/2,s.north-ctx.height/2,s.heading_deg]);
     }
@@ -82,7 +82,7 @@ function finishBranch(model,ctx,field,b){
 }
 function exactLower(poses,gaps,end,alpha,deadline){
   const pose=p=>({x:p[0],north:p[1],heading_deg:p[2]});
-  const cache=new Map(),gap=i=>{if(!cache.has(i))cache.set(i,hullGap(pose(poses[i]),alpha.grid,alpha.mask));return cache.get(i);};
+  const cache=new Map(),gap=i=>{if(!cache.has(i))cache.set(i,hullGap(pose(poses[i]),alpha.grid,alpha.mask,alpha.hull));return cache.get(i);};
   // Branch and bound, most critical segment first. The interpolated capsule is a
   // lower bound of the exact one, so a segment whose interpolated bound is not
   // below the running minimum (or clears 30 m) cannot change the result.
@@ -92,7 +92,7 @@ function exactLower(poses,gaps,end,alpha,deadline){
   for(const [bound,i] of order){
     if(bound>=REFINE_SKIP_KM||bound>=lower){lower=Math.min(lower,Math.max(bound,Math.min(lower,REFINE_SKIP_KM)));continue;}
     if(now()>deadline)return null;
-    const r=sweptPixelGap(pose(poses[i-1]),pose(poses[i]),gap(i-1),gap(i),alpha.grid,alpha.mask,0,lower);
+    const r=sweptPixelGap(pose(poses[i-1]),pose(poses[i]),gap(i-1),gap(i),alpha.grid,alpha.mask,0,lower,alpha.hull);
     lower=Math.min(lower,r.lower);refined++;
   }
   return {lower,refined};
@@ -106,7 +106,7 @@ function beginCertificate(model,ctx,candidate,start){
   const field=ctx.terrainField,t0=now(),branches=[];
   for(const delay of DELAYS){
     const controls=schedule(ctx,candidate,delay);
-    const eligible=controls.some(c=>platformFor(c,'high')!==null);
+    const eligible=!model.kinematics?.fleet_response&&controls.some(c=>platformFor(c,'high')!==null);
     for(const factor of FACTORS)for(const ref of (eligible?REFS:[null])){
       const b=beginBranch(model,start,controls,factor,ref,ctx,field);b.delay=delay;branches.push(b);
     }

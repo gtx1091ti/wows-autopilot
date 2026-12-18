@@ -33,7 +33,7 @@ def review_results(current, *, serial, now, build, returning=False):
             or snapshot.get('in_battle') is not False or view.get('phase')!='results'
             or (not returning and (type(view.get('warning_mask')) is not int or view['warning_mask']!=0))):
         return False
-    row=inspect_port(snapshot,session=snapshot.get('session'),now=now,build=build)
+    row=inspect_port(snapshot,session=snapshot.get('session'),now=now,build=build,duty_mode=None)
     return row['phase']=='results' and row.get('selection_ready') is True
 
 
@@ -87,7 +87,7 @@ class Continuation:
         self.issued_at = issued_at
         self.before = before
         self.deadline = deadline
-        self.queue_return=QueueReturn.create(queue_origin(before,issued_at)) if isinstance(before,dict) else None
+        self.queue_return=QueueReturn.create(dict(queue_origin(before,issued_at),duty_mode=None)) if isinstance(before,dict) else None
 
     @classmethod
     def from_log(cls, text, key, deadline):

@@ -648,6 +648,38 @@ def visible_air_groups(own, roster):
     return out
 
 
+def own_mobility_parameters(own_id):
+    # The native ship parameters panel uses parameter(ownerID, id). Read only
+    # the two own-ship values; no lookups are performed on the fast channels.
+    result = {}
+    try:
+        for entry in entity_collection('parameter'):
+            parameter = entry[constants.UiComponents.parameter]
+            if parameter.ownerID != own_id:
+                continue
+            key = parameter.id
+            if key not in ('maxSpeed', 'rudderTime'):
+                continue
+            if key in result:
+                result[key] = {'unavailable': 'duplicate'}
+                continue
+            result[key] = dict(fields(parameter, ['currentValue', 'baseValue']), owner=own_id, entity=entry.id)
+    except Exception as error:
+        result['unavailable'] = str(error)[:128]
+    return result
+
+
+def consumable_state(item):
+    result = fields(item, CONSUMABLE_FIELDS)
+    # Ship.getConsumablesState uses +Infinity while the UI and GameParams
+    # use -1. Keep JSON finite for both the JS director and replay readers.
+    amount = result.get('num')
+    if isinstance(amount, float) and amount == float('inf'):
+        result['num'] = -1
+        result['amount_source'] = 'api_positive_infinity'
+    return result
+
+
 def describe_ship(ship, own=False):
     if ship.uiId not in FRAME_SHIP_DATA:
         base = fields(ship, ['uiId', 'teamId', 'isPlayer', 'subtype', 'isBot'])
@@ -670,7 +702,9 @@ def describe_ship(ship, own=False):
             'modernizations': loadout_data(call(ship, 'getModernizations')),
             'signals': loadout_data(call(ship, 'getSignals')),
             'commander_skills': loadout_data(call(ship, 'getCommanderSkills'))}
-        result['consumables'] = [fields(item, CONSUMABLE_FIELDS)
+        if OWN_MOTION_ENABLED[0]:
+            result['mobility'] = own_mobility_parameters(ship.uiId)
+        result['consumables'] = [consumable_state(item)
                                  for item in (call(ship, 'getConsumablesState') or [])][:16]
         result['artillery_modules'] = [fields(item, MODULE_FIELDS)
                                       for item in (call(ship, 'getArtilleryModulesState') or [])][:16]
@@ -769,10 +803,87 @@ def own_weapon_controller(entity):
         return {'unavailable': str(error)[:160]}
 
 
+# Like the native hotkey renderer, follow the slot's current command to its
+# primary or secondary key entity. Never export the entire keyboard configuration.
+CONSUMABLE_KEY_NAMES = {}
+
+
+def consumable_key_names():
+    if not CONSUMABLE_KEY_NAMES:
+        import Keys
+        labels = list('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')
+        labels += ['F%d' % n for n in range(1, 13)]
+        labels += ['NUMPAD%d' % n for n in range(10)]
+        for label in labels:
+            code = getattr(Keys, 'KEY_' + label, None)
+            if code is not None:
+                CONSUMABLE_KEY_NAMES[code] = label.lower()
+    return CONSUMABLE_KEY_NAMES
+
+
+def consumable_command(component):
+    view = component.viewData
+    return view.get('cmdName') if isinstance(view, dict) else view.cmdName
+
+
+def bind_consumable_commands(rows):
+    # Only a full battle snapshot needs these. Resolve anew so an in-battle
+    # rebind, cleared key or an exchanged slot is effective on the next frame.
+    if not rows:
+        return
+    cc = constants.UiComponents
+    requested = set()
+    for row in rows:
+        data = row['data']
+        name = data.get('cmd_name')
+        data['command_binding'] = {'state': 'command_name_unavailable'}
+        if isinstance(name, (str, unicode)) and name:
+            requested.add(name)
+    if not requested:
+        return
+    try:
+        commands = {}
+        for entity in entity_collection('commandMappingCommandName'):
+            name = entity[cc.commandMappingCommandName].commandName
+            if name in requested:
+                commands.setdefault(name, []).append(entity)
+        key_by_id = dict((item.id, item) for item in entity_collection('commandMappingKey'))
+        labels = consumable_key_names()
+    except Exception as error:
+        for row in rows:
+            row['data']['command_binding'] = {'state': 'key_table_unavailable', 'detail': str(error)[:128]}
+        return
+    for row in rows:
+        data = row['data']
+        try:
+            group = commands.get(data.get('cmd_name'), [])
+            if len(group) != 1:
+                data['command_binding'] = {'state': 'command_not_unique', 'matches': len(group)}
+                continue
+            entity = group[0]
+            keys = entity[cc.commandKeyList].list
+            result = {'state': 'observed', 'command_id': entity[cc.commandMappingCommand].id, 'keys': []}
+            for index, key_entity_id in enumerate(keys):
+                if index >= 2:
+                    break
+                if key_entity_id in key_by_id:
+                    key = key_by_id[key_entity_id][cc.commandMappingKey]
+                    result['keys'].append(dict(index=index, entity_id=key_entity_id,
+                        code=key.keyId, key=labels.get(key.keyId), mods=key.mods, context=key.context))
+            data['command_binding'] = result
+        except Exception as error:
+            data['command_binding'] = {'state': 'command_unavailable', 'detail': str(error)[:128]}
+
+
 def component_data(entity, name, selected):
     component_id = getattr(constants.UiComponents, name)
     component = entity[component_id]
     result = fields(component, selected)
+    if name == 'battleConsumable':
+        try:
+            result['cmd_name'] = consumable_command(component)
+        except Exception as error:
+            result['cmd_error'] = str(error)[:128]
     if name == 'selfVehicle':
         result['weapon_controller'] = own_weapon_controller(entity)
     if name == 'gun' and result.get('type') in (0, 2):
@@ -793,13 +904,54 @@ def component_data(entity, name, selected):
     return result
 
 
-def structured_components(visible_ids):
+def own_combat_instruction(own_ship):
+    # The native HUD joins rageMode and rageModeState on vehicle.id, not
+    # the minimap/UI entity. These are separate from the consumable slots.
+    vehicle = (own_ship.get('status') or {}).get('vehicle_id')
+    if type(vehicle) not in (int, long) or vehicle <= 0:
+        return None
+    try:
+        cc = constants.UiComponents
+        slots = [e for e in entity_collection('rageMode') if e[cc.rageMode].ownerId == vehicle]
+        if not slots:
+            return None
+        if len(slots) != 1:
+            return {'error': 'ambiguous own combat instruction'}
+        slot = slots[0][cc.rageMode]
+        view = slot.slotData
+        def item(key):
+            return primitive(view.get(key) if isinstance(view, dict) else getattr(view, key, None))
+        result = dict(owner_id=vehicle, slot_entity_id=slots[0].id, name=item('name'),
+                      auto=item('isAutoUsage'), cmd_name='CMD_ACTIVATE_RAGE_MODE')
+        states = [e for e in entity_collection('rageModeState') if e[cc.rageModeState].ownerId == vehicle]
+        if len(states) == 1:
+            state = states[0]
+            result['state_entity_id'] = state.id
+            result['meter'] = fields(state[cc.rageModeState],
+                                      ['ownerId', 'name', 'state', 'currentProgress', 'minProgress'])
+            try:
+                result['countdown'] = fields(state[cc.countDown], ['duration', 'endTime'])
+            except Exception:
+                pass
+        else:
+            result['meter_error'] = 'expected one own state'
+        return result
+    except Exception as error:
+        return {'error': str(error)[:160]}
+
+
+def structured_components(visible_ids, instruction=None):
     result = {'global': {}, 'visible_entities': {}}
     for name, selected in GLOBAL_COMPONENTS.items():
         try:
             entities = entity_collection(name)
             result['global'][name] = [dict(entity_id=e.id, data=component_data(e, name, selected))
                                       for e in entities[:48]]
+            if name == 'battleConsumable':
+                commands = list(result['global'][name])
+                if instruction and instruction.get('cmd_name'):
+                    commands.append({'data': instruction})
+                bind_consumable_commands(commands)
         except Exception as error:
             result['global'][name] = {'error': str(error)[:180]}
     # Only read per-ship state for IDs provided by the visible-ship API or own ship.
@@ -1398,7 +1550,10 @@ def snapshot():
     visible_ids = [s['uiId'] for s in result['visible_ships'] if isinstance(s.get('uiId'), (int, long))]
     if own is not None and own.uiId not in visible_ids:
         visible_ids.append(own.uiId)
-    result['components'] = structured_components(visible_ids)
+    instruction = own_combat_instruction(result.get('own_ship') or {}) if active_battle else None
+    if instruction is not None:
+        result['own_ship']['combat_instruction'] = instruction
+    result['components'] = structured_components(visible_ids, instruction)
     if PROJECTION_ENABLED[0] and result['battle_started']:
         result['point_projection'] = (LAST_PROJECTION_RESULT[0] or {'state': 'fast_projection_pending'}) if FAST_PROJECTION_ENABLED[0] else projection_snapshot()
     try:

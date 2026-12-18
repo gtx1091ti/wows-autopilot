@@ -65,7 +65,10 @@ class PlanMarkupTests(TestCase):
     def test_live_preference_isolation(self):
         events = bindings(self.modal, 'action')
         writes = [a for a in events if a.startswith("'apSave';") and "'gtxap_plan_" in a]
-        self.assertEqual(len(writes), 10)
+        self.assertEqual(len(writes), 18)
+        for mode in (1,2):
+            for slot in (1,2,3,4,5,6,7):
+                self.assertTrue(any(f'gtxap_plan_c{mode}{slot}' in a for a in writes))
         self.assertTrue(all("'gtxap_plan_" in a and "'setUserPref'" in a for a in writes))
         self.assertFalse(any("'gtxap_" in a and a.startswith("'pv") for a in events))
         self.assertEqual(len([w for w in events if "'gtxap_run'" in w]), 1)
@@ -77,7 +80,7 @@ class PlanMarkupTests(TestCase):
 
     def test_two_independent_native_drag_surfaces(self):
         row = self.parts['AutoTaskPlanRow']
-        self.assertEqual(sum('AutoTaskPlanFace' in v for v in bindings(row,'instance')),3)
+        self.assertEqual(sum('AutoTaskPlanFace' in v for v in bindings(row,'instance')),7)
         for block, group in [(row, 'apPlanMode'), (self.parts['AutoTaskPlanCard'],'apPlanFleet')]:
             drag, = bindings(block, 'draggable')
             self.assertIn(group, drag)
@@ -106,7 +109,7 @@ class PlanMarkupTests(TestCase):
             self.assertTrue(bindings(part,'controller'))
         self.assertGreaterEqual(sum('startHide' in x for x in bindings(self.modal,'appear')), 3)
         self.assertTrue(any('pvSheet' in x and 'height' in x for x in bindings(self.modal,'transition')))
-        self.assertTrue(any('pvRank' in x and 'left: 232' in x for x in bindings(self.modal,'transition')))
+        self.assertTrue(any('pvSeat' in x and 'left: 232' in x for x in bindings(self.modal,'transition')))
         self.assertTrue(any('pvRow1' in x and 'top: 84' in x for x in bindings(self.modal,'transition')))
 
     @unittest.skipUnless(shutil.which('node'), 'node is needed to evaluate the generated bindings')

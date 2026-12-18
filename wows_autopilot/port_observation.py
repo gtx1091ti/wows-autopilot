@@ -1,6 +1,7 @@
 """Read-only interpretation of the PortObserver snapshot. Never authorizes input."""
 from math import isfinite
 from .ship_identity import supported_ship
+from .duty_plan import ASYM, MODE_LABELS, dock_matches
 
 
 def _number(value):
@@ -82,7 +83,7 @@ def disconnect_since(snapshot, seq):
     return False
 
 
-def inspect_port(snapshot, *, session, now, build):
+def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
     """Classify one heartbeat. Older change timestamps are normal in a static port."""
     info = {'phase': 'unknown', 'inputs_allowed': False}
     def outcome(phase, reason):
@@ -142,6 +143,7 @@ def inspect_port(snapshot, *, session, now, build):
     denials = mode.get('denials')
     reasons = denials.get('count') if isinstance(denials, dict) else None
     info.update(ship_id=ship.get('currentShipId'), mode_id=mode.get('battleTypeGameParamId'),
+                mode_type=mode.get('type'),
                 top=top, denial_count=reasons, change_seq=last['seq'])
     if 'active_ship' in fields:
         info['active_ship']=fields['active_ship']
@@ -193,7 +195,8 @@ def inspect_port(snapshot, *, session, now, build):
                     and _one(fields,'webBrowserGlobalState').get('browserHasControl') is not False)):
             return outcome('review','unconfirmed_window')
         return outcome('daily_rewards','rewards_cover_port')
-    if not supported_ship(info['ship_id']) or info['mode_id'] != 4266503088 or mode.get('type') != 'EventBattle':
+    allowed = MODE_LABELS if duty_mode is None else (duty_mode,)
+    if not supported_ship(info['ship_id']) or not any(dock_matches(info['mode_type'],info['mode_id'],m) for m in allowed):
         return outcome('other_selection', 'unmatched_observed_pair')
     if type(reasons) is not int or reasons < 0 or type(mode.get('status')) is not int:
         return outcome('unknown', 'availability_unreadable')
@@ -214,7 +217,7 @@ def inspect_port(snapshot, *, session, now, build):
 
 def inspect_continuation(snapshot, *, session, now, build):
     """Observe end screens without assuming that a control is visible or enabled."""
-    row=inspect_port(snapshot,session=session,now=now,build=build)
+    row=inspect_port(snapshot,session=session,now=now,build=build,duty_mode=None)
     view=dict(inputs_allowed=False, phase='unknown')
     if row['phase']=='unknown' and row['reason']!='no_unique_selection':
         return view
@@ -294,7 +297,7 @@ class PortReturnReceipt:
     change, then a second distinct heartbeat for the same port state.
     """
     def __init__(self, snapshot, *, session, issued_at, build, origin='daily_rewards', require_routes=False):
-        before=inspect_port(snapshot, session=session, now=issued_at, build=build)
+        before=inspect_port(snapshot, session=session, now=issued_at, build=build,duty_mode=None)
         if origin not in ('daily_rewards','results') or before['phase']!=origin or 'active_ship' not in before:
             raise ValueError('confirmed port screen and two matching ship sources required')
         if origin=='results' and not verified_routes(snapshot,port=False):
@@ -317,7 +320,7 @@ class PortReturnReceipt:
         if not _number(now) or now<self.issued_at or now-self.issued_at>10:
             self.result='expired'
             return self.result
-        row=inspect_port(snapshot,session=self.session,now=now,build=self.build)
+        row=inspect_port(snapshot,session=self.session,now=now,build=self.build,duty_mode=None)
         if row['phase']=='unknown':
             if row['reason']=='session_mismatch':
                 self.result='session_changed'
@@ -333,7 +336,7 @@ class PortReturnReceipt:
             return self.result
         if (self.origin=='daily_rewards' and self.before['top']=='ModalWindowDailyRewardsSplashScreen'
                 and row.get('top')=='ModalWindowAlmanacs' and row['phase']=='daily_rewards'
-                and row.get('active_ship')==self.before['active_ship'] and row.get('mode_id')==self.before['mode_id']
+                and row.get('active_ship')==self.before['active_ship'] and row.get('mode_id')==self.before['mode_id'] and row.get('mode_type')==self.before.get('mode_type')
                 and row['change_seq']>self.before['seq'] and snapshot['changes'][-1]['at']>=self.issued_at
                 and (verified_routes(snapshot,port=True) or verified_routes(snapshot,port=False))):
             self.result='reward_page_changed'
@@ -342,7 +345,7 @@ class PortReturnReceipt:
                           and row['phase'] in ('other_selection','port_candidate','review')
                           and row['reason'] in ('unmatched_observed_pair','matches_observed_port_requires_independent_confirmation','availability_differs')
                           and row.get('ship_id')==self.before.get('ship_id')==row.get('active_ship')
-                          and row.get('mode_id')==self.before.get('mode_id'))
+                          and row.get('mode_id')==self.before.get('mode_id') and row.get('mode_type')==self.before.get('mode_type'))
         if (self.origin=='daily_rewards' and row['phase']=='port_candidate' and not dock_after_daily):
             self.result='context_changed'
             return self.result

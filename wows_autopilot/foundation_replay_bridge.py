@@ -8,6 +8,7 @@ from collections import deque
 from pathlib import Path
 from .world_state import component_rows
 from .torpedo_hud import torpedo_ui_snapshot
+from .combat_instruction import observe_meter
 from .surface_ship_facts import load_surface_catalog,surface_weapon_summary
 
 
@@ -284,12 +285,21 @@ class FoundationReplayBridge:
         self.ally_history={k:v for k,v in ally_history.items() if clock-v[-1][0]<5}
         self.previous_map_clock=clock
         guns={g['index']:g for g in component_rows(frame,'gun') if g.get('type')==0 and type(g.get('index')) is int}
-        if set(guns)!={0,1,2,3}:raise ValueError('four recorded main gun observations required')
-        # Static model order is HP3,HP4,HP2,HP1; UI order is fore->aft.
-        # This correspondence and gun.yaw world-angle semantics remain an
-        # offline interpretation, never promoted to verified live binding.
-        indices=(2,3,1,0);bank=[]
-        for m,index in zip(self.model['mounts'],indices):
+        from .fleet_weapons import battery
+        from .ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF
+        reviewed=battery(own.parameter_id)['main']
+        expected=set(range(len(reviewed)))
+        if set(guns)!=expected:raise ValueError('complete own main gun observations required')
+        # The legacy board stores HP3,HP4,HP2,HP1; extracted fleet
+        # batteries use the HUD fore-to-aft order and are matched by position.
+        indices=(2,3,1,0) if own.parameter_id in (SCHLIEFFEN,VON_ZUCKERHOFF) else range(len(reviewed))
+        bank=[]
+        for index in indices:
+            m=reviewed[index]
+            if ('x' in guns[index] and 'y' in guns[index] and
+                    any(abs(a-b)>.001 for a,b in zip((guns[index]['x'],guns[index]['y']),m['position']))):
+                raise ValueError('main mount does not match own HUD slot')
+            delay=m['reload']
             g=guns[index];raw=g.get('yaw')
             if not isinstance(raw,(int,float)):raise ValueError('recorded gun yaw unavailable')
             yaw=signed(math.degrees(raw)-motion.heading_deg-m['base']);self.bank_audit['samples']+=1
@@ -297,11 +307,21 @@ class FoundationReplayBridge:
             state=g.get('state');old=self.reloads.get(index)
             if state==1:ready=clock
             elif state==3:
-                ready=old['ready'] if old and old['state']==3 else clock+27
+                ready=old['ready'] if old and old['state']==3 else clock+delay
                 ready=max(ready,clock+.5)
-            else:ready=clock+27
+            else:ready=clock+delay
+            # When supplied, use the actual UI timer of this gun, including
+            # a changed reload duration. A timer never marks an unready gun ready.
+            countdown=g.get('reload_progress') or {}
+            progress=countdown.get('progress') or {}
+            high,value=progress.get('max'),progress.get('value')
+            if (countdown.get('binding')=='same_main_gun_ui_entity' and countdown.get('gun_id')==index<<8
+                    and countdown.get('state')=='candidate_observation' and progress.get('min')==0
+                    and type(high) in (float,int) and type(value) in (float,int) and 0<=value<=high and 0<high<=120):
+                delay=high
+                if state==3:ready=clock+max(.01,high-value)
             self.reloads[index]={'state':state,'ready':ready}
-            bank.append({'yaw':yaw,'readyAt':ready,'available':state in (1,3),'reloadSeconds':27})
+            bank.append({'yaw':yaw,'readyAt':ready,'available':state in (1,3),'reloadSeconds':delay})
         seed=None
         # Old snapshots may contain a rounded on-axis track that the planner
         # cannot accept. Forget that advisory intent, keeping real observations.
@@ -338,6 +358,7 @@ class FoundationReplayBridge:
                 range_provenance['roles'][name]=role
             main_range=self._last_weapon_ranges.get('main',16.)
             secondary_range=self._last_weapon_ranges.get('secondary',12.5)
+        meter=observe_meter(frame)
         packet={'schema':1,'build':'13699633','ownParameterId':own.parameter_id,'units':'km_degrees_knots_game_seconds',
             'battleId':context,'sequence':world.sequence,'gameClock':clock,
             'map':{'frame':'centered_east_north_km','calibrationId':world.map_name+f'/{width}/{height}','widthKm':width,'heightKm':height},
@@ -347,9 +368,10 @@ class FoundationReplayBridge:
                 'enginePreviousGear':motion.engine_previous_gear,'courseSlip':motion.course_slip_deg,
                 'turnDrag':motion.turn_drag_fraction,'cruising':motion.engine_cruising},
             'healthFraction':own.hp/own.max_hp,'mainRangeKm':main_range,'secondaryRangeKm':secondary_range,
-            'ownWeaponRanges':range_provenance,
+            'ownWeaponRanges':range_provenance,'combatInstruction':meter,
             'mainAmmo':frame.get('own_ship',{}).get('fire_control',{}).get('ammo_parameters',{}).get('main',{}).get('ammoType','unknown'),
             'bank':bank,'bankObservedAt':clock,
+            'mainAmmoId':((frame['own_ship'].get('fire_control') or {}).get('selected_ammo_ids') or {}).get('main'),
             'applied':{'gear':current.telegraph,'rudder':current.rudder},'visibleEnemies':enemies,'visibleAllies':allies,'confirmedRemovedIds':retired,
             'commitment':self.commitment,'navigationObjective':{'x':objective[0]-width/2,'n':objective[1]-height/2},
             'navigationClearanceKnown':False,'mountBindingVerified':False,'modelScopeValidated':False}
@@ -377,7 +399,8 @@ class FoundationReplayBridge:
         packet['torpedoAmmoId']=selected_ammo.get('torpedoes')
         # Hull posture for a torpedo engagement changes navigation; only a runtime that may also
         # release torpedoes (training scope 'torpedo_trial') enables it.
-        packet['torpedoPostureAuthorized']=bool(getattr(self,'torpedo_posture_authorized',False))
+        packet['torpedoPostureAuthorized']=bool(getattr(self,'torpedo_posture_authorized',False)
+                                                     and battery(own.parameter_id)['torpedo'])
         nearby=[]
         close_battleships=[]
         for e in enemies:
@@ -401,6 +424,7 @@ class FoundationReplayBridge:
                         packet['torpedoAmmoId'],packet.get('torpedoViewTarget')) if close_battleships else None
         signature=(tuple(sorted(e['id'] for e in enemies)),tuple(sorted(retired)),tuple(sorted(nearby)),
             motion.obstructed,physical_contact,torpedo_status,
+            (meter['active'],meter['ready']) if meter else None,
             main_range,secondary_range,range_provenance['mainKnown'] if range_provenance else None,
             range_provenance['secondaryKnown'] if range_provenance else None)
         refreshed=self.cached is None or clock-self.last_call>=self.interval or signature!=self.signature or bool(

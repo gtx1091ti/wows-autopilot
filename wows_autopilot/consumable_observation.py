@@ -7,19 +7,21 @@ from copy import deepcopy
 from functools import lru_cache
 import json
 from math import hypot
-from .ship_identity import supported_ship
+from .ship_identity import supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF, LATOUCHE_TREVILLE
+from .consumable_keys import observed_control, command_peers, INSTRUCTION_COMMAND
+from .combat_instruction import INSTRUCTION, spec, observe_meter, secondary_window
 from pathlib import Path
 
 from .world_state import component_rows, number
 
 
 CONSUMABLE_BINDINGS = {
-    'damage_control': {'key':'r','icon':'PCY009_CrashCrewPremium',
-        'ident':'consumable_PCY009_CrashCrew_Limited_Premium','id':4284653488,'index':0,'type':0},
-    'repair': {'key':'t','icon':'PCY010_RegenCrewPremium',
-        'ident':'consumable_PCY010_RegenCrewPremium','id':4283604912,'index':1,'type':8},
-    'hydro': {'key':'y','icon':'PCY016_SonarSearchPremium',
-        'ident':'consumable_PCY016_SonarSearchPremium','id':4277313456,'index':2,'type':10},
+    'damage_control': {'icon':'PCY009_CrashCrewPremium','id':4284653488,'type':0},
+    'repair': {'icon':'PCY010_RegenCrewPremium','id':4283604912,'type':8},
+    'hydro': {'icon':'PCY016_SonarSearchPremium','id':4277313456,'type':10},
+    INSTRUCTION: {'icon':INSTRUCTION,'command':INSTRUCTION_COMMAND},
+    'engine_boost': {'icon':'PCY015_SpeedBoosterPremium','id':4278362032,'type':3},
+    'auxiliary_boost': {'icon':'PCY087_AuxiliaryTorpedoArmamentBooster','id':4202864560},
 }
 VALID_STATE = 'decoded_consumable_observation'
 _BATTLE_IDENTITY_FIELDS = ('battleType','battleTypeGameParamsId','mapName','scenario','isReplayPlaying')
@@ -89,6 +91,20 @@ def consumable_trigger(world, frame, name):
             reason='recoverable pool sufficient or low-health emergency' if triggered else 'recoverable_pool_below_policy_threshold',
             evidence={'recoverable_health': pool, 'threshold': threshold, 'per_usage': per_use,
                       'low_health_emergency': emergency})
+    if name in (INSTRUCTION,'auxiliary_boost'):
+        meter=observe_meter(frame) if name==INSTRUCTION else None
+        if name==INSTRUCTION and (not meter or not meter['ready']):
+            return dict(result,reason='instruction_not_charged')
+        window=secondary_window(world,frame,extend=name==INSTRUCTION)
+        return dict(result,triggered=bool(window['contacts']),reason=window['reason'],
+                    evidence=window,policy='secondary_arc_range_and_terrain')
+    if name=='engine_boost':
+        # Leave the choice of direction and speed to the helm planner. Avoid
+        # boosting a braking approach or held position.
+        ahead=(getattr(world,'telegraph',None)==4 and number(world.speed_knots)
+               and world.speed_knots>=2 and not getattr(world,'jammed_axes',()))
+        return dict(result,triggered=ahead,reason='full_ahead' if ahead else 'not_making_full_ahead',
+                    evidence=dict(telegraph=world.telegraph,speed=world.speed_knots),policy='sustained_advance')
     if name != 'hydro':
         raise ValueError('known consumable trigger required')
     own_native = getattr(own, 'native_xz', None)
@@ -132,10 +148,25 @@ def _normalized_asymmetric_binding(serialized):
     return expected
 
 
+def consumable_identity(name, parameter_id):
+    expected=CONSUMABLE_BINDINGS[name]
+    if name==INSTRUCTION:
+        config=spec(parameter_id)
+        return dict(expected,ident=config['rageModeName'] if config else None,unlimited=True)
+    limited=name=='damage_control' and parameter_id in (SCHLIEFFEN,VON_ZUCKERHOFF)
+    return dict(expected, ident='consumable_PCY009_CrashCrew_Limited_Premium' if limited
+                else 'consumable_'+expected['icon'], unlimited=name=='damage_control' and not limited)
+
+
+def bounded_charges(cap, binding):
+    if binding.get('unlimited') is True and binding.get('charges')==-1:
+        return cap
+    return min(cap,binding['charges'])
+
+
 def decode_consumable_observation(world, frame, now_game, name, *, battle_binding=None):
     if name not in CONSUMABLE_BINDINGS:
         raise ValueError('known consumable name required')
-    expected=CONSUMABLE_BINDINGS[name]
     def unavailable(reason):
         return {'state':'consumable_observation_unavailable','name':name,'reason':reason,
                 'ready':False,'triggered':False,'eligible':False,'effect_verified':False}
@@ -176,19 +207,66 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
     ui_rows=frame.get('components',{}).get('global',{}).get('battleConsumable')
     if not isinstance(raw_rows,list) or not isinstance(ui_rows,list):
         return unavailable('consumable_sources_missing')
+    expected=consumable_identity(name,own['parameter_binding']['parameter_id'])
+    parameter=own['parameter_binding']['parameter_id']
+    peers=command_peers(frame)
+    if name==INSTRUCTION:
+        if not spec(parameter) or not own.get(INSTRUCTION):
+            return unavailable('consumable_not_equipped')
+        meter=observe_meter(frame)
+        if (meter is None or info[0].get('isReplayPlaying') is not False or
+                getattr(typed[0],'parameter_id',None)!=parameter or not raw_rows or not ui_rows):
+            return unavailable('own_instruction_slot_or_meter_mismatch')
+        control,reason=observed_control(own[INSTRUCTION],peers,instruction=True)
+        key=control['key'] if control else None
+        trigger=consumable_trigger(world,frame,name)
+        # -1 means repeatable. A new activation requires a fresh, fully
+        # charged meter after the previous ACTIVE edge. It is not a slot count.
+        binding=dict(schema=2,index=None,key=key,control=control,build='13699633',ship_parameter_id=parameter,
+            capture_id=(frame.get('probe_sampling',{}).get('capture_limits') or {}).get('id'),
+            context=[world.source_session,world.battle_serial],own_id=world.own_id,
+            battle_identity={k:info[0].get(k) for k in _BATTLE_IDENTITY_FIELDS},battle_binding=deepcopy(formal),
+            source_frame=world.sequence,observed_at=world.game_clock,name=name,ui_entity_id=meter['slot_id'],
+            meter_id=meter['meter_id'],vehicle=meter['vehicle'],progress=meter['progress'],
+            charges=-1,state=meter['state'],**expected)
+        return dict(state=VALID_STATE,name=name,key=key,binding=binding,key_unavailable_reason=reason,
+            ready=meter['ready'],triggered=trigger['triggered'],eligible=meter['ready'] and trigger['triggered'],
+            trigger_reason=trigger['reason'],trigger_evidence=trigger['evidence'],trigger_policy=trigger['policy'],
+            current_state=meter['state'],charges=-1,is_locked=not meter['ready'],work_time_left=None,
+            effect_verified=False,input_sent=False)
+    if name in ('engine_boost','auxiliary_boost'):
+        if parameter!=LATOUCHE_TREVILLE:
+            return unavailable('consumable_not_equipped')
+        if info[0].get('isReplayPlaying') is not False or getattr(typed[0],'parameter_id',None)!=parameter:
+            return unavailable('live_booster_owner_unavailable')
     api=[c for c in raw_rows if isinstance(c,dict) and c.get('icon')==expected['icon']]
     matches=[r for r in ui_rows if isinstance(r,dict) and isinstance(r.get('data'),dict) and
-             (r['data'].get('ident')==expected['ident'] or r['data'].get('id')==expected['id'] or r['data'].get('index')==expected['index'])]
+             (r['data'].get('ident')==expected['ident'] or r['data'].get('id')==expected['id'])]
+    if not api and not matches and raw_rows and ui_rows:
+        return unavailable('consumable_not_equipped')
     if len(api)!=1 or len(matches)!=1:
         return unavailable('consumable_icon_or_slot_ambiguous')
     api=api[0];row=matches[0];ui=row['data']
-    if (type(row.get('entity_id')) is not int or
-            any(ui.get(k)!=expected[k] for k in ('ident','id','index','type')) or
+    index=ui.get('index')
+    if name=='auxiliary_boost':
+        # The optional alternative to sonar. Require the exact build ID, icon,
+        # ident and a single stable native enum. Never infer this from a slot.
+        if (type(ui.get('type')) is not int or not 0<ui['type']<256 or
+                any(p.get('type')==ui['type'] and p is not ui for p in peers) or
+                any(isinstance(c,dict) and c.get('icon')==CONSUMABLE_BINDINGS['hydro']['icon'] for c in raw_rows)):
+            return unavailable('auxiliary_booster_slot_mismatch')
+        expected=dict(expected,type=ui['type'])
+    if (type(row.get('entity_id')) is not int or type(index) is not int or index not in range(6) or
+            sum(p.get('index')==index and p.get('ownerSquadronId')==-1 for p in peers)!=1 or
+            any(type(ui.get(k)) is not type(expected[k]) or ui[k]!=expected[k] for k in ('ident','id','type')) or
             ui.get('ownerSquadronId')!=-1 or ui.get('selectedActivationMode')!=1 or
             type(ui.get('isLocked')) is not bool):
         return unavailable('consumable_ui_binding_or_manual_mode_mismatch')
     state,charges=api.get('currentState'),api.get('num')
-    if (type(state) is not int or state not in range(8) or type(charges) is not int or charges<0 or
+    if type(charges) is float and charges==float('inf') and expected['unlimited']:
+        charges=-1  # archived frames captured before finite JSON normalization
+    if (type(state) is not int or state not in range(8) or type(charges) is not int or
+            (charges<0 and not (charges==-1 and expected['unlimited'])) or
             type(ui.get('state')) is not int or ui['state']!=state or
             type(ui.get('currentCharge')) is not int or ui['currentCharge']!=charges):
         return unavailable('consumable_api_ui_state_or_charge_disagreement')
@@ -200,15 +278,17 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
         if not number(recoverable) or recoverable<0 or not number(per_use) or per_use<=0:
             return unavailable('repair_pool_or_per_use_amount_unavailable')
     trigger=consumable_trigger(world,frame,name)
-    ready=state==0 and charges>0 and ui['isLocked'] is False
-    binding={'schema':1,'build':'13699633','ship_parameter_id':own['parameter_binding']['parameter_id'],
+    control,reason=observed_control(ui,peers)
+    key=control['key'] if control else None
+    ready=state==0 and (charges>0 or charges==-1) and ui['isLocked'] is False
+    binding={'schema':2,'index':index,'key':key,'control':control,'build':'13699633','ship_parameter_id':own['parameter_binding']['parameter_id'],
         'capture_id':(frame.get('probe_sampling',{}).get('capture_limits') or {}).get('id'),
         'context':[world.source_session,world.battle_serial],'own_id':world.own_id,
         'battle_identity':{key:info[0].get(key) for key in _BATTLE_IDENTITY_FIELDS},
         'battle_binding':deepcopy(formal),
         'source_frame':world.sequence,'observed_at':world.game_clock,'name':name,
         **expected,'ui_entity_id':row['entity_id'],'charges':charges,'state':state}
-    return {'state':VALID_STATE,'name':name,'key':expected['key'],'binding':binding,
+    return {'state':VALID_STATE,'name':name,'key':key,'binding':binding,'key_unavailable_reason':reason,
         'ready':ready,'triggered':trigger['triggered'],'eligible':ready and trigger['triggered'],
         'trigger_reason':trigger['reason'],'trigger_evidence':trigger['evidence'],'trigger_policy':trigger['policy'],
         'current_state':state,'charges':charges,'is_locked':ui['isLocked'],
@@ -224,7 +304,7 @@ def acknowledge_consumable(binding, world, frame, now_game, *, battle_binding=No
         return dict(result,reason=after['reason'])
     current=after['binding']
     stable=('schema','build','ship_parameter_id','capture_id','context','own_id','name','key','icon','ident','id','index','type','ui_entity_id',
-            'battle_identity','battle_binding')
+            'battle_identity','battle_binding','control','unlimited','meter_id','vehicle','command')
     if any(current.get(k)!=binding.get(k) for k in stable):
         return dict(result,reason='consumable_ack_binding_changed')
     inserted=binding.get('input_game_clock')
@@ -232,6 +312,8 @@ def acknowledge_consumable(binding, world, frame, now_game, *, battle_binding=No
             world.game_clock<=inserted or current['charges']>binding['charges']):
         return dict(result,reason='consumable_ack_not_new_post_input_observation')
     changed=(current['state']==3 or current['charges']<binding['charges'])
+    if binding['name']==INSTRUCTION:
+        changed=(binding.get('state')==2 and binding.get('progress')==100 and current['state']==3)
     return dict(result,confirmed=changed,reason='new_active_or_charge_edge' if changed else 'awaiting_state_edge',
                 source_frame=world.sequence,observed_at=world.game_clock,state_after=current['state'],
                 charges_before=binding['charges'],charges_after=current['charges'],

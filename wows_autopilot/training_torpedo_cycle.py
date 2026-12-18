@@ -52,7 +52,14 @@ def posture_allows(frame, review):
         index = path['index']
         if (relative>0) != (index in (1,3)):
             continue
-        near, far = (21,151) if index in (0,1) else (27,148)
+        from .ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF,supported_ship
+        from .fleet_weapons import battery,own_id
+        ship=own_id(frame)
+        if ship in (None,SCHLIEFFEN,VON_ZUCKERHOFF):
+            near, far = (21,151) if index in (0,1) else (27,148)
+        else:
+            if not supported_ship(ship) or not 0<=index<len(battery(ship)['torpedo']):continue
+            near, far=battery(ship)['torpedo'][index]['arc']
         if near < abs(relative) < far:
             return True
     return False
@@ -242,25 +249,27 @@ def solve_intercept(track, origin, delay):
     ``delay`` is the time since the target observation the plan was made from. Without a path
     (older plans) the plan's own intercept point is used.
     """
+    velocity=track.get('projectileSpeedKmS',TORPEDO_KM_PER_GAME_S)
+    if type(velocity) not in (int,float) or not .02<=velocity<=.5:return None
     samples = track.get('path')
     if isinstance(samples, list) and len(samples) >= 2:
         previous = None
         for step in range(1, 241):
             t = step*.5
             x, n = _path_point(samples, delay+t)
-            gap = hypot(x-origin[0], n-origin[1])-t*TORPEDO_KM_PER_GAME_S
+            gap = hypot(x-origin[0], n-origin[1])-t*velocity
             if gap <= 0:
                 t0 = t-.5
                 seconds = t if previous is None else t0+.5*previous/(previous-gap)
                 x, n = _path_point(samples, delay+seconds)
-                return degrees(atan2(x-origin[0], n-origin[1])) % 360, seconds, seconds*TORPEDO_KM_PER_GAME_S
+                return degrees(atan2(x-origin[0], n-origin[1])) % 360, seconds, seconds*velocity
             previous = gap
         return None
     point = track.get('point') or {}
     if not all(type(point.get(k)) in (int, float) for k in ('x', 'n')):
         return None
     distance = hypot(point['x']-origin[0], point['n']-origin[1])
-    return degrees(atan2(point['x']-origin[0], point['n']-origin[1])) % 360, distance/TORPEDO_KM_PER_GAME_S, distance
+    return degrees(atan2(point['x']-origin[0], point['n']-origin[1])) % 360, distance/velocity, distance
 
 
 def hit_tolerance_deg(length_m, range_km, target_heading, bearing):

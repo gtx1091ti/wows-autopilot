@@ -39,7 +39,8 @@ def decode_main_reload(frame, ui_schema, now_game, *, unit_validation=None, form
             'remaining_ui_units':remaining,'state':gun['state_name'],'entity_id':entity}
     proof=unit_validation or {}
     parameter=(frame.get('own_ship',{}).get('parameter_binding') or {}).get('parameter_id')
-    verified=(type(parameter) is int and parameter>0 and proof.get('live_verified') is True and proof.get('build')==ui['build'] and
+    from .ship_identity import profile_matches
+    verified=(profile_matches(parameter,proof.get('own_parameter_id'),ui['build']) and type(parameter) is int and parameter>0 and proof.get('live_verified') is True and proof.get('build')==ui['build'] and
         reviewed_ui_ship(frame,proof.get('own_parameter_id'),ui['build'],formal_ui) and isinstance(proof.get('evidence_path'),str) and
         bool(proof['evidence_path']) and number(proof.get('seconds_per_unit')) and proof['seconds_per_unit']>0 and
         proof.get('semantics')=='same_main_gun_progress_max_minus_value')

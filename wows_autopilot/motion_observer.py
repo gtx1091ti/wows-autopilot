@@ -115,6 +115,7 @@ class MotionObserver:
 
     def __init__(self,parameters,width,height,*,allow_moving_start=False,dynamics=None):
         self.parameters=parameters;self.width=width;self.height=height
+        self.fleet_models=None
         if dynamics is not None and dynamics.parameters!=parameters:raise ValueError('observer/model parameters differ')
         self.dynamics=dynamics
         self.allow_moving_start=allow_moving_start
@@ -145,6 +146,20 @@ class MotionObserver:
         return replace(sample,state=replace(state,heading_deg=(own.heading_degrees+turn)%360),marker_step_deg=turn)
 
     def update(self,world):
+        if self.fleet_models is not None:
+            current=self.fleet_models.for_world(world)[0]
+            if current is not self.dynamics:
+                if self.previous:
+                    t,state,controls=self.previous
+                    prior=self.parameters.propulsion
+                    following=current.parameters.propulsion
+                    field='power_forward' if state.engine_power>=0 else 'power_reverse'
+                    fraction=state.engine_power/getattr(prior,field)
+                    self.previous=(t,replace(state,engine_power=fraction*getattr(following,field)),controls)
+                self.dynamics=current
+                self.parameters=current.parameters
+                self._power_anchor=None
+                self.power_residual=PowerResidual()
         key=(world.source_session,world.battle_serial,world.map_name)
         if key!=self.context:
             self._marker_anchor=None

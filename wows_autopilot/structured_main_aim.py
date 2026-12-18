@@ -40,6 +40,7 @@ class StructuredMainAim:
             raise ValueError('parameter-bound ship models required')
         self.models = dict(models)
         self.build, self.ammo_id = build, ammo_id
+        self.ammo_type='AP'
         self.visibility = visibility
         self.ui_tolerance = 4.
         if max_engagement_range_km is not None and (not isfinite(max_engagement_range_km) or max_engagement_range_km<=0):
@@ -325,7 +326,7 @@ class StructuredMainAim:
                     pose=self._impact_pose(result,flight_time,final=False)
                     self.selection=select_impact_region(target.kind,pose,model.armor_selector,
                         previous_part=self.selection['selected_part'] if self.selection else None,
-                        coarse_dimensions_only=model.coarse_dimensions_only)
+                        coarse_dimensions_only=model.coarse_dimensions_only,ammo_type=self.ammo_type)
                     self.selection_at = now
                 if self.selection is None or self.selection['selected_part'] is None:
                     return dict(result, state='waiting_for_armor_reference')
@@ -350,7 +351,7 @@ class StructuredMainAim:
         if reselect and preparation.get('aim_selection_mode')=='auto':
             pose=self._impact_pose(preparation,flight_time,final=final)
             selection=select_impact_region(preparation['target_kind'],pose,self.model.armor_selector,
-                previous_part=aim_part,coarse_dimensions_only=self.model.coarse_dimensions_only)
+                previous_part=aim_part,coarse_dimensions_only=self.model.coarse_dimensions_only,ammo_type=self.ammo_type)
             aim_part=selection['selected_part']
             if aim_part is None:return None
             self.selection=selection
@@ -449,7 +450,7 @@ class StructuredMainAim:
                 conditions['game_curve_clear'] = visibility['clear']
         if lead.get('aim_selection_mode')=='auto':
             pose=self._impact_pose(preparation,flight_time,final=True)
-            allowed={p for group in candidate_groups(preparation['target_kind'],pose) for p in group}
+            allowed={p for group in candidate_groups(preparation['target_kind'],pose,self.ammo_type) for p in group}
             conditions['impact_region_consistent']=lead['aim_part'] in allowed
         if self.max_engagement_range_km is not None:
             target=next(s for s in world.ships if s.entity_id==preparation['target_id'])

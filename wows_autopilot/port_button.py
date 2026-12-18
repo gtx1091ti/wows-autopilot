@@ -3,11 +3,11 @@ from .port_observation import chooser_hidden, inspect_port, verified_routes
 from .viewport_contract import ClientRect, validate_stage_client_mapping
 
 
-def header_region(sample,binding,*,now,build):
+def header_region(sample,binding,*,now,build,duty_mode=1):
     """Require both ship sources and the complete, active dock route."""
     if not isinstance(sample,dict):
         return None
-    row=inspect_port(sample,session=sample.get('session'),now=now,build=build)
+    row=inspect_port(sample,session=sample.get('session'),now=now,build=build,duty_mode=duty_mode)
     if (row['phase']!='port_candidate' or 'active_ship' not in row
             or not verified_routes(sample,port=True)):
         return None

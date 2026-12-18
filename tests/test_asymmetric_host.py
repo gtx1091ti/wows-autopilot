@@ -104,6 +104,7 @@ class AsymmetricPlanTests(unittest.TestCase):
         info=f.frame['components']['global']['battleInfo'][0]['data']
         info.update(battleType='observed-asymmetric-type',battleTypeGameParamsId=4266503088,
             scenario='asymm_2point_coop',mapName='IDS_SPACES/15_NE_NORTH',isReplayPlaying=False)
+        f.frame['own_ship']['fire_control']=dict(selected_ammo_ids=dict(main=4171219760))
         staged=prepare.make_stage('asym-plan-fixture',seconds=90,shots=2,secondary=secondary,consumables=consumables)
         staged.update(deployed=True,source_sha256='fixture',staged_fields_sha256='fixture',runtime_source_hashes={})
         f.frame['probe_sampling'].update(capture_limits=copy.deepcopy(staged['capture_limits']),capture_elapsed_wall_seconds=10.)
@@ -277,9 +278,15 @@ class AsymmetricPlanTests(unittest.TestCase):
     def test_automatic_entry_points_forward_mode_to_runtime(self):
         plan={'capture_id':'fixture','authorized_fire_modes':['salvo'],'training_seconds':90,
               'max_main_fire_events':2}
-        for flags,enabled in [(['--next-battle','--auto-queue'],True),(['--take-over'],True),
-                              (['--take-over','--no-torpedoes'],False),([],False),(['--torpedoes'],True)]:
-            with self.subTest(flags=flags),ExitStack() as stack:
+        from wows_autopilot.ship_identity import SCHLIEFFEN, LIBERTAD, NAPOLI, NAPOLI_B, LATOUCHE_TREVILLE
+        for pid,flags,enabled in [(SCHLIEFFEN,['--next-battle','--auto-queue'],True),(SCHLIEFFEN,['--take-over'],True),
+                              (SCHLIEFFEN,['--take-over','--no-torpedoes'],False),(SCHLIEFFEN,[],False),
+                              (SCHLIEFFEN,['--torpedoes'],True),(LIBERTAD,['--torpedoes'],False),
+                              (LIBERTAD,['--next-battle','--auto-queue'],False),(LIBERTAD,['--take-over'],False),
+                              (NAPOLI,['--take-over'],True),(NAPOLI_B,['--take-over'],True),
+                              (LATOUCHE_TREVILLE,['--take-over'],True)]:
+            plan['battle_identity']={'own_parameter_id':pid}
+            with self.subTest(flags=flags,ship=pid),ExitStack() as stack:
                 stack.enter_context(redirect_stdout(io.StringIO()))
                 stack.enter_context(patch.object(prepare,'stage',return_value=dict(plan,probe_activation='next')))
                 stack.enter_context(patch.object(prepare,'await_binding',return_value={'plan':'fixture'}))
@@ -315,6 +322,12 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
         info.update(battleType='observed-asymmetric-type',battleTypeGameParamsId=4266503088,
             scenario='asymm_2point_coop',mapName='IDS_SPACES/15_NE_NORTH',isReplayPlaying=False)
         binding=contract.observed_battle_binding(frame)
+        # This lifecycle test uses a synthetic paused HUD, not a loadout capture.
+        from wows_autopilot.fleet_motion import bind_motion_profile
+        f.plan['motion_loadout']=bind_motion_profile(dict(game_version='13699633',own_ship=dict(
+            parameter_binding={'parameter_id':4074714928},loadout=dict(
+              modernizations=[{'iconPath':'url:../modernization_icons/icon_modernization_PCM024_Engine_Mod_II.png'}],
+              signals=[],commander_skills=[]))))
         f.plan.update(stage='battle_bound',deployed=True,director_asymmetric_authorized=True,battle_binding=binding,
             initial_weapon_range_observation={'main_range_km':19.806},
             battle_identity=dict(session=f.context[0],battle_serial=f.context[1],own_entity_id=frame['own_ship']['uiId'],
@@ -355,6 +368,9 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
         provider=NS(close=lambda:order.append('provider_close'))
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source=root/'probe';source.mkdir()
+            for rel in ('assets/fleet/motion.json','assets/ui/13699633/schlieffen-reload-seconds.json','output/live-motion-profile.json','output/controlled-motion-candidate-v9.json'):
+                (root/rel).parent.mkdir(parents=True,exist_ok=True)
+                (root/rel).write_bytes((Path(__file__).resolve().parents[1]/rel).read_bytes())
             def read(path):
                 name=Path(path).name
                 if name=='asymmetric-battle-live-plan.json':return f.plan

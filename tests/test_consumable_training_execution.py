@@ -34,6 +34,13 @@ class ConsumableTrainingExecutionTests(unittest.TestCase):
 
     def fixture(self, *, limits=None):
         frame=copy.deepcopy(self.saved[534]);frame.update(sequence=1,game_clock=100.)
+        # Historical recordings predate the command table. Only the mock input
+        # fixture supplies simulated command observations. Never infer live keys.
+        for row in frame['components']['global']['battleConsumable']:
+            index=row['data']['index']
+            row['data'].update(cmd_name='CMD_CONSUMABLE_%d'%index, command_binding=dict(
+                state='observed',command_id=100+index,keys=[dict(index=0,code=19+index,
+                    key='rtyui'[index],context='watercraft',mods=0,entity_id=600+index)]))
         frame['probe_sampling']={'capture_limits':{'id':'consumable-test','purpose':'moving_aim_lab'}}
         frame['components']['global']['battleInfo'][0]['data']['scenario']='ST_Test'
         world=self.world(frame);clock=Clock();clock.now=50.;backend=FakeBackend()

@@ -59,6 +59,9 @@ class IslandWorker(FoundationWorker):
         for p in (ROOT/'wows_autopilot').glob('*.js'):
             if p.name!='battle_director.js':shutil.copyfile(p,engine/p.name)
         shutil.copyfile(baseline,engine/'battle_director.js')
+        # Relative imports in the staged JS engine resolve one level up.
+        fleet=folder/'assets/fleet';fleet.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/'assets/fleet/weapons.json',fleet/'weapons.json')
         self.root=ROOT
         self._start([shutil.which('node'),str(ROOT/'tools/island_training_worker.cjs'),str(engine.resolve())]+(['--wp2b'] if candidate_hash else []))
 

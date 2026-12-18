@@ -6,7 +6,8 @@ import time
 from .port_observation import _one, disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes, known_survey
 from .port_button import solo_dock
 from .port_preparation import preparation_step, native_selection
-from .ship_identity import supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF
+from .ship_identity import supported_ship, SHIP_CHOICES, desired_ship
+from .duty_plan import ASYM, MODE_LABELS, dock_matches, step_matches, validate_step
 
 
 WAIT = ('unknown', None)
@@ -17,7 +18,7 @@ class PortPreparationBlocked(RuntimeError):
 
 
 class PortFlow:
-    def __init__(self, source, *, clock=time.time, report=None, prepare=False, native=False):
+    def __init__(self, source, *, clock=time.time, report=None, prepare=False, native=False, duty_step=None):
         self.sent_request = None
         self.path = source.parent/'PortObserver'/'port-observation.json'
         self.task = source.parent/'AutoTask'/'auto-task.json'
@@ -32,6 +33,8 @@ class PortFlow:
         self.survey_request = None
         self.survey_escape = None
         self.native = native
+        self.duty_step = None if duty_step is None else dict(validate_step(duty_step))
+        self.mode = self.duty_step['mode'] if self.duty_step else ASYM
         self.choice = None
         self.native_pending = None
         self.blocked = None
@@ -50,11 +53,11 @@ class PortFlow:
         return None
 
     @classmethod
-    def queue_label(cls,source,state,*,clock=time.time):
+    def queue_label(cls,source,state,*,clock=time.time,duty_step=None):
         """Display only. Do not mutate the continuation or authorization reader."""
         if not state or state.get('in_battle') is not False:return None
         try:
-            flow=cls.installed(source,clock=clock)
+            flow=cls.installed(source,clock=clock,duty_step=duty_step)
             if flow is None:return None
             current=flow.read()
             if not current:return None
@@ -65,7 +68,7 @@ class PortFlow:
             if row['phase']=='offline':return '等待重新连接'
             if row['reason']=='mode_chooser':return '等待关闭模式选择页'
             if row['reason'] in ('preview_route','outside_main_dock'):return '等待返回港口主页'
-            if row['phase']=='other_selection':return '等待选择施里芬或冯·祖克霍夫和非对称战斗'
+            if row['phase']=='other_selection':return '等待选择受支持的舰船和'+MODE_LABELS[flow.mode]
             if row.get('phase')!='transition':return None
             return {'matchmaking_route':'正在匹配','between_routes':'等待页面切换',
                     'awaiting_window_change':'等待页面切换','battle_loading':'正在加载战斗',
@@ -78,7 +81,7 @@ class PortFlow:
             self.report(reason)
         self.last_report = reason
 
-    def read(self, *, terminal=False):
+    def read(self, *, terminal=False, return_only=False):
         # The game publishes by replacing the contents in place. A torn read
         # is an unavailable sample, never permission to fall back to a click.
         try:
@@ -103,13 +106,21 @@ class PortFlow:
             session = sample['session']
             if self.session is not None and session != self.session:
                 raise RuntimeError('port observer session changed')
-            row = inspect_port(sample,session=session,now=now,build=self.build)
+            expected = None if terminal or return_only else self.mode
+            row = inspect_port(sample,session=session,now=now,build=self.build,duty_mode=expected)
             if row['phase']=='unknown' or sample['seq']<self.last_seq:
                 return None
             if self.native:
                 if task.get('prefs_ready') is False:return None
                 choice=task.get('ship_choice',0)
-                if task.get('native_selection')!=1 or type(choice) is not int or choice not in (0,1,2):
+                if self.duty_step:
+                    try:
+                        matches=step_matches(task,self.duty_step)
+                    except ValueError:
+                        matches=False
+                    if not matches:raise PortPreparationBlocked('schedule_changed')
+                    choice=self.duty_step['ship_choice']
+                if task.get('native_selection')!=1 or type(choice) is not int or choice not in range(len(SHIP_CHOICES)):
                     raise RuntimeError('native port module or preference unavailable')
                 if self.choice is None:self.choice=choice
                 if self.choice!=choice:raise RuntimeError('preferred ship changed during preparation')
@@ -124,11 +135,11 @@ class PortFlow:
 
     @staticmethod
     def signature(row):
-        return tuple(row.get(k) for k in ('phase','reason','change_seq','ship_id','active_ship','mode_id','top'))
+        return tuple(row.get(k) for k in ('phase','reason','change_seq','ship_id','active_ship','mode_id','mode_type','top'))
 
     def observe(self, visual, *, return_only=False, idle_close=False, staged_return=False, header=None):
         self.accepted = None
-        current = self.read()
+        current = self.read(return_only=return_only)
         if self.pending:
             status = self.pending.observe(current[0] if current else None,now=self.clock())
             self.report_once('return '+status)
@@ -165,7 +176,7 @@ class PortFlow:
                 raise RuntimeError('port context changed after ship selection')
             if row['reason'] not in ('surveyData','survey_unknown') and (
                     sample['changes'][-1]['seq']<=seq or row.get('ship_id')!=expected
-                    or row.get('active_ship')!=expected or row.get('mode_id')!=4266503088):
+                    or row.get('active_ship')!=expected or not dock_matches(row.get('mode_type'),row.get('mode_id'),self.mode)):
                 self.previous=None
                 self.report_once('waiting for the selected ship and mode')
                 return WAIT
@@ -202,14 +213,14 @@ class PortFlow:
                     raise PortPreparationBlocked('unconfirmed_'+kind)
                 if row['reason'] not in ('surveyData','survey_unknown') and phase!='daily_rewards':
                     if (sample['changes'][-1]['seq']<=seq or
-                            (kind=='native_mode' and row.get('mode_id')!=target) or
+                            (kind=='native_mode' and not dock_matches(row.get('mode_type'),row.get('mode_id'),self.mode)) or
                             (kind=='native_ship' and (row.get('active_ship')!=target or row.get('ship_id')!=target))):
                         self.previous=None
                         return WAIT
                     self.report_once('confirmed '+kind+' '+str(target))
                     self.native_pending=None
                     self.previous=None
-            selection=native_selection(sample,row,self.choice)
+            selection=native_selection(sample,row,self.choice,self.mode)
             if selection and selection[0].startswith('wait_for'):
                 reason=selection[0]
                 self.previous=None
@@ -228,7 +239,7 @@ class PortFlow:
         if self.native and phase in ('port_candidate','other_selection','review') and row['reason'] not in ('surveyData','survey_unknown'):
             if selection is not None:signature+=(selection,)
             elif phase!='port_candidate':return WAIT
-            elif self.choice and row.get('ship_id')!=(None,SCHLIEFFEN,VON_ZUCKERHOFF)[self.choice]:return WAIT
+            elif self.choice and row.get('ship_id')!=desired_ship(self.choice):return WAIT
         if step:
             signature += (sample['changes'][-1]['seq'],step)
         previous = self.previous
@@ -303,11 +314,11 @@ class PortFlow:
         return False
 
     def recheck(self, action):
-        current = self.read()
+        current = self.read(return_only=action[0] in ('port_verified','close_results','close_daily','dismiss_survey','return'))
         if current is None:raise RuntimeError('port state changed before action')
         signature=self.signature(current[1]),current[0].get('battle_serial')
         if self.native and action[0] in ('native_ship','native_mode','queue_header'):
-            selection=native_selection(*current,self.choice)
+            selection=native_selection(*current,self.choice,self.mode)
             if selection:signature+=(selection,)
             if action[0]=='queue_header' and selection is not None:
                 raise RuntimeError('port no longer ready')
@@ -340,7 +351,8 @@ class PortFlow:
         name='ship' if action[0]=='native_ship' else 'mode'
         issued=self.clock()
         req=dict(session=self.owner,serial=sample['battle_serial'],at=issued,
-                 action=name,from_ship=row['ship_id'],from_mode=row['mode_id'])
+                 action=name,from_ship=row['ship_id'],from_mode=row['mode_id'],from_type=row['mode_type'])
+        if self.duty_step:req['step']=self.duty_step
         if name=='ship':req['ship']=action[1]
         self.prepared.add(action[0])
         self.native_pending=action[0],action[1],sample['seq'],sample['battle_serial'],issued

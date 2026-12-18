@@ -5,6 +5,7 @@ from pathlib import PureWindowsPath
 
 from .secondary_state import decode_secondary_state
 from .ship_identity import supported_ship
+from .duty_plan import COOP, COOP_SOURCE, dock_matches, expected_mode, validate_requested_identity
 from .training_profile import SHORT, FULL, ASYMMETRIC, validate_profile_capture
 from .viewport_contract import validate_stage_client_mapping
 
@@ -70,9 +71,13 @@ def classify_hud_readiness(plan,frame,window_binding,now_utc):
         info=info_rows[0]['data']
         if profile==ASYMMETRIC:
             bound=plan.get('battle_binding')
-            if (not isinstance(bound,dict) or bound.get('source')!='local_GameParams_asymmetric_mode_map_scenario' or
-                    bound.get('build')!=plan['build'] or type(bound.get('battleTypeGameParamsId')) is not int or
-                    bound['battleTypeGameParamsId'] not in (4273843120,4266503088) or
+            mode=expected_mode(plan)
+            if (not isinstance(bound,dict) or bound.get('build')!=plan['build'] or
+                    type(bound.get('battleTypeGameParamsId')) is not int or
+                    (mode==COOP and (bound.get('source')!=COOP_SOURCE or
+                                     not dock_matches(bound.get('battleType'),bound['battleTypeGameParamsId'],COOP))) or
+                    (mode!=COOP and (bound.get('source')!='local_GameParams_asymmetric_mode_map_scenario' or
+                                     bound['battleTypeGameParamsId'] not in (4273843120,4266503088))) or
                     bound.get('isReplayPlaying') is not False or not bound.get('mapName') or not bound.get('scenario') or
                     any(key not in info or info[key]!=bound.get(key) or type(info[key]) is not type(bound.get(key)) for key in _BATTLE_FIELDS)):
                 raise ValueError('hud_formal_battle_binding_mismatch')
@@ -80,6 +85,7 @@ def classify_hud_readiness(plan,frame,window_binding,now_utc):
                   info.get('scenario')!='ST_Test' or info.get('isReplayPlaying') is not False):
             raise ValueError('hud_training_map_or_scenario_mismatch')
         own=frame.get('own_ship') or {};own_id=own.get('uiId');parameter=(own.get('parameter_binding') or {}).get('parameter_id')
+        if profile==ASYMMETRIC:validate_requested_identity(plan,parameter,bound)
         health=own.get('health') or {};hp,maximum=health.get('health'),health.get('maxHealth')
         vehicle=(own.get('status') or {}).get('vehicle_id')
         valid_ship=supported_ship(parameter) if profile==ASYMMETRIC else type(parameter) is int and parameter==4074714928

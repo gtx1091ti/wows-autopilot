@@ -72,6 +72,7 @@ class Battlefield:
     jammed_axes: frozenset = frozenset()
     collision_warning_level: int | None = None
     native_position_samples: tuple = ()
+    mobility: tuple = ()
 
 
 class SettledMapAnchor:
@@ -379,7 +380,9 @@ class WorldBuilder:
         battle_info=component_rows(frame,'battleInfo')
         info=battle_info[0] if len(battle_info)==1 else {}
         # Keep raw source-tagged state numbers until each API enum is calibrated.
-        consumables=tuple(dict(item,source='Ship.getConsumablesState') for item in own.get('consumables',[]))
+        from .fleet_motion import observed_mobility
+        consumables=tuple(dict(item,source='Ship.getConsumablesState',num=-1 if item.get('num')==float('inf') else item.get('num'))
+                          for item in own.get('consumables',[]))
         from .collision_state import collision_danger_snapshot,warning_level
         return Battlefield(context[0],context[1],sequence,clock,age,info.get('mapName'),info.get('battleType'),
                            own_id,speed,telegraph,rudder_command,rudder,unit,tuple(ships),consumables,tuple(issues),
@@ -387,4 +390,4 @@ class WorldBuilder:
                            frozenset(('telegraph','rudder')[r['type']] for r in component_rows(frame,'cruise')
                                      if type(r.get('type')) is int and r['type'] in (0,1) and r.get('jammed') is True),
                            warning_level(collision_danger_snapshot(frame)),
-                           trace_rows(frame.get('own_motion_samples')))
+                           trace_rows(frame.get('own_motion_samples')),observed_mobility(own))

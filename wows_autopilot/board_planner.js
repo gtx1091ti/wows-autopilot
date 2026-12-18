@@ -87,7 +87,7 @@
           risk+=threats.reduce((a,e)=>a+Math.max(0,e.ownAngle-30)**2,0)*.25;crossfire+=inCrossfire?.25:0;
           if(s.x<.3||s.x>23.7||s.n<.3||s.n>23.7||poses.some(e=>e.distance<.6))collision+=.25;
           if(focus){
-            const rangeWeight=clamp((18-focus.distance)/8,.2,1),gunFraction=focus.barrels/8;
+            const rangeWeight=clamp((18-focus.distance)/8,.2,1),gunFraction=focus.barrels/Math.max(1,model.mounts.reduce((n,m)=>n+m.barrels,0));
             reward+=gunFraction*focus.quality*rangeWeight*.25*(t<=12?1.5:1)*(focus.urgent?3:1);
             fullSeconds+=full?.25:0;sideSeconds+=focus.opportunity?.25:0;
           }

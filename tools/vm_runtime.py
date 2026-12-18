@@ -24,7 +24,7 @@ def read(path):
 
 
 def files():
-    paths={ROOT/n for n in ('VM_MIGRATION.md','THIRD_PARTY_NOTICES.md','requirements-runtime-vm.txt',
+    paths={ROOT/n for n in ('VM_MIGRATION.md','FLEET_MOTION.md','THIRD_PARTY_NOTICES.md','requirements-runtime-vm.txt',
                               'requirements-vision.txt','requirements-vision-lock.txt')}
     paths.add(ROOT/'sandbox/PortObserver/Main.py')
     for name in ('wows_autopilot','tools','assets','schemas','tests','sandbox/TelemetryProbe','sandbox/AutoTask'):

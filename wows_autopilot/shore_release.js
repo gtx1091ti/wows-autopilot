@@ -1,13 +1,14 @@
 'use strict';
 
-function tipGap(ship, circle) {
+function tipGap(ship, circle, halfLength=.28205) {
   const angle=ship.h*Math.PI/180;
-  return Math.min(...[-.28205,.28205].map(d=>
+  return Math.min(...[-halfLength,halfLength].map(d=>
     Math.hypot(ship.x+d*Math.sin(angle)-circle.x,ship.n+d*Math.cos(angle)-circle.n)-circle.radiusKm));
 }
 
 class ShoreRelease {
-  constructor() {
+  constructor(hull) {
+    this.halfLength=hull?hull.axis+hull.beam:.28205;
     this.active=[];
     this.lastExit=null;
     this.relapses=new Map();
@@ -31,7 +32,7 @@ class ShoreRelease {
     let relapse=false;
     if(!this.active.length){
       if(!obs.own.obstructed&&!obs.own.confirmedShoreContact)return null;
-      this.active=[...field.nearby(x,n,h,.3+(.28205-.0336)/16+Math.hypot(field.dx,field.dn)/2)].sort((a,b)=>a-b);
+      this.active=[...field.nearby(x,n,h,.3+(field.hull?.axis??(.28205-.0336))/16+Math.hypot(field.dx,field.dn)/2)].sort((a,b)=>a-b);
       if(!this.active.length)return {reason:'escape_blocked',relapse_stop:true,inheritedShoreEdges:[],relapses:{}};
       const recent=this.lastExit&&obs.now>=this.lastExit.at&&obs.now-this.lastExit.at<=10;
       const counts=new Map();
@@ -46,7 +47,7 @@ class ShoreRelease {
       escape_relapse:relapse,relapse_stop:this.blocked,fieldHullGapKm:gap,fieldExitSince:this.fieldSince};
   }
   observe(obs,islands) {
-    if(this.active.length&&!obs.own.obstructed&&this.active.every(i=>tipGap(obs.own,islands[i])>=0)) {
+    if(this.active.length&&!obs.own.obstructed&&this.active.every(i=>tipGap(obs.own,islands[i],this.halfLength)>=0)) {
       this.lastExit={at:obs.now,ids:this.active};
       this.active=[];this.blocked=false;
       return null;
@@ -54,7 +55,7 @@ class ShoreRelease {
     let relapse=false;
     if(!this.active.length) {
       if(!obs.own.obstructed&&obs.own.confirmedShoreContact!==true)return null;
-      this.active=islands.map((c,i)=>Math.min(tipGap(obs.own,c),Math.hypot(obs.own.x-c.x,obs.own.n-c.n)-c.radiusKm)<.5?i:-1)
+      this.active=islands.map((c,i)=>Math.min(tipGap(obs.own,c,this.halfLength),Math.hypot(obs.own.x-c.x,obs.own.n-c.n)-c.radiusKm)<.5?i:-1)
         .filter(i=>i>=0);
       if(!this.active.length)return null;
       const recent=this.lastExit&&obs.now>=this.lastExit.at&&obs.now-this.lastExit.at<=10;

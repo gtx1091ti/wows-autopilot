@@ -85,11 +85,22 @@ def training_profile_limits(profile=None):
         'allowed_capture_purposes': tuple(sorted(caps.allowed_capture_purposes))}
 
 
-def consumable_profile_limits(profile=None):
+def consumable_profile_limits(profile=None, parameter_id=None):
     """Hard caps only; the host still takes min(cap, initially observed charges)."""
     caps = _profile(profile)
-    return ({'damage_control': 5, 'repair': 4, 'hydro': 3} if caps.name in (FULL, ASYMMETRIC) else
+    limits=({'damage_control': 5, 'repair': 4, 'hydro': 3} if caps.name in (FULL, ASYMMETRIC) else
             {'damage_control': 1, 'repair': 1, 'hydro': 1})
+    if caps.name==ASYMMETRIC:
+        from .combat_instruction import spec, INSTRUCTION
+        from .ship_identity import LATOUCHE_TREVILLE
+        instruction=spec(parameter_id)
+        if instruction:
+            # Refillable meter. One press per verified charge, additionally
+            # bounded by the original duration and the minimum active time.
+            limits[INSTRUCTION]=int(caps.max_duration_seconds/instruction['boostDuration'])
+        if parameter_id==LATOUCHE_TREVILLE:
+            limits.update(engine_boost=4,auxiliary_boost=4)
+    return limits
 
 
 def validate_profile_capture(profile, limits):

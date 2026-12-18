@@ -158,6 +158,8 @@ def current_battle_fields(paused,capture):
 
 def source_hashes():
     names=set(SOURCES)
+    for folder in ('assets/fleet','assets/ballistics/13699633'):
+        names.update(p.relative_to(ROOT).as_posix() for p in (ROOT/folder).glob('*.json'))
     for extension in ('*.py','*.js'):
         names.update(path.relative_to(ROOT).as_posix() for path in (ROOT/'wows_autopilot').glob(extension))
     return {name: sha(ROOT/name) for name in sorted(names)}
@@ -606,6 +608,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     fire_scope, hashes = validate_asymmetric_plan(plan,args) if formal else validate_plan(plan, args)
     plan_hash = sha(plan_path)
     map_data = validate_bound_plan(plan,args) if formal else ocean_public_map()
+    if formal and args.torpedo_cycle_trial:
+        from wows_autopilot.fleet_weapons import battery
+        if not battery(plan['battle_identity']['own_parameter_id'])['torpedo']:
+            args.torpedo_slot_trial=args.torpedo_cycle_trial=False
     map_name=map_data['mapName'];scenario=plan['battle_binding']['scenario'] if formal else 'ST_Test'
     capture = plan['capture_id']
     folder = ROOT/'evidence/telemetry/trials'/capture
@@ -786,6 +792,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 if summary is not None:
                     pending_ui_receipts.append(summary)
                     if len(pending_ui_receipts)>16:del pending_ui_receipts[:-16]
+            elif event.get('kind')=='consumable_binding_change':
+                display_operations.append(dict(event))
             elif event.get('kind')=='scoped_input':
                 receipt=event.get('receipt') or {}
                 if receipt.get('kind')!='camera_mouse':
@@ -860,13 +868,21 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 # Only the camera starts early; release still requires live UI.
                 reload_preaim_seconds=7. if formal else 5.,
                 exclusive_main_view=True,formal_ui=formal_ui)
-            motion_profile=read(ROOT/'output/live-motion-profile.json')
-            shared_motion,motion_bundle=load_shared_motion(ROOT,motion_profile,
-                'output/controlled-motion-candidate-v9.json' if formal else None)
+            fleet_models=None
+            if formal:
+                from wows_autopilot.fleet_motion import FleetModels
+                from wows_autopilot.fleet_weapons import reload_validation
+                fleet_models=FleetModels(plan['motion_loadout'],ROOT)
+                motion_profile=fleet_models.profile()
+                shared_motion,motion_bundle=fleet_models.for_world(None)
+            else:
+                motion_profile=read(ROOT/'output/live-motion-profile.json')
+                shared_motion,motion_bundle=load_shared_motion(ROOT,motion_profile)
             if formal and not isinstance(plan.get('public_map_report'),dict):
                 raise ValueError('verified navigation report required before formal planning')
             provider = DirectorTrainingBridge(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
                 offline_terrain_report=plan['public_map_report'] if formal else None)
+            provider.fleet_models=fleet_models
             emit({'kind':'static_execution_models_preloaded','gameplay_inputs':0,'motion_model':motion_bundle['identity']})
             while True:
                 now = time.monotonic()
@@ -1042,9 +1058,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         gate.navigation_cutoff = active_start + args.seconds - .5
                     io = gate.wrap(raw_io)
                     arena = {'build': '13699633', 'map': map_name, 'scenario': scenario, 'width_km': map_data['widthKm'], 'height_km': map_data['heightKm']}
-                    motion_parameters = shared_motion.parameters
                     def navigation_validator(world, current_frame, motion, desired, torpedoes, now_game,*,confirmed_contact=False,parallel_helm=None,torpedo_program=None):
-                        return validate_navigation(world,current_frame,motion,desired,motion_parameters,map_data,torpedoes,now_game,dynamics=shared_motion,confirmed_contact=confirmed_contact,parallel_helm=parallel_helm,
+                        current_model=fleet_models.for_world(world)[0] if fleet_models else shared_motion
+                        return validate_navigation(world,current_frame,motion,desired,current_model.parameters,map_data,torpedoes,now_game,dynamics=current_model,confirmed_contact=confirmed_contact,parallel_helm=parallel_helm,
                             terrain_binding=getattr(provider,'field_binding',None),torpedo_program=torpedo_program)
                     def navigation_map_validator(world,current_frame):
                         return validate_navigation_map_binding(plan['public_map_report'],world,current_frame,
@@ -1064,7 +1080,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                             'strategy_source_sequence': gate.lease.source_sequence if gate.lease else None},
                             fire_scope['maximum_events'], maximum_clicks=fire_scope['maximum_clicks'],capture_id=capture,profile=training_profile_name)
                     runtime = CombatRuntime(controller, acquisition, capture, publish_projection_request, reserve,
-                        reload_unit_validation=read(ROOT/'assets/ui/13699633/schlieffen-reload-seconds.json'),
+                        reload_unit_validation=(reload_validation(motion_profile['ship_parameter_id'],ROOT)
+                            if formal
+                            else read(ROOT/'assets/ui/13699633/schlieffen-reload-seconds.json')),
                         allow_navigation=args.navigation, allow_auxiliary=args.secondary or args.consumables, allow_fire=bool(args.shots), fire_mode=args.fire_mode,
                         map_projection_calibration=plan.get('projection_map_calibration_enabled') is True,
                         require_viewport_binding=True,

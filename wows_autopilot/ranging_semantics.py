@@ -33,10 +33,12 @@ class ReviewedRangingSemantics:
 
     def supports(self,frame,target_id):
         r=self.review;own=frame.get('own_ship') or {};info=component_rows(frame,'battleInfo')
+        ammo=getattr(self.formal_ui,'ammo_id',None)
+        allowed=(ammo,) if ammo is not None else r['ammo_ids']
         target=next((s for s in frame.get('visible_ships',[]) if s.get('uiId')==target_id),None)
         return (str(frame.get('game_version','')).split(',')[-1]==r['build'] and
             reviewed_ui_ship(frame,r['own_ship_parameter_id'],r['build'],self.formal_ui) and
-            own.get('fire_control',{}).get('selected_ammo_ids',{}).get('main') in r['ammo_ids'] and
+            own.get('fire_control',{}).get('selected_ammo_ids',{}).get('main') in allowed and
             len(info)==1 and (self.formal_ui is not None or
                 info[0].get('battleType')==r['battle_type'] and info[0].get('scenario') in r['scenarios']) and
             target is not None and target.get('alive') in (True,1) and target.get('teamId')!=own.get('teamId'))

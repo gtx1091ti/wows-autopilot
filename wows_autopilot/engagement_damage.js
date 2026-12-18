@@ -158,10 +158,10 @@ function damageEstimate(own,enemy,options={},geometry=null){
   const rangeFactor=distanceMultiplier(g.rangeKm,a);
   const aspect=clamp((Math.min(g.enemyBowAngleDeg,180-g.enemyBowAngleDeg)-20)/60,0,1);
   const ammo=options.mainAmmo==='AP'||options.mainAmmo==='HE'?options.mainAmmo:'unknown';
-  const alpha=type=>table?table[type].end+(table[type].side-table[type].end)*aspect:0;
+  const alpha=type=>table?(table[type].end+(table[type].side-table[type].end)*aspect)*(a.nominalScale?.[type]??1):0;
   const low=ammo==='unknown'?Math.min(alpha('AP'),alpha('HE')):alpha(ammo);
   const high=ammo==='unknown'?Math.max(alpha('AP'),alpha('HE')):alpha(ammo);
-  const dps=secondaryEnabled?(a.secondaryDps[kind]||0)*rangeFactor*secondaryShare:0;
+  const dps=secondaryEnabled?(a.secondaryDps[kind]||0)*rangeFactor*secondaryShare*(a.nominalScale?.secondary??1):0;
   const main=mainEnabled?(low+high)/2*rangeFactor*fraction:0;
   const time={},cases={};
   for(const key of ['optimistic','nominal','conservative']){

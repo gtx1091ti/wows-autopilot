@@ -1,6 +1,7 @@
 /* Passive strategic/tactical proposal interface. No native input or client IO. */
 // Every posture the planner can emit must be accepted here (live battle 9 stopped at 476 s: 'route' was emitted by
 // the planner but rejected as an invalid commitment). tests/test_commitment_modes.cjs checks the two stay in step.
+const fleet=require('./fleet_weapons.js');
 const COMMITMENT_MODES=['track','heading','escape','route'];
 const {SustainedPlanner,clone,bearing,signed,inCommittedSector}=require('./sustained_tactics.js');
 const finite=(v,name)=>{if(typeof v!=='number'||!Number.isFinite(v))throw Error('finite '+name+' required');return v;};
@@ -46,8 +47,13 @@ class DecisionFoundation{
   }
   validateShipIdentity(packet){
     if(typeof packet.battleId!=='string'||!packet.battleId)throw Error('battle identity required');
-    if(packet.ownParameterId!==4074714928 && packet.ownParameterId!==3319740208)
-      throw Error('own Schlieffen model identity mismatch');
+    const ownId=packet.ownParameterId;
+    if(!fleet.reviewed(ownId) && (this.model.ownParameterId!==ownId||
+       this.model.sharedMotion?.identity?.ship_parameter_id!==ownId||
+       this.model.mounts.length!==fleet.battery(ownId).main.length))
+      throw Error('own Schlieffen model identity mismatch: missing bound fleet model');
+    if(this.model.ownParameterId!=null&&this.model.ownParameterId!==ownId)
+      throw Error('bound own ship identity mismatch');
     if(this.context===packet.battleId && this.ownParameterId!==packet.ownParameterId)
       throw Error('own ship identity changed within battle');
   }
@@ -119,16 +125,32 @@ class DecisionFoundation{
     }
     const observedBank=packet.trainedBattery;
     const trainedTarget=observedBank?.sourceSequence===packet.sequence&&typeof observedBank.target==='string'&&
-      Array.isArray(observedBank.alignedMounts)&&observedBank.alignedMounts.some(id=>[0,256,512,768].includes(id))?observedBank.target:null;
+      Array.isArray(observedBank.alignedMounts)&&observedBank.alignedMounts.some(id=>Number.isInteger(id)&&id>=0&&id%256===0&&id/256<this.model.mounts.length)?observedBank.target:null;
     const launchers=packet.readyTorpedoLaunchers;
-    const validLaunchers=Array.isArray(launchers) && launchers.length>0 && launchers.length<=4 &&
-      new Set(launchers).size===launchers.length && launchers.every(i=>Number.isInteger(i)&&i>=0&&i<=3);
+    const torpedoMounts=this.model.torpedoMounts;
+    const rackCount=torpedoMounts?.length??4;
+    const validLaunchers=Array.isArray(launchers) && launchers.length>0 && launchers.length<=rackCount &&
+      (!torpedoMounts||torpedoMounts.every(m=>m.projectile.id===packet.torpedoAmmoId)) &&
+      new Set(launchers).size===launchers.length && launchers.every(i=>Number.isInteger(i)&&i>=0&&i<rackCount);
+    const armament=fleet.battery(packet.ownParameterId);
+    const instruction=armament.instruction;
+    const observedInstruction=packet.combatInstruction;
+    const active=!!instruction&&observedInstruction?.name===instruction.rageModeName&&
+      observedInstruction.active===true&&observedInstruction.state===3;
+    const nominalScale=active?{...this.model.nominalScale,
+      secondary:(this.model.nominalScale?.secondary??1)*(instruction.modifiers.GSAlphaFactor??1)/instruction.modifiers.GSShotDelay}
+      :this.model.nominalScale;
     const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,carrierSearch:packet.carrierSearch,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
       torpedoViewTarget:packet.torpedoViewTarget??null,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
+      secondaryInstruction:instruction?{name:instruction.rageModeName,active,
+        ready:observedInstruction?.ready===true&&observedInstruction?.state===2,
+        fastestReloadSeconds:Math.min(...armament.secondary.mounts.map(m=>m.reloadSeconds))*instruction.modifiers.GSShotDelay,
+        prospectiveRangeKm:secondaryRange*(active?1:(instruction.modifiers.GSMaxDist??1))}:null,
       secondaryRangeKnown:packet.ownWeaponRanges?.secondaryKnown!==false,
-      damageAssumptions:{mainRangeKm:mainRange,secondaryRangeKm:secondaryRange},
+      damageAssumptions:{mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
+        mainReloadSeconds:Math.max(...packet.bank.map(b=>b.reloadSeconds)),nominalScale},
       mainAmmo:['AP','HE'].includes(packet.mainAmmo)?packet.mainAmmo:'unknown',
       mapBounds:{xmin:-width/2,xmax:width/2,nmin:-height/2,nmax:height/2}};
     if(packet.navigationObjective){finite(packet.navigationObjective.x,'objective east');finite(packet.navigationObjective.n,'objective north');obs.navigationObjective=clone(packet.navigationObjective);}

@@ -3,7 +3,8 @@ from functools import lru_cache
 import json
 from math import cos, degrees, isfinite, sin
 from pathlib import Path
-from .ship_identity import profile_matches
+from .ship_identity import supported_ship
+from .fleet_weapons import battery, BUILD
 
 
 @lru_cache(maxsize=1)
@@ -13,25 +14,8 @@ def gun_state_names():
     return schema['build'], {value: name for name, value in schema['gun_states'].items()}
 
 
-@lru_cache(maxsize=1)
-def schlieffen_torpedo_mounts():
-    path = Path(__file__).resolve().parents[1] / 'assets/parameters/13699633/PGSB210_Schlieffen.json'
-    if not path.is_file():
-        return None, None, {}
-    parameters = json.loads(path.read_bytes())
-    mounts = {}
-    for name, mount in parameters['raw_ship']['A_Torpedoes'].items():
-        if not name.startswith('HP_GGT_'):
-            continue
-        position = tuple(mount['position'])
-        mounts[position] = None if position in mounts else {
-            'hardpoint': name, 'horizontal_sector_deg': mount['horizSector'],
-            'dead_zones_deg': mount['deadZone']}
-    return str(parameters['build']), parameters['parameter_id'], mounts
-
-
 def observed_reload_seconds(tube):
-    """Schlieffen 13699633, same-entity progress validated during initial reload."""
+    """Only accept same-entity progress from the bound launcher."""
     progress = tube.get('reload_progress')
     if (tube.get('state_name') != 'RELOAD' or not tube.get('mount')
             or not isinstance(progress, dict) or progress.get('binding') != 'same_torpedo_ui_entity'
@@ -49,8 +33,8 @@ def observed_reload_seconds(tube):
     return None
 
 
-def launcher_position_candidates(frame):
-    """Classify observed Schlieffen module centres using the current ship heading."""
+def launcher_position_candidates(frame,count=4):
+    """Classify observed launchers by side, and by end for paired decks."""
     own = frame.get('own_ship') or {}
     centre = own.get('position') or {}
     entities = (frame.get('components') or {}).get('visible_entities') or {}
@@ -61,7 +45,7 @@ def launcher_position_candidates(frame):
     if not all(numeric(v) for v in (yaw, centre.get('x'), centre.get('z'))):
         return {}
     modules = own.get('torpedo_modules')
-    if not isinstance(modules, list) or len(modules) != 4:
+    if count not in (2,4) or not isinstance(modules, list) or len(modules) != count:
         return {}
     positions = {}
     for module in modules:
@@ -70,10 +54,11 @@ def launcher_position_candidates(frame):
             return {}
         x, z = position['x'] - centre['x'], position['z'] - centre['z']
         right, ahead = x*cos(yaw)-z*sin(yaw), x*sin(yaw)+z*cos(yaw)
-        quadrant = (right > 0, ahead > 0)
-        if min(abs(right), abs(ahead)) < .01 or quadrant in positions:
+        quadrant = (right > 0, count==2 or ahead > 0)
+        if abs(right)<.01 or count==4 and abs(ahead)<.01 or quadrant in positions:
             return {}
         positions[quadrant] = {'x': position['x'], 'z': position['z']}
+    if count==2:return {0:positions[False,True],1:positions[True,True]}
     # Each quadrant is checked against an observed four-torpedo launch.
     return {0: positions[False, True], 1: positions[True, True], 2: positions[False, False], 3: positions[True, False]}
 
@@ -125,10 +110,16 @@ def torpedo_ui_snapshot(frame, sequence, range_km):
         markers[identity] = None if identity in markers else entry['data']
     build, names = gun_state_names()
     matches_build = str(frame.get('game_version', '')).split(',')[-1] == build
-    mount_build, ship_id, mounts = schlieffen_torpedo_mounts()
-    own_id = ((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
-    mount_binding = matches_build and build == mount_build and profile_matches(own_id, ship_id, build)
-    positions = launcher_position_candidates(frame) if mount_binding else {}
+    own = frame.get('own_ship') or {}
+    own_id = (own.get('parameter_binding') or {}).get('parameter_id')
+    launchers = battery(own_id)['torpedo'] if supported_ship(own_id) else []
+    count=len(launchers)
+    mounts={tuple(m['position']):dict(hardpoint=m['hardpoint'],horizontal_sector_deg=m['sector'],
+            dead_zones_deg=m['dead'],launcher_index=i,barrels=m['barrels']) for i,m in enumerate(launchers)}
+    ammo=((own.get('fire_control') or {}).get('selected_ammo_ids') or {}).get('torpedoes')
+    mount_binding = (matches_build and build==BUILD and count in (2,4) and len(mounts)==count
+                     and all(m['projectile']['id']==ammo for m in launchers))
+    positions = launcher_position_candidates(frame,count) if mount_binding else {}
     module_health = {}
     for module in (frame.get('own_ship') or {}).get('torpedo_modules') or []:
         if isinstance(module, dict) and isinstance(module.get('position'), dict):
@@ -146,11 +137,12 @@ def torpedo_ui_snapshot(frame, sequence, range_km):
         state = row.get('state')
         xy = (row.get('x'), row.get('y'))
         tube['mount'] = mounts.get(xy) if mount_binding and all(type(v) in (float, int) for v in xy) else None
-        # Schlieffen 13699633 training captures B and C: each side had two
-        # valid HUD markers. Follow-up captures D and E verified the second launchers.
+        # The two-rack cruisers expose 0/1 at port/starboard. On the
+        # four-rack German hulls the same order repeats at the stern.
         index = tube['index']
         tube['observed_side'] = ({0: 'port', 2: 'port', 1: 'starboard', 3: 'starboard'}.get(index)
                                  if mount_binding and tube['mount'] and type(index) is int
+                                 and index == tube['mount']['launcher_index']
                                  and tube['id'] == (index << 8) + 2 else None)
         tube['module_centre_native'] = positions.get(index) if tube['observed_side'] else None
         # Game-native east/north bearing: radians are already world-aligned.
@@ -181,9 +173,9 @@ def torpedo_ui_snapshot(frame, sequence, range_km):
     indices = [tube['index'] for tube in tubes]
     bound = (mount_binding and type(owner.get('uiId')) is int and len(vehicles) == 1
              and vehicles[0]['entity_id'] == owner['uiId'] and owner.get('alive') == 1
-             and len(indices) == 4 and all(type(i) is int for i in indices)
-             and sorted(indices) == [0, 1, 2, 3]
-             and len({tube['entity_id'] for tube in tubes}) == 4
+             and len(indices) == count and all(type(i) is int for i in indices)
+             and sorted(indices) == list(range(count))
+             and len({tube['entity_id'] for tube in tubes}) == count
              and all(tube['observed_side'] for tube in tubes))
     for tube in tubes:
         hp = tube.get('module_hp')
@@ -238,6 +230,7 @@ def current_torpedo_options(frame, proposal, now_game):
                     or type(clear) is not int or not 1 <= clear <= 4):
                 continue
             tube = next(t for t in hud['launchers'] if t['index'] == index)
+            if clear>tube['mount']['barrels']:continue
             yaw, desired = tube['map_bearing_deg'], track.get('mapBearingDeg')
             if yaw is None or type(desired) not in (float, int) or not isfinite(desired):
                 continue
