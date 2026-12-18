@@ -138,6 +138,7 @@ class Check {
         old=game/'WoWSAutopilot'
         (old/'portable_service.py').write_bytes(b'old')
         with patch.object(service,'ROOT',source),patch.object(service,'PYTHON',source/'python.exe'), \
+             patch.object(service,'read_startup',return_value=None), \
              patch.object(service.subprocess,'check_output',return_value=b''), \
              patch.object(service.subprocess,'run',side_effect=RuntimeError('activation failed')):
             with self.assertRaisesRegex(RuntimeError,'activation failed'):

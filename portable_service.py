@@ -2,6 +2,8 @@
 import json
 import hashlib
 import os
+import re
+import stat
 import shutil
 import tempfile
 from pathlib import Path
@@ -22,11 +24,112 @@ def command():
     return [str(PYTHON.with_name('pythonw.exe')), '-B', str(SCRIPT), 'start']
 
 
+class StartupConflict(RuntimeError):
+    """Do not replace a different or ambiguous per-user startup command."""
+
+
+class MigrationCancelled(StartupConflict):
+    pass
+
+
 def enabled(key):
     try:
-        return winreg.QueryValueEx(key, NAME)[0]
+        data, kind = winreg.QueryValueEx(key, NAME)
     except FileNotFoundError:
         return None
+    if kind != winreg.REG_SZ or not isinstance(data, str):
+        raise StartupConflict('同名登录启动项的类型无法识别，已保留原值。请核对当前用户的 WoWS Autopilot 启动项。')
+    return data
+
+
+def read_startup():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+            return enabled(key)
+    except FileNotFoundError:
+        return None
+
+
+# Only recognize the two absolute paths and literal arguments emitted by
+# command(). Never evaluate registry text, expand variables or run an old file.
+_PATH_ARG = r'(?:"([^"\r\n]+)"|([^\s"]+))'
+_STARTUP = re.compile(_PATH_ARG + r'[ \t]+-B[ \t]+' + _PATH_ARG + r'[ \t]+start[ \t]*')
+
+
+def startup_root(value):
+    match = _STARTUP.fullmatch(value)
+    if match:
+        paths = []
+        for text in (match[1] or match[2], match[3] or match[4]):
+            if (not re.match(r'^[a-zA-Z]:[\\/]', text) or
+                    re.search(r'[<>:"|?*\x00-\x1f]', text[2:]) or
+                    any(not p or p.endswith(('.', ' ')) for p in re.split(r'[\\/]', text[3:]))):
+                break
+            paths.append(Path(text))
+        if len(paths) == 2:
+            exe, script = paths
+            root = script.parent
+            if (root.name.casefold() == 'wowsautopilot' and script.name.casefold() == 'portable_service.py'
+                    and exe == root / '.venv-runtime/Scripts/pythonw.exe'):
+                return root
+    raise StartupConflict('同名登录启动项与已知安装格式不符，已保留原值。请核对当前用户的 WoWS Autopilot 启动项。')
+
+
+def local_install_present(root):
+    """Only a proven missing launcher on an accessible local disk is stale."""
+    import ctypes
+    if ctypes.windll.kernel32.GetDriveTypeW(root.anchor) != 3:
+        raise StartupConflict('无法核实原安装所在磁盘，请先连接并检查该磁盘。原目录 ' + str(root))
+    try:
+        os.stat(root.anchor)
+        for path in (root / 'portable_service.py', root / '.venv-runtime/Scripts/pythonw.exe'):
+            for part in (*reversed(path.parents), path):
+                try:
+                    info = part.lstat()
+                except FileNotFoundError:
+                    return False
+                if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise StartupConflict('原安装路径包含链接，已保留原启动项。请先核对 ' + str(part))
+            if not stat.S_ISREG(info.st_mode):
+                raise StartupConflict('原启动文件类型异常，已保留启动项。请核对 ' + str(path))
+    except OSError as exc:
+        raise StartupConflict('无法检查原安装目录，已保留启动项。请检查磁盘和权限 ' + str(root)) from exc
+    return True
+
+
+def confirm_migration(previous, target):
+    import ctypes
+    question = ('检测到另一份可用安装。\n\n原目录  ' + str(previous) + '\n新目录  ' + str(target)
+                + '\n\n是否将当前用户的登录值守迁移到新目录？\n'
+                '会请求旧版空闲服务退出。旧目录、设置与回放将保留在原处。')
+    # Yes/No with No as the default. A closed or unavailable prompt cannot authorize a switch.
+    return ctypes.windll.user32.MessageBoxW(None, question, NAME, 0x04 | 0x20 | 0x100 | 0x10000) == 6
+
+
+def review_startup(target, expected=None):
+    """Bind the parent's decision to the exact value, destination and presence check."""
+    target = target.resolve()
+    value = read_startup()
+    previous = startup_root(value) if value is not None else None
+    other = previous if previous and previous != target else None
+    present = bool(other and local_install_present(other))
+    stamp = hashlib.sha256(json.dumps([value, str(target), present]).encode()).hexdigest()
+    if expected is not None:
+        if expected != stamp:
+            raise StartupConflict('安装期间登录启动项或原目录状态已改变。未覆盖启动项，请重试。')
+    elif present and not confirm_migration(other, target):
+        raise MigrationCancelled('已取消迁移，原登录启动项保持不变。')
+    return value, other if present else None, stamp
+
+
+def commit_startup(original, desired):
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+        current = enabled(key)
+        if current == desired:
+            return
+        if current != original:
+            raise StartupConflict('启动项在安装期间发生变化，已保留新值。请检查后重试。')
+        winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, desired)
 
 
 def start():
@@ -90,28 +193,33 @@ def repair():
     enable()
 
 
-def enable():
+def enable(expected=None):
     from solver import configure_mods
     value = subprocess.list2cmdline(command())
     if len(value) > 259:
         raise ValueError('Game location exceeds the Windows Run command length limit')
+    original, previous, stamp = review_startup(ROOT, expected)
     subprocess.run([PYTHON, '-B', 'solver.py', 'verify'], cwd=ROOT, check=True)
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
-        if enabled(key) not in (None, value):
-            raise RuntimeError('Disable the previous WoWS Autopilot installation first')
-        configure_mods(ROOT.parent)
-        if ready():
-            winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, value)
+    review_startup(ROOT, stamp)
+    if previous:
+        stop_for_update(previous, migrating=True)
+    configure_mods(ROOT.parent)
+    if ready():
+        commit_startup(original, value)
+        return
+    since = time.time()
+    process = subprocess.Popen(command(), cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
+    for _ in range(180):
+        if process.poll() is not None:
+            break
+        if ready(since):
+            try:
+                commit_startup(original, value)
+            except Exception:
+                stop_for_update(ROOT)
+                raise
             return
-        since = time.time()
-        process = subprocess.Popen(command(), cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
-        for _ in range(180):
-            if process.poll() is not None:
-                break
-            if ready(since):
-                winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, value)
-                return
-            time.sleep(.5)
+        time.sleep(.5)
     raise RuntimeError('Service failed to report ready. Check WoWSAutopilot/output/portable-service.log')
 
 
@@ -141,7 +249,10 @@ def ready(since=0):
 
 def disable():
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
-        if enabled(key) == subprocess.list2cmdline(command()):
+        current = enabled(key)
+        if current is not None:
+            if startup_root(current) != ROOT:
+                raise StartupConflict('登录启动项指向另一份安装，未修改。请从对应的旧目录运行 Disable.cmd。')
             winreg.DeleteValue(key, NAME)
     print('Login startup disabled for this folder. Sign out to close the current service.')
 
@@ -187,11 +298,21 @@ if ($dialog.ShowDialog() -eq 'OK') { $dialog.SelectedPath }"""
     return Path(path).resolve()
 
 
-def stop_for_update(target):
+def stop_for_update(target, *, migrating=False):
     import msvcrt
     from solver import write
     status = target/'output/auto-task-status.json'
-    with (target/'output/service.lock').open('a+b') as lock:
+    path = target/'output/service.lock'
+    if migrating:
+        for entry in (path.parent, path, status):
+            try:
+                if entry.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise StartupConflict('原服务状态路径包含链接，请先退出旧版再迁移。')
+            except FileNotFoundError:
+                if entry != status:
+                    return
+    with path.open('r+b' if migrating else 'a+b') as lock:
+        lock.seek(0, os.SEEK_END)
         for attempt in range(50):
             try:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -201,6 +322,13 @@ def stop_for_update(target):
                     state = json.loads(status.read_bytes())
                     if state.get('task') or state.get('run_pid') or not state.get('daemon_pid'):
                         raise RuntimeError('Close the running task or sign out before updating')
+                    if migrating:
+                        from tools.auto_task_daemon import process_path
+                        from wows_autopilot.windows_session import local_process
+                        pid = state['daemon_pid']
+                        active = process_path(pid) if type(pid) is int and pid > 0 and local_process(pid) else None
+                        if not active or Path(active) != target/'.venv-runtime/Scripts/python.exe':
+                            raise StartupConflict('无法核实原值守进程，请先退出旧版再迁移。')
                     write(target/'output/installer-stop.json',
                           json.dumps({'pid':state['daemon_pid']}).encode())
                 time.sleep(.2)
@@ -221,7 +349,14 @@ def move_idle_install(target, previous):
             time.sleep(.25)
 
 
-def install_inside(target):
+def activate_install(target, review):
+    args = [target/PYTHON.relative_to(ROOT), '-B', 'portable_service.py', 'enable']
+    if review is not None:
+        args.append(review)
+    subprocess.run(args, cwd=target, check=True)
+
+
+def install_inside(target, review=None):
     """A protected game root cannot host staging or a sibling backup.
     Move only entries in the dedicated product folder, on the same volume.
     """
@@ -254,8 +389,7 @@ def install_inside(target):
             for item in list(stage.iterdir()):
                 item.rename(target/item.name)
                 installed.append(item.name)
-            subprocess.run([target/PYTHON.relative_to(ROOT),'-B','portable_service.py','enable'],
-                           cwd=target, check=True)
+            activate_install(target, review)
         except BaseException:
             for name in reversed(installed):
                 move_idle_install(target/name,stage/name)
@@ -274,8 +408,9 @@ def install(game):
         return
     if ROOT.is_relative_to(target) or target.is_relative_to(ROOT):
         raise ValueError('Extract the installer outside the installation directory')
+    _, _, review = review_startup(target)
     if os.environ.pop('WOWS_INSTALL_INSIDE', None) == '1':
-        return install_inside(target)
+        return install_inside(target, review)
     if target.exists():
         if target.is_symlink() or target.is_junction() or not (target/'portable_service.py').is_file():
             raise FileExistsError(target)
@@ -290,8 +425,7 @@ def install(game):
             move_idle_install(target, previous)
         try:
             stage.rename(target)
-            subprocess.run([target/PYTHON.relative_to(ROOT),'-B','portable_service.py','enable'],
-                           cwd=target, check=True)
+            activate_install(target, review)
         except BaseException:
             if previous and not stage.exists():
                 target.rename(stage)
@@ -312,7 +446,7 @@ if __name__ == '__main__':
     elif mode == 'repair':
         repair()
     elif mode == 'enable':
-        enable()
+        enable(sys.argv[2] if len(sys.argv) == 3 else None)
         print('WoWS Autopilot enabled for this Windows user. Dashboard: http://127.0.0.1:8766')
     elif mode == 'disable':
         disable()

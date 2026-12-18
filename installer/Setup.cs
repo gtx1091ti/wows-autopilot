@@ -133,6 +133,50 @@ internal static class Setup {
         // while only the mods or replay path was protected.
         return useContainer || (Directory.Exists(dirs[0]) && Directory.GetFileSystemEntries(dirs[0]).Length==0);
     }
+    // The last line can be a generic CalledProcessError from the outer installer.
+    // Preserve the first concrete cause, including diagnostics from older bundles.
+    internal static string InstallationError(string error) {
+        string detail=null;
+        foreach(string line in error.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)) {
+            if(line.StartsWith("MigrationCancelled: ",StringComparison.Ordinal))
+                throw new OperationCanceledException(line.Substring("MigrationCancelled: ".Length));
+            if(line.StartsWith("StartupConflict: ",StringComparison.Ordinal))
+                return line.Substring("StartupConflict: ".Length);
+            if(line.StartsWith("RuntimeError: Disable the previous WoWS Autopilot installation first",StringComparison.Ordinal))
+                return @"旧安装包检测到另一条登录启动命令。请使用修订版安装器，或从原目录运行 WoWSAutopilot\Disable.cmd，注销后重试。";
+            if(line.StartsWith("RuntimeError: Close the running task",StringComparison.Ordinal))
+                return "旧版值守仍有任务，请先停止任务并退出游戏，再重试。";
+            if(line.StartsWith("RuntimeError: The current service is still running",StringComparison.Ordinal))
+                return "旧版值守尚未退出。请先停止任务，必要时注销后重试。";
+            if(line.StartsWith("RuntimeError: Service failed to report ready",StringComparison.Ordinal))
+                return @"值守服务未能启动。请检查游戏目录下的 WoWSAutopilot\output\portable-service.log。";
+            if(line.StartsWith("ValueError: Game location exceeds",StringComparison.Ordinal))
+                return "登录命令超过 Windows 的路径长度限制。请选择较短的游戏目录。";
+            if(detail==null && !Char.IsWhiteSpace(line[0]) &&
+               (line.Contains("Error: ") || line.Contains("Exception: "))) detail=line;
+        }
+        if(detail==null) return "安装进程异常退出，请查看安装日志。";
+        return "安装失败，"+(detail.Length>360 ? detail.Substring(0,360)+"…" : detail);
+    }
+
+    internal static bool BundledServiceMatches(string root) {
+        // A failed install may have copied version.txt before registration.
+        // Let an offline hotfix replace an older helper with the same version.
+        string script=Path.Combine(root,"portable_service.py");
+        if(!File.Exists(script))return false;
+        using(var bundle=Channel.Resource("bundle")) {
+            if(bundle==null)return true;
+            using(var zip=new ZipArchive(bundle,ZipArchiveMode.Read)) {
+                var entry=zip.GetEntry("WoWSAutopilot/portable_service.py");
+                if(entry==null || entry.Length!=new FileInfo(script).Length)return false;
+                using(var remote=entry.Open())
+                using(var local=File.OpenRead(script))
+                using(var hash=System.Security.Cryptography.SHA256.Create())
+                    return Convert.ToBase64String(hash.ComputeHash(remote))==Convert.ToBase64String(hash.ComputeHash(local));
+            }
+        }
+    }
+
     static void Run(string root,string args,bool inside=false) {
         var start=new ProcessStartInfo(Path.Combine(root,@".venv-runtime\Scripts\python.exe"),"-B portable_service.py "+args);
         start.WorkingDirectory=root;
@@ -150,7 +194,7 @@ internal static class Setup {
             if(process.ExitCode!=0) {
                 string log=Path.Combine(Application.LocalUserAppDataPath,"install.log");
                 File.WriteAllText(log,error);
-                throw new IOException("操作失败，请检查游戏是否已退出、目录可写及端口 8766 是否空闲。\n日志位置  "+log);
+                throw new IOException(InstallationError(error)+"\n日志位置  "+log);
             }
         }
     }
@@ -191,7 +235,7 @@ internal static class Setup {
         if(Process.GetProcessesByName("WorldOfWarships64").Length>0)
             throw new IOException("请先退出游戏，再继续安装或迁移。");
         if(current!="" && new Version(current)>new Version(version)) throw new IOException("已安装更新版本，请使用检查更新。");
-        if(!repair && current==version && File.Exists(Path.Combine(root,"portable_service.py"))) {
+        if(!repair && current==version && BundledServiceMatches(root)) {
             report("正在校验本体并合并港口组件",65);
             EnsureAccess(game,report);
             Run(root,"repair");

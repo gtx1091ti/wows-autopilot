@@ -121,6 +121,9 @@ internal class MainWindow : Form {
                 new Action(()=>{status.Text=label;progress.Value=pct;}))));
             if(TaskPanel.IsExternal(game))status.Text="当前使用局外控制。打开游戏后使用下方「任务控制」。";
             progress.Value=100;
+        } catch(OperationCanceledException ex) {
+            progress.Value=0;
+            status.Text=ex.Message;
         } catch(Exception ex) {
             progress.Value=0;
             status.Text="操作未完成，请按提示处理后重试。";
