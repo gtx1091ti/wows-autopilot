@@ -188,8 +188,9 @@ class PortFlow:
             # a later heartbeat with an explicit empty survey and readable
             # foreground may start the normal independent checks again.
             survey=sample['changes'][-1]['fields'].get('surveyData')
-            if (sample['seq']<=seq or not isinstance(survey,dict) or survey.get('state')!='empty'
-                    or type(survey.get('count')) is not int or survey['count']!=0
+            clear=row.get('closed_survey_retained') is True or (isinstance(survey,dict) and
+                survey.get('state')=='empty' and type(survey.get('count')) is int and survey['count']==0)
+            if (sample['seq']<=seq or not clear
                     or not isinstance(row.get('top'),str) or not row['top']
                     or row['top']=='InGameSurveyWindow' or phase in ('loading','transition','offline','overlay')):
                 self.previous=None

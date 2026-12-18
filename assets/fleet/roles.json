@@ -5,12 +5,14 @@
     "secondary_battleship": {
       "label": "副炮战列舰",
       "ship_class": "Battleship",
+      "main_ammunition": "keep_selected",
       "solver": "secondary_surface",
       "ships": [4074714928, 3319740208, 4284429648]
     },
     "secondary_cruiser": {
       "label": "副炮巡洋舰",
       "ship_class": "Cruiser",
+      "main_ammunition": "HE",
       "solver": "secondary_surface",
       "ships": [3760109296, 3676223216, 3539908432]
     }

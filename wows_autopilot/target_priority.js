@@ -14,6 +14,7 @@
    clearly better, so the target is maintained, not dithered. */
 'use strict';
 const {damageEstimate,absoluteHealth}=require('./engagement_damage.js');
+const {CRUISER_REVIEW_KM}=require('./incoming_fire.js');
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
 const kindOf=e=>e.kind||e.profile?.binding?.kind||'Cruiser';
@@ -30,7 +31,8 @@ function threatOf(own,e){
   const d=Math.max(.1,distance(own,e)-(e.uncertainty||0)),p=e.profile||{};
   const kind=kindOf(e);
   let threat=0;
-  if(d<=(p.range||16))threat+=(p.main??1)*clamp((12/Math.max(2,d))**1.2,.2,4);
+  if(d<=(p.range||16)&&!(e.cruiserDefense&&(e.incomingBlocked||d>CRUISER_REVIEW_KM)))
+    threat+=(p.main??1)*clamp((12/Math.max(2,d))**1.2,.2,4);
   // Destroyers inside torpedo reach threaten the hull directly regardless of guns.
   if(kind==='Destroyer'&&d<=8)threat+=1.2*clamp((8-d)/4,0,1)+.4;
   if(kind==='Submarine'&&d<=6)threat+=.8;
@@ -40,6 +42,12 @@ function healthOf(e){
   const absolute=absoluteHealth(e);if(absolute!==null)return {hp:absolute,known:true};
   const fraction=Number.isFinite(e.healthFraction)?e.healthFraction:Number.isFinite(e.hp)?e.hp/100:1;
   return {hp:(CLASS_HEALTH[kindOf(e)]||45000)*clamp(fraction,.01,1),known:false};
+}
+function rankingBattery(obs){
+  if(obs.combatProfile?.role!=='secondary_cruiser'||obs.mainAmmo!=='HE')return {};
+  const delay=obs.damageAssumptions?.mainReloadSeconds;
+  return {mainAmmo:'HE',nominalScale:obs.damageAssumptions?.nominalScale,
+    ...(Number.isFinite(delay)&&delay>0?{reloadSeconds:delay}:{})};
 }
 function rankTargets(own,enemies,options={}){
   const o={...DEFAULTS,...options},mainRange=options.mainRangeKm||16,blocked=options.blocked||(()=>false);
@@ -51,7 +59,8 @@ function rankTargets(own,enemies,options={}){
     const d=distance(own,e),health=healthOf(e);
     // Potential fire: assume the posture will be built for this target (all barrels, in arc, ready).
     const est=damageEstimate(own,{...e,visible:true,active:true},{mainInArc:true,mainBarrelFraction:1,mainFirstReadySeconds:0,
-      projectileFlightSeconds:d*.7,assumptions:{mainRangeKm:Math.max(mainRange,d)}});
+      projectileFlightSeconds:d*.7,mainAmmo:options.mainAmmo,
+      assumptions:{mainRangeKm:Math.max(mainRange,d),nominalScale:options.nominalScale}});
     const salvo=Math.max(1,est.nominalMainSalvoDamage||0);
     const salvos=Math.ceil(health.hp/salvo);
     const ttk=salvos*o.reloadSeconds-o.reloadSeconds+d*.7+1;
@@ -131,4 +140,4 @@ function chooseFocus(ranking,current,now,since,options={}){
       ratio:+ratio.toFixed(2),top,current:cur};
   return {focus:cur.id,switch:false,reason:dwelled?'priority_gap_below_switch_ratio':'focus_dwell_hysteresis',ratio:+ratio.toFixed(2),top,current:cur};
 }
-module.exports={rankTargets,chooseFocus,threatOf,TARGET_PRIORITY_DEFAULTS:DEFAULTS};
+module.exports={rankTargets,rankingBattery,chooseFocus,threatOf,TARGET_PRIORITY_DEFAULTS:DEFAULTS};

@@ -1,7 +1,7 @@
 /* Strategic flank assignment, using observed spawn and public objectives. */
 const km=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
 const K=.0026854;
-const {rankTargets,chooseFocus,threatOf}=require('./target_priority.js');
+const {rankTargets,rankingBattery,chooseFocus,threatOf}=require('./target_priority.js');
 const {fireBlocked}=require('./firing_position.js');
 const FINISH_REENTRY_SECONDS=6;  // policy assumptions (battle 12)
 const SUBJECT_LOSS_GRACE_SECONDS=4;  // policy assumption: a frame or two of lost spotting, not a real disappearance
@@ -194,7 +194,7 @@ class EngagementLine{
   }
   crossfireFocus(obs,reachable,previous,estimates){
     const kind=e=>e?.kind||e?.profile?.binding?.kind;
-    const close=obs.enemies.filter(e=>e.active&&e.visible!==false&&kind(e)==='Battleship'&&km(obs.own,e)<=10);
+    const close=obs.enemies.filter(e=>e.active&&e.visible!==false&&!e.incomingBlocked&&kind(e)==='Battleship'&&km(obs.own,e)<=10);
     const current=new Map();
     for(const e of close){
       const a=estimates.get(e.id);
@@ -401,7 +401,7 @@ class EngagementLine{
     let finishing=!!this.finishing;
     // Rank potential threats first, then compare current access and near-term progress.
     const defenders=defense?reachable.filter(e=>defense.contacts.includes(e.id)):[];
-    const ranking=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked});
+    const ranking=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked,...rankingBattery(obs)});
     // Live battle 9 (381 s): the subject dropped out of view for one frame and the lock jumped to another ship
     // without any hysteresis. A subject unseen for under SUBJECT_LOSS_GRACE_SECONDS (and not removed) is kept.
     if(previous)this.subjectSeenAt=obs.now;
@@ -470,4 +470,4 @@ class EngagementLine{
       destination:{point:!returning&&objective.recovery?.point||{x:destination.x,n:destination.n},goal,sourceTarget:destination.id??null}};
   }
 }
-module.exports={EngagementLine,stableDistantView};
+module.exports={EngagementLine,stableDistantView,SUBJECT_LOSS_GRACE_SECONDS};

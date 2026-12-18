@@ -69,8 +69,8 @@ function candidates(index,a,b){
   }
   return out;
 }
-function createBallisticLine(model,table,calibration=CALIBRATION){
-  const grid=model.schema===2?decodeColumns(model):null;
+function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
+  const grid=columns||(model.schema===2?decodeColumns(model):null);
   const index=grid?null:indexBoxes(model.boxes);
   const scale=calibration.verticalMetresPerRaw,margin=calibration.marginM,end=calibration.endExclusionKm||0;
   const memo=new Map();
@@ -126,6 +126,8 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
       r.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(t[i])||t[i]<=0||
         (i&&(v<=r[i-1]||t[i]<=t[i-1]))||h[i].length!==f.length||
         h[i].some(y=>!Number.isFinite(y))))throw Error('invalid game visibility table');
-  return {space,arc:createBallisticLine(model,table),flightSeconds:km=>flightSeconds(table,km)};
+  const columns=decodeColumns(model);
+  return {space,arc:createBallisticLine(model,table,CALIBRATION,columns),flightSeconds:km=>flightSeconds(table,km),
+    incoming:require('./incoming_fire.js').incomingArcs(columns,CALIBRATION.verticalMetresPerRaw)};
 }
 module.exports={createBallisticLine,loadBallisticLine,boxInterval,shellHeight,flightSeconds,indexBoxes,CALIBRATION};

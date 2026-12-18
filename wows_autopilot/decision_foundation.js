@@ -141,6 +141,7 @@ class DecisionFoundation{
       secondary:(this.model.nominalScale?.secondary??1)*(instruction.modifiers.GSAlphaFactor??1)/instruction.modifiers.GSShotDelay}
       :this.model.nominalScale;
     const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,carrierSearch:packet.carrierSearch,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
+      combatProfile:this.model.combatProfile,
       torpedoViewTarget:packet.torpedoViewTarget??null,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,

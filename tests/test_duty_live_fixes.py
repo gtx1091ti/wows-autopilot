@@ -129,6 +129,65 @@ class DamageTests(TestCase):
 
 
 class SwitchTests(TestCase):
+    def test_closed_survey_with_persistent_entity_is_not_a_second_question(self):
+        t=dock.PreparePortTests();t.setUp();self.addCleanup(t.doCleanups)
+        t.mode.update(duty.mode_row(1));t.ship(LATOUCHE_TREVILLE)
+        t.fields['surveyData']=dict(state='observed',count=1,
+            rows=[dict(type='radio',satisfaction_prompt=True,answered=False)])
+        t.publish()
+        final=dict(copy.deepcopy(t.change),seq=12357,at=110.)
+        opened=dict(copy.deepcopy(final),seq=12354,at=109.)
+        opened['fields']['windowManager']['rows'][0]['windows']['top']='InGameSurveyWindow'
+        packet=dict(session=0.,schema=1,read_only=True,in_battle=False,battle_serial=5,seq=12358,at=111.,
+            transitions=[dict(kind='quit',serial=5,at=107.)],changes=[opened,final],
+            ui_incidents=[dict(kind='survey_window',serial=5,in_battle=False,seq=12354,at=109.),
+                          dict(kind='survey_entity_only',serial=5,in_battle=False,seq=12357,at=110.)])
+        def inspect(current):return inspect_port(current,session=0.,now=111.,build='13699633',duty_mode=1)
+        self.assertEqual(inspect(packet)['phase'],'port_candidate')
+        self.assertTrue(inspect(packet)['closed_survey_retained'])
+        self.assertEqual(inspect(dict(packet,ui_incidents=[]))['reason'],'surveyData')
+        self.assertEqual(inspect(dict(packet,last_disconnect_seq=12355))['reason'],'surveyData')
+        self.assertEqual(inspect(dict(packet,battle_serial=6))['reason'],'surveyData')
+        self.assertEqual(inspect(dict(packet,changes=[opened]))['reason'],'surveyData')
+        changed=copy.deepcopy(packet)
+        changed['changes'][0]['fields']['surveyData']['rows'][0]['type']='other'
+        self.assertEqual(inspect(changed)['reason'],'surveyData')
+        fresh=dict(kind='survey_clear',serial=5,in_battle=False,seq=12358,at=110.5)
+        self.assertEqual(inspect(dict(packet,ui_incidents=packet['ui_incidents']+[fresh]))['reason'],'surveyData')
+
+    def test_early_exit_with_an_older_battle_hidden_behind_the_port(self):
+        t=dock.PreparePortTests();t.setUp();self.addCleanup(t.doCleanups)
+        t.mode.update(duty.mode_row(1));t.ship(NAPOLI)
+        results=dict(state='observed',count=1,rows=[dict(shipId=LIBERTAD)])
+        t.fields['battleResultsStructured']=copy.deepcopy(results)
+        t.publish()
+        # Okinawa 4: on the sunk player's exit dialog the previous battle's
+        # result for Libertad was already present. No new result arrived.
+        old=dict(battle=True,ended=False,own={'alive':False},battleResultsStructured=results,
+                 windowManager=dict(count=1,state='observed',rows=[dict(windows={'top':'ConfirmExitBattleModalWindow'})]))
+        final=dict(t.change,seq=12,at=110.)
+        p=dict(session=0.,schema=1,read_only=True,in_battle=False,battle_serial=4,seq=13,at=111.,
+            transitions=[dict(kind='shown',serial=4,at=99.),dict(kind='quit',serial=4,at=107.)],
+            changes=[dict(seq=8,at=105.,fields=old),final])
+        def review():
+            return inspect_port(p,session=0.,now=111.,build='13699633',duty_mode=1)
+        self.assertEqual(review().get('retained_result_basis'),'unchanged_before_early_exit')
+        for changes in [{'ended':True},{'own':{'alive':True}},{'battleResultsStructured':{}}]:
+            p['changes'][0]['fields']=dict(old,**changes)
+            self.assertEqual(review()['phase'],'review')
+        p['changes'][0]['fields']=old
+        p['last_disconnect_seq']=10
+        self.assertEqual(review()['phase'],'review')
+        del p['last_disconnect_seq']
+        p['changes']=[dict(copy.deepcopy(final),at=107.+i*.4,seq=5+i)for i in range(8)]
+        self.assertEqual(review()['phase'],'review')
+        first=p['changes'][0]['fields']
+        first.update(active_ship=LATOUCHE_TREVILLE)
+        first['shipSelection']['rows'][0]['currentShipId']=LATOUCHE_TREVILLE
+        self.assertEqual(review().get('retained_result_basis'),'unchanged_across_dock_selections')
+        p['changes'][-1]['fields']['windowManager']['rows'][0]['windows']['top']='ResultsScreen'
+        self.assertEqual(review()['phase'],'review')
+
     def test_previous_closed_results_do_not_block_the_next_ship(self):
         t=dock.PreparePortTests();t.setUp();self.addCleanup(t.doCleanups)
         t.mode.update(duty.mode_row(COOP));t.ship(NAPOLI)

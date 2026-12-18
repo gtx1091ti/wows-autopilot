@@ -5,11 +5,12 @@ const data=require('../assets/fleet/weapons.json');
 const roles=require('../assets/fleet/roles.json');
 const byShip=new Map();
 if(roles.schema!==1||roles.build!==data.build)throw Error('incompatible ship role catalogue');
-for(const [role,{label,ship_class,solver,ships}] of Object.entries(roles.roles)){
+for(const [role,{label,ship_class,solver,ships,main_ammunition}] of Object.entries(roles.roles)){
+  if(!['keep_selected','HE'].includes(main_ammunition))throw Error('invalid role ammunition policy');
   for(const id of ships){
     if(byShip.has(id))throw Error('duplicate ship role');
     const b=battery(id);
-    byShip.set(id,Object.freeze({role,label,ship_class,solver,ship_parameter_id:id,
+    byShip.set(id,Object.freeze({role,label,ship_class,solver,main_ammunition,ship_parameter_id:id,
       torpedo_launchers:b.torpedo.length,instruction:b.instruction?.rageModeName??null}));
   }
 }

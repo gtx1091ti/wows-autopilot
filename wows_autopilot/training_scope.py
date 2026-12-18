@@ -171,7 +171,7 @@ class BoundedTrainingScope:
         if not 0 < source_age <= 1 or not 0 < proposal_age <= 2:
             raise ValueError('bounded source/proposal age required')
         actions, modes = frozenset(allowed_actions), frozenset(fire_modes)
-        if not actions <= {'camera', 'navigation', 'fire', 'secondary_lock', 'consumable', 'weapon_selection', 'torpedo_trial'} or not modes <= {'single', 'salvo'}:
+        if not actions <= {'camera', 'navigation', 'fire', 'secondary_lock', 'consumable', 'weapon_selection', 'torpedo_trial','main_he'} or not modes <= {'single', 'salvo'}:
             raise ValueError('unsupported training action or fire mode')
         nav = _integer(max_navigation_inputs, 'navigation inputs', 0, caps.max_navigation_inputs)
         events = _integer(max_fire_events, 'fire events', 0, caps.max_fire_events)
@@ -204,6 +204,12 @@ class BoundedTrainingScope:
         self._actions, self._modes = actions, modes
         self._limits = {'navigation_inputs': nav, 'fire_events': events, 'physical_clicks': clicks,
                         'secondary_locks': secondary}
+        if 'main_he' in actions:
+            from .ship_roles import role_for
+            if (caps.name!=ASYMMETRIC or 'fire' not in actions or
+                    role_for(own_parameter_id).main_ammunition!='HE'):
+                raise ValueError('HE control outside the registered duty role')
+            self._limits['main_he_keys']=6
         if caps.name==ASYMMETRIC and actions & {'weapon_selection','torpedo_trial'}:
             from .fleet_weapons import battery
             if not battery(own_parameter_id)['torpedo']:
@@ -384,7 +390,7 @@ class BoundedTrainingScope:
         """Reserve before IO; duplicate attempts and partial outcomes consume it."""
         self.check(lease, world, frame, action=action, now_game=now_game,
                    now_monotonic=now_monotonic, fire_mode=fire_mode,consumable_name=consumable_name)
-        if action not in ('navigation', 'fire', 'secondary_lock', 'consumable', 'torpedo_trial'):
+        if action not in ('navigation', 'fire', 'secondary_lock', 'consumable', 'torpedo_trial','main_he'):
             raise ValueError('only navigation/fire/secondary priority actions consume this budget')
         if not isinstance(request_id, str) or not request_id or request_id in self._requests:
             raise ValueError('unique training input request required')
@@ -393,6 +399,8 @@ class BoundedTrainingScope:
                   'secondary_locks': int(action == 'secondary_lock')}
         if action=='torpedo_trial':
             charge['torpedo_clicks']=1
+        if action=='main_he':
+            charge['main_he_keys']=1
         if any(self._used[k]+charge[k] > self._limits[k] for k in charge):
             raise ValueError('training input budget exhausted')
         if action=='consumable' and self._consumable_used[consumable_name]>=self._consumable_limits[consumable_name]:

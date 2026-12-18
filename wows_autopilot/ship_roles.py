@@ -13,6 +13,7 @@ class ShipRole:
     label: str
     ship_class: str
     solver: str
+    main_ammunition: str
 
 
 @lru_cache(maxsize=1)
@@ -22,9 +23,10 @@ def _by_ship():
         raise ValueError('incompatible ship role catalogue')
     result={}
     for name,row in db['roles'].items():
-        if set(row)!={'label','ship_class','solver','ships'} or not row['ships']:
+        if (set(row)!={'label','ship_class','solver','ships','main_ammunition'} or not row['ships'] or
+                row['main_ammunition'] not in ('keep_selected','HE')):
             raise ValueError('invalid ship role definition')
-        role=ShipRole(name,row['label'],row['ship_class'],row['solver'])
+        role=ShipRole(name,row['label'],row['ship_class'],row['solver'],row['main_ammunition'])
         for ship in row['ships']:
             if ship in result or not supported_ship(ship):
                 raise ValueError('duplicate or unapproved combat role member')

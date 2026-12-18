@@ -48,6 +48,51 @@ def _one(fields, name, *, selected=False):
     return rows[0]
 
 
+def _closed_result_proof(snapshot, changes, results, quit_event):
+    """An old, unchanged result is not a visible ResultsScreen.
+
+    The previous match can remain in the entity during a later early exit.
+    After many dock changes even the matching previous selection may have
+    left the eight-record ring. Require an independent observation in either
+    case. Never accept this as proof of a win, a result button or a queue.
+    """
+    final=changes[-1]
+    fields=final['fields']
+    flags=(fields.get('port_routes') or {}).get('flags') or {}
+    if flags.get('main') is not True or not chooser_hidden(flags):return None
+    prior_ship=_one(fields,'battleResultsStructured').get('shipId')
+    active=fields.get('active_ship')
+    shown=next((e for e in reversed(snapshot.get('transitions',[])[:-1]) if
+        isinstance(e,dict) and e.get('kind')=='shown' and e.get('serial')==quit_event['serial']),None)
+    limit=final['seq']
+    at=final['at']
+    for old in reversed(changes[:-1]):
+        if (not isinstance(old,dict) or not _number(old.get('at')) or
+                not snapshot['session']<=old['at']<=at or type(old.get('seq')) is not int or
+                not 0<old['seq']<limit or disconnect_since(snapshot,old['seq'])):break
+        limit=old['seq'];at=old['at']
+        previous=old.get('fields')
+        if not isinstance(previous,dict) or previous.get('battleResultsStructured')!=results:break
+        windows=_one(previous,'windowManager').get('windows') or {}
+        if not isinstance(windows,dict):break
+        if at<quit_event['at']:
+            if (shown and _number(shown.get('at')) and snapshot['session']<=shown['at']<=at and
+                    previous.get('battle') is True and previous.get('ended') is False and
+                    isinstance(previous.get('own'),dict) and previous['own'].get('alive') is False and
+                    windows.get('top') in ('Battle','ConfirmExitBattleModalWindow')):
+                return 'unchanged_before_early_exit'
+            break
+        selection=previous.get('active_ship')
+        if type(selection) is not int or selection!=_one(previous,'shipSelection').get('currentShipId'):
+            continue
+        if selection==prior_ship:return 'previous_ship_confirmed'
+        if (len(changes)==8 and selection!=active and windows.get('top')=='ChatNotificationsPanel'
+                and verified_routes({'changes':[old]},port=True)
+                and _one(previous,'gamefaceGlobalState').get('gamefaceHasControl') is False):
+            return 'unchanged_across_dock_selections'
+    return None
+
+
 def known_survey(snapshot):
     """Only a frontmost unanswered satisfaction survey, with no other input owner."""
     if snapshot.get('in_battle') is not False:return False
@@ -59,6 +104,43 @@ def known_survey(snapshot):
             and _one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is False
             and isinstance(web,dict) and web.get('state')=='empty' and web.get('count')==0
             and (verified_routes(snapshot,port=True) or verified_routes(snapshot,port=False)))
+
+
+def _closed_survey(snapshot,fields,top):
+    """Radio survey data can outlive the dismissed window. A lone entity is not evidence."""
+    if top!='ChatNotificationsPanel' or not verified_routes(snapshot,port=True):return False
+    flags=fields['port_routes']['flags']
+    if flags.get('main') is not True or not chooser_hidden(flags):return False
+    survey=_one(fields,'surveyData')
+    if (survey.get('type')!='radio' or survey.get('satisfaction_prompt') is not True or
+            survey.get('answered') is not False):return False
+    history=snapshot.get('transitions')
+    quit_event=history[-1] if isinstance(history,list) and history else None
+    serial=snapshot.get('battle_serial')
+    if (type(serial) is not int or serial<1 or not isinstance(quit_event,dict)
+            or quit_event.get('serial')!=serial or quit_event.get('kind')!='quit'
+            or not _number(quit_event.get('at'))):return False
+    incidents=snapshot.get('ui_incidents')
+    if not isinstance(incidents,list) or len(incidents)>8:return False
+    pair=[e for e in incidents if isinstance(e,dict) and e.get('serial')==serial and
+          e.get('in_battle') is False and e.get('kind') in ('survey_window','survey_entity_only','survey_clear')]
+    if len(pair)<2:return False
+    opened,closed=pair[-2:]
+    if (opened.get('kind')!='survey_window' or closed.get('kind')!='survey_entity_only' or
+            not all(type(e.get('seq')) is int and _number(e.get('at')) for e in (opened,closed)) or
+            not 0<opened['seq']<closed['seq']<=snapshot['changes'][-1]['seq'] or
+            not snapshot['session']<=quit_event['at']<=opened['at']<closed['at']<=snapshot['changes'][-1]['at']
+            or disconnect_since(snapshot,opened['seq'])):return False
+    for c in reversed(snapshot['changes']):
+        if not isinstance(c,dict) or type(c.get('seq')) is not int:return False
+        if c['seq']<opened['seq']:break
+        previous=c.get('fields')
+        if not isinstance(previous,dict) or previous.get('surveyData')!=fields.get('surveyData'):return False
+        if c['seq']==opened['seq']:
+            windows=_one(previous,'windowManager').get('windows') or {}
+            return isinstance(windows,dict) and windows.get('top')=='InGameSurveyWindow'
+    # A matching observer incident pair can survive the bounded UI history.
+    return snapshot['changes'][0]['seq']>opened['seq']
 
 
 def disconnect_since(snapshot, seq):
@@ -153,10 +235,12 @@ def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
         if _one(fields, name).get(key) is True:
             return outcome('overlay', name)
     survey = fields.get('surveyData')
-    if (top=='InGameSurveyWindow' or isinstance(survey,dict) and survey.get('state')=='observed'
+    if _closed_survey(snapshot,fields,top):
+        info['closed_survey_retained']=True
+    elif (top=='InGameSurveyWindow' or isinstance(survey,dict) and survey.get('state')=='observed'
             and type(survey.get('count')) is int and survey['count']>0):
         return outcome('review', 'surveyData')
-    if (not isinstance(survey,dict) or survey.get('state')!='empty'
+    elif (not isinstance(survey,dict) or survey.get('state')!='empty'
             or type(survey.get('count')) is not int or survey['count']!=0):
         return outcome('review', 'survey_unknown')
     if 'active_ship' in info and (type(info['active_ship']) is not int or info['active_ship'] != info['ship_id']):
@@ -176,25 +260,13 @@ def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
                 or type(result.get('shipId')) is not int):
             return outcome('review','battleResultsStructured')
         if result['shipId']!=info.get('active_ship'):
-            # While changing cards the old result can stay resident behind
-            # the dock. Prove it was already present on that ship after this
-            # exact quit. A different result must never authorize a click.
-            retained=False
+            retained=None
             if (top=='ChatNotificationsPanel' and supported_ship(result['shipId'])
                     and verified_routes(snapshot,port=True)):
-                for old in reversed(changes[:-1]):
-                    if (not isinstance(old,dict) or not _number(old.get('at')) or
-                            not quit_event['at']<=old['at']<=last['at']):
-                        break
-                    prior=old.get('fields') or {}
-                    if (not isinstance(prior,dict) or prior.get('battleResultsStructured')!=results):
-                        break
-                    if (prior.get('active_ship')==result['shipId'] and
-                            _one(prior,'shipSelection').get('currentShipId')==result['shipId']):
-                        retained=True
-                        break
+                retained=_closed_result_proof(snapshot,changes,results,quit_event)
             if not retained:
                 return outcome('review','battleResultsStructured')
+            info['retained_result_basis']=retained
         if top=='ResultsScreen':
             visible_results=True
         elif top in ('ChatNotificationsPanel','ModalWindowDailyRewardsSplashScreen','ModalWindowAlmanacs'):
@@ -274,7 +346,7 @@ def inspect_continuation(snapshot, *, session, now, build):
             view['phase']='alive'
     else:
         view['phase']=row['phase']
-    if (_one(fields,'surveyData') or {}).get('answered') is False:
+    if (_one(fields,'surveyData') or {}).get('answered') is False and not row.get('closed_survey_retained'):
         view['phase']='survey_present'
     # A result entity can outlive its window. Keep it as independent evidence.
     view['result_present']=bool(_one(fields,'battleResultsStructured'))

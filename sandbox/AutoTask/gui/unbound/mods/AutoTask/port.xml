@@ -689,7 +689,7 @@
 <bind name="transition" value="apPlan; 0.17; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0.102 : 0"/>
 <block>
 <style><width value="300px"/><height value="64px"/></style>
-<bind name="instance" value="&#x27;AutoTaskPlanMode&#x27;; {_title: &#x27;剧情战斗&#x27;, _asset: &#x27;PVEBattle&#x27;, _removable: false, _blocked: true, _press: &#x27;&#x27;, _active: pvEdit == 3, _qty: 0}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanMode&#x27;; {_title: &#x27;行动&#x27;, _asset: &#x27;PVEBattle&#x27;, _removable: false, _blocked: true, _press: &#x27;&#x27;, _active: pvEdit == 3, _qty: 0}"/>
 </block>
 </block>
 </block>

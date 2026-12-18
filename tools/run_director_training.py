@@ -790,7 +790,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_state['last_runtime_issue']['accepted']=accepted
             if event.get('kind')=='viewport_projection_review':
                 display_operations.append(dict(event))
-            if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred','scope_alignment',
+            if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred','scope_alignment','main_shell_status',
                                       'operator_navigation_restored','operator_view_restored') or
                     (event.get('kind')=='acquisition' and event.get('route') in
                      ('scope_outside','wide_reacquire_centered','zoom_in_after_wide_trajectory',
@@ -827,7 +827,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             elif event.get('kind') in ('shot_input','shot_outcome','camera_phase','reload_view_cycle_started','reload_view_preaim_window'):
                 display_operations.append({k:event.get(k) for k in ('kind','number','target_id','phase','game_clock',
                     'input_game_clock','minimum_ready_guns','input_inserted','observed_hp_loss','pure_main_damage_established',
-                    'signed_error_ui','aim_height_m',
+                    'signed_error_ui','aim_height_m','ammo_id','ammo_type','aim_longitudinal_m','impact_aspect_degrees',
                     'feedback_observed_game_clock','feedback_source_frame','terminal_game_clock','outcome_truncated_by_battle_end',
                     'ribbon_events','remaining_seconds','reason','aim_part','flight_time_s')})
                 if event['kind']=='camera_phase':
@@ -1068,6 +1068,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         own_entity_id=frame['own_ship']['uiId'],
                         map_name=map_name, start_monotonic=active_start, duration_seconds=args.seconds,
                         allowed_actions=(() if args.helm_only else ('camera',))+ (('weapon_selection',) if args.torpedo_slot_trial else ()) +
+                            (('main_he',) if formal and args.shots and
+                              plan.get('combat_profile',{}).get('main_ammunition')=='HE' else ()) +
                             (('torpedo_trial',) if args.torpedo_cycle_trial else ()) +
                             (('navigation',) if args.navigation else ()) + (('fire',) if args.shots else ()) +
                             (('secondary_lock',) if args.secondary else ())+(('consumable',) if args.consumables and any((actual_consumable_limits or {}).values()) else ()),

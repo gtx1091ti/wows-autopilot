@@ -136,7 +136,7 @@ class TrainingExecutionGate:
             # Live battle 13 (11361.6 s): the lease was current when the step began and expired a few ms later at
             # commit_main; the plain ValueError ended the whole battle. A time-expired lease is recoverable for
             # every input kind: the runtime waits for the next order instead of exiting.
-            if (action in ('camera','navigation','fire','secondary_lock','consumable') and self.lease is not None
+            if (action in ('camera','navigation','fire','secondary_lock','consumable','main_he','weapon_selection') and self.lease is not None
                     and (decision is None or decision is self.decision)):
                 stamp=self.times()
                 if (stamp['now_game']>self.lease.effective_expires_at or
@@ -163,6 +163,11 @@ class TrainingExecutionGate:
         if action == 'fire':
             if observed_weapon_mode(self.frame) != 0:
                 raise ObservationExpired('main weapon mode not confirmed on current HUD frame')
+            if 'main_he' in self.scope.allowed_actions:
+                from .main_ammunition import selected_shell
+                from .fleet_weapons import own_id
+                if selected_shell(self.frame,own_id(self.frame))!='HE':
+                    raise ObservationExpired('cruiser main HE selection not confirmed')
             if (self.decision['navigation'].get('foundation_safety_override') or
                     self.decision['navigation'].get('execution_hold') and not maneuver_only_hold(self.decision['navigation'].get('latest_execution_validation'))):
                 raise ValueError('local safety maneuver holds strategic main fire')
@@ -601,6 +606,27 @@ class ScopedTrainingInput:
             self.raw.key_pulse(key,.06,before_press=check_slot)
             self.gate.recorded_input('weapon_slot_key',key=key)
         return exchange.advance(frame,now,target,send)
+
+    def select_main_he(self,index):
+        """Fixed HE command only. Recheck the current ship, mode and slot before every pulse."""
+        from .main_ammunition import selected_shell
+        from .fleet_weapons import own_id
+        from .ship_roles import role_for
+        gate=self.gate
+        frame=gate.frame
+        def check():
+            gate.require('main_he',io=self)
+            parameter=own_id(frame)
+            if (frame is not gate.frame or index not in (1,2) or
+                    role_for(parameter).main_ammunition!='HE' or selected_shell(frame,parameter)!='AP' or
+                    getattr(getattr(self.raw,'operator_control',None),'toggle_vk',None)==ord('1')):
+                raise InputPreconditionRejected('HE slot is no longer actionable')
+        check()
+        receipt=gate.reserve('main_he')
+        self.raw.key_pulse('1',.06,before_press=check)
+        receipt['input_confirmed']=True
+        gate.recorded_input('main_he_key',key='1',press=index,selected_before='AP',
+                            command='CMD_AMMO_SLOT_1',effect_verified=False)
 
     def training_torpedo_click(self, target, launchers, *, check):
         """One left click for one launcher. ``check(frame, proposal, now, world)`` re-validates the

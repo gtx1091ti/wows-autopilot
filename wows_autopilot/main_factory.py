@@ -66,6 +66,8 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
     core=StructuredMainAim(models,ammo_id=ammo_id,max_engagement_range_km=max_engagement_range_km,
                            visibility=visibility)
     if formal_ui is not None:
+        from .ship_roles import role_for
+        core.cruiser_he=role_for(parameter).role=='secondary_cruiser'
         core.battery_parameter=parameter
         core.ammunition_profiles=profiles
     core.ammo_type=ammo['ammoType']

@@ -12,7 +12,7 @@ from .structured_target_motion import StructuredTargetMotion, MotionFitRejected,
 from .structured_lead import relative_lead, place_relative_lead
 from .fire_freshness import ShotFreshness
 from .observation_expiry import ObservationExpired
-from .impact_aim_policy import impact_pose,select_impact_region,candidate_groups
+from .impact_aim_policy import impact_pose,select_impact_region,candidate_groups,cruiser_he_region
 from .fast_weapon_observation import FAST_STATE, WAIT_STATE, release_observation_matches
 
 
@@ -41,6 +41,7 @@ class StructuredMainAim:
         self.models = dict(models)
         self.build, self.ammo_id = build, ammo_id
         self.ammo_type='AP'
+        self.cruiser_he=False
         self.battery_parameter=None
         self.ammunition_profiles={}
         self.visibility = visibility
@@ -346,9 +347,7 @@ class StructuredMainAim:
             if aim_part == 'auto':
                 if allow_part_update and now-self.selection_at >= .8:
                     pose=self._impact_pose(result,flight_time,final=False)
-                    self.selection=select_impact_region(target.kind,pose,model.armor_selector,
-                        previous_part=self.selection['selected_part'] if self.selection else None,
-                        coarse_dimensions_only=model.coarse_dimensions_only,ammo_type=self.ammo_type)
+                    self.selection=self._region(target.kind,pose,self.selection['selected_part'] if self.selection else None)
                     self.selection_at = now
                 if self.selection is None or self.selection['selected_part'] is None:
                     return dict(result, state='waiting_for_armor_reference')
@@ -356,6 +355,13 @@ class StructuredMainAim:
             lead = self.make_lead(result, flight_time, aim_part=aim_part)
         result.update(armor_selection=lead.get('impact_selection',self.selection), armor_selection_at=self.selection_at)
         return self.project_solution(result, lead, now)
+
+    def _region(self,kind,pose,previous):
+        if self.cruiser_he and self.ammo_type=='HE':
+            selected=cruiser_he_region(kind,pose,self.model.dimensions)
+            if selected is not None:return selected
+        return select_impact_region(kind,pose,self.model.armor_selector,previous_part=previous,
+            coarse_dimensions_only=self.model.coarse_dimensions_only,ammo_type=self.ammo_type)
 
     def _impact_pose(self,preparation,flight_time,*,final):
         pose=impact_pose(preparation['motion'],preparation['firing_origin_km'],flight_time,final=final)
@@ -370,16 +376,19 @@ class StructuredMainAim:
         if final and not final_history_ready(state,flight_time):
             return None
         selection=None
-        if reselect and preparation.get('aim_selection_mode')=='auto':
+        automatic=preparation.get('aim_selection_mode')=='auto'
+        he=automatic and self.cruiser_he and self.ammo_type=='HE' and preparation.get('target_kind')!='Destroyer'
+        if (reselect or he) and automatic:
             pose=self._impact_pose(preparation,flight_time,final=final)
-            selection=select_impact_region(preparation['target_kind'],pose,self.model.armor_selector,
-                previous_part=aim_part,coarse_dimensions_only=self.model.coarse_dimensions_only,ammo_type=self.ammo_type)
+            selection=self._region(preparation['target_kind'],pose,aim_part)
             aim_part=selection['selected_part']
             if aim_part is None:return None
-            self.selection=selection
-            self.selection_at=preparation['motion']['observed_at']
+            if reselect:
+                self.selection=selection
+                self.selection_at=preparation['motion']['observed_at']
         lead=relative_lead(preparation['motion'], self.model.dimensions, flight_time,
-                             native_unit_km=preparation['native_unit_km'], final=final, aim_part=aim_part)
+                             native_unit_km=preparation['native_unit_km'], final=final, aim_part=aim_part,
+                             anchor_m=(selection or {}).get('anchor_m'))
         lead.update(motion_model_kind=state['model_kind'],motion_final_fire_eligible=state['final_fire_eligible'])
         if preparation.get('aim_selection_mode')=='auto':
             lead.update(aim_selection_mode='auto',impact_selection=selection or self.selection)
@@ -472,7 +481,10 @@ class StructuredMainAim:
                 conditions['game_curve_clear'] = visibility['clear']
         if lead.get('aim_selection_mode')=='auto':
             pose=self._impact_pose(preparation,flight_time,final=True)
-            allowed={p for group in candidate_groups(preparation['target_kind'],pose,self.ammo_type) for p in group}
+            region=cruiser_he_region(preparation['target_kind'],pose,self.model.dimensions) if (
+                self.cruiser_he and self.ammo_type=='HE') else None
+            groups=region['candidate_groups'] if region else candidate_groups(preparation['target_kind'],pose,self.ammo_type)
+            allowed={p for group in groups for p in group}
             conditions['impact_region_consistent']=lead['aim_part'] in allowed
         if self.max_engagement_range_km is not None:
             target=next(s for s in world.ships if s.entity_id==preparation['target_id'])

@@ -600,7 +600,7 @@ def header():
 
 def mode_tabs():
     items = ''
-    for m, (title, asset) in {**MODES, 3: ('剧情战斗', 'PVEBattle')}.items():
+    for m, (title, asset) in {**MODES, 3: ('行动', 'PVEBattle')}.items():
         available = f'pvSum{m} > 0 || pvRemoved{m}' if m in MODES else 'false'
         args = dict(_title=quoted(title), _asset=quoted(asset), _removable=available,
                     _blocked='true' if m == 3 else 'false',

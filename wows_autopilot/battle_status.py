@@ -123,6 +123,10 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
         'torpedo_turn_holds':[r.get('id') for r in (strategy.get('torpedoTerrainReview') or [])
                               if isinstance(r,dict) and r.get('turnUncertain')],
         'battleship_trends':strategy.get('battleshipTrends',[]),
+        'incoming_review':strategy.get('incomingReview'),
+        'cruiser_protection':strategy.get('cruiserProtection'),
+        'rollout_work':strategy.get('rolloutWork'),
+        'contact_coast':(strategy.get('transitGate') or {}).get('coast'),
         'mobility_review':strategy.get('mobileFireReview'),
         'course_protection':strategy.get('forwardCourseReview'),
         'side_switch':strategy.get('sideSwitchBasis'),

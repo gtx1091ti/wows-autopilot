@@ -102,6 +102,10 @@ class CombatRuntime:
         self.training_gate=getattr(controller,'training_gate',None)
         self.helm_only=bool(self.training_gate and getattr(self.training_gate.scope,'allowed_actions',None)=={'navigation'})
         self.slot_trial=None
+        self.main_shell=None
+        if self.training_gate and 'main_he' in getattr(self.training_gate.scope,'allowed_actions',()):
+            from .main_ammunition import MainHESelection
+            self.main_shell=MainHESelection(controller.main_executor.core.battery_parameter)
         self._slot_recheck=None
         self.torpedo_cycle=None
         if self.training_gate and 'weapon_selection' in getattr(self.training_gate.scope,'allowed_actions',()):
@@ -616,6 +620,17 @@ class CombatRuntime:
                 and tuple(shot['context'])==self.context),None)
             options={'execution_feedback':feedback} if feedback is not None else {}
             if self.worker.submit(self.frame,self.clock(),now_utc,self._motion_sample,**options):self.submitted_identity=self.identity
+        if self.main_shell is not None and not slot_busy:
+            budget=self.training_gate.scope.budget
+            current=self.decision is not None and self.training_gate.current(self.decision)
+            ready=self.main_shell.update(self.frame,self._reload_ui,self.anchor_game+self.clock()-self.anchor_mono,
+                may_press=current and not yielding,send=io.select_main_he,events=self.events,
+                budget=budget['limits']['main_he_keys']-budget['reserved']['main_he_keys'])
+            if not ready or self.actor.core.ammo_id!=self.main_shell.he_id:
+                if self.mode=='aim':
+                    self.actor.interrupt('waiting for confirmed main HE shell')
+                    self.mode=None;self.exchange.pending=None
+                return
         if self.helm_only or self.decision is None or yielding or slot_busy:return
         if not self._current_sample('camera'):return
         now_game=self.anchor_game+self.clock()-self.anchor_mono
@@ -1213,6 +1228,7 @@ class CombatRuntime:
         self._operator_return=None
         self._operator_helm_only=False
         self._returned_vehicle=None
+        if self.main_shell is not None:self.main_shell.reset()
         self.suspend_inputs(io,'operator manual control')
         if self.training_gate is not None:self.training_gate.discard_decision()
         self.decision=self.target_context=self.lock=None

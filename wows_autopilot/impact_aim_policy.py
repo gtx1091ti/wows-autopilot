@@ -47,6 +47,40 @@ def candidate_groups(kind,pose,ammo_type='AP'):
     return [band('waterline_belt'),band('upper_belt'),('superstructure',)]
 
 
+def cruiser_he_region(kind,pose,dimensions):
+    """A continuous surface HE anchor. Range and aspect are at predicted impact.
+
+    Side-on, put the centre of dispersion high in the freeboard. End-on, a
+    close exposed end is large enough to shoot; at range the deck/superstructure
+    junction offers more margin. These are geometry estimates, not a plate map.
+    """
+    if kind not in ('Battleship','Cruiser','AirCarrier','AircraftCarrier'):return None
+    aspect=pose['aspect_degrees']
+    distance=pose['range_km']
+    end=pose['exposed_end']
+    if not 0<=aspect<=90 or not isfinite(distance) or distance<=0 or end not in ('bow','stern'):
+        raise ValueError('invalid HE impact pose')
+    def blend(x,start,stop):
+        t=min(1.,max(0.,(x-start)/(stop-start)))
+        return t*t*(3.-2.*t)
+    end_on=1.-blend(aspect,12.,55.)
+    at_range=blend(distance,5.,13.)
+    end_weight=end_on*(1.-at_range)
+    longitudinal=(1 if end=='bow' else -1)*.26*dimensions.length*end_weight
+    freeboard=dimensions.deck_height-dimensions.waterline_height
+    # Keep the reference well above the waterline. The endpoint weights
+    # change smoothly even across 45 degrees and a bow/stern sign change.
+    high=.82+.06*at_range+.20*end_on*at_range
+    height=dimensions.waterline_height+freeboard*(high-.04*end_weight)
+    part=end if end_weight>=.5 else 'upper_belt' if end_on<.5 else 'mid_upper_hull'
+    allowed=['upper_belt','mid_upper_hull']
+    if end_weight>0:allowed.append(end)
+    return dict(method='secondary_cruiser_he',target_kind=kind,impact_pose=pose,selected_part=part,
+                candidate_groups=[tuple(allowed)],anchor_m=(0.,height,longitudinal),
+                coarse_dimensions_only=True,armor_angle_checked=False,expected_damage_modelled=False,
+                weapon_release_authorized=False)
+
+
 def select_impact_region(kind,pose,selector,*,previous_part=None,switch_margin_degrees=5.,coarse_dimensions_only=False,ammo_type='AP'):
     if not isfinite(switch_margin_degrees) or switch_margin_degrees<0:
         raise ValueError('nonnegative region switch margin required')
