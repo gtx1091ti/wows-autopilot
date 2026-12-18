@@ -25,6 +25,7 @@ from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.runtime_paths import probe_directory
 from wows_autopilot.task_focus import DutyMenuInput, ForegroundUnavailable, menu_owner, resume_menu
+from wows_autopilot.windows_input import MenuCursorNotPressed
 from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.results_view import measure_solo_result, measure_solo_exit, measure_spectator_return, scan_results, scan_exit_again
 
@@ -141,6 +142,8 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
         raise RuntimeError('missing final battle binding')
     start=clock()
     opened=left=False
+    cursor_misses=0
+    rejected_seq=-1
 
     def bound():
         check()
@@ -170,7 +173,7 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
             if not opened and not left and spectator():
                 opened=open_spectator_menu(spectator,io.key_pulse,pause=pause)
             before=None if left else modal()
-            if before:
+            if before and before['seq']>rejected_seq:
                 def confirm(*,advance=False):
                     snapshot=modal()
                     if (not snapshot or snapshot['session']!=before['session'] or
@@ -186,11 +189,23 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
                 choice=confirm()
                 if choice:
                     pause(.55)
-                    if confirm(advance=True)==choice:
+                    if clock()-start<timeout and confirm(advance=True)==choice:
                         def recheck():
                             if confirm(advance=True)!=choice:raise RuntimeError('exit modal changed')
-                        io.click(choice[1],before_press=recheck)
-                        left=True
+                        try:
+                            io.click(choice[1],before_press=recheck)
+                        except MenuCursorNotPressed:
+                            # Estuary: the hover was displaced after two valid
+                            # observations. Discard the point and require two
+                            # new heartbeats. Escape and posted clicks stay spent.
+                            cursor_misses+=1
+                            if cursor_misses>2:raise
+                            latest=bound()
+                            rejected_seq=max(before['seq'],latest[0]['seq'] if latest else -1)
+                            print(json.dumps(dict(kind='final_exit_cursor_miss',attempt=cursor_misses,
+                                                  serial=serial,seq=rejected_seq)),flush=True)
+                        else:
+                            left=True
             pause(.35)
         except ForegroundUnavailable as lost:
             # A focus interruption may span the spectator/results transition.

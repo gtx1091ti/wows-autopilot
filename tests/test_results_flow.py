@@ -188,6 +188,63 @@ class ResultsFlowTests(unittest.TestCase):
                         self.assertEqual(clicks,[])
                 io.key_pulse.assert_not_called()
 
+    def test_estuary_final_exit_reobserves_only_known_cursor_misses(self):
+        from tests.test_windows_input import Clock, FakeBackend
+        from wows_autopilot.task_focus import DutyMenuInput
+        from wows_autopilot.windows_input import MenuCursorNotPressed
+        for case in ('drift','arrival','persistent','transport','stop','stale'):
+            with self.subTest(case=case):
+                live=self.exit_view()
+                timer=Clock()
+                timer.now=live['at']
+                backend=FakeBackend()
+                flow=Mock(build='13699633')
+                flow.observe.return_value='port_verified',None
+                measures=[]
+                def moves():
+                    return [v for v in backend.events if v[0]=='move_absolute']
+                def cursor(point):
+                    if case=='transport':return True
+                    if case!='persistent' and len(moves())>1:return True
+                    return case!='arrival' and len(measures)<3
+                backend.menu_cursor_matches=cursor
+                if case=='transport':backend.fail_event='mouse_down'
+                io=DutyMenuInput(backend,Mock(),clock=lambda:timer.now,sleep=timer.sleep)
+                def check():
+                    if case=='stop' and moves() and len(measures)>=3:raise RuntimeError('manual stop')
+                def tick(seconds):
+                    timer.sleep(seconds)
+                    if case=='stale' and moves():return
+                    live.update(at=timer.now,seq=live['seq']+1)
+                    if ('mouse_up','left') in backend.events:
+                        live.update(self.first,in_battle=False,at=timer.now)
+                def point(snapshot):
+                    measures.append(snapshot['seq'])
+                    return (807,543) if snapshot['seq']<=274 else (818,547)
+                def finish():
+                    return finish_in_port(1,flow,io,backend,check,lambda:self.state(deepcopy(live)),
+                        Mock(),Mock(),measure_exit=point,clock=lambda:timer.now,pause=tick,timeout=9)
+                with patch('tools.queue_asymmetric_port.time.sleep',side_effect=tick), \
+                     patch('tools.queue_asymmetric_port.time.monotonic',side_effect=lambda:timer.now):
+                    if case in ('drift','arrival'):
+                        self.assertTrue(finish()['verified_port'])
+                        self.assertEqual(moves(),[('move_absolute',807,543),('move_absolute',818,547)])
+                        self.assertEqual(backend.events[-2:],[('mouse_down','left'),('mouse_up','left')])
+                        self.assertFalse(io.cancel.is_set())
+                    elif case=='persistent':
+                        with self.assertRaises(MenuCursorNotPressed):finish()
+                        self.assertEqual(len(moves()),3)
+                    elif case=='stale':
+                        with self.assertRaises(TimeoutError):finish()
+                        self.assertEqual(len(moves()),1)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,'injected transport' if case=='transport' else 'manual stop'):
+                            finish()
+                        self.assertEqual(len(moves()),1)
+                self.assertEqual(backend.events.count(('mouse_down','left')),
+                                 int(case in ('drift','arrival','transport')))
+                self.assertFalse(any(e[0]=='key_down' for e in backend.events))
+
     def test_quit_before_spectator_button_appears_rechecks_both_result_observations(self):
         before=self.exit_view()
         self.assertTrue(review_terminal(self.state(before),serial=1,now=before['at'],build='13699633'))

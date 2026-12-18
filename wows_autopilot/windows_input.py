@@ -818,6 +818,10 @@ are always attempted even after focus loss to avoid leaving a modifier held.
         self._drain_pulses()
 
 
+class MenuCursorNotPressed(RuntimeError):
+    """The menu pointer lost its position before any button transport."""
+
+
 class MenuInput(BoundedInput):
     """Absolute menu controls only. Never retry a move or click after uncertain delivery."""
 
@@ -832,11 +836,18 @@ class MenuInput(BoundedInput):
             raise ValueError('integer menu position required')
         position=tuple(position)
 
+        # Only the unreserved path can report a known pre-transport miss.
+        # Never infer non-delivery from an exception raised by the backend.
+        missed = None
         def perform():
+            nonlocal missed
             self._send_active('move_absolute',*position)
             deadline=self.clock()+.25
             while not self.backend.menu_cursor_matches(position):
                 if self.clock()>=deadline:
+                    if reserve_press is None:
+                        missed='menu cursor did not arrive; no press issued'
+                        return
                     raise RuntimeError('menu cursor did not arrive; no press issued')
                 self._wait(.01)
             # No second move. Allow a transient guest pointer resync to settle
@@ -855,13 +866,16 @@ class MenuInput(BoundedInput):
                         raise RuntimeError('menu cursor moved before press; no press issued')
             if before_press is not None:before_press()
 
-            def settled():
-                if not self.backend.menu_cursor_matches(position):
-                    raise RuntimeError('menu cursor moved before press; no press issued')
-
             if reserve_press is None:
-                self._down('mouse','left',settled)
+                self.check()
+                if not self.backend.menu_cursor_matches(position):
+                    missed='menu cursor moved before press; no press issued'
+                    return
+                self._down('mouse','left')
             else:
+                def settled():
+                    if not self.backend.menu_cursor_matches(position):
+                        raise RuntimeError('menu cursor moved before press; no press issued')
                 self.check()
                 settled()
                 revoke = reserve_press()
@@ -879,3 +893,5 @@ class MenuInput(BoundedInput):
             self._wait(.08)
 
         self._action(perform)
+        if missed:
+            raise MenuCursorNotPressed(missed)
