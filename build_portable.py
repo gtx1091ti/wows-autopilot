@@ -58,6 +58,28 @@ def install_pins(destination, specs):
                    check=True)
 
 
+def omit_build_launchers(packages):
+    # pip --target generates CLI wrappers with an absolute build-host
+    # interpreter path. We import the libraries via the bundled Python.
+    # Remove only those entry points and their wheel inventory rows.
+    directory = packages / 'bin'
+    launchers = ('f2py.exe', 'numpy-config.exe', 'numba', 'rapidocr_onnxruntime.exe')
+    files = [directory / name for name in launchers if (directory / name).is_file()]
+    if not files:
+        return
+    if directory.resolve() != packages.resolve() / 'bin':
+        raise ValueError('Unexpected entry point directory')
+    names = {('../../bin/' + path.name).encode('ascii') for path in files}
+    for record in packages.glob('*.dist-info/RECORD'):
+        data = record.read_bytes()
+        kept = b''.join(row for row in data.splitlines(keepends=True)
+                        if row.partition(b',')[0] not in names)
+        if kept != data:
+            record.write_bytes(kept)
+    for path in files:
+        path.unlink()
+
+
 def configure_vision(root, env, metadata_tools):
     """Only the build machine imports ORT, to read the original character metadata."""
     scripts = root/'.venv/Scripts'
@@ -138,6 +160,7 @@ def build(destination):
             install_pins(scripts/'packages',runtime)
         else:
             install_pins(scripts/'packages',['-r',lock])
+        omit_build_launchers(scripts/'packages')
     env = dict(os.environ, PATH=os.environ['SystemRoot']+r'\System32')
     with tempfile.TemporaryDirectory(prefix='ocr-metadata-',dir=cache) as temporary:
         install_pins(Path(temporary),build_only)
