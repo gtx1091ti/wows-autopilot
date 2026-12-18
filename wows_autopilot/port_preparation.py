@@ -67,7 +67,7 @@ def choice_point(step, rows, width, height):
     return points[0] if len(points)==1 else None
 
 
-def ready_for_selection(fields):
+def ready_for_selection(fields, *, retained_result=False):
     route=fields.get('port_routes') or {}
     flags=route.get('flags') or {}
     if (route.get('state')!='observed' or fields.get('division')!='empty'
@@ -77,6 +77,10 @@ def ready_for_selection(fields):
                  'custom_ship_preview','management','exterior','profile'))):
         return False
     for name in ('surveyData','battleResultsStructured','webBrowserGlobalState'):
+        if name=='battleResultsStructured' and retained_result:
+            # inspect_port established a matching quit and closed window.
+            # The client retains the previous ship's result across selections.
+            continue
         component=fields.get(name) or {}
         if component.get('state')!='empty' or component.get('count')!=0:return False
     if (_one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is not False
@@ -108,7 +112,7 @@ def native_selection(snapshot, row, preference, duty_mode=ASYM):
     correct=dock_matches(selected.get('type'),row.get('mode_id'),duty_mode)
     if correct and row['phase']=='port_candidate' and (not wanted or wanted==current):
         return None
-    if not ready_for_selection(fields) or not chooser_hidden(fields['port_routes']['flags']):
+    if not ready_for_selection(fields,retained_result=row.get('previous_result_retained') is True) or not chooser_hidden(fields['port_routes']['flags']):
         return ('wait_for_dock',None)
     available=[s.get('id') for s in inventory.get('ships',[]) if s.get('locked') is False]
     if wanted and wanted!=current and available.count(wanted)!=1:

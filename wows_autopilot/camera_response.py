@@ -1,5 +1,6 @@
 """Mode-specific screen error to mouse displacement; no input or feedback loop."""
 from math import atan,tan,isfinite,isclose,pi
+from .viewport_contract import quantized_stage_axis
 
 REFERENCE_ASPECT=16/9
 
@@ -47,7 +48,7 @@ def _rounded_stage_matches(stage, size, angle, original, fov):
     for logical,physical in zip(size,(w,h)):
         if abs(logical*k-physical)<=.01:
             continue
-        if not float(logical).is_integer() or abs(logical-physical/k)>.5:
+        if not quantized_stage_axis(logical,physical,k):
             return False
         rounded=True
     # Same linear aspect encoding as the measured 4:3 and 16:10 views.

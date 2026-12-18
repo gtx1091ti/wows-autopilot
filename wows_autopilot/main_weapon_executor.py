@@ -517,6 +517,7 @@ class MainWeaponExecutor:
                     self.events.append({'kind': 'release_deferred', 'freshness': age_check})
                 else:
                     check = {'at': now_game, 'frame': world.sequence,
+                             'signed_error_ui': list(error),
                              'aim_error_ui_pixels': hypot(*error),
                              'hoop_ray_error_ui_pixels': release['hoop_ray_error_ui_pixels']}
                     self.checks.append(check)
@@ -576,6 +577,7 @@ class MainWeaponExecutor:
             'input_game_clock': candidate['at'], 'flight_time_s': candidate['flight'],
             'hp_before': candidate['target'].hp, 'minimum_hp_after': candidate['target'].hp,
             'aim_part': candidate['lead']['aim_part'], 'ribbon_events': [],
+            'signed_error_ui': (candidate.get('check') or {}).get('signed_error_ui'),
             'aim_height_m': candidate['lead'].get('aim_height_m'),
             'aim_offset_native': list(candidate['lead'].get('offset_native_world') or ()),
             'impact_selection':candidate['lead'].get('impact_selection'),

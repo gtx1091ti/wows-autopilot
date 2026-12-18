@@ -10,6 +10,24 @@ from wows_autopilot.windows_input import (
 
 
 class ViewportContractTests(unittest.TestCase):
+    def test_coop_dock_ceil_125_scale_needs_both_physical_dimensions(self):
+        frame=self.frame(1536,867,1.25)
+        binding=self.binding(1920,1083)
+        stage=frame['components']['global']['stage'][0]['data']
+        stage.update(widthNotScaled=1920,heightNotScaled=1083)
+        mapping=validate_stage_client_mapping(frame,binding)
+        self.assertTrue(mapping['logical_size_rounded'])
+        self.assertAlmostEqual(mapping['scale_y'],1083/867)
+        self.assertEqual(mapping['scale_x'],1.25)
+        for key,value in [('width',1537),('height',868),('height',865),('heightNotScaled',1084)]:
+            bad=copy.deepcopy(frame)
+            bad['components']['global']['stage'][0]['data'][key]=value
+            with self.assertRaises(ValueError):
+                validate_stage_client_mapping(bad,binding)
+        del stage['widthNotScaled']
+        with self.assertRaises(ValueError):
+            validate_stage_client_mapping(frame,binding)
+
     def test_marker_does_not_clamp_rounded_outside_coordinate(self):
         rect=ClientRect(11,22,1920,1080)
         stage=dict(width=1920,height=1080)

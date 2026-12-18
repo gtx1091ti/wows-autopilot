@@ -567,6 +567,19 @@ def finalize_terminal_fire_feedback(actor, weapons, terminal, frame, emit):
         return report
 
 
+def combat_stack(plan,formal):
+    """Resolve once per battle. Equipment, ammunition and abilities stay per hull."""
+    surface=(DirectorTrainingBridge,CombatLoop,CombatRuntime)
+    if not formal:return surface
+    from wows_autopilot.ship_roles import combat_profile,validate_combat_profile
+    parameter=plan['battle_identity']['own_parameter_id']
+    profile=plan.get('combat_profile',combat_profile(parameter))
+    role=validate_combat_profile(parameter,profile)
+    choices={'secondary_surface':surface}
+    if role.solver not in choices:raise ValueError('unsupported combat solver')
+    return choices[role.solver]
+
+
 def main(argv=None,*,battle_mode='training',plan_path=None):
     if battle_mode not in ('training','asymmetric'):raise ValueError('explicit known execution mode required')
     formal=battle_mode=='asymmetric'
@@ -740,12 +753,19 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             if (sample is not None and sample.sequence==world.sequence and
                     sample.game_clock==world.game_clock and sample.session==world.source_session and
                     sample.battle_serial==world.battle_serial):
+                family=getattr(getattr(runtime,'controller',None),'fleet_models',None)
+                model=family.for_world(world)[0] if family is not None else None
+                recipe=getattr(model,'replay_recipe',None)
                 display_state['motion_seed']=dict(sequence=sample.sequence,clock=sample.game_clock,
                     initial=vars(sample.state).copy(),controls=vars(sample.controls).copy(),
                     marker_step_deg=sample.marker_step_deg,sampled_speed_delta=sample.sampled_speed_delta,
                     sampled_power_delta=sample.sampled_power_delta,residual_power_delta=sample.residual_power_delta,
                     jammed_axes=sorted(getattr(world,'jammed_axes',None) or []),
-                    profile_sha256=(motion_bundle.get('identity') or {}).get('candidate_sha256'))
+                    profile_sha256=(recipe or motion_bundle.get('identity') or {}).get('candidate_sha256'))
+                if recipe:
+                    display_state['motion_seed']['motion_recipe']=recipe
+                if getattr(model,'rejected_channels',()):
+                    display_state['motion_seed']['rejected_channels']=list(model.rejected_channels)
             else:
                 display_state.pop('motion_seed',None)
             display_state['loadout_status'] = getattr(getattr(runtime, 'controller', None), 'loadout_status', None)
@@ -770,7 +790,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 display_state['last_runtime_issue']['accepted']=accepted
             if event.get('kind')=='viewport_projection_review':
                 display_operations.append(dict(event))
-            if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred') or
+            if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred','scope_alignment',
+                                      'operator_navigation_restored','operator_view_restored') or
                     (event.get('kind')=='acquisition' and event.get('route') in
                      ('scope_outside','wide_reacquire_centered','zoom_in_after_wide_trajectory',
                       'zoom_in','zoom_out'))):
@@ -806,6 +827,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             elif event.get('kind') in ('shot_input','shot_outcome','camera_phase','reload_view_cycle_started','reload_view_preaim_window'):
                 display_operations.append({k:event.get(k) for k in ('kind','number','target_id','phase','game_clock',
                     'input_game_clock','minimum_ready_guns','input_inserted','observed_hp_loss','pure_main_damage_established',
+                    'signed_error_ui','aim_height_m',
                     'feedback_observed_game_clock','feedback_source_frame','terminal_game_clock','outcome_truncated_by_battle_end',
                     'ribbon_events','remaining_seconds','reason','aim_part','flight_time_s')})
                 if event['kind']=='camera_phase':
@@ -880,7 +902,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 shared_motion,motion_bundle=load_shared_motion(ROOT,motion_profile)
             if formal and not isinstance(plan.get('public_map_report'),dict):
                 raise ValueError('verified navigation report required before formal planning')
-            provider = DirectorTrainingBridge(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
+            provider_type,controller_type,runtime_type=combat_stack(plan,formal)
+            provider = provider_type(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
                 offline_terrain_report=plan['public_map_report'] if formal else None)
             provider.fleet_models=fleet_models
             emit({'kind':'static_execution_models_preloaded','gameplay_inputs':0,'motion_model':motion_bundle['identity']})
@@ -1065,7 +1088,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     def navigation_map_validator(world,current_frame):
                         return validate_navigation_map_binding(plan['public_map_report'],world,current_frame,
                             public_map=map_data,assets=sandbox_display.map_assets)
-                    controller = CombatLoop(motion_profile, arena,
+                    controller = controller_type(motion_profile, arena,
                         ROOT/'assets/parameters/13699633', binding, lambda x, n: not .5 < x < map_data['widthKm']-.5 or not .5 < n < map_data['heightKm']-.5 or
                             any(math.hypot(x-map_data['widthKm']/2-c['x'],n-map_data['heightKm']/2-c['n'])<c['radiusKm']+.4 for c in map_data.get('obstacles',[])),
                         weapon_coordinator=weapons, main_executor=actor, decision_provider=provider, training_gate=gate,
@@ -1079,7 +1102,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                             'fire_mode': shot['fire_mode'], 'requested_clicks': shot['requested_clicks'],
                             'strategy_source_sequence': gate.lease.source_sequence if gate.lease else None},
                             fire_scope['maximum_events'], maximum_clicks=fire_scope['maximum_clicks'],capture_id=capture,profile=training_profile_name)
-                    runtime = CombatRuntime(controller, acquisition, capture, publish_projection_request, reserve,
+                    runtime = runtime_type(controller, acquisition, capture, publish_projection_request, reserve,
                         reload_unit_validation=(reload_validation(motion_profile['ship_parameter_id'],ROOT)
                             if formal
                             else read(ROOT/'assets/ui/13699633/schlieffen-reload-seconds.json')),
@@ -1095,7 +1118,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         try:
                             from wows_autopilot.operator_control import OperatorControl
                             operator_control=OperatorControl(binding.hwnd,
-                                binding_path=SOURCE.parent/'AutoTask'/'auto-task.json').start()
+                                binding_path=SOURCE.parent/'AutoTask'/'auto-task.json')
+                            operator_control.observe_hud(frame,binding)
+                            operator_control.start()
                             raw_io.operator_control=operator_control
                             emit({'kind':'operator_control_started','toggle_key':operator_control.receipt()['toggle_key']})
                         except Exception as error:
@@ -1106,6 +1131,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     transition_guard=BattleEndTransitionGuard(capture,context,max_hold_seconds=1.5)
                     terminal_view=TerminalView()
                     emit({'kind': 'director_training_started', 'context': context, 'hud_marker': marker,
+                        'combat_profile':plan.get('combat_profile'),
                         'torpedo_mode_enabled':'torpedo_trial' in scope.allowed_actions,
                         'scope_budget': scope.budget, 'source_hashes': hashes,'battle_profile':training_profile_name,
                         'initial_hud_capture_elapsed_seconds':initial_hud_capture_elapsed_seconds,
@@ -1114,6 +1140,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     # Pipeline setup may consume a significant fraction of one
                     # sample. Fetch a new frame before the first runtime step.
                     continue
+                if operator_control is not None:
+                    operator_control.observe_hud(frame,binding)
                 if (restore_secondary and frame['sequence']>restore_sequence and not operator_hold
                         and (not operator_control or operator_control.ownership()==(False,operator_epoch))):
                     # Use a second fresh, bound observation. A toggle is never

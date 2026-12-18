@@ -22,6 +22,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 
 from .operator_keys import Binding, DEFAULT_VK, cap, name
+from .viewport_contract import validate_stage_client_mapping
 
 TOGGLE_VK = DEFAULT_VK
 TOGGLE_KEY_NAME = name(DEFAULT_VK)
@@ -76,8 +77,40 @@ def indicator_state(visible, since, now):
     return {'alpha': min(max(1-e, 0), 1), 'scale': 1+e, 'hotkey_alpha': min(max(1-e, 0), 1), 'settled': t >= 1}
 
 
-def layout(client_height,client_width=None):
+def hud_layout(frame, binding):
+    """Compute native panel geometry from this ship's visible slot groups."""
+    mapping=validate_stage_client_mapping(frame,binding)
+    groups=frame['components']['global']
+    weapons={r['data']['type'] for r in groups.get('weapon',[]) if 'type' in r.get('data',{})}
+    slots={r['data']['index'] for r in groups.get('battleConsumable',[])
+           if r.get('data',{}).get('ownerSquadronId')==-1 and type(r['data'].get('index')) is int}
+    if not weapons.issubset({0,2,12}) or 0 not in weapons or not slots or len(slots)>6:
+        return None
+    # In this roster artillery has two ammunition icons. The angle selector
+    # adds 28+3 UI units, while the optional F slot has a separate group gap.
+    has_meter=bool((frame.get('own_ship') or {}).get('combat_instruction'))
+    tail=GROUP_MARGIN if mapping['stage_height_ui']>=900 else 5
+    panel=(1+len(weapons))*SLOT_SIZE+5+len(weapons)*tail
+    panel+=len(slots)*SLOT_SIZE+(len(slots)-1)*5
+    if 2 in weapons:panel+=31
+    if has_meter:panel+=SLOT_SIZE+GROUP_MARGIN
+    return layout(binding.height,binding.width,stage_scale=mapping['ui_to_client_scale'],
+                  panel_width=panel)
+
+
+def layout(client_height,client_width=None,*,stage_scale=None,panel_width=None):
     """Client-pixel rectangles of the icon slot and its hotkey (to the left of the P indicator)."""
+    if stage_scale is not None and client_width is not None and panel_width is not None:
+        # The native panel is bottom-centred, with 8+20 UI units below
+        # its icon row. Do not apply Windows DPI scaling a second time.
+        k=stage_scale
+        left=round((client_width-panel_width*k)/2)
+        bottom=client_height-28*k
+        return dict(scale=k,client_width=client_width,client_height=client_height,
+                    panel_width_ui=panel_width,panel_left=left,
+                    icon_right=max(50*k,left-(ATBA_WIDTH+2*GROUP_MARGIN)*k),
+                    slot_top=bottom-SLOT_SIZE*k,slot_bottom=bottom)
+    # Legacy callers without stage data have only the original measurement.
     k = client_height/REFERENCE_HEIGHT
     icon_right = PANEL_LEFT-ATBA_WIDTH-GROUP_MARGIN-GROUP_MARGIN
     # The toolbar is anchored to the horizontal centre, not to the left edge.
@@ -289,6 +322,8 @@ class OperatorControl:
         self._manual = False
         self._manual_epoch = 0
         self._badge_hwnd = None
+        self._hud_layout = None
+        self._layout_source = None
         self._icon_visible = False
         self.history = []
         self.badge_state = 'not_started'
@@ -299,6 +334,19 @@ class OperatorControl:
     def manual(self):
         with self._lock:
             return self._manual
+
+    def observe_hud(self, frame, binding):
+        """Only touch the overlay. A bad or incomplete UI frame cannot block the controller."""
+        try:
+            key=(frame.get('session'),frame.get('battle_serial'),frame.get('sequence'),
+                 binding.width,binding.height)
+            if key==self._layout_source:return
+            geometry=hud_layout(frame,binding)
+            if geometry is not None:
+                self._hud_layout=geometry
+                self._layout_source=key
+        except (AttributeError,KeyError,TypeError,ValueError,OverflowError):
+            return
 
     def toggle(self, source):
         with self._lock:
@@ -402,13 +450,20 @@ class OperatorControl:
                     rect, origin = W.RECT(), W.POINT(0, 0)
                     self.user.GetClientRect(self.game_hwnd, C.byref(rect))
                     self.user.ClientToScreen(self.game_hwnd, C.byref(origin))
-                    geometry = layout(rect.bottom-rect.top, rect.right-rect.left)
+                    geometry = self._hud_layout
+                    if geometry is None:
+                        geometry = layout(rect.bottom-rect.top, rect.right-rect.left)
+                    elif (geometry['client_width'],geometry['client_height'])!=(rect.right-rect.left,rect.bottom-rect.top):
+                        window.show(False)
+                        self._stop.wait(.03)
+                        last=None
+                        continue
                     key = (round(state['alpha'], 3), round(state['scale'], 3), round(state['hotkey_alpha'], 3),
-                           origin.x, origin.y, rect.right, rect.bottom)
+                           origin.x, origin.y, rect.right, rect.bottom, geometry)
                     if key != last:
                         frame = art.frame(state)
                         k = geometry['scale']
-                        if abs(k-1) > .01:
+                        if (round(frame.width*k), round(frame.height*k)) != frame.size:
                             frame = frame.resize((round(frame.width*k), round(frame.height*k)), art.Image.BILINEAR)
                         icon_w = art.icon.width*k
                         centre_x = origin.x+geometry['icon_right']-icon_w/2
@@ -422,4 +477,5 @@ class OperatorControl:
     def receipt(self):
         with self._lock:
             return {'manual': self._manual, 'toggles': list(self.history), 'badge': self.badge_state,
+                    'hud_layout': self._hud_layout,
                     'toggle_key': name(self.toggle_vk)}

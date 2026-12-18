@@ -52,7 +52,7 @@ class ReloadViewRuntimeTests(unittest.TestCase):
         f=self.fixture();f.runtime.allow_navigation=True
         camera=TargetAcquisition({}, {}, .138)
         f.io.key_pulse=Mock()
-        def wide(world,frame,target,reply,io,game,now):
+        def wide(world,frame,target,reply,io,game,now,align_pitch=False):
             return camera.return_to_wide(frame['components']['global']['camera'][0]['data'],io,now,'reload',world.sequence)
         f.acq.observe_wide=wide
         self.step(f,1);self.shot(f)

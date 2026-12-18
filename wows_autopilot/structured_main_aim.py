@@ -41,6 +41,8 @@ class StructuredMainAim:
         self.models = dict(models)
         self.build, self.ammo_id = build, ammo_id
         self.ammo_type='AP'
+        self.battery_parameter=None
+        self.ammunition_profiles={}
         self.visibility = visibility
         self.ui_tolerance = 4.
         if max_engagement_range_km is not None and (not isfinite(max_engagement_range_km) or max_engagement_range_km<=0):
@@ -49,6 +51,26 @@ class StructuredMainAim:
         self.managed_observation=False
         self.observation_subject=None
         self.reset()
+
+    def observe_ammunition(self,frame):
+        """Change ballistics only on a matching, selected main shell observation."""
+        if not self.ammunition_profiles:return False
+        own=frame.get('own_ship') or {}
+        if (own.get('parameter_binding') or {}).get('parameter_id')!=self.battery_parameter:return False
+        fc=own.get('fire_control') or {}
+        ammo_id=(fc.get('selected_ammo_ids') or {}).get('main')
+        if type(ammo_id) is not int or ammo_id==self.ammo_id:return False
+        profile=self.ammunition_profiles.get(ammo_id)
+        detail=(fc.get('ammo_parameters') or {}).get('main') or {}
+        if not profile or detail.get('id')!=ammo_id or detail.get('ammoType')!=profile[0]:
+            return False
+        self.ammo_id=ammo_id
+        self.ammo_type,self.models,self.visibility=profile
+        if self.model is not None:
+            self.model=self.models.get(self.model.dimensions.parameter_id)
+        self.selection=None
+        self.selection_at=float('-inf')
+        return True
 
     def select_observation(self,subject):
         """One active contact per firing cycle. No history survives a switch or a shot."""

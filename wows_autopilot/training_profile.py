@@ -92,7 +92,12 @@ def consumable_profile_limits(profile=None, parameter_id=None):
             {'damage_control': 1, 'repair': 1, 'hydro': 1})
     if caps.name==ASYMMETRIC:
         from .combat_instruction import spec, INSTRUCTION
-        from .ship_identity import LATOUCHE_TREVILLE
+        from .ship_identity import LATOUCHE_TREVILLE, unlimited_damage_control
+        if unlimited_damage_control(parameter_id):
+            # The shortest observed active period on this roster is 5 s.
+            # A coarse upper bound only. Fresh READY + a confirmed cycle
+            # are still mandatory. Never manufacture or replenish charges.
+            limits['damage_control']=caps.max_duration_seconds//5
         instruction=spec(parameter_id)
         if instruction:
             # Refillable meter. One press per verified charge, additionally

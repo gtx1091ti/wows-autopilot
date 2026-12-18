@@ -49,6 +49,7 @@ class ReloadViewCycle:
             self.seen.add(key)
             estimate = median(self.durations[-3:]) if self.durations else self.nominal
             self.cycle = {'shot': key, 'shot_at': stamp, 'guns': frozenset(ids), 'phase': 'wide_reload',
+                'salvo': shot.get('fire_mode')=='salvo', 'seen_reload': set(), 'pending_ready': set(),
                 'estimate': estimate, 'busy_at': None, 'learned': False, 'last_frame': None,
                 'reason': 'confirmed_shot_input', 'remaining_source': 'observed_reload_edges_estimate' if self.durations else self.duration_source,
                 'estimate_source': 'observed_reload_edges_estimate' if self.durations else self.duration_source,
@@ -114,11 +115,22 @@ class ReloadViewCycle:
         if valid_ui and c['last_frame'] != world.sequence and world.game_clock > c['shot_at']:
             c['last_frame'] = world.sequence
             states = {g['ui_gun_id']: g.get('state_name') for g in ui.get('guns', [])}
-            if any(states.get(i) == 'RELOAD' for i in c['guns']) and c['busy_at'] is None:
+            c['seen_reload'].update(i for i in c['guns'] if states.get(i)=='RELOAD')
+            if c['seen_reload'] and c['busy_at'] is None:
                 c['busy_at'] = world.game_clock
-            if (ready_reopen_allowed is True and c['busy_at'] is not None and
-                    ui.get('ui_ready_and_aimed_gun_ids')):
+            aimed={i for i in ui.get('ui_ready_and_aimed_gun_ids') or () if states.get(i)=='READY'}
+            # A double-click volley reaches the gun UI one turret at a time.
+            # READY from a participating turret can still be its pre-shot
+            # state. A true spare, or a gun with a new READY edge, can be
+            # used immediately. For a split salvo, require a second frame.
+            unsettled=(aimed & c['guns'])-c['seen_reload'] if c['salvo'] else set()
+            available=(aimed-unsettled) | (unsettled & c['pending_ready'])
+            c['pending_ready']=unsettled if c['seen_reload'] else set()
+            if ready_reopen_allowed is True and c['busy_at'] is not None and available:
                 c.update(phase='scope_preaim', reason='available_unfired_guns')
+            elif (c['reason']=='available_unfired_guns' and c['salvo'] and
+                    all(states.get(i)=='RELOAD' for i in c['guns']) and not aimed):
+                c.update(phase='wide_reload',reason='salvo_reload_confirmed')
             ready = bool(c['guns']) and c['busy_at'] is not None and all(states.get(i) == 'READY' for i in c['guns'])
             if ready:
                 if not c['learned']:

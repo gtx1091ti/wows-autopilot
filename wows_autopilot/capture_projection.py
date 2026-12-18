@@ -2,7 +2,27 @@
 from math import isfinite
 
 from .projection_geometry import project_native_point
+from .coarse_aim_points import local_anchors
 from .world_state import component_rows
+
+
+def scope_alignment(preparation,model,target_id,now):
+    """One diagnostic per scope entry. Negative y means the reticle is below the reference."""
+    m=preparation.get('measurement')
+    if not m or m.get('target_ui_id')!=target_id or not getattr(model,'dimensions',None):return None
+    try:
+        x,y,z=m['position_native']
+        dy=local_anchors(model.dimensions)['upper_belt'][1]/15
+        point=project_native_point(m,(x,y+dy,z),now,max_age=.25,allow_behind=True)
+        if point is None:return None
+        mid=m['principal_ui_pixels']
+        return dict(body_error_ui=[point[i]-mid[i] for i in (0,1)],
+                    preaim_error_ui=preparation.get('error_ui_pixels'),
+                    aim_part=(preparation.get('lead') or {}).get('aim_part'),
+                    stage_ui=[2*c for c in mid])
+    except (ValueError,KeyError,IndexError,TypeError,ArithmeticError):
+        # Telemetry is optional and never grants or delays a shot.
+        return None
 
 
 def body_projection(reply, measurement, decision, now):

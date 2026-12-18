@@ -55,6 +55,28 @@ test('a secondary threat suggests courses for both subjects with multiple speeds
   assert.deepEqual(coverCourses({...obs,enemies:[far]}),[]);
   assert.deepEqual(coverCourses({...obs,lineOfFire:{mainClear:()=>false}}),[]);
 });
+test('a short forward leg checks an actual exit and is never a countdown on a torpedo alarm',()=>{
+  const {approachReserve,opensFiringLine}=require('../wows_autopilot/sustained_tactics.js');
+  const dd={...enemy('d',10,-35,17100),kind:'Destroyer'};
+  const obs={own,enemies:[dd],engagementLine:{},lineSearch:{},applied:{gear:4}};
+  const contact={id:'d',kind:'Destroyer',torpedoCapable:true,rangeKm:10,closestApproachKm:4,
+    ownApproachKmPerSecond:.09,enemyApproachKmPerSecond:.1,ownRelativeBearingDeg:-35};
+  const plan=(patch={},ships=[contact],rate=.2)=>approachReserve({...obs,...patch},ships,{stern:135},rate);
+  assert.deepEqual(plan(),{after:5,angle:135,threat:'d',side:-1});
+  assert.equal(plan({},[contact],.125).after,8);
+  for(const risk of [{torpedoes:[{}]},{lineSearch:{urgent:true}},{crossfireCourse:{ids:['a','b']}},
+      {unresolvedTorpedoCount:1},{applied:{gear:2}},{grounded:true},{enemies:[{...dd,visible:false}]}])
+    assert.equal(plan(risk),null);
+  for(const patch of [{rangeKm:6.9},{enemyApproachKmPerSecond:-.03},{ownRelativeBearingDeg:135}])
+    assert.equal(plan({},[{...contact,...patch}]),null);
+  assert.equal(plan({},[contact,{...contact,id:'e'}]),null);
+  const requiredCourse={target:'b',mode:'track',angle:35,gear:0,side:1};
+  const review=new Map([['b',{requiredCourse}]]);
+  assert.ok(opensFiringLine(review,requiredCourse));
+  assert.ok(!opensFiringLine(review,{...requiredCourse,gear:4}));
+  assert.ok(!opensFiringLine(review,{...requiredCourse,side:-1}));
+  assert.ok(opensFiringLine(review,{...requiredCourse,target:'other'}));
+});
 test('both output and protection must improve; never trade into a collision or torpedo',()=>{
   const far={combo:{target:'far'},firstUseful:1,earlyBeamSeconds:0,maxDualBeamRun:0,
     closeTorpedoExposureSeconds:0,torpedoHits:0,collision:0,terminalThreatRisk:10,
@@ -64,6 +86,65 @@ test('both output and protection must improve; never trade into a collision or t
   assert.equal(select({}),'near');
   for(const worse of [{coverCost:.9},{risk:21},{collision:1},{torpedoHits:1},{effectiveOutput:1.39}])
     assert.equal(select(worse),'far');
+});
+test('an identical hull path sees the same danger with either fire target',()=>{
+  const {enemyForecast}=require('../wows_autopilot/sustained_tactics.js');
+  const {ownModel}=require('../wows_autopilot/fleet_weapons.js');
+  for(const id of [4074714928,4284429648,3760109296,3539908432]){
+    const ship=ownModel(model,null,id),planner=new SustainedPlanner(ship);
+    const enemies=[enemy('near',7.2,74,26000),enemy('other',11.7,-12,55100)];
+    const obs={now:80,own,enemies,bank:seedBank(ship,40,80),applied:{gear:4,rudder:0},
+      lineSearch:{assessCover:true},healthFraction:.8,mainRangeKm:19.8,secondaryRangeKm:12.5,
+      crossfireCourse:{ids:['near','other']}};
+    const f=enemyForecast(enemies,32,planner.dt,'hold',own);
+    const paths=enemies.map(e=>planner.simulateOnce(obs,
+      {target:e.id,side:1,mode:'heading',heading:18,gear:3},f,{horizonSeconds:32}));
+    assert.ok(paths[0].risk>0&&paths[0].earlyBeamSeconds>0);
+    for(const key of ['risk','peak','outsideRisk','firstDanger','firstIntervention','interventionTarget',
+        'earlyPeakAspect','earlyBeamSeconds','maxDualBeamRun','geometryCost','collision','torpedoHits',
+        'coverCost','terminalThreatRisk','closeTorpedoExposureSeconds'])
+      assert.equal(paths[0][key],paths[1][key],key);
+  }
+});
+test('the least profitable branch cannot hide another branch’s worse defensive outcome',()=>{
+  const {guardedForecast}=require('../wows_autopilot/sustained_tactics.js');
+  const a={score:-3,peak:1,risk:12,earlyBeamSeconds:0,firstDanger:null,earlyMinTorpedoKm:6,
+    firstIntervention:12,interventionTarget:'b',terminalThreatRisk:9,torpedoHits:0};
+  const b={...a,score:7,peak:2,risk:22,earlyBeamSeconds:6,firstDanger:8,earlyMinTorpedoKm:4,
+    firstIntervention:2,interventionTarget:'a',terminalThreatRisk:12,torpedoHits:1};
+  for(const group of [[a,b],[{...a,score:1},{...b,score:-3}]]){
+    const result=guardedForecast(group);
+    for(const k of ['peak','risk','earlyBeamSeconds','firstDanger','earlyMinTorpedoKm','interventionTarget',
+                     'firstIntervention','terminalThreatRisk','torpedoHits'])assert.equal(result[k],b[k],k);
+    assert.equal(result.score,-3);
+  }
+});
+test('terminal pressure is invariant to forecast enumeration order and never crosses enemy branches',()=>{
+  const {enemyForecast}=require('../wows_autopilot/sustained_tactics.js');
+  const p=new SustainedPlanner(model);
+  const ship={...enemy('e',8,90,70000),h:0,speed:0};
+  const setup=()=>({now:60,own,enemies:[ship],bank:seedBank(model,10,60),
+    applied:{gear:4,rudder:0},engagementLine:{},healthFraction:1});
+  const c={target:'e',side:1,mode:'heading',gear:4,heading:0};
+  const run=(obs,x)=>p.simulateOnce(obs,c,
+    enemyForecast([{...ship,x}],20,p.dt,'hold',own),{horizonSeconds:20}).terminalThreatRisk;
+  const far=run(setup(),17),near=run(setup(),5);
+  assert.ok(near>far*5);
+  const obs1=setup(),obs2=setup();
+  assert.deepEqual([run(obs1,17),run(obs1,5)],[far,near]);
+  assert.deepEqual([run(obs2,5),run(obs2,17)],[near,far]);
+});
+test('Latouche 459 and 506: higher raw output on the BB does not cancel a productive cruiser finish',()=>{
+  const held={combo:{target:'39178'},earlyBeamSeconds:0,maxDualBeamRun:0,collision:0,torpedoHits:0,
+    firstUseful:3,closeTorpedoExposureSeconds:0,risk:18,terminalThreatRisk:10,coverCost:.6,
+    effectiveOutput:1.5,score:3};
+  const other={...held,combo:{target:'39176'},risk:12,effectiveOutput:2.2,coverCost:.4,score:4};
+  const ranking=[{id:'39178',value:1.0424},{id:'39176',value:.4687}];
+  assert.equal(compareSameFlank([held,other],'39178',{ranking}).selected,'39178');
+  assert.equal(compareSameFlank([held,other],'39178',{finishing:'39178'}).selected,'39178');
+  for(const adverse of [{earlyBeamSeconds:8},{firstUseful:null}]){
+    assert.equal(compareSameFlank([{...held,...adverse},other],'39178',{ranking,finishing:'39178'}).selected,'39176');
+  }
 });
 test('far right and near right at frame 922, and its port mirror, return the near ship',()=>{
   for(const sign of [1,-1]){

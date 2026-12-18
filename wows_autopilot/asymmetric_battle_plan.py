@@ -12,6 +12,7 @@ from .consumable_observation import bounded_charges, VALID_STATE, consumable_ide
 from .director_training_bridge import checked_public_map
 from .secondary_state import decode_secondary_state
 from .ship_identity import SCHLIEFFEN, supported_ship
+from .ship_roles import combat_profile, validate_combat_profile
 from .duty_plan import expected_mode, validate_requested_identity
 from .own_weapon_ranges import decode_own_weapon_ranges
 from .consumable_budget import observed_consumable_budget
@@ -91,6 +92,10 @@ class BoundAsymmetricWeaponUI:
         self.ammo_id=plan.get('initial_main_ammo_id')
         self.plan=deepcopy({k:plan[k] for k in ('experiment','training_profile','battle_binding',
                                                 'battle_identity','capture_limits')})
+        # The formal UI performs the same mode and ship check as the host.
+        # A legacy plan has no schedule; an explicit Co-op card must survive.
+        if 'duty_step' in plan:
+            self.plan['duty_step']=deepcopy(plan['duty_step'])
 
     def matches(self, frame):
         try:
@@ -162,6 +167,10 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
         raise ValueError('initial fresh own main weapon range proof required')
     result.update(initial_weapon_range_observation=ranges,initial_weapon_range_sha256=digest(ranges))
     motion=bind_motion_profile(frame)
+    profile=combat_profile(identity['own_parameter_id'])
+    if own.get('subtype') and own['subtype']!=profile['ship_class']:
+        raise ValueError('observed ship class differs from combat role')
+    result['combat_profile']=profile
     result['initial_main_ammo_id']=initial_ammo(frame)
     if result.get('minimum_ready_guns')==4:
         result['minimum_ready_guns']=gun_count(identity['own_parameter_id'])
@@ -203,6 +212,8 @@ def validate_bound_plan(plan,args):
         plan.get('secondary_disabled_confirmed') is not (not secondary) or plan.get('consumables_authorized') is not consumables):
         raise ValueError('formal secondary/consumable action scope differs')
     parameter=(plan.get('battle_identity') or {}).get('own_parameter_id')
+    if 'combat_profile' in plan:
+        validate_combat_profile(parameter,plan['combat_profile'])
     if not shell_type(parameter,plan.get('initial_main_ammo_id')):
         raise ValueError('formal main shell not bound to battery')
     if plan.get('minimum_ready_guns')!=(gun_count(parameter) if args.shots and args.fire_mode=='salvo' else 1):

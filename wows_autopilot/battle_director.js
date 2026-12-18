@@ -3,7 +3,7 @@ const {FiringLineReview,firingPosition}=require('./firing_position.js');
 const {evaluateEntry}=require('./route_entry.js');
 /* Public-map navigation and sustained engagement lifecycle. No game IO and no
    access to hidden environment positions, command schedules or damage truth. */
-const {beamWeight,trackConfidence,SustainedPlanner,torpedoCrossings,CLOSE_MANOEUVRE_KM,escapeFrom,bearing,distance,signed,wrap,clone,axis,K,inCommittedSector,canBear}=require('./sustained_tactics.js');
+const {opensFiringLine,beamWeight,trackConfidence,SustainedPlanner,torpedoCrossings,CLOSE_MANOEUVRE_KM,escapeFrom,bearing,distance,signed,wrap,clone,axis,K,inCommittedSector,canBear}=require('./sustained_tactics.js');
 const {EngagementLine}=require('./engagement_line.js');
 const {createLineOfFire,torpedoWaterPath,torpedoSpreadTerrain}=require('./line_of_fire.js');
 const {loadBallisticLine}=require('./ballistic_line.js');
@@ -1440,7 +1440,7 @@ class BattleDirector{
       if(!parking&&!transit)this.reviewEvasionExit(obs,decision,waypoint);
       if(!parking&&!transit&&!returnNow)this.balanceForwardCourse(enriched,decision,waypoint);
     }
-    const denied=blockedFireIds.has(decision.combo.target)?decision.combo.target:null;
+    const denied=blockedFireIds.has(decision.combo.target)||!opensFiringLine(lineReview,decision.combo)?decision.combo.target:null;
     if(denied!=null)decision.combo.target=null;
     const viewed=visible.find(e=>e.id===decision.combo.target&&distance(obs.own,e)<=obs.mainRangeKm);
     if(viewed){

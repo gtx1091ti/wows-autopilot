@@ -172,6 +172,36 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(hot.inputs().actuator,c.inputs().actuator)
         self.assertEqual(hot,effective_config(hot,observed_mobility(own)))
 
+    def test_flood_and_engine_loss_accept_actual_cap_without_stopping_other_channels(self):
+        # Libertad, frames 635, 646, 652, 712, 771 and 772. The healthy
+        # envelope still applies to every undamaged hull.
+        from wows_autopilot.fleet_motion import replay_motion_model
+        models=FleetModels(bind_motion_profile(frame(LIB,[])))
+        for speed,flags in ((30.,0),(20.94,1),(2.82,3),(11.88,2),(30.,0),(31.5,0)):
+            own=dict(uiId=7,status=dict(flooding=bool(flags&1)),
+                     mobility=dict(maxSpeed=dict(owner=7,currentValue=speed),
+                                   rudderTime=dict(owner=7,currentValue=13.571)))
+            mode=observed_mobility(own,{'telegraph'} if flags&2 else ())
+            self.assertEqual(mode,(speed,13.571,False)+((flags,) if flags else ()))
+            m,b=models.for_world(NS(mobility=mode))
+            self.assertEqual(m.rejected_channels,())
+            self.assertAlmostEqual(m.parameters.propulsion.max_forward,speed,places=3)
+            self.assertEqual(b['identity']['mobility'],list(mode))
+            self.assertEqual(replay_motion_model(m.replay_recipe).parameters,m.parameters)
+
+    def test_invalid_healthy_cap_is_rejected_independently_of_valid_rudder(self):
+        for ship in (LIB,NAP,SCH):
+            models=FleetModels(bind_motion_profile(frame(ship,[])))
+            shift=round(models.base.hull['rudderTime']*.8/1.305,3)
+            mode=(2.82,shift,False)
+            with self.assertRaisesRegex(ValueError,'maximum speed'):
+                effective_config(models.base,mode)
+            m,b=models.for_world(NS(mobility=mode))
+            self.assertEqual(m.rejected_channels,('out-of-domain own maximum speed',))
+            self.assertEqual(b['identity']['mobility'],[None,shift,False])
+            self.assertAlmostEqual(2/m.parameters.rudder_rate_per_second,shift,places=3)
+            self.assertGreater(m.parameters.propulsion.max_forward,20.)
+
     def test_clearance_changes_with_observed_hull(self):
         free,nap=hull_capsule(LIB),hull_capsule(NAP)
         self.assertGreater(sum(free),sum(nap))

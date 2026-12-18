@@ -53,6 +53,9 @@ class MotionState:
     n_points: int=0
     obstructed: bool=False
     contact_velocity: tuple[float,float] | None=None
+    # Forecast-relative timer. Zero means power was already converted to the post-boost model.
+    boost_remaining_s: float | None=None
+    engine_rebuilding: bool=False
 
     def clearance_speed(self,hud_speed):
         if self.speed_source is None:
@@ -102,7 +105,7 @@ def step(state,controls,parameters,dt,*,propulsion_solver=None):
     if parameters.propulsion is not None:
         if engine_power is None:raise ValueError('propulsion model requires initialized engine-power state')
         retention=1-parameters.full_rudder_speed_loss*abs(rudder)
-        engine,formula_travel=(propulsion_solver or advance)(PropulsionState(state.speed_knots,engine_power,engine_previous,engine_downshift,state.engine_cruising),
+        engine,formula_travel=(propulsion_solver or advance)(PropulsionState(state.speed_knots,engine_power,engine_previous,engine_downshift,state.engine_cruising,state.engine_rebuilding),
                                      controls.telegraph,parameters.propulsion,dt,1/retention**2)
         speed=engine.speed;engine_power=engine.power;engine_previous=engine.previous_gear;engine_downshift=engine.downshift
     effective_rudder=copysign(abs(rudder)**parameters.rudder_exponent,rudder)
@@ -115,7 +118,8 @@ def step(state,controls,parameters,dt,*,propulsion_solver=None):
     return MotionState(state.x+sin(radians(course))*travel,
                        state.north+cos(radians(course))*travel,heading,speed,rudder,yaw,
                        engine_power,engine_previous,engine_downshift,
-                       engine_cruising=engine.cruising if parameters.propulsion is not None else state.engine_cruising)
+                       engine_cruising=engine.cruising if parameters.propulsion is not None else state.engine_cruising,
+                       engine_rebuilding=engine.rebuilding if parameters.propulsion is not None else state.engine_rebuilding)
 
 
 def rollout(initial,program,parameters,dt=.25,initial_controls=None,feedback_period=.5,step_function=None,throttle_period=None,initial_input_delay=None):

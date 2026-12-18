@@ -241,13 +241,11 @@ class DirectorFoundation extends DecisionFoundation {
     if(safety.source_sequence!==packet.sequence)throw Error('steering safety context mismatch');
     this.platformDynamics??=createDynamics(this.model.sharedMotion);
     const model=this.platformDynamics,ctx={...safety,tracks:safety.tracks||[]};
-    const jam=safety.jammed_axes||[];
-    if(jam.length){this.torpedoEvasion.reset();return null;}
     // An overriding programme must clear the full navigation horizon. A
     // deteriorating hold is not evidence of a safe path (Greece, frame 1025).
     const quiet={...ctx,tracks:[]},start=advanceAge(model,ctx);
     const terrainCheck=(points,phases)=>{
-      const path=(points.length-1)*evasionDt>=16?points:projectProgram(model,start,ctx.current,phases,16);
+      const path=(points.length-1)*evasionDt>=16?points:projectProgram(model,start,ctx.current,phases,16,null,ctx);
       return checkPath(path,quiet,null).hazards.length===0;
     };
     const result=this.torpedoEvasion.update(model,ctx,{telegraph:steering.gear,rudder:steering.rudder},now,{terrainCheck});
@@ -330,6 +328,7 @@ class DirectorFoundation extends DecisionFoundation {
       Object.assign(this.pendingIntentFeedback,{feasible:false,stage:'python_validation',reason:verdict.reason||'navigation_veto',alternative:null});
     this.director.planner.independentHelm=packet.steeringSafetyContext?.independent_helm===true;
     const proposal = super.prepare(packet, now);
+    if(this.model.combatProfile)proposal.diagnostics.combatProfile=this.model.combatProfile;
     const intentRequested=proposal.execution?.steeringProposal?{telegraph:proposal.execution.steeringProposal.gear,rudder:proposal.execution.steeringProposal.rudder}:null;
     let intentStage=null,intentReason=null;
     // The foundation's generic goal aliases must not erase a director-selected
@@ -449,6 +448,15 @@ class DirectorFoundation extends DecisionFoundation {
   }
 }
 
+const directorTypes=new Map([['secondary_surface',DirectorFoundation]]);
+function directorFor(model,catalog){
+  const profile=fleet.combatProfile(model.ownParameterId);
+  if(model.combatProfile!==profile)throw Error('own ship role differs from strategy model');
+  const Director=directorTypes.get(profile.solver);
+  if(!Director)throw Error('unsupported strategy and tactics solver');
+  return new Director(model,catalog);
+}
+
 if (require.main === module) {
   const {model} = JSON.parse(fs.readFileSync('output/board-planner-input.json', 'utf8'));
   const catalog = loadSurfaceShipCatalog();
@@ -474,7 +482,7 @@ if (require.main === module) {
         throw Error('own ship identity changed within battle');
       if(!adapter||adapter.context!==request.packet.battleId){
         const configured=fleet.ownModel(model,bundle,request.packet.ownParameterId,request.packet.mainAmmoId);
-        adapter=new DirectorFoundation(configured,catalog);
+        adapter=directorFor(configured,catalog);
         adapter.testTerrainField=process.argv.includes('--offline-terrain-field');
         motionSignature=signature;
       }else if(signature!==motionSignature){
@@ -500,4 +508,4 @@ if (require.main === module) {
     }
   });
 }
-module.exports = {DirectorFoundation,loadSecondaryBundle,createSecondaryAllocation,proxyLineClear,headingForecast,secondaryRangeTime};
+module.exports = {DirectorFoundation,directorFor,loadSecondaryBundle,createSecondaryAllocation,proxyLineClear,headingForecast,secondaryRangeTime};

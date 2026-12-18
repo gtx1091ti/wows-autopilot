@@ -16,6 +16,7 @@
 // velocity. Subtract track uncertainty and 10 m/s growth as in the Python guard.
 const HALF_BEAM=.0336,AXIS=.28205-HALF_BEAM,DEFAULT_HULL={axis:AXIS,beam:HALF_BEAM};
 const ACK_SECONDS=.5,DT=.25;
+const {helmStepper}=require('./helm_schedule.js');
 const TRIGGER_KM=.10;          // robust gap below which the strategic order is replaced by an evasion program
 const SATURATION_KM=.15;       // robust gaps above this are equally safe; ties go to the strategic order
 const WAVE_KM=.30;             // raw gap under hold/strategy that makes a torpedo part of the wave
@@ -64,17 +65,20 @@ function pathGaps(points,tracks,age,hull){
   }
   return {raw,robust,byId};
 }
-// Phases: [{at, telegraph, rudder}] with at=0 first, seconds after actuation. Inputs are paced like the Python
-// rollout(): one notch per ACK interval, first at ACK, telegraph before rudder.
+// Each phase is a requested order. Independent axes can both take a step
+// in one ACK interval, subject to their own pending receipts. Archived
+// single-channel runs retain their original telegraph-first cadence.
 function phaseAt(phases,t){let p=phases[0];for(const q of phases)if(q.at<=t+1e-9)p=q;return p;}
-function project(model,start,current,phases,seconds,passage=null){
+function project(model,start,current,phases,seconds,passage=null,ctx=null){
   const points=[start];let c={telegraph:current.telegraph,rudder:current.rudder},s=start,nextInput=ACK_SECONDS;
+  const parallel=ctx?.independent_helm?helmStepper(ctx,ACK_SECONDS):null;
   const steps=Math.round(seconds/DT);
   const limit=passage?.tracks.length?Math.max(steps,Math.floor(passage.limit/DT)):steps;
   for(let i=0;i<limit;i++){
     if(i>=steps&&passage.tracks.every(k=>passed(s,k,passage.age+i*DT,passage.hull)))break;
     const t=i*DT;
-    if(t>=nextInput-1e-9){
+    if(parallel)c=parallel(i,phaseAt(phases,t));
+    else if(t>=nextInput-1e-9){
       const goal=phaseAt(phases,t);
       if(c.telegraph!==goal.telegraph)c={...c,telegraph:c.telegraph+Math.sign(goal.telegraph-c.telegraph)};
       else if(c.rudder!==goal.rudder)c={...c,rudder:c.rudder+Math.sign(goal.rudder-c.rudder)};
@@ -107,9 +111,11 @@ function passed(state,t,age,hull=DEFAULT_HULL){
   const along=((t.x+t.vx*age-state.x)*t.vx+(t.n+t.vn*age-state.north)*t.vn)/v;
   return along>hull.axis+hull.beam+PASS_MARGIN_KM;
 }
-function programs(current,{reverseAllowed}){
-  const out=[],seen=new Set(),gears=[reverseAllowed?-1:0,0,1,2,3,4].filter((g,i,a)=>a.indexOf(g)===i);
-  for(const rudder of [-2,-1,0,1,2])for(const release of rudder?[null,4,8]:[null])
+function programs(current,{reverseAllowed,jammed=[]}){
+  const out=[],seen=new Set(),fixedRudder=jammed.includes('rudder');
+  const gears=jammed.includes('telegraph')?[current.telegraph]:
+    [reverseAllowed?-1:0,0,1,2,3,4].filter((g,i,a)=>a.indexOf(g)===i);
+  for(const rudder of fixedRudder?[current.rudder]:[-2,-1,0,1,2])for(const release of rudder&&!fixedRudder?[null,4,8]:[null])
     for(const gear of gears)for(const delay of gear===current.telegraph?[0]:[0,2,4]){
       const marks=new Set([0,delay,release].filter(v=>v!==null)),phases=[];
       for(const at of [...marks].sort((a,b)=>a-b))
@@ -136,8 +142,8 @@ function planEvasion(model,ctx,wish,{terrainCheck=null,tracks=null,wave=null}={}
   const reverseAllowed=Math.abs(start.speed_knots)<=9.5;
   let best=null,evaluated=0,rejected=0;
   const scored=[];
-  for(const p of programs(ctx.current,{reverseAllowed})){
-    const points=project(model,start,ctx.current,p.phases,scan,passage),g=pathGaps(points,all,ctx.age,ctx.ownHull);evaluated++;
+  for(const p of programs(ctx.current,{reverseAllowed,jammed:ctx.jammed_axes})){
+    const points=project(model,start,ctx.current,p.phases,scan,passage,ctx),g=pathGaps(points,all,ctx.age,ctx.ownHull);evaluated++;
     scored.push({...p,points,raw:g.raw,robust:g.robust,byId:g.byId});
   }
   scored.forEach(c=>c.rank=rank(c,wish,ctx.current));
@@ -155,11 +161,19 @@ function summary(c){
     gapsKm:Object.fromEntries(Object.entries(c.byId).map(([k,v])=>[k,{raw:v.raw,robust:v.robust,atSeconds:v.at}]))};
 }
 class TorpedoEvasion {
-  constructor(){this.active=null;}
-  reset(){this.active=null;}
+  constructor(){this.reset();}
+  reset(){this.active=null;this.fixed=null;}
   // ctx: steering safety context (corner km, tracks with uncertainty, age, initial, current). wish: strategic
   // {telegraph,rudder}. now: game clock of ctx.initial. Returns null (no evasion) or the order and a report.
   update(model,ctx,wish,now,{terrainCheck=null}={}){
+    // A jam changes the reachable trajectories, including a queued helm
+    // release. Replan from observed controls, even if the same wave persists.
+    const jam=ctx.jammed_axes||[],engine=jam.includes('telegraph'),rudder=jam.includes('rudder');
+    const fixed=(engine?'t'+ctx.current.telegraph:'')+(rudder?'r'+ctx.current.rudder:'');
+    if(fixed!==this.fixed){this.active=null;this.fixed=fixed;}
+    if(engine&&rudder)return null;
+    if(fixed)wish={telegraph:engine?ctx.current.telegraph:wish.telegraph,
+                   rudder:rudder?ctx.current.rudder:wish.rudder};
     const tracks=usableTracks(ctx),start=advanceAge(model,ctx),clock=now+ctx.age;
     const known=new Map(tracks.map(t=>[JSON.stringify(t.id),t]));
     let replan=null;
@@ -188,7 +202,7 @@ class TorpedoEvasion {
       // Check the remainder against the moving hull on *this* observation.
       const remainingTime=Math.max(MIN_HORIZON_S,a.horizon-elapsed);
       const keep=project(model,start,ctx.current,phases,remainingTime,
-        {tracks:observed,age:ctx.age,hull:ctx.ownHull,limit:MAX_PASSAGE_S-elapsed});
+        {tracks:observed,age:ctx.age,hull:ctx.ownHull,limit:MAX_PASSAGE_S-elapsed},ctx);
       // Publish the evaluated end to the execution guard, including the
       // minimum review window. Sub-step rounding must not extend a lease.
       const checkedUntil=Math.min(MAX_PASSAGE_S,elapsed+(keep.length-1)*DT);
@@ -212,8 +226,9 @@ class TorpedoEvasion {
       return this.commit(plan,clock,replan,a.wave,a.lastTracks,now);
     }
     if(!tracks.length)return null;
-    const hold=pathGaps(project(model,start,ctx.current,[{at:0,...ctx.current}],waveHorizon(start,tracks,ctx.age,ctx.ownHull)),tracks,ctx.age,ctx.ownHull);
-    const strategic=pathGaps(project(model,start,ctx.current,[{at:0,...wish}],waveHorizon(start,tracks,ctx.age,ctx.ownHull)),tracks,ctx.age,ctx.ownHull);
+    const horizon=waveHorizon(start,tracks,ctx.age,ctx.ownHull);
+    const hold=pathGaps(project(model,start,ctx.current,[{at:0,...ctx.current}],horizon,null,ctx),tracks,ctx.age,ctx.ownHull);
+    const strategic=pathGaps(project(model,start,ctx.current,[{at:0,...wish}],horizon,null,ctx),tracks,ctx.age,ctx.ownHull);
     if(strategic.robust>=TRIGGER_KM)return null;   // the strategic order itself is clear of every torpedo
     const wave=new Set(tracks.filter(t=>{const id=JSON.stringify(t.id);
       return Math.min(hold.byId[id].raw,strategic.byId[id].raw)<WAVE_KM;}).map(t=>JSON.stringify(t.id)));

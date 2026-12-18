@@ -182,7 +182,7 @@ class MotionObserver:
                 self.history.clear()
                 engine=replace(old_state,speed_knots=world.speed_knots,engine_power=0.,
                                engine_previous_gear=current.telegraph,engine_downshift=False,
-                               engine_cruising=False,course_slip_deg=0.,turn_drag_fraction=0.)
+                               engine_cruising=False,engine_rebuilding=False,course_slip_deg=0.,turn_drag_fraction=0.)
                 elapsed=0.
             while elapsed>1e-9:
                 tick=min(.25,elapsed)
@@ -206,6 +206,7 @@ class MotionObserver:
                           course_slip_deg=engine.course_slip_deg if engine else 0.,
                           turn_drag_fraction=engine.turn_drag_fraction if engine else 0.,
                           engine_cruising=engine.engine_cruising if engine else False,
+                          engine_rebuilding=engine.engine_rebuilding if engine else False,
                           speed_source=self.position_speed.speed_source,n_points=self.position_speed.n_points,obstructed=self.position_speed.obstructed,
                           contact_velocity=self.position_speed.contact_velocity)
         # Propagate the longitudinal model's own continuous speed/power history.
@@ -252,4 +253,11 @@ class MotionObserver:
                 state=replace(state,engine_power=state.engine_power+residual)
         else:
             self.power_residual=PowerResidual()
+        # The continuously propagated observer is already rebound from the
+        # next live frame. Attach the timer only to the forecast copy.
+        if getattr(self.dynamics,'after_boost',None) is not None:
+            from .fleet_motion import boost_remaining
+            timer=boost_remaining(getattr(world,'consumables',()),world.game_clock,
+                                  getattr(self.dynamics,'active_booster_icon',None))
+            state=replace(state,boost_remaining_s=timer)
         return state,current

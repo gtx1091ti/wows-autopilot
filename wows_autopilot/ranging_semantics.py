@@ -35,6 +35,16 @@ class ReviewedRangingSemantics:
         r=self.review;own=frame.get('own_ship') or {};info=component_rows(frame,'battleInfo')
         ammo=getattr(self.formal_ui,'ammo_id',None)
         allowed=(ammo,) if ammo is not None else r['ammo_ids']
+        if self.formal_ui is not None and getattr(self.formal_ui,'parameter_id',None) is not None:
+            from .fleet_weapons import shell_type
+            fc=own.get('fire_control') or {}
+            current=(fc.get('selected_ammo_ids') or {}).get('main')
+            kind=shell_type(self.formal_ui.parameter_id,current)
+            if not kind:return False
+            if current!=ammo:
+                observed=(fc.get('ammo_parameters') or {}).get('main') or {}
+                if observed.get('id')!=current or observed.get('ammoType')!=kind:return False
+            allowed=(current,)
         target=next((s for s in frame.get('visible_ships',[]) if s.get('uiId')==target_id),None)
         return (str(frame.get('game_version','')).split(',')[-1]==r['build'] and
             reviewed_ui_ship(frame,r['own_ship_parameter_id'],r['build'],self.formal_ui) and

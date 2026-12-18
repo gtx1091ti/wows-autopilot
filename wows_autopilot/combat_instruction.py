@@ -3,17 +3,16 @@ from math import atan2, degrees
 from .consumable_keys import INSTRUCTION_COMMAND
 from .firing_arcs import available
 from .fleet_weapons import battery, own_id
-from .ship_identity import LIBERTAD, LATOUCHE_TREVILLE
+from .ship_identity import supported_ship
 from .world_state import number
 
 # Native shared_constants.unbound, Battle.RAGE_MODE_STATE (build 13699633).
 CHARGED, ACTIVE = 2, 3
-HULLS = (LIBERTAD, LATOUCHE_TREVILLE)
 INSTRUCTION = 'combat_instruction'
 
 
 def spec(parameter):
-    return battery(parameter)['instruction'] if parameter in HULLS else None
+    return battery(parameter)['instruction'] if supported_ship(parameter) else None
 
 
 def observe_meter(frame):

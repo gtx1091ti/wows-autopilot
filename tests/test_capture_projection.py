@@ -1,12 +1,27 @@
 """Camera-only replays and synthetic geometry. No desktop or game input."""
 import unittest
 from math import nan
-from wows_autopilot.capture_projection import body_projection, hull_view, view_sample
+from wows_autopilot.capture_projection import body_projection, hull_view, scope_alignment, view_sample
 from wows_autopilot.screen_point_servo import acquisition_view_action
 from wows_autopilot.camera_response import frustum_for_stage
 
 
 class CaptureProjectionTests(unittest.TestCase):
+    def test_first_scope_height_is_independent_of_the_ballistic_point(self):
+        from types import SimpleNamespace as NS
+        from wows_autopilot.coarse_aim_points import ShipDimensions
+        target=NS(dimensions=ShipDimensions(190.,7.))
+        m=dict(position_native=[1.,-.5,10.],target_ui_id=9,observed_game_clock=50.,
+            camera_center_native=[0.,0.,0.],principal_ui_pixels=[768.,433.5],focal_ui_pixels=100.,
+            camera_rotation_world_to_view=[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]])
+        p=dict(measurement=m,error_ui_pixels=[45.,3.],lead={'aim_part':'bow'})
+        result=scope_alignment(p,target,9,50.1)
+        self.assertAlmostEqual(result['body_error_ui'][1],-2.4)
+        self.assertEqual(result['preaim_error_ui'],[45.,3.])
+        self.assertEqual(result['stage_ui'],[1536.,867.])
+        self.assertIsNone(scope_alignment(p,target,10,50.1))
+        self.assertIsNone(scope_alignment(p,target,9,50.5))
+
     def test_near_contact_below_centre_with_distant_sea_cursor(self):
         # Wide callbacks from 20261212T102601: the first three became
         # off-stage after the camera translated; 667 stayed centred.

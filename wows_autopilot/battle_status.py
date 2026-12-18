@@ -108,6 +108,7 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
     else:desired_angle=None
     return {'capture_id':capture_id,'updated_utc':datetime.now(timezone.utc).isoformat(),
         'state':'running','source_frame':world.sequence,'game_clock':world.game_clock,
+        'combat_profile':(proposal.get('diagnostics') or {}).get('combatProfile'),
         'engagement_line':strategy.get('engagementLine'),
         'visibility_model':strategy.get('visibilityModel'),
         'visibility_review':strategy.get('currentLineReview'),

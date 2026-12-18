@@ -8,6 +8,7 @@ from functools import lru_cache
 import json
 from math import hypot
 from .ship_identity import supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF, LATOUCHE_TREVILLE
+from .ship_identity import unlimited_damage_control
 from .consumable_keys import observed_control, command_peers, INSTRUCTION_COMMAND
 from .combat_instruction import INSTRUCTION, spec, observe_meter, secondary_window
 from pathlib import Path
@@ -26,7 +27,7 @@ CONSUMABLE_BINDINGS = {
 VALID_STATE = 'decoded_consumable_observation'
 _BATTLE_IDENTITY_FIELDS = ('battleType','battleTypeGameParamsId','mapName','scenario','isReplayPlaying')
 CONSUMABLE_TRIGGER_POLICY = {
-    'damage_control': 'immediate_on_observed_fire_flooding_or_jammed_controls',
+    'damage_control': 'immediate_on_fire_flood_jammed_controls_or_repairable_main_on_unlimited_ship',
     'repair_pool_fraction': .14, 'repair_emergency_health_fraction': .3,
     'hydro_observed_torpedo_alert_km': 8., 'hydro_capable_ship_km': 8.,
     'thresholds_are_engineering_policy_not_detection_ranges': True,
@@ -52,6 +53,37 @@ def _torpedo_capable(parameter_id):
         return None
 
 
+def repairable_main_guns(frame):
+    """Build 13699633 Weapons.GUN_STATE.REPAIRABLE is [CRITICAL, BROKEN].
+
+    A destroyed gun (8), reloading gun (3) or damaged but operating gun
+    does not warrant a press. The module wrapper can omit critTimer.
+    """
+    result=set()
+    states={}
+    for row in component_rows(frame,'gun'):
+        index,state=row.get('index'),row.get('state')
+        if (type(row.get('type')) is not int or row['type']!=0 or type(index) is not int
+                or index<0 or type(state) is not int):
+            continue
+        states.setdefault(index,set()).add(state)
+    for index,values in states.items():
+        if len(values)==1 and values.issubset({7,11}):
+            result.add(index)
+    # Same-order main artillery modules were observed with state 2 and
+    # positive HP during incapacitation. Only fill an absent HUD slot.
+    modules=(frame.get('own_ship') or {}).get('artillery_modules')
+    for index,m in enumerate(modules if isinstance(modules,list) else ()):
+        if not isinstance(m,dict) or type(m.get('type')) is not int or m['type']!=1:
+            continue
+        hp=m.get('currentHP')
+        if number(hp) and hp<=0:
+            result.discard(index)
+        elif index not in states and m.get('state')==2 and number(hp) and hp>0:
+            result.add(index)
+    return sorted(result)
+
+
 def consumable_trigger(world, frame, name):
     """One trigger policy shared by proposal and actual pre-keydown checks.
 
@@ -73,12 +105,19 @@ def consumable_trigger(world, frame, name):
     active = lambda value: value is True or type(value) is int and value > 0
     if name == 'damage_control':
         fire, flood = active(status.get('burning')), active(status.get('flooding'))
-        jammed=sorted(getattr(world,'jammed_axes',()))
-        return dict(result, triggered=fire or flood or bool(jammed),
+        jammed=sorted(set(getattr(world,'jammed_axes',())) & {'telegraph','rudder'})
+        parameter=((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+        supplies=[c.get('num') for c in (frame.get('own_ship') or {}).get('consumables',())
+                  if isinstance(c,dict) and c.get('icon')==CONSUMABLE_BINDINGS['damage_control']['icon']]
+        unlimited=unlimited_damage_control(parameter) and supplies in ([-1],[float('inf')])
+        turrets=repairable_main_guns(frame) if unlimited else []
+        return dict(result, triggered=fire or flood or bool(jammed or turrets),
             reason='observed fire or flooding; immediate damage-control policy' if fire or flood else
-                   'observed jammed ship controls' if jammed else 'no_observed_fire_or_flooding',
+                   'observed jammed ship controls' if jammed else
+                   'repairable main battery incapacitation' if turrets else 'no_observed_fire_or_flooding',
             evidence={'burning': status.get('burning'), 'flooding': status.get('flooding'),
                 'burning_active':fire,'flooding_active':flood,'jammed_axes':jammed,
+                'repairable_main_guns':turrets,
                 'status_semantics':'Boolean or positive integer means active; exact count not inferred'})
     if name == 'repair':
         pool, per_use = health.get('regenerationHealth'), health.get('regenPerUsage')
@@ -155,7 +194,7 @@ def consumable_identity(name, parameter_id):
         return dict(expected,ident=config['rageModeName'] if config else None,unlimited=True)
     limited=name=='damage_control' and parameter_id in (SCHLIEFFEN,VON_ZUCKERHOFF)
     return dict(expected, ident='consumable_PCY009_CrashCrew_Limited_Premium' if limited
-                else 'consumable_'+expected['icon'], unlimited=name=='damage_control' and not limited)
+                else 'consumable_'+expected['icon'], unlimited=name=='damage_control' and unlimited_damage_control(parameter_id))
 
 
 def bounded_charges(cap, binding):

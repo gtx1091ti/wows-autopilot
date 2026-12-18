@@ -36,6 +36,40 @@ function closedLoop(seq,policy,seconds=20){
   return {gaps:hits(points,tracks),reports};
 }
 
+test('Latouche 557: simultaneous gear and rudder pulses stay independent through queued phases',()=>{
+  const current={telegraph:2,rudder:-2},phases=[{at:0,telegraph:4,rudder:2},{at:2,telegraph:2,rudder:0}];
+  const observe=opts=>{
+    const orders=[];
+    E.project({advance(s,c){orders.push([c.telegraph,c.rudder]);return s;}},{},current,phases,3.5,null,
+        {current,independent_helm:true,...opts});
+    return orders.filter((_,i)=>i%2===0);
+  };
+  assert.deepEqual(observe({}),[[2,-2],[3,-1],[4,0],[4,1],[4,2],[3,1],[2,0]]);
+  assert.deepEqual(observe({independent_helm:false}).slice(0,4),[[2,-2],[3,-2],[4,-2],[4,-1]]);
+  const pending_axes=[{axis:'telegraph',value:1,remaining_s:1}];
+  assert.deepEqual(observe({pending_axes}).slice(0,4),[[2,-2],[2,-1],[1,0],[2,1]]);
+  assert.ok(observe({pending_axes,jammed_axes:['telegraph']}).every(([g])=>g===2));
+});
+
+test('a disabled channel is held through all evasion phases; the independent one still plans',()=>{
+  const {ctx,clock,wish}=context(322),ev=new E.TorpedoEvasion();
+  assert.ok(ev.update(model,ctx,wish,clock)?.order);
+  for(const axis of ['telegraph','rudder']){
+    const limited={...ctx,jammed_axes:[axis]};
+    const p=E.planEvasion(model,limited,wish);
+    assert.ok(p.evaluated>1);
+    assert.ok(p.best.phases.every(phase=>phase[axis]===ctx.current[axis]));
+    const result=ev.update(model,limited,ctx.current,clock+.25);
+    assert.ok(result?.order);
+    assert.equal(result.order[axis],ctx.current[axis]);
+    assert.ok(result.report.phases.every(phase=>phase[axis]===ctx.current[axis]));
+    assert.equal(result.report.state,'planned');
+  }
+  assert.equal(ev.update(model,{...ctx,jammed_axes:['telegraph','rudder']},wish,clock+.5),null);
+  assert.equal(ev.active,null);
+  assert.equal(ev.update(model,ctx,wish,clock+1).report.state,'planned');
+});
+
 test('battle 3: the latched full-ahead right-full order meets exactly the two torpedoes that hit',()=>{
   const {gaps}=closedLoop(322,'hold');
   const struck=gaps.filter(g=>g.raw<0).map(g=>g.id).sort();
@@ -141,9 +175,15 @@ test('worker: the committed program replaces the strategic steering proposal unt
   assert.equal(b.report.planned.terrainRejected,b.report.planned.evaluated);
   assert.equal(b.order,null);
   assert.equal(b.report.reason,'no_navigable_program');
-  // Jammed helm axes: no program can be executed, the platform guard keeps authority.
+  // A failed engine or rudder leaves the other channel available.
   const jammed=Object.create(DirectorFoundation.prototype);jammed.model={sharedMotion:fixture.bundle};
-  assert.equal(jammed.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,{...safety,jammed_axes:['rudder']},clock),null);
+  for(const axis of ['rudder','telegraph']){
+    const limited=jammed.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,{...safety,jammed_axes:[axis]},clock);
+    assert.equal(limited.order[axis],safety.current[axis]);
+    assert.ok(limited.report.phases.every(p=>p[axis]===safety.current[axis]));
+    if(axis==='telegraph')assert.notEqual(limited.order.rudder,safety.current.rudder);
+  }
+  assert.equal(jammed.torpedoEvasionStep({battleId:'b3',sequence:5},proposal,{...safety,jammed_axes:['rudder','telegraph']},clock),null);
 });
 
 test('Greece: an accepted route is rechecked when a coast enters the horizon',()=>{

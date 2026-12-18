@@ -10,7 +10,7 @@ from .world_state import WorldBuilder,component_rows
 from .moving_aim_request import ProjectionExchange
 from .tactical_worker import TacticalWorker
 from .target_acquisition import TargetLockTimeout,locked_target_in_view,target_in_view
-from .capture_projection import body_projection
+from .capture_projection import body_projection,scope_alignment
 from .training_execution import ScopedTrainingInput, ObservationLeaseExpired
 from .observation_expiry import ObservationExpired
 from .windows_input import InputFocusUnavailable,OperatorTakeover
@@ -126,6 +126,7 @@ class CombatRuntime:
         self.exchange=ProjectionExchange(capture_id);self.owner=None;self.closed=False
         self.world=self.frame=self.decision=None;self.identity=None;self.submitted_identity=None
         self.anchor_game=self.anchor_mono=None;self.context=None;self.target_context=None;self.mode=None
+        self._scope_entry_pending=False
         self.lock=None;self.events=[];self.accepted_decisions=0;self.discarded_decisions=0;self.projections=0
         self.viewport_discarded_jobs=0
         self.frame_timing={}
@@ -150,6 +151,9 @@ class CombatRuntime:
         self._scope_gap=None
         self._motion_sample=None
         self.input_handoff=None
+        self._operator_return=None
+        self._operator_helm_only=False
+        self._returned_vehicle=None
         self.allow_transient_view_return=allow_transient_view_return
         self.resume_reader=resume_reader
         self.activation_guard=activation_guard
@@ -243,6 +247,64 @@ class CombatRuntime:
         vehicle=(frame.get('own_ship',{}).get('status') or {}).get('vehicle_id')
         return (type(vehicle) is int and vehicle>0 and camera.get('observedShipId')==vehicle and
                 camera.get('isTactical') is False)
+
+    def _operator_view(self,world,frame,cameras,own,io):
+        """An explicit return is valid for our ship only. Free look owns the lens, not the helm."""
+        if self._operator_return is None and self._returned_vehicle is None:return
+        camera=cameras[0] if len(cameras)==1 else {}
+        previous=self.input_handoff or {}
+        if (not own or not own.alive or not own.hp or own.hp<=0 or
+                previous.get('reason') not in (None,'observing_camera') or
+                not self._own_view(frame,camera) or type(camera.get('observing')) is not bool or
+                type(camera.get('isAnimating')) is not bool or
+                self._returned_vehicle not in (None,camera['observedShipId']) or
+                (self._operator_return is not None and world.sequence<self._operator_return)):
+            self._operator_return=None
+            self._returned_vehicle=None
+            self._operator_helm_only=False
+            self._normal_view_count=0
+            return False
+        if self._operator_return is None:
+            # The user returned control for the rest of this ship's life, not
+            # for a single free-look transition. A later right drag still owns
+            # the lens until the normal view is back. Ordinary zoom is untouched.
+            if not camera['observing']:return
+            self.suspend_inputs(io,'operator own-ship free look')
+            if self.training_gate is not None:self.training_gate.discard_decision()
+            self._discard_through_sequence=max(self._discard_through_sequence,world.sequence-1)
+            self.decision=self.target_context=self.lock=None
+            self._waiting_for_new_lease=True
+            self._operator_return=world.sequence
+            self._normal_view_count=0
+        if previous:
+            self.input_handoff=None
+            self._transient_view=False
+        self._returned_vehicle=camera['observedShipId']
+        stable=not camera['observing'] and not camera['isAnimating'] and 0<=world.age_seconds<=.75
+        if stable and self._operator_helm_only:
+            if world.sequence!=self._last_normal_frame+1:self._normal_view_count=0
+            self._last_normal_frame=world.sequence
+            self._normal_view_count+=1
+            stable=self._normal_view_count>=2
+        elif not stable:
+            self._normal_view_count=0
+        if stable:
+            # A plan started in free look cannot authorize a weapon or camera operation.
+            if self._operator_helm_only:
+                self._discard_through_sequence=max(self._discard_through_sequence,world.sequence-1)
+                self._waiting_for_new_lease=True
+                if self.training_gate is not None:self.training_gate.discard_decision()
+                self.decision=None;self.exchange.pending=None
+                self.events.append(dict(kind='operator_view_restored',source_frame=world.sequence,
+                                        handback_frame=self._operator_return))
+            self._operator_return=None
+            self._operator_helm_only=False
+            self._normal_view_count=0
+        elif not self._operator_helm_only:
+            self._operator_helm_only=True
+            self.events.append(dict(kind='operator_navigation_restored',source_frame=world.sequence,
+                                    handback_frame=self._operator_return))
+        return True
 
     def _can_resume(self,world,frame,cameras,own):
         handoff=self.input_handoff
@@ -347,11 +409,13 @@ class CombatRuntime:
                     self.events.append({'kind':'own_ship_destroyed',**self.input_handoff})
                     self.decision=None;self.lock=None;self.reload_status=None
                 cameras=component_rows(frame,'camera')
-                if self.input_handoff is None and len(cameras)==1 and cameras[0].get('observing') is True:
+                invalid_return=self._operator_view(world,frame,cameras,own,io) is False
+                if (self.input_handoff is None and not self._operator_helm_only and
+                        (invalid_return or len(cameras)==1 and cameras[0].get('observing') is True)):
                     # Immediately yield inputs. A single own-ship free-look frame
                     # during an automatic task differs from a switch of owner.
                     self._normal_view_count=0;self._last_normal_frame=-1
-                    self._transient_view=self.allow_transient_view_return and self._own_view(frame,cameras[0])
+                    self._transient_view=not invalid_return and self.allow_transient_view_return and self._own_view(frame,cameras[0])
                     if self.training_gate is not None:self.training_gate.discard_decision()
                     self.suspend_inputs(io,'observed camera owner changed')
                     self.input_handoff={'source_frame':world.sequence,'game_clock':world.game_clock,
@@ -364,7 +428,7 @@ class CombatRuntime:
                     if not self._can_resume(world,frame,cameras,own):return
                     projection_packet=None
                 if self.require_viewport_binding:self._observe_viewport(frame)
-                self.lock=self.controller.weapons.main_lock_decoder.observe(frame)
+                self.lock=None if self._operator_helm_only else self.controller.weapons.main_lock_decoder.observe(frame)
                 if self.training_gate is not None:
                     self.training_gate.observe(world,frame,self.anchor_game,self.anchor_mono)
                 new_frame=True
@@ -387,7 +451,12 @@ class CombatRuntime:
                     if conflict['source_frame']==self.world.sequence:
                         self.events.append(dict(kind='helm_receipt_conflict',**conflict))
                 if self._restore_departure_focus(io):return
-            observe_world=getattr(getattr(self.actor,'core',None),'observe_world',None)
+            core=getattr(self.actor,'core',None)
+            if getattr(core,'ammunition_profiles',None) and core.observe_ammunition(self.frame) is True:
+                self.actor.interrupt('observed main ammunition changed')
+                self.events.append(dict(kind='main_ammunition_rebound',source_frame=self.world.sequence,
+                                        ammo_id=core.ammo_id,ammo_type=core.ammo_type))
+            observe_world=getattr(core,'observe_world',None)
             if callable(observe_world):observe_world(self.world,self.frame,now_game)
             observe_ranges=getattr(self.controller,'observe_live_weapon_ranges',None)
             if callable(observe_ranges):observe_ranges(self.world,self.frame,now_game)
@@ -473,7 +542,7 @@ class CombatRuntime:
                 navigation_allowed_now=self.allow_navigation
                 # Keep steering the slot's own updated posture. Do not accept
                 # unrelated pursuit orders during a release or pending receipt.
-                if (navigation_allowed_now and self._torpedo_mode_active()
+                if (navigation_allowed_now and not self._operator_helm_only and self._torpedo_mode_active()
                         and not helm_allowed(proposal,torpedo_target,self.torpedo_cycle)):
                     navigation_allowed_now=False
                     self.events.append({'kind':'helm_held_for_torpedo_mode','source_frame':world.sequence})
@@ -483,9 +552,10 @@ class CombatRuntime:
                     try:
                         action=self.controller.execute(result,io,execution_started,
                             current_world=replace(self.world,age_seconds=now_game-self.world.game_clock),current_frame=self.frame,
-                            allow_navigation=navigation_allowed_now,allow_auxiliary=self.allow_auxiliary,
-                            resource_only='navigation' if self.helm_only else 'non_view' if slot_pending else None,
-                            allow_secondary_lock=not slot_pending and self._secondary_budget_available() and self._secondary_click_ready())
+                            allow_navigation=navigation_allowed_now,allow_auxiliary=self.allow_auxiliary and not self._operator_helm_only,
+                            navigation_only=self._operator_helm_only,
+                            resource_only='navigation' if self.helm_only or self._operator_helm_only else 'non_view' if slot_pending else None,
+                            allow_secondary_lock=not self._operator_helm_only and not slot_pending and self._secondary_budget_available() and self._secondary_click_ready())
                     finally:
                         self.frame_timing.update(execution_ms=round(1000*(self.clock()-execution_started),2),
                                                  resources_ms=dict(result.get('execution_resource_ms',{})))
@@ -493,7 +563,7 @@ class CombatRuntime:
                     if not self._current_sample('after_execution'):return
                 # The helm and consumables can consume time or invalidate this lease.
                 # Recheck the clock and ownership after their inputs have completed.
-                if self.slot_trial is not None and self.training_gate.current(result):
+                if not self._operator_helm_only and self.slot_trial is not None and self.training_gate.current(result):
                     self._advance_slot_trial(io,proposal,self.training_gate.times()['now_game'])
                 if torpedo_review is not None:
                     self.events.append({'kind':'torpedo_weapon_options',**torpedo_review})
@@ -511,14 +581,14 @@ class CombatRuntime:
         # click was only tried when a planner result arrived, so the idle-camera condition never coincided. Now every
         # fresh frame reviews the accepted priority order; once it has waited SECONDARY_YIELD_AFTER_SECONDS the main
         # camera yields (no new strokes, geometric lead kept) until the next still frame, where the marker is clicked.
-        if (getattr(self.controller,'independent_controls',False) and self.allow_auxiliary and new_frame
+        if (not self._operator_helm_only and getattr(self.controller,'independent_controls',False) and self.allow_auxiliary and new_frame
                 and self.decision is not None and self.training_gate.current(self.decision)):
             self.controller.execute(self.decision,io,self.clock(),current_frame=self.frame,
                 current_world=replace(self.world,age_seconds=now_game-self.world.game_clock),
                 allow_navigation=False,allow_auxiliary=True,allow_secondary_lock=False,resource_only='consumables')
-        slot_busy=self._slot_owns_view()
+        slot_busy=self._operator_helm_only or self._slot_owns_view()
         cycle=getattr(self,'torpedo_cycle',None)
-        if cycle is not None and cycle.target is not None:
+        if not self._operator_helm_only and cycle is not None and cycle.target is not None:
             owned=(self.slot_trial.phase=='torpedo_selected' and not self.slot_trial.cancelled and
                    self.decision is not None and self.training_gate.current(self.decision))
             if owned:
@@ -666,6 +736,7 @@ class CombatRuntime:
         desired_mode='aim' if locked else 'acquire'
         if desired_mode!=self.mode:
             self.exchange.pending=None;self.mode=desired_mode
+            self._scope_entry_pending=locked
             if locked:
                 if hasattr(self.acquisition,'confirm_scope'):self.acquisition.confirm_scope(target_context)
                 self.acquisition.reset()
@@ -684,6 +755,13 @@ class CombatRuntime:
                     allow_final=self.allow_fire and len(self.actor.shots)<self.actor.max_shots)
                 if new_frame or reply is not None:
                     preparation=current.get('main_preparation') or {}
+                    if self._scope_entry_pending and reply is not None:
+                        alignment=scope_alignment(preparation,getattr(getattr(self.actor,'core',None),'model',None),
+                                                  target_id,now_game)
+                        if alignment:
+                            self._scope_entry_pending=False
+                            self.events.append(dict(kind='scope_alignment',target_id=target_id,
+                                source_frame=self.world.sequence,game_clock=now_game,**alignment))
                     motion=preparation.get('motion') or {}
                     self.events.append({'kind':'main_preparation_observation','game_clock':now_game,
                         'source_frame':self.world.sequence,'target_id':target_id,
@@ -1056,7 +1134,15 @@ class CombatRuntime:
         body_reply=reply if reply and structural_reply is None else None
         if structural_reply:
             body_reply=body_projection(reply,observation.get('measurement'),body,now_game)
-        self.acquisition.observe_wide(self.world,self.frame,target_id,body_reply,io,now_game,self.clock())
+        status=self.reload_status or {}
+        remaining=status.get('remaining_seconds')
+        preaim=status.get('preaim_seconds')
+        # Spend the last ordinary wide-view review on elevation when possible.
+        # A pending secondary designation still has its normal quiet window.
+        align_pitch=(self._secondary_want is None and status.get('wide_reload') is True
+            and status.get('real_countdown_used') is True and isinstance(remaining,(int,float))
+            and isinstance(preaim,(int,float)) and 0<remaining-preaim<=1.2)
+        self.acquisition.observe_wide(self.world,self.frame,target_id,body_reply,io,now_game,self.clock(),align_pitch)
         decision=body
         # Inactive tracking requests a single coarse camera point only.
         # When active, issue the next observation as soon as the previous one
@@ -1124,6 +1210,9 @@ class CombatRuntime:
 
     def pause_for_operator(self,io):
         """Revoke pending inputs; keep observations and submitted-input receipts."""
+        self._operator_return=None
+        self._operator_helm_only=False
+        self._returned_vehicle=None
         self.suspend_inputs(io,'operator manual control')
         if self.training_gate is not None:self.training_gate.discard_decision()
         self.decision=self.target_context=self.lock=None
@@ -1149,6 +1238,10 @@ class CombatRuntime:
             provider.commitment=None
         self._discard_through_sequence=max(self._discard_through_sequence,sequence-1)
         self.submitted_identity=None
+        if self.allow_transient_view_return:
+            self._operator_return=sequence
+            self._normal_view_count=0
+            self._last_normal_frame=-1
         return True
 
     def invalidate_viewport(self,io):

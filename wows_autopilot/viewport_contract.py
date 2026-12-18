@@ -1,6 +1,6 @@
 """Explicit client rectangles and HUD coordinate conversion; no window API calls."""
 from dataclasses import dataclass
-from math import isclose, isfinite
+from math import ceil, isclose, isfinite
 
 
 def _positive(value):
@@ -86,6 +86,19 @@ def image_content_rect(image):
     return ClientRect(first,0,w-first-last,h)
 
 
+def quantized_stage_axis(logical,pixels,scale):
+    """Only for a stage with both independently verified physical dimensions."""
+    if not float(logical).is_integer():
+        return False
+    ideal=pixels/scale
+    if not isfinite(ideal):
+        return False
+    # Some client layouts round up. At 125%, 1083 physical pixels yield
+    # 867 logical units. A whole extra unit on an integral axis is invalid.
+    return abs(logical-ideal)<=.5 or (
+        logical==ceil(ideal) and abs(round(ideal)*scale-pixels)>.01)
+
+
 def validate_stage_client_mapping(frame,binding,*,require_physical=True,hud_rect=None):
     """Validate one current HUD stage against an explicit client-area binding.
 
@@ -119,9 +132,7 @@ def validate_stage_client_mapping(frame,binding,*,require_physical=True,hud_rect
     rounded=False
     for logical,pixels in ((w,rect.width),(h,rect.height)):
         if isclose(logical*scale,pixels,rel_tol=0.,abs_tol=.01):continue
-        # Only a nearest integer stage backed by both independent physical
-        # dimensions can explain quantization. Never infer a crop from it.
-        if explicit and float(logical).is_integer() and abs(logical-pixels/scale)<=.5:
+        if explicit and quantized_stage_axis(logical,pixels,scale):
             rounded=True
             continue
         raise ValueError('HUD stage scale differs from observed physical client dimensions')

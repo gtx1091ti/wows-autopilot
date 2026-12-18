@@ -65,7 +65,9 @@ def generalized(config):
            km_per_second_per_knot=params.km_per_second_per_knot,
            rudder_exponent_at_full_speed=1.,turn_drag_loss=loss,full_ahead_turn_drag_loss=loss,
            turn_drag_exponent=.29,turn_drag_tau_s=.40,cruise_turn_compensation=1.,
-           braking_turn_drag_fraction=.68,require_balanced_cruise_snap=True,course_slip_tau_s=.98+.2541*shape['transient'],fleet_response=shape)
+           braking_turn_drag_fraction=.68,require_balanced_cruise_snap=True,preserve_power_reversal=True,
+           downshift_from_speed=True,regularized_turn_drag=.10,brake_release_fraction=.1,
+           course_slip_tau_s=.98+.2541*shape['transient'],fleet_response=shape)
     identity=dict(config.identity(),basis='structural_fleet_response',live_verified=False)
     bundle=dict(schema=1,parameters=asdict(params),kinematics=k,identity=identity,
                 hullDimensionsM=dict(length=hull['size'][0],beam=hull['size'][1]))

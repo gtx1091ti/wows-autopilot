@@ -307,6 +307,65 @@ class CombatRuntimeTests(unittest.TestCase):
         self.assertEqual(r._discard_through_sequence,184)
         self.assertEqual(r.recovered_errors,0)
 
+    def test_explicit_handback_during_own_look_restores_helm_then_fresh_weapon_plan(self):
+        # Libertad 1285..1384. Without an explicit Insert the ordinary handoff
+        # rules below must continue to reject a prolonged observer session.
+        r,submitted,_,feed=self.handback_fixture(True)
+        r.allow_navigation=True;r.allow_auxiliary=True
+        feed(990,False)
+        r.pause_for_operator(Input())
+        self.assertTrue(r.resume_from_operator(1285,1284))
+        feed(1285,True)
+        self.assertEqual(submitted,[990,1285])
+        self.assertTrue(r._operator_helm_only)
+        def proposal():
+            return r.controller.prepare(r.frame,0,None,planning_only=True)
+        r.worker.poll=proposal
+        for n in range(1286,1382):feed(n,True)
+        feed(1382,False,animating=True)
+        feed(1383,False,animating=True)
+        feed(1384,False)
+        self.assertEqual(len(r.controller.executed_options),99)
+        for opt in r.controller.executed_options:
+            self.assertTrue(opt['navigation_only'] and opt['allow_navigation'])
+            self.assertFalse(opt['allow_secondary_lock'] or opt['allow_auxiliary'])
+        self.assertEqual(r.controller.ticks,0)
+        stale=proposal()
+        r.worker.poll=lambda:stale
+        feed(1385,False)
+        self.assertFalse(r._operator_helm_only)
+        self.assertIsNone(r.decision)
+        self.assertEqual(r._discard_through_sequence,1384)
+        r.worker.poll=proposal
+        feed(1386,False)
+        self.assertTrue(r.controller.executed_options[-1]['allow_auxiliary'])
+        self.assertFalse(r.controller.executed_options[-1]['navigation_only'])
+        self.assertIsNone(r.input_handoff)
+        self.assertEqual(r.recovered_errors,0)
+
+    def test_operator_handback_covers_next_own_look_but_never_a_foreign_view(self):
+        r,submitted,_,feed=self.handback_fixture(True)
+        feed(1,False)
+        r.pause_for_operator(Input())
+        self.assertTrue(r.resume_from_operator(4,3))
+        feed(4,True)
+        feed(5,True,24)
+        feed(6,False);feed(7,False)
+        self.assertEqual(submitted,[1,4])
+        self.assertFalse(r._operator_helm_only)
+        r.pause_for_operator(Input())
+        self.assertTrue(r.resume_from_operator(10,9))
+        feed(10,False)
+        self.assertIsNone(r.input_handoff)
+        feed(11,True);feed(12,True)
+        self.assertEqual(submitted,[1,4,10,11,12])
+        self.assertTrue(r._operator_helm_only)
+        feed(13,False);feed(14,False)
+        self.assertFalse(r._operator_helm_only)
+        feed(15,True,24)
+        self.assertEqual(r.input_handoff['source_frame'],15)
+        self.assertIsNone(r._returned_vehicle)
+
     def test_greece_single_frame_free_look_waits_for_animation_to_end(self):
         r,submitted,_,feed=self.handback_fixture(True)
         feed(182,False);feed(183,True,animating=True);feed(184,False,animating=True)

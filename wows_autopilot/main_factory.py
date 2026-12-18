@@ -1,5 +1,6 @@
 """Load detailed reviewed models plus explicitly coarse surface-ship models."""
 import json
+from dataclasses import replace
 from .coarse_aim_points import ShipDimensions
 from .propulsion import PropulsionParameters
 from .armor_aim_selection import ArmorAimSelector
@@ -50,9 +51,23 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
     equipment=battery(parameter)
     ammo_id=getattr(formal_ui,'ammo_id',None) or equipment['shells']['AP']['id']
     ammo=equipment['shells'][shell_type(parameter,ammo_id)]
-    models=load_main_models(root,ammo=ammo)
+    # Preload only this battery's AP and HE. Share geometry and motion limits
+    # so changing shells does not interrupt the target track or load files.
+    shells=equipment['shells']
+    detailed=load_main_models(root,ammo=shells['AP'])
+    profiles={}
+    for kind,entry in shells.items():
+        if formal_ui is None and entry['id']!=ammo_id:continue
+        models=detailed if kind=='AP' else {
+            key:(replace(m,armor_selector=None,coarse_dimensions_only=True)
+                 if m.armor_selector is not None else m) for key,m in detailed.items()}
+        profiles[entry['id']]=(kind,models,GameVisibility(root,'13699633',entry['id']))
+    _,models,visibility=profiles[ammo_id]
     core=StructuredMainAim(models,ammo_id=ammo_id,max_engagement_range_km=max_engagement_range_km,
-                           visibility=GameVisibility(root,'13699633',ammo_id))
+                           visibility=visibility)
+    if formal_ui is not None:
+        core.battery_parameter=parameter
+        core.ammunition_profiles=profiles
     core.ammo_type=ammo['ammoType']
     ui_schema = read('assets/ui/13699633/weapon-ui-schema.json')
     weapons=WeaponCoordinator(FeedbackConfig(10,2,1,1,.2),ui_schema,

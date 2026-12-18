@@ -37,6 +37,11 @@ def supported_ship(parameter):
     return type(parameter) is int and parameter in PORT_SHIPS
 
 
+def unlimited_damage_control(parameter):
+    """Current build's reviewed surface-ship roster. Unknown profiles must not inherit this."""
+    return supported_ship(parameter) and parameter not in (SCHLIEFFEN,VON_ZUCKERHOFF)
+
+
 def profile_matches(observed, reference, build):
     """The model is shared. The observed ship ID must not be rewritten."""
     if type(observed) is not int or type(reference) is not int:

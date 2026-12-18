@@ -33,6 +33,42 @@ class TargetAcquisitionTests(unittest.TestCase):
         self.acq.observe(self.world,self.frame,7,reply,None,self.io,100.,0.)
         self.assertEqual(self.events,[('key','shift')])
 
+    def test_entry_centering_uses_pitch_counts_without_resetting_lead_or_lock(self):
+        # Free-look handoff, Libertad 455 and Napoli at the same UI scale.
+        for w,h in ((1536,867),(1600,900),(1920,1080),(1024,768),(1280,800),(3840,2160)):
+            for sign in (-1,1):
+                with self.subTest(w=w,h=h,sign=sign):
+                    self.setUp()
+                    self.frame['components']['global']['stage'][0]['data'].update(width=w,height=h)
+                    self.camera.update(isBinocular=False,frustumAngle=.6981317008*w/h)
+                    self.acq.observe(self.world,self.frame,7,self.reply(w/2+10,h/2+sign*6.18*h/867),
+                        NS(target_id=7,semantics_verified=True),self.io,100.,0.)
+                    self.assertEqual(self.acq.route,'track_wide')
+                    for i in range(1,20):self.acq.tick(self.io,i*.01)
+                    moves=[e for e in self.events if e[0]=='move']
+                    self.assertEqual(sum(e[1] for e in moves),0)
+                    self.assertEqual(sum(e[2] for e in moves),sign*5)
+                    self.assertEqual([e for e in self.events if e[0]=='key'],[('key','shift')])
+                    self.assertEqual(self.events[-1],('key','shift'))
+                    self.assertLess(abs(self.acq._entry['y']*867),.7)
+
+    def test_wide_sweep_corrects_confirmed_vertical_residual_once_and_opens_on_completion(self):
+        from math import tan
+        from wows_autopilot.camera_response import wide_focal
+        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        self.acq.observe(self.world,self.frame,7,self.reply(1400),None,self.io,100.,0.)
+        stroke=self.acq.trajectory
+        focal=wide_focal((1920,1080),1.24)
+        for i in range(1,90):
+            now=i*.01
+            if i in (12,17,22):
+                x=960+focal*tan((round(stroke.goal[0])-stroke.sent[0])*.001146)
+                y=540+focal*tan((-5-stroke.sent[1])*.001187)
+                self.acq.observe(self.world,self.frame,7,self.reply(x,y,100+now,i),None,self.io,100+now,now)
+            self.acq.tick(self.io,now)
+        self.assertEqual(sum(e[2] for e in self.events if e[0]=='move'),-5)
+        self.assertEqual([e for e in self.events if e[0]=='key'],[('key','shift')])
+
     def test_projection_auto_lock_prevents_toggle_before_full_frame_ack(self):
         prior=NS(target_id=8,semantics_verified=True)
         self.acq.observe(self.world,self.frame,7,self.reply(960,540),prior,self.io,100.,0.)
@@ -346,6 +382,15 @@ class TargetAcquisitionTests(unittest.TestCase):
         self.assertIsNone(self.acq.trajectory.key)
         self.acq.observe_wide(self.world,self.frame,7,self.reply(1400,540,100.8,3),self.io,100.8,.8)
         self.assertIsNotNone(self.acq.trajectory.key)
+
+    def test_last_reload_pitch_stroke_leaves_zoom_and_yaw_alone(self):
+        self.camera.update(isBinocular=False,frustumAngle=1.24)
+        self.acq.observe_wide(self.world,self.frame,7,self.reply(990,532),self.io,100.,0.,True)
+        for i in range(1,40):self.acq.tick(self.io,i*.01)
+        self.assertTrue(all(e[0]=='move' and e[1]==0 for e in self.events))
+        self.assertLess(sum(e[2] for e in self.events),0)
+        self.acq.observe(self.world,self.frame,7,self.reply(990,540,100.5,2),None,self.io,100.5,.5)
+        self.assertEqual(self.events[-1],('key','shift'))
 
     def test_reload_tracking_has_no_twenty_second_acquisition_timeout(self):
         self.camera.update(isBinocular=False,frustumAngle=1.24)

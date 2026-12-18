@@ -101,6 +101,31 @@ class ReloadViewCycleTests(unittest.TestCase):
         self.assertEqual(r['reason'],'available_unfired_guns');self.assertFalse(r['wide_reload'])
         self.assertFalse(r['weapon_release_authorized'])
 
+    def test_latouche_first_volley_partial_ack_does_not_reopen_scope(self):
+        c=ReloadViewCycle(27.,7.)
+        c.observe_shots([dict(self.shot(89.97),fire_mode='salvo',aimed_ready_guns_before=[0,1,2])],
+                        self.world(90.10,179),90.10)
+        for seq,t,states in [(180,90.26,('RELOAD','READY','READY')),
+                             (180,90.26,('RELOAD','READY','READY')),
+                             (181,90.76,('RELOAD',)*3),(183,91.78,('RELOAD',)*3)]:
+            w=self.world(t,seq)
+            result=c.observe(w,self.ui(w,states),t,ready_reopen_allowed=True)
+            self.assertTrue(result['wide_reload'],result)
+        w=self.world(110.,219)
+        self.assertFalse(c.observe(w,self.ui(w,('RELOAD',)*3),110.)['wide_reload'])
+
+    def test_salvo_spare_and_partial_salvo_stay_available(self):
+        for spare in (True,False):
+            c=ReloadViewCycle(27.,7.)
+            c.observe_shots([dict(self.shot(),fire_mode='salvo',aimed_ready_guns_before=[0] if spare else [0,1])],
+                            self.world(100.),100.)
+            for seq,t in [(2,100.5),(3,101.)]:
+                w=self.world(t,seq)
+                result=c.observe(w,self.ui(w,('RELOAD','READY')),t,ready_reopen_allowed=True)
+                self.assertEqual(result['wide_reload'],not spare and seq==2)
+            w=self.world(101.5,4)
+            self.assertTrue(c.observe(w,self.ui(w),101.5,ready_reopen_allowed=True)['wide_reload'])
+
     def test_missing_countdown_reverts_to_labeled_estimate(self):
         c=self.start();w=self.world(105.,3)
         c.observe(w,self.ui(w),105.,reload_observation=self.countdown(w,{0:20.,1:20.}))

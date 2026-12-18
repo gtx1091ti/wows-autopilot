@@ -173,11 +173,33 @@ def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
         if (type(serial) is not int or serial<1 or not isinstance(quit_event,dict)
                 or quit_event.get('serial')!=serial or quit_event.get('kind')!='quit'
                 or not _number(quit_event.get('at')) or not session<=quit_event['at']<=last['at']
-                or type(result.get('shipId')) is not int or result['shipId']!=info.get('active_ship')):
+                or type(result.get('shipId')) is not int):
             return outcome('review','battleResultsStructured')
+        if result['shipId']!=info.get('active_ship'):
+            # While changing cards the old result can stay resident behind
+            # the dock. Prove it was already present on that ship after this
+            # exact quit. A different result must never authorize a click.
+            retained=False
+            if (top=='ChatNotificationsPanel' and supported_ship(result['shipId'])
+                    and verified_routes(snapshot,port=True)):
+                for old in reversed(changes[:-1]):
+                    if (not isinstance(old,dict) or not _number(old.get('at')) or
+                            not quit_event['at']<=old['at']<=last['at']):
+                        break
+                    prior=old.get('fields') or {}
+                    if (not isinstance(prior,dict) or prior.get('battleResultsStructured')!=results):
+                        break
+                    if (prior.get('active_ship')==result['shipId'] and
+                            _one(prior,'shipSelection').get('currentShipId')==result['shipId']):
+                        retained=True
+                        break
+            if not retained:
+                return outcome('review','battleResultsStructured')
         if top=='ResultsScreen':
             visible_results=True
-        elif top=='ChatNotificationsPanel':
+        elif top in ('ChatNotificationsPanel','ModalWindowDailyRewardsSplashScreen','ModalWindowAlmanacs'):
+            # Daily rewards can open on top of a dock which still has a
+            # result object. The overlay checks below still take precedence.
             info['previous_result_retained']=True
         else:
             return outcome('review','battleResultsStructured')

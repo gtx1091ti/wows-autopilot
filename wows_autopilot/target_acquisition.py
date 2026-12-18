@@ -76,6 +76,7 @@ class TargetAcquisition:
     def reset(self):
         self.trajectory.halt();self.context=None;self.route=None
         self._planned_entry=None
+        self._entry_pitch_sample=None
         self.started=None;self.x_sent=False;self.generation=0
         self.lock_wait_started=None
         self.released_foreign_lock_at=None
@@ -131,7 +132,7 @@ class TargetAcquisition:
             io.aim_step(*delta);self.trajectory.committed(delta,now)
             self._stroke_end=now
         if (self.trajectory.key is not None and self.trajectory.finished(now) and
-            all(self.trajectory.sent[i]==round(self.trajectory.goal[i]) for i in (0,1))):
+            all(self.trajectory.sent[i]==round(self.trajectory.goal[i]+self.trajectory.offset_target[i]) for i in (0,1))):
             self.trajectory.halt()
             if self.route=='track_wide' and self._planned_entry is not None:
                 self._entry=self._planned_entry
@@ -165,6 +166,10 @@ class TargetAcquisition:
         return acquisition_view_action(False,behind,xy,size,wide_frustum_angle=camera['frustumAngle'],
             binocular_frustum_angle=frustum_for_stage(size,self.scope_angle),**evidence)
 
+    def _entry_pitch(self,dy,size,camera):
+        """Signed elevation to the projected upper belt, in native mouse counts."""
+        return wide_mouse_counts((0.,dy),size,camera['frustumAngle'],self.wide)[1]
+
     def _review_endpoint(self,world,frame,target_id,reply,camera,stage,captured,locked):
         """Use observations arriving during motion; never pause a normal stroke for a new frame."""
         if self.route!='track_wide' or self._miss is not None:return
@@ -188,12 +193,24 @@ class TargetAcquisition:
         # sent after capture are already part of the remaining displacement.
         sent=next((v for t,v in reversed(stroke.history) if t<=captured),(0,0))
         angles=[atan((xy[i]-size[i]/2)/focal) -
-                (round(stroke.goal[i])-sent[i])*self.wide['axes'][axis]['radians_per_count']
+                (round(stroke.goal[i]+stroke.offset_target[i])-sent[i])*self.wide['axes'][axis]['radians_per_count']
                 for i,axis in enumerate(('x','y'))]
         self._planned_entry=None
         if any(abs(a)>=pi/2 for a in angles):return
         predicted=[size[i]/2+focal*tan(a) for i,a in enumerate(angles)]
         if self._wide_route(predicted,False,camera,stage,sample)=='zoom_in':
+            # Two independent observations of the same endpoint error can
+            # trim a long sweep in flight. A delayed single sample must never
+            # cause another stroke or wait for a new frame before Shift.
+            remaining=self._entry_pitch(predicted[1]-size[1]/2,size,camera)
+            prior=self._entry_pitch_sample
+            if (stroke.duration>.24 and prior and 0<captured-prior[0]<=.25 and abs(prior[1]-remaining)<=1 and
+                    1<abs(remaining)<=stroke.correction_limit and not stroke.corrections):
+                correction=round(remaining)
+                stroke.offset_target[1]=correction
+                stroke.corrections+=1
+                predicted[1]=size[1]/2+focal*tan(angles[1]-correction*self.wide['axes']['y']['radians_per_count'])
+            self._entry_pitch_sample=(captured,remaining)
             self._planned_entry=dict(x=predicted[0]/size[0]-.5,y=predicted[1]/size[1]-.5,
                                      locked=locked,**sample)
 
@@ -279,7 +296,7 @@ class TargetAcquisition:
             self.trajectory.observe(('watch',self.generation),frame_id,counts,now,now,calibrate=False)
         self.tick(io,now)
 
-    def observe_wide(self,world,frame,target_id,reply,io,now_game,now_monotonic):
+    def observe_wide(self,world,frame,target_id,reply,io,now_game,now_monotonic,align_pitch=False):
         """Reload view follows the CURRENT body; never opens scope or leads it."""
         self.bind((world.source_session,world.battle_serial,target_id),now_monotonic)
         camera=component_rows(frame,'camera')[0];stage=component_rows(frame,'stage')[0]
@@ -309,9 +326,13 @@ class TargetAcquisition:
             # window; otherwise a wide-view hold can leave all the centering
             # work until after the preaim window opens.
             if self._wide_route(xy,False,camera,stage,evidence)=='zoom_in':
-                self.wide_body_observed_at=reply['projected_at_game_clock']
-                return False
-            counts=wide_mouse_counts(error,(stage['width'],stage['height']),camera['frustumAngle'],self.wide)
+                pitch=self._entry_pitch(error[1],(stage['width'],stage['height']),camera) if align_pitch else 0.
+                if abs(pitch)<=1:
+                    self.wide_body_observed_at=reply['projected_at_game_clock']
+                    return False
+                counts=(0.,pitch)
+            else:
+                counts=wide_mouse_counts(error,(stage['width'],stage['height']),camera['frustumAngle'],self.wide)
         self.wide_body_observed_at=None
         self.route='reload_wide_track';self.generation+=1
         self.trajectory.observe((self.context,'reload',self.generation),reply['projection_tick'],counts,captured,now_monotonic,calibrate=False)
@@ -368,6 +389,7 @@ class TargetAcquisition:
         if sample is None:return False
         points=reply['projection']['points']
         width,height=stage['width'],stage['height']
+        entry_pitch=None
         if camera['isBinocular']:
             visibility,xy=hull_view(points,width,height)
             if visibility=='unknown':return False
@@ -400,6 +422,13 @@ class TargetAcquisition:
                 if self._miss is not None:
                     if reply['projected_at_game_clock']<=self._miss['at']:return False
                     route=self._reentry(entry,stage,camera,io,world,frame,target_id,now_monotonic)
+                else:
+                    # Scope containment allows tens of pixels of error. Preserve
+                    # horizontal lock/lead, correct only measurable elevation.
+                    pitch=self._entry_pitch(xy[1]-height/2,(width,height),camera)
+                    if abs(pitch)>1:
+                        entry_pitch=pitch
+                        route='track_wide'
                 if route=='zoom_in':self._entry=entry
         if route=='track_zoom':
             # Being somewhere inside the scope does not mean this NEW target
@@ -475,7 +504,8 @@ class TargetAcquisition:
             counts=(yaw/self.wide['axes']['x']['radians_per_count'],0.)
         elif route=='track_wide':
             error=(xy[0]-stage['width']/2,xy[1]-stage['height']/2)
-            counts=wide_mouse_counts(error,(stage['width'],stage['height']),camera['frustumAngle'],self.wide)
+            counts=((0.,entry_pitch) if entry_pitch is not None else
+                    wide_mouse_counts(error,(stage['width'],stage['height']),camera['frustumAngle'],self.wide))
             if self._miss is not None:
                 # Re-entry still requires a post-stroke observation that the
                 # failed axis is actually centred to input resolution.
@@ -485,8 +515,14 @@ class TargetAcquisition:
                     self._miss['corrected']=True
         else:raise ValueError('unsupported acquisition route')
         self.route=route;self.generation+=1
+        self._entry_pitch_sample=None
         self._planned_entry=(dict(x=0.,y=0.,locked=bool(held or projected_lock),**sample)
                              if route=='track_wide' and self._miss is None else None)
+        if entry_pitch is not None:
+            self._planned_entry.update(x=xy[0]/width-.5,
+                    y=wide_focal((width,height),camera['frustumAngle'])*
+                    tan((entry_pitch-round(entry_pitch))*self.wide['axes']['y']['radians_per_count'])/height,
+                    entry_pitch_counts=round(entry_pitch),before_pitch_ui=xy[1]-height/2)
         # Wide acquisition turns finish their planned stroke even if projections pause (live battle 14).
         self.trajectory.observe((self.context,self.generation),reply['projection_tick'],counts,captured,now_monotonic,calibrate=False,
             finish_planned=route in ('track_wide','turn_wide'))

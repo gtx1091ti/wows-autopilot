@@ -34,6 +34,14 @@ def synthetic_pose(w,h,*,angle,vertical):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_ceiled_stage_uses_verified_render_aspect_for_scope(self):
+        ref=json.loads((ROOT/'output/scope-camera-response-reference.json').read_bytes())
+        stage=dict(width=1536,height=867,scale=1.25,widthNotScaled=1920,heightNotScaled=1083)
+        angle=.1380957507779712*1920/1083*9/16
+        scope_pixels_per_count((1536,867),angle,ref,stage_metadata=stage)
+        with self.assertRaisesRegex(ValueError,'magnification'):
+            scope_pixels_per_count((1536,867),angle*1.01,ref,stage_metadata=stage)
+
     def test_render_aspect_with_rounded_stage_and_original_zoom_guard(self):
         ref=json.loads((ROOT/'output/scope-camera-response-reference.json').read_bytes())
         recovered=0

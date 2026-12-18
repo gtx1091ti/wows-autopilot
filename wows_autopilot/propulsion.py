@@ -61,8 +61,9 @@ class PropulsionState:
     previous_gear: int=0
     downshift: bool=False
     cruising: bool=False
+    rebuilding: bool=False
 
-def advance(initial,gear,parameters,duration,turn_drag_multiplier=1.0,*,cruise_turn_compensation=None,braking_turn_drag_fraction=1.,allow_turn_cruise_snap=True,require_balanced_cruise_snap=False):
+def advance(initial,gear,parameters,duration,turn_drag_multiplier=1.0,*,cruise_turn_compensation=None,braking_turn_drag_fraction=1.,allow_turn_cruise_snap=True,require_balanced_cruise_snap=False,preserve_power_reversal=False,downshift_from_speed=False,brake_release_fraction=0.):
     if gear not in (-1,0,1,2,3,4) or not 0<duration<=3:raise ValueError('invalid gear or integration interval')
     if not all(isfinite(v) for v in (initial.speed,initial.power,turn_drag_multiplier)) or turn_drag_multiplier<1:raise ValueError('invalid propulsion state or turning drag')
     if cruise_turn_compensation is not None and (not isfinite(cruise_turn_compensation) or not 0<=cruise_turn_compensation<=2):
@@ -71,13 +72,34 @@ def advance(initial,gear,parameters,duration,turn_drag_multiplier=1.0,*,cruise_t
         raise ValueError('bounded braking/turn interaction required')
     p=parameters;s=initial.speed;power=initial.power;down=initial.downshift
     cruising=initial.cruising if gear==initial.previous_gear else False
-    if gear<initial.previous_gear and gear>0:down=True
-    elif gear>initial.previous_gear:down=False
     limit=gear/4*p.max_forward if gear>=0 else -p.max_reverse
+    # The detent can go down while the ship is still accelerating below
+    # the new requested speed. Only cap thrust for an actual deceleration.
+    if 0<gear<initial.previous_gear:
+        down=not downshift_from_speed or s>=limit
+    elif gear>initial.previous_gear:down=False
+    # During a braking-to-ahead reversal, passing a detent speed does
+    # not mean the engine has built the forward thrust to hold that speed.
+    rebuilding=preserve_power_reversal and (
+        initial.rebuilding if gear==initial.previous_gear else
+        0<initial.previous_gear<gear<4 and power<0)
+    release=brake_release_fraction if down and 0<gear<4 and cruise_turn_compensation is not None else 0.
+    balance=p.power_forward*(gear/4)**2 if rebuilding or release else 0.
     remaining=duration;travel=0.0
     while remaining>1e-10:
         dt=min(.01,remaining);direction=0
-        if cruise_turn_compensation is not None and gear!=0 and abs(s-limit)<.06:cruising=True
+        braking=release and power<0
+        if braking and s<=limit:
+            # A continuous, empirical hand-off. Light braking retains some
+            # speed-hold thrust; a sustained reversal must spool back up.
+            # Never move the measured ship to the requested detent speed.
+            opposing=-power/(p.power_reverse*release)
+            steady=balance*(1+cruise_turn_compensation*(1-(gear/4)**2)*(turn_drag_multiplier-1))
+            power=min(p.power_forward,steady)/(1+opposing**4)
+            rebuilding=True;cruising=True;release=0.
+        elif rebuilding and not cruising and power>=balance:rebuilding=False
+        if (cruise_turn_compensation is not None and gear!=0 and not rebuilding
+                and not braking and abs(s-limit)<.06):cruising=True
         cap=p.power_forward*((gear/4)**2 if down else 1)
         if cruise_turn_compensation is not None and cruising and gear>0:
             f=gear/4
@@ -87,8 +109,17 @@ def advance(initial,gear,parameters,duration,turn_drag_multiplier=1.0,*,cruise_t
             # Once the commanded cruise regime is established, measurement
             # noise or turn-induced speed loss must not flip thrust direction.
             # A new telegraph command clears this mode above.
-            power=cap if gear>0 else -p.power_reverse
-        elif limit>s:
+            if rebuilding:
+                # Braking into a detent has a bounded cruise request. It does
+                # not request full propulsion just because speed undershot.
+                # Empirical settling after reverse thrust. A partial
+                # detent needs less ramp time than a full-ahead restart.
+                recovery=max(p.spool_reverse,p.spool_forward*(gear/4))
+                power=min(power+dt*p.power_forward/recovery,cap)
+                if power>=cap:rebuilding=False
+            else:
+                power=cap if gear>0 else -p.power_reverse
+        elif limit>s or (rebuilding and limit==s):
             power=min(max(power,0)+dt*p.power_forward/p.spool_forward,
                       cap)
             direction=1
@@ -116,4 +147,4 @@ def advance(initial,gear,parameters,duration,turn_drag_multiplier=1.0,*,cruise_t
                 new=limit
         travel+=(s+new)*.5*.0026854*dt
         s=new;remaining-=dt
-    return PropulsionState(s,power,gear,down,cruising),travel
+    return PropulsionState(s,power,gear,down,cruising,rebuilding and (cruising or power<balance)),travel

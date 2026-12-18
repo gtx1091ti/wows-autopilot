@@ -32,10 +32,12 @@
       if(shared){
         const next=shared.integrate({x:old.x,north:old.n,heading_deg:old.h,speed_knots:old.speed,rudder_fraction:old.rudder,
           yaw_rate_deg_s:old.yaw,engine_power:old.power,engine_previous_gear:old.enginePreviousGear,engine_downshift:old.down,
-          course_slip_deg:old.courseSlip,turn_drag_fraction:old.turnDrag,engine_cruising:old.cruising},{telegraph:gear,rudder:rudderCommand},dt);
+          course_slip_deg:old.courseSlip,turn_drag_fraction:old.turnDrag,engine_cruising:old.cruising,
+          boost_remaining_s:old.boostRemainingS,engine_rebuilding:old.rebuilding},{telegraph:gear,rudder:rudderCommand},dt);
         return {...old,x:next.x,n:next.north,h:next.heading_deg,speed:next.speed_knots,rudder:next.rudder_fraction,yaw:next.yaw_rate_deg_s,
           power:next.engine_power,gear,enginePreviousGear:next.engine_previous_gear,down:next.engine_downshift,
-          courseSlip:next.course_slip_deg,turnDrag:next.turn_drag_fraction,cruising:next.engine_cruising};
+          courseSlip:next.course_slip_deg,turnDrag:next.turn_drag_fraction,cruising:next.engine_cruising,
+          boostRemainingS:next.boost_remaining_s,rebuilding:next.engine_rebuilding};
       }
       const s={...old};s.rudder+=clamp(rudderCommand/2-s.rudder,-p.rudder_rate_per_second*dt,p.rudder_rate_per_second*dt);
       const dragMultiplier=1/(1-p.full_rudder_speed_loss*Math.abs(s.rudder))**2;
