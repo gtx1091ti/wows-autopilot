@@ -92,6 +92,18 @@ class ExternalTasks(unittest.TestCase):
         mod.publish()
         self.assertTrue(self.ui.updateUiElementData.call_args.args[-1]['online'])
 
+    def test_panel_reconnect_does_not_reuse_previous_client_status(self):
+        mod=self.load()
+        mod.external=False
+        mod.cc=NS(mods_DataComponent=1)
+        card=self.folder/'auto-task-daemon.json'
+        now=(self.now-datetime.datetime(1970,1,1)).total_seconds()
+        for session,delta,online in [('old',0,False),(mod.session,-15,False),(mod.session,0,True)]:
+            card.write_text(json.dumps(dict(session=session,at=now+delta,status='ready')))
+            mod.publish()
+            self.assertEqual(mod.published['online'],online)
+            self.assertEqual(mod.prefs[4],0)
+
     def test_saved_unlimited_count_migrates_to_one_without_issuing_a_start(self):
         mod = self.load()
         for saved, expected in ((0, 1), (1, 1), (999, 999)):

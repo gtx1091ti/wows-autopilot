@@ -81,8 +81,9 @@
 	<bind name="watchDH" value="'apData'; ['apShared.mods_DataComponent.evDataChanged']; apShared &amp;&amp; apShared.mods_DataComponent ? apShared.mods_DataComponent.data : null"/>
 	<bind name="watch" value="'apNonce'; apData != null &amp;&amp; apData.nonce &gt; 0 ? apData.nonce : 0"/>
 	<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
+	<bind name="watch" value="'apOnline'; apData != null &amp;&amp; apData.online == true"/>
 	<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
-	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
+	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '未连接值守服务'"/>
 	<bind name="action" value="'click'; 'setUserPref'; {name: 'chatBoxWidth', subName: 'gtxap_open', value: apNonce}"/>
 	<block>
 		<styleClass value="$FullsizeAbsolute"/>
@@ -126,8 +127,9 @@
 	<bind name="watchDH" value="'apData'; ['apShared.mods_DataComponent.evDataChanged']; apShared &amp;&amp; apShared.mods_DataComponent ? apShared.mods_DataComponent.data : null"/>
 	<bind name="watch" value="'apNonce'; apData != null &amp;&amp; apData.nonce &gt; 0 ? apData.nonce : 0"/>
 	<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
+	<bind name="watch" value="'apOnline'; apData != null &amp;&amp; apData.online == true"/>
 	<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
-	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
+	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '未连接值守服务'"/>
 	<bind name="stageSize"/>
 	<style>
 		<width value="1px"/>
@@ -150,8 +152,9 @@
 	<bind name="watchDH" value="'apData'; ['apShared.mods_DataComponent.evDataChanged']; apShared &amp;&amp; apShared.mods_DataComponent ? apShared.mods_DataComponent.data : null"/>
 	<bind name="watch" value="'apNonce'; apData != null &amp;&amp; apData.nonce &gt; 0 ? apData.nonce : 0"/>
 	<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
+	<bind name="watch" value="'apOnline'; apData != null &amp;&amp; apData.online == true"/>
 	<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
-	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
+	<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '未连接值守服务'"/>
 <bind name="stageSize"/>
 <bind name="watch" value="&#x27;pvWidthScale&#x27;; stageWidth &lt; 956 ? stageWidth / 956 : 1"/>
 <bind name="watch" value="&#x27;pvHeightScale&#x27;; stageHeight &lt; 688 ? stageHeight / 688 : 1"/>
@@ -483,7 +486,7 @@
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_guard&#x27;, value: apDGuard ? 1 : 0}"/>
 <bind name="action" value="&#x27;apStart&#x27;; apCanStart ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_count&#x27;, value: Number(apDCount)}"/>
 <bind name="action" value="&#x27;apStart&#x27;; apCanStart ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_ship&#x27;, value: apDShip}"/>
-<bind name="action" value="&#x27;apStart&#x27;; apCanStart &amp;&amp; !apRunning &amp;&amp; !apClosingNow ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_run&#x27;, value: apNextRun}"/>
+<bind name="action" value="&#x27;apStart&#x27;; apOnline &amp;&amp; apCanStart &amp;&amp; !apRunning &amp;&amp; !apClosingNow ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_run&#x27;, value: apNextRun}"/>
 <bind name="action" value="&#x27;apHalt&#x27;; apRunning &amp;&amp; !apClosingNow ? &#x27;setUserPref&#x27; : null; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_halt&#x27;, value: apNextHalt}"/>
 <bind name="action" value="&#x27;apCommitClose&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_open&#x27;, value: 0}"/>
 <bind name="dispatch" value="&#x27;apStart&#x27;; &#x27;apClosing&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
@@ -1316,14 +1319,14 @@
 <block type="text">
 <style><hitTest value="false"/><multiline value="false"/><width value="475px"/></style>
 <styleClass value="$TextDefault17NM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
-<bind name="text" value="pvJustSaved ? &#x27;已保存&#x27; : !pvReady ? &#x27;请输入 1 至 999 局&#x27; : pvTotal == 0 ? &#x27;请选择战斗模式和舰船&#x27; : !apCanStart ? &#x27;请选择舰船并确认值守局数。&#x27; : apPlan ? &#x27;&#x27; : &#x27;共 &#x27; + pvTotal + &#x27; 局&#x27;"/>
+<bind name="text" value="!apOnline ? &#x27;请运行游戏目录中 WoWSAutopilot 下的 Start.cmd&#x27; : pvJustSaved ? &#x27;已保存&#x27; : !pvReady ? &#x27;请输入 1 至 999 局&#x27; : pvTotal == 0 ? &#x27;请选择战斗模式和舰船&#x27; : !apCanStart ? &#x27;请选择舰船并确认值守局数。&#x27; : apPlan ? &#x27;&#x27; : &#x27;共 &#x27; + pvTotal + &#x27; 局&#x27;"/>
 </block>
 		<block>
 			<style>
 				<width value="139px"/>
 				<marginRight value="16px"/>
 			</style>
-			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_start', _enabled: apRunning || apCanStart, _label: apRunning ? '停止' : '开始', _dispatch: apRunning ? 'apHalt' : 'apStart', _focusIndex: 2, _defaultFocused: false}"/>
+			<bind name="instance" value="'DefaultButton'; {_width: '139px', _name: 'btn_ap_start', _enabled: apRunning || apCanStart &amp;&amp; apOnline, _label: apRunning ? '停止' : '开始', _dispatch: apRunning ? 'apHalt' : apOnline ? 'apStart' : 'apOffline', _focusIndex: 2, _defaultFocused: false}"/>
 		</block>
 		<block>
 			<style>

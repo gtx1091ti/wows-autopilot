@@ -353,6 +353,7 @@ class PortFlow:
         issued=self.clock()
         req=dict(session=self.owner,serial=sample['battle_serial'],at=issued,
                  action=name,from_ship=row['ship_id'],from_mode=row['mode_id'],from_type=row['mode_type'])
+        if row.get('closed_survey_retained') is True:req['closed_survey']=True
         if self.duty_step:req['step']=self.duty_step
         if name=='ship':req['ship']=action[1]
         self.prepared.add(action[0])

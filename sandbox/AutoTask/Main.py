@@ -369,9 +369,14 @@ class AutoTask(object):
             if rows is not None and len(rows)==1:
                 return rows[0][getattr(cc,name)]
         windows = part('windowManager').windowQueue
+        surveys = dataHub.getEntityCollections('surveyData')
+        if len(surveys):
+            if (req.get('closed_survey') is not True or len(surveys)!=1
+                    or surveys[0][cc.surveyData].type!='radio'
+                    or surveys[0][cc.surveyData].answered is not False):
+                return
         if (not len(windows) or windows[len(windows)-1] != 'ChatNotificationsPanel'
                 or len(dataHub.getEntityCollections('division')) != 0
-                or len(dataHub.getEntityCollections('surveyData')) != 0
                 or part('gamefaceGlobalState').gamefaceHasControl is not False):
             return
         # UI can change between the worker's final read and this tick.
@@ -476,6 +481,8 @@ class AutoTask(object):
         state = utils.jsonDecode(raw)
         if not isinstance(state, dict) or abs(epoch() - float(state.get('at') or 0)) > 10:
             return None
+        if state.get('session', self.session) != self.session:
+            return None
         return state
 
     def publish(self):
@@ -490,7 +497,7 @@ class AutoTask(object):
                 self.daemon_read_error = type(exc).__name__
                 self.start_receipt('daemon_read_failed', self.daemon_read_error)
         data = {'toggleKey': self.keys[self.saved][1] if self.keys else 'Insert',
-                'status': daemon.get('status') or u'值守进程未运行', 'running': bool(daemon.get('running')),
+                'status': daemon.get('status') or u'未连接值守服务', 'running': bool(daemon.get('running')),
                 'startProblem': not daemon or bool(daemon.get('start_problem')),
                 'completed': completed, 'online': bool(daemon), 'nonce': self.nonce}
         if self.entity is None or not ui.hasComponent(self.entity, self.cc.mods_DataComponent):

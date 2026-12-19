@@ -25,8 +25,9 @@ PREFS = """\t\t<bind name="collectionDH" value="CC.userPrefs; 'apPrefsCollection
 \t\t<bind name="watchDH" value="'apData'; ['apShared.mods_DataComponent.evDataChanged']; apShared &amp;&amp; apShared.mods_DataComponent ? apShared.mods_DataComponent.data : null"/>
 \t\t<bind name="watch" value="'apNonce'; apData != null &amp;&amp; apData.nonce &gt; 0 ? apData.nonce : 0"/>
 \t\t<bind name="watch" value="'apWindowOpen'; apSection != null &amp;&amp; apNonce &gt; 0 &amp;&amp; apSection.gtxap_open == apNonce"/>
+\t\t<bind name="watch" value="'apOnline'; apData != null &amp;&amp; apData.online == true"/>
 \t\t<bind name="watch" value="'apRunning'; apData != null &amp;&amp; apData.running == true"/>
-\t\t<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '值守进程未运行'"/>
+\t\t<bind name="watch" value="'apStatus'; apData &amp;&amp; apData.status ? apData.status : '未连接值守服务'"/>
 """.format(s=SECTION)
 
 SELECTION = '''<bind name="primaryEntityDH" value="'apSelectionSource'; CC.mods_DataComponent; 'autotask.selection'"/>

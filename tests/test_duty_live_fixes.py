@@ -14,7 +14,7 @@ from wows_autopilot.duty_plan import COOP, ASYM
 from wows_autopilot.fleet_weapons import battery
 from wows_autopilot.main_factory import load_main_pipeline
 from wows_autopilot.operator_control import hud_layout, OperatorControl, layout
-from wows_autopilot.port_observation import inspect_port
+from wows_autopilot.port_observation import inspect_port, known_survey
 from wows_autopilot.port_preparation import native_selection
 from wows_autopilot.ship_identity import (SHIP_CHOICES, SCHLIEFFEN, VON_ZUCKERHOFF,
                                          LIBERTAD, NAPOLI, NAPOLI_B, LATOUCHE_TREVILLE)
@@ -145,6 +145,23 @@ class SwitchTests(TestCase):
         def inspect(current):return inspect_port(current,session=0.,now=111.,build='13699633',duty_mode=1)
         self.assertEqual(inspect(packet)['phase'],'port_candidate')
         self.assertTrue(inspect(packet)['closed_survey_retained'])
+        # Guest battle 15, 16068 -> 16269 -> 16278: radio without the
+        # usual text. No consent to select a rating, only to dismiss.
+        other=copy.deepcopy(packet)
+        for c in other['changes']:
+            c['fields']['surveyData']['rows'][0]['satisfaction_prompt']=False
+        front=dict(other, changes=other['changes'][:1],ui_incidents=other['ui_incidents'][:1])
+        self.assertTrue(known_survey(front))
+        self.assertFalse(known_survey(dict(front,ui_incidents=[])))
+        self.assertFalse(known_survey(dict(front,last_disconnect_seq=12354)))
+        self.assertFalse(known_survey(dict(front,battle_serial=6)))
+        self.assertFalse(known_survey(dict(front,in_battle=True)))
+        self.assertFalse(known_survey(other))
+        self.assertTrue(inspect(other)['closed_survey_retained'])
+        for bad in (dict(answered=True),dict(type='input')):
+            unsafe=copy.deepcopy(front)
+            unsafe['changes'][0]['fields']['surveyData']['rows'][0].update(bad)
+            self.assertFalse(known_survey(unsafe))
         self.assertEqual(inspect(dict(packet,ui_incidents=[]))['reason'],'surveyData')
         self.assertEqual(inspect(dict(packet,last_disconnect_seq=12355))['reason'],'surveyData')
         self.assertEqual(inspect(dict(packet,battle_serial=6))['reason'],'surveyData')

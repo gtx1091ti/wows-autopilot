@@ -103,6 +103,14 @@ class PlanTests(TestCase):
         e.hub.getEntityCollections.side_effect=lambda name:groups.get(name,[])
         req=dict(step=step_at(PLAN,2),from_type='RandomBattle',from_mode=0,from_ship=SHIP_CHOICES[1],action='mode')
         self.assertEqual(mod.allowed_selection(req),dict(shipId=0,modeId=-1))
+        mod.cc.surveyData='surveyData'
+        groups['surveyData']=[dict(surveyData=NS(type='radio',answered=False))]
+        self.assertIsNone(mod.allowed_selection(req))
+        self.assertEqual(mod.allowed_selection(dict(req,closed_survey=True)),dict(shipId=0,modeId=-1))
+        groups['windowManager'][0]['windowManager'].windowQueue.append('InGameSurveyWindow')
+        self.assertIsNone(mod.allowed_selection(dict(req,closed_survey=True)))
+        groups['windowManager'][0]['windowManager'].windowQueue.pop()
+        groups.pop('surveyData')
         req.update(action='ship',ship=SHIP_CHOICES[6])
         self.assertIsNone(mod.allowed_selection(req))
         random.selected=False;coop.selected=True

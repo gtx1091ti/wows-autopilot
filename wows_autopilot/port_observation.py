@@ -93,13 +93,35 @@ def _closed_result_proof(snapshot, changes, results, quit_event):
     return None
 
 
+def _postbattle_radio(snapshot, survey):
+    """Accept localized radio prompts only with a matching quit and open event."""
+    if survey.get('type')!='radio' or survey.get('answered') is not False:return False
+    history=snapshot.get('transitions')
+    incidents=snapshot.get('ui_incidents')
+    serial=snapshot.get('battle_serial')
+    if (type(serial) is not int or serial<1 or not isinstance(history,list) or not history
+            or not isinstance(incidents,list) or not incidents or len(incidents)>8):return False
+    quit_event=history[-1]
+    opened=incidents[-1]
+    last=snapshot['changes'][-1]
+    return (isinstance(quit_event,dict) and isinstance(opened,dict)
+            and quit_event.get('kind')=='quit' and quit_event.get('serial')==serial
+            and opened.get('kind')=='survey_window' and opened.get('serial')==serial
+            and opened.get('in_battle') is False and type(opened.get('seq')) is int
+            and type(last.get('seq')) is int and 0<opened['seq']<=last['seq']
+            and all(_number(t) for t in (snapshot.get('session'),quit_event.get('at'),opened.get('at'),last.get('at')))
+            and snapshot['session']<=quit_event['at']<=opened['at']<=last['at']
+            and not disconnect_since(snapshot,opened['seq']-1))
+
+
 def known_survey(snapshot):
-    """Only a frontmost unanswered satisfaction survey, with no other input owner."""
+    """Only a frontmost verified unanswered survey with no other input owner."""
     if snapshot.get('in_battle') is not False:return False
     fields=snapshot['changes'][-1]['fields']
     survey=_one(fields,'surveyData')
     web=fields.get('webBrowserGlobalState') or {}
-    return (survey.get('satisfaction_prompt') is True and survey.get('answered') is False
+    return ((survey.get('satisfaction_prompt') is True or _postbattle_radio(snapshot,survey))
+            and survey.get('answered') is False
             and (_one(fields,'windowManager').get('windows') or {}).get('top')=='InGameSurveyWindow'
             and _one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is False
             and isinstance(web,dict) and web.get('state')=='empty' and web.get('count')==0
@@ -108,11 +130,14 @@ def known_survey(snapshot):
 
 def _closed_survey(snapshot,fields,top):
     """Radio survey data can outlive the dismissed window. A lone entity is not evidence."""
-    if top!='ChatNotificationsPanel' or not verified_routes(snapshot,port=True):return False
-    flags=fields['port_routes']['flags']
-    if flags.get('main') is not True or not chooser_hidden(flags):return False
+    if top=='ResultsScreen':
+        if not verified_routes(snapshot,port=False):return False
+    elif top=='ChatNotificationsPanel' and verified_routes(snapshot,port=True):
+        flags=fields['port_routes']['flags']
+        if flags.get('main') is not True or not chooser_hidden(flags):return False
+    else:return False
     survey=_one(fields,'surveyData')
-    if (survey.get('type')!='radio' or survey.get('satisfaction_prompt') is not True or
+    if (survey.get('type')!='radio' or type(survey.get('satisfaction_prompt')) is not bool or
             survey.get('answered') is not False):return False
     history=snapshot.get('transitions')
     quit_event=history[-1] if isinstance(history,list) and history else None
@@ -130,7 +155,7 @@ def _closed_survey(snapshot,fields,top):
             not all(type(e.get('seq')) is int and _number(e.get('at')) for e in (opened,closed)) or
             not 0<opened['seq']<closed['seq']<=snapshot['changes'][-1]['seq'] or
             not snapshot['session']<=quit_event['at']<=opened['at']<closed['at']<=snapshot['changes'][-1]['at']
-            or disconnect_since(snapshot,opened['seq'])):return False
+            or disconnect_since(snapshot,opened['seq']-1)):return False
     for c in reversed(snapshot['changes']):
         if not isinstance(c,dict) or type(c.get('seq')) is not int:return False
         if c['seq']<opened['seq']:break

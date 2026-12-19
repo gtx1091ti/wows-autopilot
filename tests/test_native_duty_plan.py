@@ -61,6 +61,10 @@ class PlanMarkupTests(TestCase):
         self.assertEqual([px(c,'marginRight') for c in cells[1:]], [16,16,0])
         self.assertEqual(sum(px(c,'width')+px(c,'marginRight') for c in cells), px(bar,'width'))
         self.assertNotIn('清空',str(buttons))
+        self.assertIn('apCanStart && apOnline',buttons[0])
+        self.assertIn("apOnline ? 'apStart' : 'apOffline'",buttons[0])
+        self.assertFalse(any(s.startswith("'apOffline';") for s in bindings(self.modal,'dispatch')))
+        self.assertTrue(any('Start.cmd' in s for s in bindings(self.modal,'text')))
 
     def test_live_preference_isolation(self):
         events = bindings(self.modal, 'action')

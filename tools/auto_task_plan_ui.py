@@ -595,7 +595,7 @@ def task_actions(done):
         out += user_write(ev, 'gtxap_guard', 'apDGuard ? 1 : 0')
         out += user_write(ev, 'gtxap_count', 'Number(apDCount)', 'apCanStart')
         out += user_write(ev, 'gtxap_ship', 'apDShip', 'apCanStart')
-    out += user_write('apStart', 'gtxap_run', 'apNextRun', 'apCanStart && !apRunning && !apClosingNow')
+    out += user_write('apStart', 'gtxap_run', 'apNextRun', 'apOnline && apCanStart && !apRunning && !apClosingNow')
     out += user_write('apHalt', 'gtxap_halt', 'apNextHalt', 'apRunning && !apClosingNow')
     out += user_write('apCommitClose', 'gtxap_open', 0)
     for ev in ('apStart', 'apHalt', 'apCancel'):
@@ -856,11 +856,12 @@ def pages(ui):
 def footer(ui):
     # 3 × 139 + 2 × 16 = 449. Put the gap on the outside of each native button
     # once. No extra action slots appear on settings or when a row is removed.
-    commands = ui.button("apRunning ? '停止' : '开始'", "apRunning ? 'apHalt' : 'apStart'",
-                         'btn_ap_start', 2, enabled='apRunning || apCanStart')
+    commands = ui.button("apRunning ? '停止' : '开始'", "apRunning ? 'apHalt' : apOnline ? 'apStart' : 'apOffline'",
+                         'btn_ap_start', 2, enabled='apRunning || apCanStart &amp;&amp; apOnline')
     commands += ui.button("'保存'", "'apSave'", 'btn_ap_save', 3, enabled='pvReady')
     commands += ui.button("'关闭'", "'apCancel'", 'btn_ap_cancel', 4, margin='0px')
-    help_text = ("pvJustSaved ? '已保存' : !pvReady ? '请输入 1 至 999 局' : "
+    help_text = ("!apOnline ? '请运行游戏目录中 WoWSAutopilot 下的 Start.cmd' : "
+                 "pvJustSaved ? '已保存' : !pvReady ? '请输入 1 至 999 局' : "
                  "pvTotal == 0 ? '请选择战斗模式和舰船' : "
                  "!apCanStart ? '请选择舰船并确认值守局数。' : "
                  "apPlan ? '' : '共 ' + pvTotal + ' 局'")

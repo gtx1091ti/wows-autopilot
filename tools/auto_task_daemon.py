@@ -1079,12 +1079,14 @@ class Daemon:
         text = self.card_status(state)
         card = dict(status=text, running=self.task is not None, start_problem=getattr(self,'start_problem',False),
                     completed=self.task['completed'] if self.task else 0, at=time.time())
+        if state and window:
+            card['session']=state.get('session')
         if state and window and state.get('control_mode')=='external':
-            card.update(session=state.get('session'),battle_seq=state.get('battle_seq'),
+            card.update(battle_seq=state.get('battle_seq'),
                         game_pid=window[1],daemon_pid=os.getpid(),
                         pending=self.pending_start is not None,
                         run_token=self.run_seen,halt_token=self.halt_seen)
-        card_key=text
+        card_key=(text,card.get('session'),card['start_problem'])
         if 'game_pid' in card:
             card_key=(text,card['session'],card['battle_seq'],card['game_pid'],
                       card['pending'],card['run_token'],card['halt_token'])
