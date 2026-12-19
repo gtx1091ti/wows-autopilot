@@ -4,7 +4,7 @@
 
 ## 安装与更新
 
-**[下载完整安装器](https://github.com/gtx1091ti/wows-autopilot/releases/download/v1.0.26/WoWS-Autopilot-Setup.exe)** · **[下载小型更新器](https://github.com/gtx1091ti/wows-autopilot/releases/download/v1.0.26/WoWS-Autopilot-Update.exe)**（1.0.26，增量更新使用 OneDrive）
+**[下载完整安装器](https://github.com/gtx1091ti/wows-autopilot/releases/download/v1.0.27/WoWS-Autopilot-Setup.exe)** · **[下载小型更新器](https://github.com/gtx1091ti/wows-autopilot/releases/download/v1.0.27/WoWS-Autopilot-Update.exe)**（1.0.27，增量更新使用 OneDrive）
 
 - **首次安装**　退出游戏，运行安装器，选择包含 `bin` 的游戏根目录，点击「一键安装」。安装后值守服务和沙盘会自动启动。
 - **更新**　停止值守并退出游戏，运行游戏目录下的 `WoWSAutopilot\Update.cmd` 或小型更新器，点击「检查更新」。优先增量更新，本地文件无法复用时会下载完整包。
@@ -18,7 +18,9 @@
 
 后台服务异常退出后会自动重连，沙盘单独重试。重连不会重复执行同一次登录任务。若计划中断，请核对已完成局数和当前战斗，按剩余局数重新设置并开始。
 
-若面板显示「未连接值守服务」，先在游戏所在的 Windows 桌面运行 `WoWSAutopilot\Start.cmd` 并保留窗口。连接恢复后再点「开始」。
+安装器还会注册当前用户的 Windows 计划任务「WoWS Autopilot Game Wake」。每分钟检查一次，游戏已打开而守护进程缺失时自动唤醒。运行 `WoWSAutopilot\Disable.cmd` 可同时取消登录启动和游戏唤醒。
+
+若面板显示「未连接值守服务」，等待约一分钟，仍未连接可在游戏所在的 Windows 桌面运行 `WoWSAutopilot\Start.cmd` 并保留窗口。连接恢复后再点「开始」。
 
 切换入口前退出游戏，在「任务控制」里切换后重开游戏。两种入口的计划独立保存。
 

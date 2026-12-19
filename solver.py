@@ -1,4 +1,4 @@
-"""Self-contained Windows launcher. No scheduled task or external launcher scripts."""
+"""Self-contained Windows launcher. The optional game wake task starts the same local service."""
 from pathlib import Path
 import argparse, json, os, shutil, subprocess, sys, time
 from xml.etree import ElementTree as ET

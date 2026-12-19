@@ -132,7 +132,138 @@ def commit_startup(original, desired):
         winreg.SetValueEx(key, NAME, 0, winreg.REG_SZ, desired)
 
 
-def start():
+# Task Scheduler runs a short, non-elevated check independently of HKCU Run.
+# Pass paths as data. Neither the game mod nor its files supply executable code.
+_WAKE_SETUP = r"""
+$ErrorActionPreference = 'Stop'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$name = 'WoWS Autopilot Game Wake ' + $sid
+$source = 'WoWSAutopilot.GameWake.v1'
+$svc = New-Object -ComObject Schedule.Service
+$svc.Connect()
+$folder = $svc.GetFolder('\')
+$old = $null
+try { $old = $folder.GetTask($name) }
+catch { if ($_.Exception.HResult -ne -2147024894) { throw } }
+if ($old -and $old.Definition.RegistrationInfo.Source -ne $source) { throw 'Unrelated task name conflict' }
+if ($env:WOWS_WAKE_MODE -eq 'remove') {
+    if ($old -and $old.Definition.Actions.Item(1).Path -eq $env:WOWS_WAKE_EXE) {
+        $folder.DeleteTask($name, 0)
+    }
+    exit 0
+}
+$t = $svc.NewTask(0)
+$t.RegistrationInfo.Source = $source
+$t.RegistrationInfo.Description = 'Start the installed local duty service only if World of Warships is open and the service is absent.'
+$t.Principal.UserId = $sid
+$t.Principal.LogonType = 3
+$t.Principal.RunLevel = 0
+$t.Settings.DisallowStartIfOnBatteries = $false
+$t.Settings.StopIfGoingOnBatteries = $false
+$t.Settings.ExecutionTimeLimit = 'PT0S'
+$t.Settings.MultipleInstances = 2
+$t.Settings.StartWhenAvailable = $true
+$timer = $t.Triggers.Create(1)
+$timer.StartBoundary = (Get-Date).AddSeconds(10).ToString('yyyy-MM-ddTHH:mm:ss')
+$timer.Repetition.Interval = 'PT1M'
+$a = $t.Actions.Create(0)
+$a.Path = $env:WOWS_WAKE_EXE
+$a.Arguments = '-B portable_service.py wake'
+$a.WorkingDirectory = $env:WOWS_WAKE_ROOT
+$null = $folder.RegisterTaskDefinition($name, $t, 6, $sid, $null, 3)
+"""
+
+
+def configure_wake(remove=False):
+    from wows_autopilot.error_log import startup
+    mode = 'remove' if remove else 'install'
+    shell = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    try:
+        subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command', _WAKE_SETUP],
+                       env=dict(os.environ, WOWS_WAKE_ROOT=str(ROOT), WOWS_WAKE_EXE=command()[0],
+                                WOWS_WAKE_MODE=mode), creationflags=subprocess.CREATE_NO_WINDOW,
+                       capture_output=True, check=True, timeout=25)
+    except (OSError, subprocess.SubprocessError) as exc:
+        # Keep normal login working on machines with Task Scheduler disabled.
+        detail = (getattr(exc, 'stderr', None) or b'')[:500].decode('mbcs', 'replace')
+        startup(ROOT, 'game_wake_setup_failed', mode=mode, reason=detail or type(exc).__name__)
+        return False
+    startup(ROOT, 'game_wake_configured', mode=mode)
+    return True
+
+
+def wake_client():
+    from solver import BUILD
+    from wows_autopilot.windows_session import local_game_pid, process_start_ns
+    data = subprocess.check_output(['tasklist', '/fi', 'IMAGENAME eq WorldOfWarships64.exe',
+                                    '/fo', 'csv', '/nh'], creationflags=subprocess.CREATE_NO_WINDOW,
+                                   timeout=5)
+    pid = local_game_pid(data.decode('mbcs', errors='replace'))
+    if not pid:
+        return None
+    from tools.auto_task_daemon import process_path
+    born = process_start_ns(pid)
+    path = process_path(pid)
+    if (born and path and Path(path) == ROOT.parent/'bin'/BUILD/'bin64/WorldOfWarships64.exe'
+            and process_start_ns(pid) == born):
+        return pid, born
+    return None
+
+
+def wake():
+    from wows_autopilot.error_log import startup
+    import msvcrt
+    try:
+        # No game scan or heavy imports while the normal supervisor owns byte 0.
+        with (ROOT/'output/service.lock').open('a+b') as lock:
+            lock.seek(0, os.SEEK_END)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except PermissionError:
+                return 0
+        if not wake_enabled():
+            return 0
+        client = wake_client()
+        if not client:
+            return 0
+        return start(client)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        startup(ROOT, 'game_wake_skipped', reason=repr(exc))
+        return 1
+
+
+def wake_enabled():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WAKE_KEY) as key:
+            folder, kind = winreg.QueryValueEx(key, 'GameWakeRoot')
+    except FileNotFoundError:
+        return False
+    value = read_startup()
+    return (kind == winreg.REG_SZ and Path(folder) == ROOT
+            and (value is None or startup_root(value) == ROOT))
+
+
+WAKE_KEY = r'Software\WoWSAutopilot'
+
+
+def register_wake():
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, WAKE_KEY) as key:
+        winreg.SetValueEx(key, 'GameWakeRoot', 0, winreg.REG_SZ, str(ROOT))
+    configure_wake()
+
+
+def unregister_wake():
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, WAKE_KEY) as key:
+        try:
+            folder, kind = winreg.QueryValueEx(key, 'GameWakeRoot')
+            if kind == winreg.REG_SZ and Path(folder) == ROOT:
+                winreg.DeleteValue(key, 'GameWakeRoot')
+        except FileNotFoundError:
+            pass
+    configure_wake(remove=True)
+
+
+def start(client=None):
     import errno
     import msvcrt
     # Both logons execute the same HKCU Run entry. Reserve the log writer
@@ -147,6 +278,17 @@ def start():
             if exc.errno in (errno.EACCES, errno.EDEADLK):
                 return 0
             raise
+        if client is not None:
+            with (ROOT/'output/service.lock').open('a+b') as solver_lock:
+                solver_lock.seek(0, os.SEEK_END)
+                try:
+                    msvcrt.locking(solver_lock.fileno(), msvcrt.LK_NBLCK, 1)
+                except PermissionError:
+                    return 0
+            if not wake_enabled() or wake_client() != client:
+                return 0
+            from wows_autopilot.error_log import startup
+            startup(ROOT, 'game_wake', game_pid=client[0])
         return _start_owner()
 
 
@@ -207,6 +349,7 @@ def enable(expected=None):
     configure_mods(ROOT.parent)
     if ready():
         commit_startup(original, value)
+        register_wake()
         return
     since = time.time()
     process = subprocess.Popen(command(), cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -216,6 +359,7 @@ def enable(expected=None):
         if ready(since):
             try:
                 commit_startup(original, value)
+                register_wake()
             except Exception:
                 stop_for_update(ROOT)
                 raise
@@ -254,6 +398,7 @@ def disable():
             if startup_root(current) != ROOT:
                 raise StartupConflict('登录启动项指向另一份安装，未修改。请从对应的旧目录运行 Disable.cmd。')
             winreg.DeleteValue(key, NAME)
+    unregister_wake()
     print('Login startup disabled for this folder. Sign out to close the current service.')
 
 
@@ -441,6 +586,8 @@ if __name__ == '__main__':
         install(locate_game(sys.argv[2:]))
     elif mode == 'update':
         update()
+    elif mode == 'wake':
+        sys.exit(wake())
     elif mode == 'start':
         sys.exit(start())
     elif mode == 'repair':

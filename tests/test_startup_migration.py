@@ -49,6 +49,8 @@ class StartupTests(unittest.TestCase):
                                            SetValueEx=save,QueryValueEx=query,DeleteValue=remove))
         scope.enter_context(patch.multiple(service,ROOT=self.current,SCRIPT=self.current/'portable_service.py',
                                            PYTHON=self.current/'.venv-runtime/Scripts/python.exe'))
+        self.register=scope.enter_context(patch.object(service,'register_wake'))
+        self.unregister=scope.enter_context(patch.object(service,'unregister_wake'))
         self.confirm=scope.enter_context(patch.object(service,'confirm_migration',return_value=False))
         self.setup=scope.enter_context(patch('solver.configure_mods'))
         self.ready=scope.enter_context(patch.object(service,'ready',return_value=True))
@@ -68,6 +70,7 @@ class StartupTests(unittest.TestCase):
         self.value=None
         self.s.enable()
         self.s.enable()
+        self.register.assert_called()
         self.assertEqual(self.changes,[self.new_value])
         self.value=self.new_value.replace('WoWSAutopilot','WOWSAUTOPILOT').replace(' -B ','  -B  ')
         self.s.enable()
@@ -212,6 +215,7 @@ class StartupTests(unittest.TestCase):
         self.value=self.new_value.swapcase().replace('-b','-B').replace('START','start')
         self.s.disable()
         self.assertEqual(self.changes,[None])
+        self.unregister.assert_called_once()
 
 @unittest.skipUnless(os.name=='nt','Windows installer')
 class SetupTests(unittest.TestCase):
