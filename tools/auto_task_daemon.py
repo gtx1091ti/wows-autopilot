@@ -47,7 +47,7 @@ from wows_autopilot.replay_finalizer import ReplayFinalizer
 from wows_autopilot.operator_presence import OperatorInput, TaskStopKeys
 from wows_autopilot.windows_input import (GUITHREADINFO, POINT, RECT,
     configure_thread_dpi_api, physical_client_coordinates)
-from wows_autopilot.error_log import record
+from wows_autopilot.error_log import record, startup
 from wows_autopilot.continuation import Continuation, review_results
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.duty_plan import freeze_plan, task_step, requires_switch, label as duty_label
@@ -289,6 +289,10 @@ class Daemon:
         self.stop_sent = None
         self.task = None
         self.result = '未开始'
+        self.start_problem = False
+        self.request_id = ''
+        self.start_status = {}
+        self.binding_since = None
         self.run_seen = None
         self.halt_seen = None
         self.session = None
@@ -331,7 +335,39 @@ class Daemon:
             self.operator_error = None
 
     # ---- bookkeeping -------------------------------------------------------------------------
+    def trace(self, stage, **fields):
+        startup(STATUS.parent.parent, stage, request=getattr(self,'request_id',''), **fields)
+
+    def transition(self, key, value, **fields):
+        seen=self.__dict__.setdefault('start_status',{})
+        if seen.get(key)!=value:
+            seen[key]=value
+            self.trace(key, state=value, **fields)
+
+    def reject_start(self, reason):
+        if not self.pending_start:return
+        origin=self.pending_start[1]
+        self.pending_start=None
+        if self.task is None:
+            self.result='启动未完成：'+reason
+            self.start_problem=True
+        self.note('start_rejected',reason=reason,origin=origin)
+        record(STATUS.parent.parent,'start_rejected',reason,request=getattr(self,'request_id',''))
+
+    def pending(self, origin, state):
+        self.request_id=f'{os.getpid()}-{time.time_ns()}'
+        self.trace('start_received',origin=origin,entry=state.get('control_mode'),seq=state.get('seq'),
+                   battle=state.get('battle_seq'),ready=state.get('prefs_ready'))
+        self.pending_start=(time.monotonic()+1.,origin)
+        if self.task is not None:self.reject_start('已有任务在运行')
+
     def note(self, kind, **fields):
+        if kind in ('start_rejected','task_start','task_end','invalid_duty_plan','launch','run_exit',
+                    'duty_step','battle_entered','client_evidence_lost','operator_intervention',
+                    'continue_receipt','daemon_start','daemon_step_error','final_port_receipt'):
+            safe={k:v for k,v in fields.items() if k in ('origin','completed','count','mode','ship_choice',
+                'result','reason','code','run','completion','battle_seq','verified','input')}
+            self.trace(kind,**safe)
         event = dict(at=now_iso(), kind=kind, **fields)
         self.events = (self.events + [event])[-40:]
         print(json.dumps(event, ensure_ascii=False), flush=True)
@@ -372,7 +408,7 @@ class Daemon:
     def consume_stop_key(self):
         key=self.stop_keys.consume()
         if not key:return
-        self.pending_start=None
+        self.reject_start("用户按键停止")
         if key=='battle_toggle':
             if self.task is None:return
             self.task.setdefault('stop_key',self.stop_keys.key_name)
@@ -435,50 +471,77 @@ class Daemon:
 
     def read_heartbeat(self,reader):
         """Reread a torn snapshot. Never authorize work from cached task state."""
+        self.heartbeat_error='missing'
         for attempt,delay in enumerate((0.,.004,.012,.032)):
             if delay:time.sleep(delay)
             try:
                 value=reader()
-            except (OSError,json.JSONDecodeError,UnicodeError):
+            except (OSError,json.JSONDecodeError,UnicodeError) as error:
+                self.heartbeat_error=type(error).__name__
                 value=None
             if value is not None:
                 if attempt:self.note('heartbeat_read_recovered',retries=attempt)
                 return value
-            if self.task is None:break
+            if self.task is None and not getattr(self,"pending_start",None):break
         return None
 
     def state(self, window):
         # The mod shares files and preference tokens across Windows logons.
         # Never arm a later local window from an unowned login or button press.
         if not window:
-            self.pending_start = None
+            self.transition('client','no_matching_window')
+            self.reject_start('找不到安装目录对应的游戏窗口')
             return None
         pid = window[1]
         born = process_start_ns(pid)
         if born is None:
-            self.pending_start = None
+            self.transition('client','missing_process_time')
+            self.reject_start('无法读取游戏进程启动时间')
             return None
         identity = (pid, born)
         if self.client != identity:
-            self.pending_start = None
+            self.reject_start('游戏进程已更换')
             self.end_task('游戏进程已更换，任务结束')
             if not sole_client(pid):
+                self.transition('client','sole_client_check_failed',game_pid=pid)
                 return None
             self.client = identity
             self.run_seen = self.halt_seen = self.session = None
         try:
             state = self.read_heartbeat(lambda:current_json(STATE, born))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            self.transition('client','heartbeat_'+type(error).__name__)
+            if self.pending_start and time.monotonic()>=self.pending_start[0]+2:
+                self.reject_start('读取模组心跳失败：'+type(error).__name__)
             return None
-        if not isinstance(state,dict) or state.get('schema') != 3 or not state.get('session'):
+        if state is None:
+            self.transition('client','heartbeat_'+self.heartbeat_error)
+            if self.pending_start and time.monotonic()>=self.pending_start[0]+2:
+                self.reject_start('模组心跳不可读：'+self.heartbeat_error)
             return None
-        age = time.time() - float(state.get('at') or 0)
+        if (not isinstance(state,dict) or state.get('schema') != 3 or not state.get('session')
+                or type(state.get('at')) not in (int,float)):
+            self.transition('client','invalid_heartbeat')
+            self.reject_start('模组心跳格式错误')
+            return None
+        age = time.time() - state['at']
         if not -5 <= age <= FRESH_SECONDS:
-            self.pending_start = None
+            self.transition('client','stale_heartbeat',age=round(age,2),
+                            panel_open=state.get('panel_open'),seq=state.get('seq'))
+            self.reject_start('游戏心跳已过期或时钟异常')
             return None
         if self.session and state['session'] != self.session and not sole_client(pid):
-            self.pending_start = None
+            self.transition('client','session_not_unique')
+            self.reject_start('更换会话后无法确认唯一客户端')
             return None
+        self.transition('client','ready',game_pid=pid,entry=state.get('control_mode'))
+        if not state.get('in_battle'):
+            if state.get('panel_seq'):
+                self.transition('panel', (pid,state['panel_seq'],bool(state.get('panel_open'))),
+                                opened=bool(state.get('panel_open')),seq=state.get('seq'))
+            self.transition('daemon_card',state.get('daemon_read_error') or 'no_read_error')
+            self.transition('mod','reported_error' if state.get('error') else 'connected',
+                            entry=state.get('control_mode'),ready=state.get('prefs_ready'))
         return dict(state, age=age)
 
     # ---- task lifecycle ----------------------------------------------------------------------
@@ -486,18 +549,23 @@ class Daemon:
         try:
             cards = freeze_plan(state)
         except ValueError as error:
+            self.start_problem=True
             self.result = '值守计划为空或无效，请在港口重新保存'
             self.note('invalid_duty_plan', reason=str(error))
+            record(STATUS.parent.parent,'invalid_duty_plan',str(error),request=getattr(self,'request_id',''))
             return
         self.task = dict(origin=origin, started=now_iso(), count=sum(card['count'] for card in cards),
                          completed=0, daily_plan=cards,
                          stop_after_battle=False,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
+        self.__dict__.setdefault('start_status',{}).pop('binding',None)
+        self.binding_since=None
         self.task_started_at, self.outside_since = time.monotonic(), None
         self.failures, self.next_launch, self.dead_exit, self.settle_until = 0, 0.0, None, 0.0
         self.takeovers, self.counted = 0, set()
         self.continuation = self.continuation_flow = None
         self.exit_origin = None
+        self.start_problem=False
         self.result = '运行中'
         self.note('task_start', **self.task)
 
@@ -534,7 +602,11 @@ class Daemon:
         hwnd, pid = window
         # Sample client size and DPI before each run even when the window
         # handle survives a change of resolution in port.
-        if user.GetForegroundWindow() != hwnd or not bound_game_window(window):
+        if user.GetForegroundWindow() != hwnd:
+            self.transition('binding','waiting_for_foreground')
+            return False
+        if not bound_game_window(window):
+            self.transition('binding','window_binding_mismatch')
             return False
         result = subprocess.run([str(PYTHON), str(ROOT / 'tools/bind_foreground_game.py')], cwd=ROOT,
                                 capture_output=True, text=True, encoding='utf-8', errors='replace',
@@ -543,6 +615,8 @@ class Daemon:
         same = user.GetForegroundWindow() == hwnd and bound_game_window(window)
         binding = read_json(BINDING) if same and result.returncode == 0 else None
         ok = isinstance(binding,dict) and binding.get('hwnd') == hwnd and binding.get('pid') == pid
+        self.transition('binding','ready' if ok else 'helper_failed' if result.returncode else
+                        'window_changed' if not same else 'receipt_mismatch',code=result.returncode)
         self.note('rebind', ok=ok, same_foreground=same)
         if result.returncode:
             record(ROOT,'rebind',result.stdout+'\n'+result.stderr,code=result.returncode)
@@ -568,7 +642,7 @@ class Daemon:
             arguments = (['--execute', '--take-over', '--queue-wait-seconds', '120'] if kind == 'take_over' else
                          ['--execute', '--next-battle', '--auto-queue', '--queue-wait-seconds', '600'])
             command = [str(PYTHON), '-u', str(ROOT / 'tools/run_asymmetric_battle.py'), *arguments]
-        environment = dict(os.environ, WOWS_AUTO_TASK='1', PYTHONUTF8='1',
+        environment = dict(os.environ, WOWS_AUTO_TASK='1', PYTHONUTF8='1', WOWS_START_REQUEST=getattr(self,'request_id',''),
                            WOWS_FOCUS_SESSION=self.session or '',
                            WOWS_FOCUS_RUN=str(self.run_seen if self.run_seen is not None else 0),
                            WOWS_FOCUS_HALT=str(self.halt_seen if self.halt_seen is not None else 0))
@@ -683,12 +757,14 @@ class Daemon:
             return
         if kind == 'next_battle' and completion == 'port_preparation_blocked':
             reason=summary.get('reason')
+            self.trace('port_blocked',reason=reason)
             message={'wait_for_ship':'指定舰船未拥有或当前不可用',
                      'port_not_verified':'无法确认港口或加入战斗按钮',
                      'wait_for_mode':'当前计划的战斗模式未开放',
                      'schedule_changed':'值守计划已更改，请重新开始',
                      'unconfirmed_native_mode':'客户端未确认模式切换',
                      'unconfirmed_native_ship':'客户端未确认选船'}.get(reason,'港口准备未完成')
+            self.start_problem=True
             self.end_task(message+'，已停止任务')
             return
         if kind == 'next_battle' and completion == 'matchmaking_returned':
@@ -846,7 +922,9 @@ class Daemon:
             self.last_play_state=state
             run, halt = state.get('run_token', 0), state.get('halt_token', 0)
             if state['session'] != self.session:
-                self.pending_start = None
+                self.reject_start('游戏会话已更换')
+                self.request_id=''
+                self.trace('session_baseline',entry=state.get('control_mode'),ready=state.get('prefs_ready'),seq=state.get('seq'))
                 if self.session is not None:
                     self.end_task('游戏会话已更换，任务结束')
                 self.session = state['session']
@@ -856,22 +934,27 @@ class Daemon:
                     or run!=self.run_seen or halt!=self.halt_seen or self.task is not None):
                 self.await_login_prefs=False
                 if state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS:
-                    self.pending_start = (time.monotonic() + 1.0, 'login')
+                    self.pending('login',state)
             if run != self.run_seen:
                 self.run_seen = run
-                self.pending_start = (time.monotonic() + 1.0, 'window')  # let the saved settings land first
+                self.pending('window',state)  # let the saved settings land first
             if halt != self.halt_seen:
                 self.halt_seen = halt
-                self.pending_start = None
+                self.reject_start('用户停止了任务')
                 self.end_task('已在窗口中停止任务')
         self.consume_stop_key()
         if self.child is not None:
             self.reap(state)
         if self.pending_start and time.monotonic() >= self.pending_start[0] and state and window and self.task is None:
-            if (self.child is None and sole_client(window[1]) and bound_game_window(window)
-                    and self.client == (window[1], process_start_ns(window[1]))):
-                self.start_task(state, self.pending_start[1])
-            self.pending_start = None
+            if self.child is not None:self.reject_start('上一任务进程尚未退出')
+            elif not sole_client(window[1]):self.reject_start('无法确认当前会话只有一个游戏客户端')
+            elif not bound_game_window(window):self.reject_start('窗口与游戏进程或安装路径不匹配')
+            elif self.client != (window[1], process_start_ns(window[1])):self.reject_start('游戏进程身份已变化')
+            else:
+                origin=self.pending_start[1]
+                self.pending_start=None
+                self.trace('window_verified',game_pid=window[1])
+                self.start_task(state,origin)
         if self.task is None:
             self.request_stop('no task')
             return state, window
@@ -920,12 +1003,25 @@ class Daemon:
                 # A battle reached by our own queue run belongs to that run; takeovers are for
                 # battles found already running (after a dead-ship exit, or after that run failed).
                 self.battle_key = key
+                self.note('battle_entered',battle_seq=key[1])
                 self.takeovers = MAX_TAKEOVERS_PER_BATTLE if self.child_kind == 'next_battle' else 0
                 self.settle_until = 0.0
         if self.child is not None or time.monotonic() < self.next_launch:
             return state, window
         if not self.rebind(window):
+            # Bound only the initial port wait. A battle already in progress
+            # must not be abandoned because focus takes time to recover.
+            if not in_battle and not self.task['completed'] and self.battle_key is None:
+                if getattr(self,'binding_since',None) is None:
+                    self.binding_since=time.monotonic()
+                elif time.monotonic()-self.binding_since>=30:
+                    reason=self.start_status.get('binding','unknown')
+                    message='等待游戏前台超时' if reason=='waiting_for_foreground' else '无法绑定游戏窗口'
+                    record(STATUS.parent.parent,'start_binding_timeout',reason,request=self.request_id)
+                    self.start_problem=True
+                    self.end_task(message+'，请检查启动日志')
             return state, window
+        self.binding_since=None
         self.consume_stop_key()
         if self.task is None:return state,window
         if in_battle and self.dead_exit == self.battle_key:
@@ -967,6 +1063,8 @@ class Daemon:
         elif self.child_kind == 'next_battle':
             phase = ('战斗中' if state and state.get('in_battle') else
                      PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state, duty_step=task_step(self.task)) or '等待匹配确认')
+        elif self.__dict__.get('start_status',{}).get('binding') in ('waiting_for_foreground','window_binding_mismatch','helper_failed','window_changed','receipt_mismatch'):
+            phase='等待游戏回到前台' if self.start_status['binding']=='waiting_for_foreground' else '游戏窗口绑定失败，正在重试'
         elif self.failures and time.monotonic() < self.next_launch:
             phase = '异常，%d 秒后重试' % max(1, int(self.next_launch - time.monotonic()))
         elif state and state.get('in_battle'):
@@ -979,7 +1077,7 @@ class Daemon:
 
     def publish(self, state, window):
         text = self.card_status(state)
-        card = dict(status=text, running=self.task is not None,
+        card = dict(status=text, running=self.task is not None, start_problem=getattr(self,'start_problem',False),
                     completed=self.task['completed'] if self.task else 0, at=time.time())
         if state and window and state.get('control_mode')=='external':
             card.update(session=state.get('session'),battle_seq=state.get('battle_seq'),
@@ -1028,7 +1126,7 @@ class Daemon:
                 self.publish(*self.step())
             except Exception as error:  # the daemon itself never exits on a step failure
                 record(ROOT,'daemon_step_error',traceback.format_exc(),run=self.child_kind)
-                self.note('daemon_step_error', error=repr(error))
+                self.note('daemon_step_error', error=repr(error),reason=type(error).__name__)
             try:
                 self.wait_for_next_step()
             except Exception:

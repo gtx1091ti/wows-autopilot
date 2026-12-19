@@ -71,7 +71,7 @@ BUTTON = """<block className="AutoTaskButton">
 \t\t\t<multiline value="false"/>
 \t\t\t<marginTop value="8"/>
 \t\t</style>
-\t\t<bind name="text" value="apRunning ? apStatus : '点击设置'"/>
+\t\t<bind name="text" value="apNonce &lt;= 0 ? '控件未就绪' : apRunning || (apData &amp;&amp; apData.startProblem) ? apStatus : '点击设置'"/>
 \t</block>
 </block>
 """.format(s=SECTION)

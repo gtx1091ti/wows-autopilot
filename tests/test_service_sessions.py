@@ -18,7 +18,8 @@ class ServiceSessions(unittest.TestCase):
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         self.state = self.root/'auto-task.json'
         self.card = self.root/'auto-task-daemon.json'
-        self.status = self.root/'status.json'
+        self.status = self.root/'output/status.json'
+        self.status.parent.mkdir()
         self.born = time.time_ns() - 2_000_000_000
         self.window = Mock(return_value=(13, 77))
         self.pid_start = Mock(return_value=self.born)
@@ -91,6 +92,80 @@ class ServiceSessions(unittest.TestCase):
         self.step(2)
         self.sole.return_value = True
         self.step(4)
+        self.service.start_task.assert_not_called()
+
+    def test_click_rejection_is_visible_and_never_replayed(self):
+        self.heartbeat()
+        self.step(0)
+        self.heartbeat(token=16)
+        self.step(1)
+        self.daemon.bound_game_window.return_value=False
+        self.step(2)
+        self.assertIn('安装路径', self.service.result)
+        self.daemon.bound_game_window.return_value=True
+        self.step(3)
+        self.service.start_task.assert_not_called()
+        trace=self.status.with_name('auto-task-start.log')
+        entries=[json.loads(x) for x in trace.read_text(encoding='utf8').splitlines()]
+        request=self.service.request_id
+        self.assertEqual([x['stage'] for x in entries if x['request']==request],
+                         ['start_received','start_rejected'])
+        self.assertIn('安装路径', json.loads(self.card.read_bytes())['status'])
+
+    def test_successful_click_can_be_followed_through_battle_entry(self):
+        self.heartbeat()
+        self.step(0)
+        self.heartbeat(token=16)
+        self.step(.1)
+        self.service.start_task.side_effect=lambda s,o:self.daemon.Daemon.start_task(self.service,s,o)
+        self.service.maintain_foreground=Mock()
+        self.service.outside_intervention=Mock(return_value=None)
+        self.service.rebind=Mock(return_value=True)
+        def launch(kind):
+            self.service.child=Mock(pid=999)
+            self.service.child_kind=kind
+            self.service.note('launch',run=kind,pid=999)
+        self.service.launch=launch
+        self.service.reap=Mock()
+        self.step(2)
+        state=json.loads(self.state.read_bytes())
+        state.update(in_battle=True,battle_seq=1)
+        self.state.write_text(json.dumps(state))
+        self.step(3)
+        self.step(4)
+        trace=self.status.with_name('auto-task-start.log')
+        entries=[json.loads(x) for x in trace.read_bytes().splitlines()]
+        actual=[x['stage'] for x in entries if x['request']==self.service.request_id]
+        self.assertEqual(actual,['start_received','window_verified','task_start','launch','battle_entered'])
+
+    def test_no_foreground_cannot_wait_indefinitely_at_start(self):
+        self.heartbeat()
+        self.step(0)
+        self.service.start_task.side_effect=lambda s,o:self.daemon.Daemon.start_task(self.service,s,o)
+        self.service.maintain_foreground=Mock()
+        self.service.outside_intervention=Mock(return_value=None)
+        self.service.launch=Mock()
+        self.daemon.user.GetForegroundWindow.return_value=99
+        self.heartbeat(token=16)
+        self.step(1)
+        self.step(2)
+        self.assertIn('前台',json.loads(self.card.read_bytes())['status'])
+        self.step(33)
+        self.assertIsNone(self.service.task)
+        self.assertIn('超时',self.service.result)
+        self.service.launch.assert_not_called()
+
+    def test_pending_window_loss_cancels_with_diagnosis(self):
+        self.heartbeat()
+        self.step(0)
+        self.heartbeat(token=16)
+        self.step(.1)
+        self.window.return_value=None
+        self.step(.2)
+        self.assertIsNone(self.service.pending_start)
+        self.assertIn('窗口',self.service.result)
+        self.window.return_value=(13,77)
+        self.step(3)
         self.service.start_task.assert_not_called()
 
     def test_local_login_start_and_explicit_stop(self):

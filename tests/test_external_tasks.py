@@ -70,6 +70,28 @@ class ExternalTasks(unittest.TestCase):
             constants=NS(UiComponents=NS()),dataHub=self.hub,events=NS(),
             callbacks=NS(perTick=lambda fn:1)))['instance']
 
+    def test_damaged_daemon_card_still_publishes_the_open_button_nonce(self):
+        mod=self.load()
+        mod.external=False
+        mod.cc=NS(userPrefs=1,mods_DataComponent=2)
+        mod.entity=None
+        prefs={'chatBoxWidth':{'gtxap_open':mod.nonce}}
+        self.hub.getSingleEntity.return_value={1:NS(userPrefs=prefs)}
+        (self.folder/'auto-task-daemon.json').write_text('{')
+        mod.publish()
+        card=self.ui.addDataComponentWithId.call_args.args[-1]
+        self.assertEqual(card['nonce'],mod.nonce)
+        self.assertFalse(card['online'])
+        mod.read_prefs()
+        receipt=json.loads((self.folder/'auto-task-start.json').read_bytes())
+        self.assertEqual(receipt['stage'],'panel_requested')
+        self.assertFalse(receipt['daemon_recent'])
+        self.assertEqual(mod.prefs[4],0)
+        (self.folder/'auto-task-daemon.json').write_text(json.dumps(
+            dict(at=(self.now-datetime.datetime(1970,1,1)).total_seconds(),status='ready')))
+        mod.publish()
+        self.assertTrue(self.ui.updateUiElementData.call_args.args[-1]['online'])
+
     def test_saved_unlimited_count_migrates_to_one_without_issuing_a_start(self):
         mod = self.load()
         for saved, expected in ((0, 1), (1, 1), (999, 999)):
@@ -94,6 +116,9 @@ class ExternalTasks(unittest.TestCase):
         self.assertEqual(update('start',at=0)['run_token'],0)
         self.assertEqual(update('start',battle_seq=1)['run_token'],0)
         self.assertEqual(update('start')['run_token'],1)
+        receipt=json.loads((self.folder/'auto-task-start.json').read_bytes())
+        self.assertEqual(receipt['stage'],'start_requested')
+        self.assertFalse(receipt['daemon_recent'])
         self.assertEqual(pulse()['run_token'],1)
         mod.battle_shown()
         self.assertEqual(update('start')['run_token'],1)

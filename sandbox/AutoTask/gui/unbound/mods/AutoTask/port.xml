@@ -114,7 +114,7 @@
 			<multiline value="false"/>
 			<marginTop value="8"/>
 		</style>
-		<bind name="text" value="apRunning ? apStatus : '点击设置'"/>
+		<bind name="text" value="apNonce &lt;= 0 ? '控件未就绪' : apRunning || (apData &amp;&amp; apData.startProblem) ? apStatus : '点击设置'"/>
 	</block>
 </block>
 <block className="AutoTaskWindow">

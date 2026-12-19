@@ -58,6 +58,11 @@ class AutoTask(object):
         self.nonce = int(epoch()) % 900000 + 1
         self.seq = 0
         self.prefs = None
+        self.logged_run = None
+        self.panel_requested = False
+        self.panel_seq = 0
+        self.daemon_read_error = None
+        self.last_start_error = None
         self.in_battle = False
         self.battle_seq = 0
         self.battle_ended = False
@@ -109,6 +114,9 @@ class AutoTask(object):
                 return function(*args, **kwargs)
             except Exception as exc:
                 self.error = str(exc)
+                if not self.in_battle and self.last_start_error != type(exc).__name__:
+                    self.last_start_error = type(exc).__name__
+                    self.start_receipt('mod_error', self.last_start_error)
         return invoke
 
     def read_local(self, path):
@@ -292,11 +300,17 @@ class AutoTask(object):
                 return int(section.get(key, default))
             except Exception:
                 return default
+        opened = number('gtxap_open',0) == self.nonce
+        changed = opened != self.panel_requested
+        self.panel_requested = opened
+        if changed and opened:
+            self.panel_seq += 1
+            self.start_receipt('panel_requested')
         self.ship_choice = number('gtxap_ship',0)
         prefs = (section.get('gtxap_login') == 1, section.get('gtxap_exit') == 1, section.get('gtxap_guard') != 0,
                  max(1, min(999, number('gtxap_count', 1))), number('gtxap_run', 0), number('gtxap_halt', 0))
         self.daily_plan = daily_schedule(section, self.ship_choice, prefs[3])
-        if prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan:
+        if changed or prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan:
             self.prefs = prefs
             self.seq += 1
             self.write()
@@ -433,18 +447,22 @@ class AutoTask(object):
             self.write()
             self.show_binding()
         if self.last_write < 0 or now - self.last_write >= (0.5 if self.external and not self.in_battle else HEARTBEAT) or now < self.last_write:
+            # The modal needs its session nonce even while prefs or the
+            # task service are unavailable. Retry failed UI publication.
+            if not self.external:
+                try:
+                    self.publish()
+                except Exception as exc:
+                    self.error = 'publish: ' + str(exc)
+                    if self.last_start_error != 'publish':
+                        self.last_start_error = 'publish'
+                        self.start_receipt('panel_publish_failed', type(exc).__name__)
             previous = self.seq
             self.read_prefs()
             if self.seq == previous:
                 self.write()
             if self.keys:
                 self.show_binding((self.binding_data or {}).get('error', u''))
-            if self.external:
-                return
-            try:
-                self.publish()
-            except Exception as exc:
-                self.error = 'publish: ' + str(exc)
 
     def read_daemon(self):
         path = self.root + '/auto-task-daemon.json'
@@ -461,10 +479,20 @@ class AutoTask(object):
         return state
 
     def publish(self):
-        daemon = self.read_daemon() or {}
+        try:
+            daemon = self.read_daemon() or {}
+            completed = int(daemon.get('completed') or 0)
+            self.daemon_read_error = None
+        except Exception as exc:
+            daemon = {}
+            completed = 0
+            if self.daemon_read_error is None:
+                self.daemon_read_error = type(exc).__name__
+                self.start_receipt('daemon_read_failed', self.daemon_read_error)
         data = {'toggleKey': self.keys[self.saved][1] if self.keys else 'Insert',
                 'status': daemon.get('status') or u'值守进程未运行', 'running': bool(daemon.get('running')),
-                'completed': int(daemon.get('completed') or 0), 'online': bool(daemon), 'nonce': self.nonce}
+                'startProblem': not daemon or bool(daemon.get('start_problem')),
+                'completed': completed, 'online': bool(daemon), 'nonce': self.nonce}
         if self.entity is None or not ui.hasComponent(self.entity, self.cc.mods_DataComponent):
             # The port/battle transition can discard UI entities; recreate ours.
             self.entity = ui.createUiElement()
@@ -474,14 +502,38 @@ class AutoTask(object):
             ui.updateUiElementData(self.entity, data)
             self.published = data
 
+    def start_receipt(self, stage, reason=None):
+        # A single local receipt survives a missing daemon or failed heartbeat.
+        try:
+            try:
+                online = bool(self.read_daemon())
+            except Exception:
+                online = False
+            data = dict(at=epoch(), stage=stage, reason=reason, seq=self.seq,
+                        external=self.external, daemon_recent=online, ready=self.prefs_ready,
+                        cards=len(self.daily_plan or []), battle_seq=self.battle_seq)
+            payload = utils.jsonEncode(data)
+            h = open(self.root + '/auto-task-start.json', 'w')
+            try:
+                h.write(payload)
+            finally:
+                h.close()
+        except Exception:
+            pass
+
     def write(self):
         self.last_write = utils.getTimeFromGameStart()
         login, exit_done, guard, count, run, halt = self.prefs or (False, False, True, 1, 0, 0)
+        if self.logged_run != run:
+            if self.logged_run is not None or (self.external and run):
+                self.start_receipt('start_requested')
+            self.logged_run = run
         state = {'schema': 3, 'login_start': login, 'exit_when_done': exit_done, 'guard': guard, 'count': count,
                  'toggle_vk': self.saved, 'key_capture': bool(self.deadline) or self.wait_release is not None,
                  'control_mode': 'external' if self.external else 'internal',
                  'prefs_ready': self.prefs_ready, 'ship_choice': self.ship_choice, 'native_selection': 1,
-                 'daily_plan': self.daily_plan,
+                 'panel_seq': self.panel_seq, 'panel_open': self.panel_requested,
+                'daemon_read_error': self.daemon_read_error, 'daily_plan': self.daily_plan,
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
                  'in_battle': self.in_battle, 'battle_seq': self.battle_seq,
                  'session': self.session, 'seq': self.seq, 'at': epoch(), 'error': self.error}

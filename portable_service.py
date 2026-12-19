@@ -152,7 +152,8 @@ def start():
 
 def _start_owner():
     import traceback
-    from wows_autopilot.error_log import record
+    from wows_autopilot.error_log import record, startup
+    startup(ROOT,'service_starting')
     path = ROOT/'output/portable-service.log'
     try:
         with path.open('wb') as log:

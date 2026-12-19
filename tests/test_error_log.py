@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -14,6 +15,17 @@ class ErrorLogTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.path = self.root/'output'/log.NAME
         (self.root/'version.txt').write_text('1.0.4')
+
+    def test_trace_is_bounded_and_separate_from_failures(self):
+        with patch.object(log,'START_LIMIT',512):
+            for i in range(20):
+                self.assertTrue(log.startup(self.root,'port',detail='user X',seq=i))
+        trace=self.path.with_name('auto-task-start.log')
+        self.assertLessEqual(trace.stat().st_size,512)
+        self.assertTrue(trace.with_suffix('.log.1').exists())
+        self.assertEqual(json.loads(trace.read_text(encoding='utf8').splitlines()[-1])['seq'],19)
+        self.assertFalse(self.path.exists())
+        self.assertFalse(log.startup(self.root,'port',detail='x'*5000))
 
     def test_rotation_is_by_complete_event_and_survives_reopen(self):
         with patch.object(log,'LIMIT',700):

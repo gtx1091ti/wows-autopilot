@@ -329,7 +329,13 @@ def port_reader(backend,check,stage):
 
 
 def run(capture,source):
+    from wows_autopilot.error_log import startup
+    previous=None
     def stage(name):
+        nonlocal previous
+        if name!=previous:
+            startup(ROOT,'port',capture=capture,detail=name[:240])
+            previous=name
         print('[port]',name,flush=True,file=sys.stderr)
     stage('load window binding')
     from wows_autopilot.windows_input import MenuInput,Win32Backend,WindowBinding
@@ -542,6 +548,9 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                             raise FileExistsError('queue attempt already reserved')
                         io.click(point, before_press=before_press,
                                  reserve_press=lambda: reserve_queue_press(receipt, reservation))
+                        if os.environ.get('WOWS_AUTO_TASK')=='1':
+                            from wows_autopilot.error_log import startup
+                            startup(ROOT,'queue_click_sent',capture=capture,ship=reservation.get('selected_ship_id'))
                         return
                     elif kind=='return' and not returned:
                         io.click(point,before_press=before_press)

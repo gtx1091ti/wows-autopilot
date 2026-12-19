@@ -1,10 +1,37 @@
 """One bounded support file for the Windows service and task daemon."""
 from datetime import datetime, timezone
 import os
+import json
 from pathlib import Path
 import re
 import tempfile
 import threading
+
+START_LIMIT = 512 * 1024
+
+
+def startup(root, stage, **fields):
+    """Best-effort, bounded, one line per transition across the task processes."""
+    try:
+        path = root/'output/auto-task-start.log'
+        path.parent.mkdir(exist_ok=True)
+        version = root/'version.txt'
+        item = dict(at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'),
+                    version=version.read_text(encoding='ascii').strip() if version.exists() else 'dev',
+                    pid=os.getpid(), request=os.environ.get('WOWS_START_REQUEST',''), stage=stage)
+        item.update({k:_clean(v) if isinstance(v,str) else v for k,v in fields.items()})
+        raw = (json.dumps(item,ensure_ascii=False,default=str)+'\n').encode('utf8')
+        if len(raw)>4096:
+            return False
+        with _lock:
+            if path.exists() and path.stat().st_size + len(raw)>START_LIMIT:
+                os.replace(path,path.with_suffix('.log.1'))
+            with path.open('ab') as stream:
+                stream.write(raw)
+        return True
+    except Exception:
+        return False
+
 
 LIMIT = 4 * 1024 * 1024
 NAME = 'auto-task-errors.log'

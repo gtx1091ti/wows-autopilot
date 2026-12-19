@@ -9,6 +9,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from tools import run_director_training as host
 from wows_autopilot.queue_return import QueueReturned
+from wows_autopilot.error_log import startup
 
 
 def _warm_geometry():
@@ -43,6 +44,7 @@ def main(argv=None):
         if not 1<=args.queue_wait_seconds<=1800:raise ValueError('bounded prequeue wait required')
         if args.next_battle or args.take_over:
             from types import SimpleNamespace
+            startup(ROOT,'preparing_battle',takeover=args.take_over)
             staged=stage(SimpleNamespace(deploy=True,authorized_capture=True,take_over=args.take_over,auto_queue=args.auto_queue,seconds=1800 if args.seconds is None else args.seconds,
                 shots=200 if args.shots is None else args.shots,fire_mode=args.fire_mode or 'salvo',no_secondary=False,no_consumables=False))
             print('Take over running battle:' if args.take_over else 'Next asymmetric battle:',staged['capture_id'],
@@ -73,7 +75,9 @@ def main(argv=None):
                         print('Shore kernel precompile failed',type(exc).__name__,str(exc),file=sys.stderr,flush=True)
                     else:
                         print(json.dumps({'shore_kernel_warm_ms':elapsed}),flush=True)
+            startup(ROOT,'waiting_for_hud',capture=staged_id)
             bound=await_binding(staged_path,args.queue_wait_seconds)
+            startup(ROOT,'hud_bound',capture=staged_id)
         except QueueReturned as returned:
             # A return is terminal even if cleanup fails. Never turn it into
             # an automatic retry, and never call this a completed battle.

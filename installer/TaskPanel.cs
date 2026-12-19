@@ -239,7 +239,15 @@ internal sealed class TaskPanel : Form {
             RefreshState();
         } catch(Exception ex){MessageBox.Show(this,ex.Message,"切换入口");}
     }
+    void StartReceipt(string stage, string reason = null) {
+        try {
+            Store(Path.Combine(folder, "external-start.json"), new {
+                at=Now(), stage, reason, cards=plan.Count
+            });
+        } catch (Exception) { /* A diagnostic failure must not prevent a stop or start. */ }
+    }
     void Send(string action) {
+        if(action=="start") StartReceipt("clicked");
         try{
             if(!external || (string)Read(Path.Combine(folder,"control-mode.json"))["mode"]!="external")
                 throw new InvalidOperationException("请先切换到局外控制");
@@ -266,9 +274,13 @@ internal sealed class TaskPanel : Form {
                     login_start=login.Checked && plan.Count>0,exit_when_done=exit.Checked,action,session,battle_seq=seq,at=Now()});
             }
             if(action=="start"){
+                StartReceipt("request_saved");
                 var owner=Owner;Close();
                 if(owner!=null)owner.WindowState=FormWindowState.Minimized;
             } else if(action=="save")MessageBox.Show(this,"局外设置已保存。","任务控制");
-        }catch(Exception ex){MessageBox.Show(this,ex.Message,"任务控制");}
+        }catch(Exception ex){
+            if(action=="start") StartReceipt("rejected",ex.GetType().Name);
+            MessageBox.Show(this,ex.Message,"任务控制");
+        }
     }
 }
