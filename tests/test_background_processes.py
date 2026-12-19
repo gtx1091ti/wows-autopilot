@@ -36,13 +36,14 @@ print(json.dumps(dict(console=bool(kernel.GetConsoleWindow()),foreground=pid.val
               patch.object(solver,'ROOT',Path(tmp)),
               patch.object(solver.os,'chdir'),patch.dict(solver.os.environ,WOWS_GAME_ROOT=tmp),
               patch.object(sys,'argv',['solver.py','start']),
-              patch.object(solver.time,'sleep'),patch.object(solver,'run') as run,
+              patch('wows_autopilot.service_guard.own_children'),patch.object(solver,'run') as run,
               patch.object(solver.subprocess,'Popen') as popen):
             (Path(tmp)/'output').mkdir()
-            popen.return_value.poll.return_value=None
+            popen.return_value.poll.side_effect=[0,None]
             solver.main()
-            self.assertEqual(run.call_count,2)
-            for call in (*run.call_args_list,popen.call_args):
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(popen.call_count,2)
+            for call in (*run.call_args_list,*popen.call_args_list):
                 self.assertEqual(call.kwargs['creationflags'],subprocess.CREATE_NO_WINDOW)
 
     def test_same_window_required_before_and_after_rebinding(self):

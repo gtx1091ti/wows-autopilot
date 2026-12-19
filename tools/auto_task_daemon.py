@@ -408,6 +408,7 @@ class Daemon:
     def consume_stop_key(self):
         key=self.stop_keys.consume()
         if not key:return
+        self.await_login_prefs=False
         self.reject_start("用户按键停止")
         if key=='battle_toggle':
             if self.task is None:return
@@ -545,6 +546,50 @@ class Daemon:
         return dict(state, age=age)
 
     # ---- task lifecycle ----------------------------------------------------------------------
+    def bind_login(self):
+        # Commit before arming ANY start. A mod reload can change its session
+        # nonce without changing the game. Never replay old run/stop tokens.
+        path = STATUS.with_name('duty-checkpoint.json')
+        identity = list(self.client)
+        self.recovered_count = 0
+        self.checkpoint = None
+        try:
+            try:
+                previous = json.loads(path.read_bytes())
+                if (not isinstance(previous, dict) or previous.get('schema') != 1
+                        or not isinstance(previous.get('client'), list)
+                        or len(previous['client']) != 2
+                        or not all(type(v) is int and v > 0 for v in previous['client'])):
+                    raise ValueError('bad duty checkpoint')
+            except FileNotFoundError:
+                previous = {}
+            if previous.get('client') == identity:
+                self.checkpoint = previous
+                self.recovered_count = previous.get('completed', 0)
+                self.result = '已重连，等待手动开始'
+                if previous.get('count'):
+                    self.result = '已重连，上次完成 %s/%s 局，请核对后重新开始' % (
+                        self.recovered_count, previous['count'])
+                self.trace('reconnected_idle', completed=self.recovered_count)
+                return False
+            claim = dict(schema=1, client=identity, completed=0)
+            write_json(path, claim)
+            self.checkpoint = claim
+            return True
+        except (OSError, ValueError) as exc:
+            self.result = '任务记录异常，已禁用本次自动开始'
+            self.trace('login_claim_failed', reason=repr(exc))
+            return False
+
+    def save_progress(self):
+        if getattr(self, 'checkpoint', None) is None or not self.task:
+            return
+        self.checkpoint.update(completed=self.task['completed'], count=self.task['count'])
+        try:
+            write_json(STATUS.with_name('duty-checkpoint.json'), self.checkpoint)
+        except OSError as exc:
+            self.trace('progress_write_failed', reason=repr(exc))
+
     def start_task(self, state, origin):
         try:
             cards = freeze_plan(state)
@@ -567,6 +612,8 @@ class Daemon:
         self.exit_origin = None
         self.start_problem=False
         self.result = '运行中'
+        self.recovered_count = 0
+        self.save_progress()
         self.note('task_start', **self.task)
 
     def end_task(self, result, window=None, *, exit_game=False, intervention=None):
@@ -811,6 +858,7 @@ class Daemon:
             if key not in self.counted:
                 self.counted.add(key)
                 self.task['completed'] += 1
+                self.save_progress()
             self.takeovers = MAX_TAKEOVERS_PER_BATTLE
             if self.task.get('stop_after_battle'):
                 self.dead_exit=None
@@ -929,11 +977,18 @@ class Daemon:
                     self.end_task('游戏会话已更换，任务结束')
                 self.session = state['session']
                 self.run_seen, self.halt_seen = run, halt
-                self.await_login_prefs=True
+                self.await_login_prefs=self.bind_login()
+                self.loading_tokens=not state.get('prefs_ready',True)
+            if getattr(self,'loading_tokens',False):
+                # Initial zeros are placeholders. Loading persisted preferences
+                # must not turn yesterday's run counter into a fresh click.
+                self.run_seen, self.halt_seen = run, halt
+                self.loading_tokens=not state.get('prefs_ready',True)
             if getattr(self,'await_login_prefs',False) and (state.get('prefs_ready',True)
                     or run!=self.run_seen or halt!=self.halt_seen or self.task is not None):
                 self.await_login_prefs=False
-                if state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS:
+                if (run == self.run_seen and halt == self.halt_seen and not state.get('in_battle')
+                        and state.get('login_start') and float(state.get('uptime') or 0) < LOGIN_WINDOW_SECONDS):
                     self.pending('login',state)
             if run != self.run_seen:
                 self.run_seen = run
@@ -1078,7 +1133,7 @@ class Daemon:
     def publish(self, state, window):
         text = self.card_status(state)
         card = dict(status=text, running=self.task is not None, start_problem=getattr(self,'start_problem',False),
-                    completed=self.task['completed'] if self.task else 0, at=time.time())
+                    completed=self.task['completed'] if self.task else getattr(self,'recovered_count',0), at=time.time())
         if state and window:
             card['session']=state.get('session')
         if state and window and state.get('control_mode')=='external':
@@ -1094,8 +1149,12 @@ class Daemon:
             try:
                 write_json(CARD, card, ascii_only=True)  # decoded by the client's Python 2
                 self.card_written, self.last_card = time.monotonic(), card_key
-            except OSError:
-                pass
+            except OSError as exc:
+                self.transition('card_write', 'failed', reason=repr(exc))
+            else:
+                if getattr(self,'start_status',{}).get('card_write') == 'failed':
+                    self.trace('card_reconnected')
+                    self.start_status.pop('card_write')
         status = dict(daemon_pid=os.getpid(), card=text, task=self.task, result=self.result, mod_state=state,
                       game_window=int(window[0]) if window else None, run=self.child_kind,
                       run_pid=self.child.pid if self.child else None, consecutive_failures=self.failures,
@@ -1126,6 +1185,15 @@ class Daemon:
                         self.archiver.close()
                         return
                 self.publish(*self.step())
+                now = time.monotonic()
+                idle = self.task is None and self.child is None and not self.pending_start
+                if now >= getattr(self, 'next_pulse', 0) or idle != self.was_idle:
+                    self.next_pulse, self.was_idle = now + 3, idle
+                    try:
+                        write_json(STATUS.with_name('service-pulse.json'),
+                                   dict(pid=os.getpid(), mono=now, idle=idle))
+                    except OSError as error:
+                        self.transition('pulse', 'write_failed', reason=repr(error))
             except Exception as error:  # the daemon itself never exits on a step failure
                 record(ROOT,'daemon_step_error',traceback.format_exc(),run=self.child_kind)
                 self.note('daemon_step_error', error=repr(error),reason=type(error).__name__)
@@ -1137,4 +1205,6 @@ class Daemon:
 
 
 if __name__ == '__main__':
+    from wows_autopilot.service_guard import own_children
+    own_children()
     Daemon().run()

@@ -181,6 +181,89 @@ class ServiceSessions(unittest.TestCase):
         self.step(5)
         self.service.start_task.assert_called_once()
 
+    def reconnect(self):
+        with patch.object(self.daemon.threading, 'Thread'), patch.object(self.daemon, 'OperatorInput'):
+            self.service = self.daemon.Daemon()
+        self.service.start_task = Mock()
+
+    def test_login_claim_survives_crash_before_dispatch_and_mod_reload(self):
+        self.heartbeat(login=True)
+        self.step(0)
+        self.assertIsNotNone(self.service.pending_start)
+        self.reconnect()
+        self.step(1)
+        self.heartbeat(session='reloaded', login=True)
+        self.step(2)
+        self.step(5)
+        self.service.start_task.assert_not_called()
+        self.heartbeat(session='reloaded', login=True, token=16)
+        self.step(6)
+        self.step(8)
+        self.service.start_task.assert_called_once()
+        self.assertEqual(self.service.start_task.call_args.args[1], 'window')
+
+    def test_stop_then_restart_does_not_rearm_login_or_previous_click(self):
+        self.heartbeat(login=True)
+        self.step(0)
+        self.heartbeat(login=True, halt=1, token=20)
+        self.step(.2)
+        self.reconnect()
+        self.step(2)
+        self.step(5)
+        self.service.start_task.assert_not_called()
+        self.pid_start.return_value += 1000
+        self.heartbeat(session='new',login=True)
+        self.step(6)
+        self.step(8)
+        self.service.start_task.assert_called_once()
+
+    def test_queued_battle_recovery_is_display_only(self):
+        self.heartbeat(login=True)
+        self.step(0)
+        self.service.task = dict(completed=2,count=5)
+        self.service.save_progress()
+        self.reconnect()
+        self.step(2)
+        self.step(5)
+        card=json.loads(self.card.read_bytes())
+        self.assertEqual(card['completed'],2)
+        self.assertIn('2/5',card['status'])
+        self.assertFalse(card['running'])
+        self.service.start_task.assert_not_called()
+
+    def test_delayed_preference_tokens_are_not_new_clicks_after_restart(self):
+        self.heartbeat(login=True)
+        self.step(0)
+        self.reconnect()
+        self.heartbeat(token=0)
+        self.state.write_text(json.dumps(dict(json.loads(self.state.read_bytes()),prefs_ready=False)))
+        self.step(2)
+        self.heartbeat(token=22,login=True)
+        self.step(3)
+        self.step(5)
+        self.service.start_task.assert_not_called()
+        self.heartbeat(token=23,login=True)
+        self.step(6)
+        self.step(8)
+        self.service.start_task.assert_called_once()
+
+    def test_corrupt_checkpoint_fails_closed(self):
+        self.status.with_name('duty-checkpoint.json').write_bytes(b'{')
+        self.heartbeat(login=True)
+        self.step(0)
+        self.step(3)
+        self.service.start_task.assert_not_called()
+
+    def test_hotkey_during_pref_loading_blocks_login(self):
+        self.heartbeat(login=True)
+        self.state.write_text(json.dumps(dict(json.loads(self.state.read_bytes()),prefs_ready=False)))
+        with patch.object(self.service.stop_keys,'consume',return_value='F12'),patch.object(self.daemon,'record'):
+            self.step(0)
+        self.heartbeat(login=True)
+        self.step(1)
+        self.step(3)
+        self.service.start_task.assert_not_called()
+
     def test_conflicting_writers_never_attach(self):
         self.sole.return_value = False
         self.heartbeat(login=True)

@@ -241,9 +241,8 @@ def ready(since=0):
         executable = process_path(pid)
         if not executable or Path(executable) != PYTHON:
             return False
-        import urllib.request
-        with urllib.request.urlopen('http://127.0.0.1:8766/battles',timeout=1) as response:
-            return isinstance(json.load(response), list)
+        # The board has its own retry loop. Its port is not a service identity.
+        return True
     except (OSError, ValueError):
         return False
 

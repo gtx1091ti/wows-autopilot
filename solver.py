@@ -242,21 +242,13 @@ def main():
             return run([RUNTIME,'tools/run_asymmetric_battle.py','--execute','--next-battle','--auto-queue','--queue-wait-seconds','600'])
         background=getattr(subprocess,'CREATE_NO_WINDOW',0)
         run([RUNTIME,'tools/vm_runtime.py','verify'],creationflags=background)
-        child=subprocess.Popen(board,creationflags=background) if args.mode=='start' else None
-        try:
-            if child:
-                time.sleep(.8)
-                if child.poll() is not None:raise RuntimeError('dashboard failed to start, check port')
-            try:
-                run([RUNTIME,'-X','faulthandler','-X','utf8','-u','tools/auto_task_daemon.py'],
-                    creationflags=background)
-            except subprocess.CalledProcessError as error:
-                print(f'daemon exit: {error.returncode} (0x{error.returncode & 0xffffffff:08X})',file=sys.stderr,flush=True)
-                raise
-        finally:
-            if child and child.poll() is None:
-                child.terminate()
-                child.wait()
+        daemon=[RUNTIME,'-X','faulthandler','-X','utf8','-u','tools/auto_task_daemon.py']
+        if args.mode=='daemon':
+            return run(daemon,creationflags=background)
+        from wows_autopilot.service_guard import supervise, own_children
+        own_children()
+        supervise(ROOT,daemon,board,background)
+
 
 if __name__=='__main__':
     main()
