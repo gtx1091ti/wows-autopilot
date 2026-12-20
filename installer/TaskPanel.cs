@@ -12,7 +12,7 @@ internal sealed class TaskPanel : Form {
     readonly Label mode, status;
     readonly Button toggle, save, start, stop;
     readonly NumericUpDown count;
-    readonly ComboBox ship, battle;
+    readonly ComboBox ship, battle, container;
     readonly ListBox queue;
     readonly Button add, up, down, remove;
     internal sealed class Card {
@@ -22,7 +22,7 @@ internal sealed class TaskPanel : Form {
     }
     readonly List<Card> plan=new List<Card>();
     bool filling;
-    readonly CheckBox login, guard, exit;
+    readonly CheckBox login, guard, exit, collect;
     readonly Timer timer = new Timer {Interval=800};
     bool external;
     static readonly JavaScriptSerializer Json=new JavaScriptSerializer {MaxJsonLength=65536};
@@ -60,9 +60,12 @@ internal sealed class TaskPanel : Form {
            !File.ReadAllText(Path.Combine(root,"solver.py")).Contains("--control-mode"))
             throw new IOException("请先安装支持局外控制的版本。");
         external=IsExternal(game);
+        // Scale the form and its controls in one layout pass. Applying a DPI
+        // pass to an empty form can leave all children at 96-dpi positions.
+        SuspendLayout();
         Text="WoWS Autopilot  ·  任务控制";
         Font=new Font("Microsoft YaHei UI",10);
-        ClientSize=new Size(550,544);
+        ClientSize=new Size(550,610);
         BackColor=Color.FromArgb(244,248,250);
         FormBorderStyle=FormBorderStyle.FixedDialog;
         StartPosition=FormStartPosition.CenterParent;
@@ -80,7 +83,7 @@ internal sealed class TaskPanel : Form {
         down=Put(new Button{Text="下移"},384,83,70,32);
         remove=Put(new Button{Text="移除"},457,83,71,32);
         queue=Put(new ListBox{IntegralHeight=false,HorizontalScrollbar=true},22,122,506,137);
-        Put(new Label{Text="战斗模式"},22,272,134,26);
+        var modeLabel=Put(new Label{Text="战斗模式"},22,272,134,26);
         Put(new Label{Text="出战舰船"},176,272,180,26);
         Put(new Label{Text="值守局数"},423,272,106,26);
         battle=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},22,299,144,32);
@@ -88,17 +91,36 @@ internal sealed class TaskPanel : Form {
         ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},176,299,237,32);
         ship.Items.AddRange(new object[]{"自动选择","施里芬","冯·祖克霍夫","自由","那不勒斯","那不勒斯B","拉图什·特雷维尔"});
         count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},423,299,105,32);
-        guard=Put(new CheckBox{Text="保持前台",Checked=true},22,345,123,30);
-        login=Put(new CheckBox{Text="登录游戏后自动开始"},149,345,194,30);
-        exit=Put(new CheckBox{Text="完成后退出游戏"},348,345,184,30);
-        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},22,391,506,78);
-        save=Put(new Button{Text="保存设置"},22,480,152,42);
-        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},198,480,154,42);
-        stop=Put(new Button{Text="停止任务"},376,480,152,42);
+        Put(new Label{Text="基本设置",ForeColor=Color.FromArgb(15,36,56)},22,342,125,25);
+        guard=Put(new CheckBox{Text="保持前台",Checked=true},22,370,123,30);
+        login=Put(new CheckBox{Text="登录游戏后自动开始"},149,370,194,30);
+        exit=Put(new CheckBox{Text="完成后退出游戏"},348,370,184,30);
+        collect=Put(new CheckBox{Text="自动收集补给箱"},22,408,157,30);
+        container=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="每日补给箱种类"},185,407,155,31);
+        container.Items.AddRange(new object[]{"更多经济奖励","更多信号旗","更多煤炭","试试您的运气"});
+        container.SelectedIndex=2;
+        collect.CheckedChanged+=(s,e)=>container.Enabled=collect.Enabled && collect.Checked;
+        Put(new Label{Text="仅在最终回港后领取",ForeColor=Color.SlateGray},352,414,183,25);
+        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},22,458,506,77);
+        Shown+=(s,e)=>{
+            var area=Screen.FromControl(this).WorkingArea;
+            if (Width>area.Width || Height>area.Height){
+                Bounds=new Rectangle(area.Left+Math.Max(0,(area.Width-Width)/2),area.Top+Math.Max(0,(area.Height-Height)/2),
+                                     Math.Min(area.Width,Width),Math.Min(area.Height,Height));
+            }
+        };
+        save=Put(new Button{Text="保存设置"},22,546,152,42);
+        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},198,546,154,42);
+        stop=Put(new Button{Text="停止任务"},376,546,152,42);
         if(File.Exists(config)){
             var s=Read(config);
             guard.Checked=(bool)s["guard"];
             login.Checked=(bool)s["login_start"];exit.Checked=(bool)s["exit_when_done"];
+            object kind;
+            if(s.TryGetValue("container_type",out kind) && kind is int && (int)kind>=1 && (int)kind<=4){
+                container.SelectedIndex=(int)kind-1;
+                collect.Checked=s.ContainsKey("collect_containers") && Object.Equals(s["collect_containers"],true);
+            }
             if(s.ContainsKey("daily_plan")){
                 var cards=Json.Deserialize<Card[]>(Json.Serialize(s["daily_plan"]));
                 if(cards==null || cards.Length>14)throw new InvalidDataException("值守计划无效");
@@ -128,7 +150,13 @@ internal sealed class TaskPanel : Form {
         stop.Click+=(s,e)=>Send("stop");
         timer.Tick+=(s,e)=>RefreshState();
         FormClosed+=(s,e)=>timer.Dispose();
-        RefreshState();timer.Start();
+        RefreshState();
+        ResumeLayout(true);
+        // WinForms ListBox can independently scale its preferred height.
+        // Keep the next control row clear even at fractional display DPI.
+        queue.Height=modeLabel.Top-queue.Top-Math.Max(6,modeLabel.Height/2);
+        AutoScrollMinSize=new Size(stop.Right+queue.Left,stop.Bottom+queue.Left);
+        timer.Start();
     }
     string Describe(int i){
         var c=plan[i];
@@ -212,6 +240,8 @@ internal sealed class TaskPanel : Form {
         mode.Text=external?"当前入口    局外控制":"当前入口    游戏内控制";
         toggle.Text=external?"切换到游戏内":"切换到局外";
         queue.Enabled=guard.Enabled=login.Enabled=exit.Enabled=save.Enabled=external;
+        collect.Enabled=external;
+        container.Enabled=external && collect.Checked;
         EditState();
         start.Enabled=stop.Enabled=false;
         if(!external){status.Text="当前通过港口的「自动任务」设置。两种入口的设置独立保存。";return;}
@@ -219,6 +249,8 @@ internal sealed class TaskPanel : Form {
             bool running; string text;
             var state=Live(out running,out text);
             status.Text=text;stop.Enabled=running;save.Enabled=!running;
+            collect.Enabled=!running;
+            container.Enabled=!running && collect.Checked;
             start.Enabled=plan.Count>0 && !running && !(bool)state["in_battle"];
         } catch(Exception){status.Text="等待游戏和任务服务就绪。可以先保存设置。";}
     }
@@ -246,6 +278,12 @@ internal sealed class TaskPanel : Form {
             });
         } catch (Exception) { /* A diagnostic failure must not prevent a stop or start. */ }
     }
+    internal object Settings(string action, string session, int serial) {
+        var first=plan.Count==0?new Card{count=1}:plan[0];
+        return new {schema=1,ship_choice=first.ship_choice,count=first.count,daily_plan=plan,guard=guard.Checked,
+            collect_containers=collect.Checked,container_type=container.SelectedIndex+1,
+            login_start=login.Checked && plan.Count>0,exit_when_done=exit.Checked,action,session,battle_seq=serial,at=Now()};
+    }
     void Send(string action) {
         if(action=="start") StartReceipt("clicked");
         try{
@@ -269,9 +307,7 @@ internal sealed class TaskPanel : Form {
                 var seen=new HashSet<int>();
                 foreach(var c in plan)if(!seen.Add(c.mode*100+c.ship_choice))
                     throw new InvalidOperationException("同一模式的同一舰船只需一张船卡，请合并局数。");
-                var first=plan.Count==0?new Card{count=1}:plan[0];
-                Store(config,new {schema=1,ship_choice=first.ship_choice,count=first.count,daily_plan=plan,guard=guard.Checked,
-                    login_start=login.Checked && plan.Count>0,exit_when_done=exit.Checked,action,session,battle_seq=seq,at=Now()});
+                Store(config,Settings(action,session,seq));
             }
             if(action=="start"){
                 StartReceipt("request_saved");

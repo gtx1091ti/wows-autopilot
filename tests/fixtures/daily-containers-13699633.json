@@ -1,0 +1,168 @@
+{
+  "build": 13699633,
+  "source": "VM single signals, 1920x1080, one XP claim. Change times relative to barge entry. Reset timestamp replaced, normal heartbeat repetitions omitted.",
+  "changes": [
+    {
+      "seq": 282,
+      "at": -224.477,
+      "isPort": true,
+      "isMain": true,
+      "barge": false,
+      "top": "ChatNotificationsPanel",
+      "hasControl": false,
+      "boxes": {
+        "inStorage": 5,
+        "maxBought": 3,
+        "chosenBoxType": 0,
+        "prices": [
+          2000,
+          12500,
+          37000
+        ],
+        "state": "observed",
+        "animation": {
+          "active": false,
+          "open": false
+        },
+        "dropAt": 1000000,
+        "boughtToday": 0,
+        "lootExp": 26936
+      }
+    },
+    {
+      "seq": 718,
+      "at": 0,
+      "isPort": false,
+      "isMain": false,
+      "barge": true,
+      "top": "ChatNotificationsPanel",
+      "hasControl": false,
+      "boxes": {
+        "inStorage": 5,
+        "maxBought": 3,
+        "chosenBoxType": 0,
+        "prices": [
+          2000,
+          12500,
+          37000
+        ],
+        "state": "observed",
+        "animation": {
+          "active": true,
+          "open": false
+        },
+        "dropAt": 1000000,
+        "boughtToday": 0,
+        "lootExp": 26936
+      }
+    },
+    {
+      "seq": 720,
+      "at": 1.031,
+      "isPort": false,
+      "isMain": false,
+      "barge": true,
+      "top": "ChatNotificationsPanel",
+      "hasControl": false,
+      "boxes": {
+        "inStorage": 5,
+        "maxBought": 3,
+        "chosenBoxType": 0,
+        "prices": [
+          2000,
+          12500,
+          37000
+        ],
+        "state": "observed",
+        "animation": {
+          "active": false,
+          "open": false
+        },
+        "dropAt": 1000000,
+        "boughtToday": 0,
+        "lootExp": 26936
+      }
+    },
+    {
+      "seq": 722,
+      "at": 2.067,
+      "isPort": false,
+      "isMain": false,
+      "barge": true,
+      "top": "ChatNotificationsPanel",
+      "hasControl": false,
+      "boxes": {
+        "inStorage": 5,
+        "maxBought": 3,
+        "chosenBoxType": 2,
+        "prices": [
+          2000,
+          12500,
+          37000
+        ],
+        "state": "observed",
+        "animation": {
+          "active": true,
+          "open": false
+        },
+        "dropAt": 1000000,
+        "boughtToday": 0,
+        "lootExp": 26936
+      }
+    },
+    {
+      "seq": 723,
+      "at": 2.599,
+      "isPort": false,
+      "isMain": false,
+      "barge": true,
+      "top": "ChatNotificationsPanel",
+      "hasControl": false,
+      "boxes": {
+        "inStorage": 6,
+        "maxBought": 3,
+        "chosenBoxType": 2,
+        "prices": [
+          2000,
+          12500,
+          37000
+        ],
+        "state": "observed",
+        "animation": {
+          "active": false,
+          "open": false
+        },
+        "dropAt": 1000000,
+        "boughtToday": 1,
+        "lootExp": 26936
+      }
+    },
+    {
+      "seq": 727,
+      "at": 4.7,
+      "isPort": true,
+      "isMain": true,
+      "barge": false,
+      "top": "ChatNotificationsPanel",
+      "hasControl": false,
+      "boxes": {
+        "inStorage": 6,
+        "maxBought": 3,
+        "chosenBoxType": 2,
+        "prices": [
+          2000,
+          12500,
+          37000
+        ],
+        "state": "observed",
+        "animation": {
+          "active": false,
+          "open": false
+        },
+        "dropAt": 1000000,
+        "boughtToday": 1,
+        "lootExp": 26936
+      }
+    }
+  ]
+}

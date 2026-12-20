@@ -49,6 +49,11 @@ function readPool(key,view){
   if(raw)try{saved=M.decode(pool,JSON.parse(raw))}catch{transient='原计划与当前船池不匹配，未自动载入。'}
   if(saved&&(view!=='start'||!query.has('view')))plan=M.copy(saved);
   else if(!saved&&view!=='start'&&!transient)plan=M.example(pool);
+  if(view==='settings'){
+    basic=true;
+    // This view is an opt-in local demo. Don't override a saved choice.
+    if(!saved && pool.demo && !transient){plan.prefs.collect=true;plan.prefs.box=2}
+  }
   basePlan=M.copy(plan);
   if(view==='summary'||view==='review'||(saved&&!query.has('view')))compact=Boolean(plan.groups.length);
   if(view==='review'&&plan.groups.length){review=true}
@@ -390,13 +395,19 @@ function sequence(){
      `<div class="empty-plan ${editor?'compact':''}">${icon('book',20)}${editor?'选择舰船后将在这里预览顺序':'先选择上方的战斗模式，再添加舰船和局数'}</div>`}`;
 }
 
-const prefText={login:'登录后自动值守',exit:'完成后退出游戏',guard:'前台守护'};
+const boxLabels=['更多经济奖励','更多信号旗','更多煤炭','试试您的运气'];
+const boxIcons=['economy','signals','coal','luck'];
+const prefText={login:'登录后自动值守',exit:'完成后退出游戏',guard:'前台守护',collect:'自动收集补给箱'};
 function basicSettings(){
- const notes={login:'登录并进入港口后，自动开始可执行的每日计划。',exit:'完成全部局数并返回港口后，自动退出游戏。',guard:'值守期间保持游戏窗口在前台。'};
+ const notes={login:'登录并进入港口后，自动开始可执行的每日计划。',exit:'完成全部局数并返回港口后，自动退出游戏。',guard:'值守期间保持游戏窗口在前台。',collect:'全部计划完成回港后领取，不自动开箱。'};
  return `<section class="basic-panel" aria-label="基本设置">${Object.entries(prefText).map(([key,text])=>`<label class="settings-row">
   <span><b>${text}</b><small>${notes[key]}</small></span>
   <input type="checkbox" data-pref="${key}" ${plan.prefs[key]?'checked':''}><i>${icon('check',15)}</i>
- </label>`).join('')}</section>`;
+ </label>`).join('')}<div class="box-types" role="group" aria-label="补给箱种类" ${plan.prefs.collect?'':'hidden'}>
+   ${boxLabels.map((title,index)=>`<button type="button" class="box-choice" data-action="box-type" data-type="${index+1}"
+     aria-pressed="${plan.prefs.box===index+1}" ${plan.prefs.collect?'':'disabled'}>
+     ${icon(boxIcons[index],32)}<span>${title}</span><i aria-hidden="true"></i></button>`).join('')}
+  </div></section>`;
 }
 function footer(){
  const n=M.total(current());
@@ -427,7 +438,7 @@ function reviewBody(){
        <span class="muted-label">${u.ship===M.ANY?'每局在本模式可用船池中选择':'连续 '+u.count+' 局'}</span>
      </li>`).join('')}</ol>
     </li>`).join('')}</ol>
-    <div class="finish">${icon('anchor',17)}第 ${n} 局结束后返回港口${plan.prefs.exit?'，确认回港后退出游戏':''}</div>
+    <div class="finish">${icon('anchor',17)}第 ${n} 局结束后返回港口${plan.prefs.collect?'，收集「'+boxLabels[plan.prefs.box-1]+'」':''}${plan.prefs.exit?'，确认回港后退出游戏':''}</div>
  </section>`;
 }
 
@@ -492,7 +503,7 @@ function moveArtwork(el,rect,x,y,duration,fromDrag=false){
 function pose(){
  const p=new Map();
  if(!motionOK())return p;
- for(const el of dock.querySelectorAll('.surface,.drawer,.segment,.segment .slot,.plan-heading,.foot,.chooser,.head,.editor-actions')){
+ for(const el of dock.querySelectorAll('.surface,.drawer,.segment,.segment .slot,.plan-heading,.foot,.chooser,.head,.editor-actions,.box-types:not([hidden])')){
     const row=el.closest('.segment');
     const key=el.classList.contains('slot')?'card:'+row.dataset.mode+':'+el.dataset.ship:
       row?'row:'+row.dataset.mode:el.classList[0];
@@ -520,6 +531,8 @@ function settle(before,opts){
       if(key==='drawer'){
         glide(el,[{clipPath:'inset(0 0 90% 0)',opacity:.15},{clipPath:'inset(0)',opacity:1}],220);
         el.querySelectorAll('.pick').forEach((p,i)=>enter(p,Math.min(135,40+i*17),5));
+      }else if(key==='box-types'){
+        glide(el,[{clipPath:'inset(0 0 100% 0)',opacity:0},{clipPath:'inset(0)',opacity:1}],180);
       }else if(key.startsWith('card:'))enter(el,25,5);
       else enter(el,30);
       continue;
@@ -798,6 +811,14 @@ function activate(button){
   case 'toggle-group':toggleGroup(mode);break;
   case 'reopen':closed=false;render();break;
   case 'settings':basic=true;render();break;
+  case 'box-type':{
+    const id=Number(button.dataset.type);
+    if(plan.prefs.collect && Number.isInteger(id) && boxLabels[id-1]){
+      remember();plan.prefs.box=id;render({keep:true});
+      focus('[data-action="box-type"][data-type="'+id+'"]');
+    }
+    break;
+  }
   case 'pool':changePool();break;
   case 'manage':manage();break;
   case 'new-plan':reset();break;

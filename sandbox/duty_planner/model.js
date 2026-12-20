@@ -20,7 +20,7 @@
   ].map(([key,name,nation,hull,tier])=>({id:'demo-'+key,name,nation,hull,tier}));
   const anyTile = {id:ANY,name:'任意舰船',nation:'any',hull:'any'};
   const modes = Object.fromEntries(registry.map(m=>[m.id,m]));
-  const initial = ()=>({groups:[],prefs:{login:false,exit:false,guard:true}});
+  const initial = ()=>({groups:[],prefs:{login:false,exit:false,guard:true,collect:false,box:3}});
   const copy = x=>JSON.parse(JSON.stringify(x));
   const equal = (a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const groupFor = (plan,mode)=>plan.groups.find(group=>group.mode===mode);
@@ -100,6 +100,10 @@
       requireThat(typeof raw.prefs?.[k]==='boolean','值守选项无效');
       prefs[k]=raw.prefs[k];
     }
+    prefs.collect=raw.prefs.collect??false;
+    prefs.box=raw.prefs.box??3;
+    requireThat(typeof prefs.collect==='boolean' && [1,2,3,4].includes(prefs.box)
+      && (!prefs.collect || raw.prefs.box != null),'每日补给箱设置无效');
     return {groups,prefs};
   }
 

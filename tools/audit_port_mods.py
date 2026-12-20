@@ -53,6 +53,17 @@ def scan(base):
         if not p.is_file():note('error','component_missing',rel)
         elif not p.resolve().is_relative_to(base) or p.stat().st_size>2**20 or p.read_bytes()!=(ROOT/'sandbox'/name/'Main.py').read_bytes():
             note('warning','different_version_or_same_name',rel)
+    if (base.parent/'idx/gui.idx').is_file():
+        from wows_autopilot.container_page import PAGE, RECEIPT, page_files
+        try:
+            expected=page_files(base, ROOT/'sandbox/AutoTask/daily_containers.js')
+            if PAGE not in expected:
+                note('warning','daily_containers_unavailable',PAGE)
+            elif (not (base/PAGE).is_file() or (base/PAGE).read_bytes()!=expected[PAGE]
+                  or not (base/RECEIPT).is_file() or (base/RECEIPT).read_bytes()!=expected[RECEIPT]):
+                note('warning','daily_containers_changed',PAGE)
+        except (OSError, ValueError):
+            note('warning','daily_containers_unknown',PAGE)
     if mode=='external' and (base.parent/'idx/gui.idx').is_file():
         from wows_autopilot.native_carousel import CAROUSEL, selection_files
         if not (base/CAROUSEL).is_file():

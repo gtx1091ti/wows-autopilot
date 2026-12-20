@@ -50,6 +50,7 @@ from wows_autopilot.windows_input import (GUITHREADINFO, POINT, RECT,
 from wows_autopilot.error_log import record, startup
 from wows_autopilot.continuation import Continuation, review_results
 from wows_autopilot.port_flow import PortFlow
+from wows_autopilot.daily_containers import DailyCollection, selected_type
 from wows_autopilot.duty_plan import freeze_plan, task_step, requires_switch, label as duty_label
 from wows_autopilot.windows_session import (console_session, current_json, local_game_pid,
                                            local_process, process_start_ns)
@@ -288,6 +289,7 @@ class Daemon:
         self.child_log = None
         self.stop_sent = None
         self.task = None
+        self.collection = self.collection_port = None
         self.result = '未开始'
         self.start_problem = False
         self.request_id = ''
@@ -364,9 +366,9 @@ class Daemon:
     def note(self, kind, **fields):
         if kind in ('start_rejected','task_start','task_end','invalid_duty_plan','launch','run_exit',
                     'duty_step','battle_entered','client_evidence_lost','operator_intervention',
-                    'continue_receipt','daemon_start','daemon_step_error','final_port_receipt'):
+                    'continue_receipt','daemon_start','daemon_step_error','final_port_receipt','daily_containers'):
             safe={k:v for k,v in fields.items() if k in ('origin','completed','count','mode','ship_choice',
-                'result','reason','code','run','completion','battle_seq','verified','input')}
+                'result','reason','code','run','completion','battle_seq','verified','input','box_type')}
             self.trace(kind,**safe)
         event = dict(at=now_iso(), kind=kind, **fields)
         self.events = (self.events + [event])[-40:]
@@ -599,8 +601,11 @@ class Daemon:
             self.note('invalid_duty_plan', reason=str(error))
             record(STATUS.parent.parent,'invalid_duty_plan',str(error),request=getattr(self,'request_id',''))
             return
+        self.collection = self.collection_port = None
+        self.collection_owner = (state.get('session'), state.get('control_mode'),
+                                 state.get('run_token'), state.get('halt_token'))
         self.task = dict(origin=origin, started=now_iso(), count=sum(card['count'] for card in cards),
-                         completed=0, daily_plan=cards,
+                         completed=0, daily_plan=cards, container_type=selected_type(state),
                          stop_after_battle=False,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
         self.__dict__.setdefault('start_status',{}).pop('binding',None)
@@ -623,11 +628,41 @@ class Daemon:
         self.request_stop(result, intervention=intervention)
         self.result = result
         self.task = None
+        self.collection = self.collection_port = None
         self.pending_start = None
         if exit_game and window is not None and bound_game_window(window):
             self.closing = (window, time.monotonic())
             user.PostMessageW(window[0], 0x0010, 0, 0)  # WM_CLOSE
             self.note('close_game', pid=window[1])
+
+    def daily_step(self, state, window):
+        visit = self.collection
+        before = (visit.stage, visit.confirmed)
+        try:
+            current = self.collection_port.read(return_only=True) if self.collection_port else None
+            foreground = (bound_game_window(window) and user.GetForegroundWindow()==window[0]
+                          and not user.IsIconic(window[0]))
+            visit.tick(state, current, time.time(), foreground=foreground)
+        except (KeyError, ValueError, TypeError, OSError, RuntimeError, OverflowError,
+                AttributeError, IndexError) as error:
+            visit.stop('collection_error')
+            record(ROOT, 'daily_collection', traceback.format_exc(), reason=type(error).__name__)
+        if self.stop_keys.signal.is_set():
+            self.consume_stop_key()
+            visit.lease = None
+        if self.task and self.task.get('stop_after_battle'):
+            self.end_task('已停止自动任务，不再收集补给箱')
+            return
+        if self.task is None:
+            return
+        if before != (visit.stage,visit.confirmed) or visit.done:
+            self.note('daily_containers', reason=visit.reason or visit.stage,
+                      completed=visit.confirmed, count=visit.target-(visit.initial.collected if visit.initial else 0),
+                      box_type=visit.kind)
+        if visit.done:
+            result='已完成 %d 局，%s' % (self.task['completed'],visit.status())
+            self.end_task(result,window if visit.safe_exit else None,
+                          exit_game=visit.safe_exit and self.task['exit_when_done'])
 
     def finish_closing(self):
         if self.closing is None:
@@ -839,6 +874,26 @@ class Daemon:
                 self.settle_until = self.next_launch = time.monotonic()+1.
                 self.note('card_changed', completed=self.task['completed'], next=duty_label(task_step(self.task)))
                 return
+            # A change of ship or mode uses the same return worker. Only
+            # the last card, with the original running owner, can collect.
+            if (ok and self.task.get('container_type') and self.task.get('final_port')
+                    and not self.task.get('stop_after_battle') and self.task['completed']==self.task['count']):
+                if (not state or self.exit_origin != (state.get('session'),state.get('battle_seq'))
+                        or self.collection_owner != (state.get('session'),state.get('control_mode'),
+                                                     state.get('run_token'),state.get('halt_token'))
+                        or state.get('in_battle') is not False
+                        or state.get('run_token')!=self.run_seen or state.get('halt_token')!=self.halt_seen
+                        or selected_type(state)!=self.task['container_type']):
+                    self.end_task('已回港，任务或补给箱设置已改变，未领取')
+                    return
+                try:
+                    self.collection=DailyCollection(state,time.time())
+                except ValueError:
+                    self.end_task('已回港，补给箱设置无效，未领取')
+                    return
+                self.collection_port=PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
+                self.note('daily_containers',reason='review',battle_seq=self.exit_origin[1])
+                return
             result='已完成 %d 局，%s' % (self.task['completed'],'已返回港口' if ok else '未能确认回港，已停止')
             self.end_task(result,game_window() if ok else None,exit_game=ok and self.task['exit_when_done'])
             return
@@ -1026,6 +1081,9 @@ class Daemon:
             return state, window
         self.task['guard'] = state.get('guard') is not False
         self.maintain_foreground(window)
+        if getattr(self,'collection',None) is not None:
+            self.daily_step(state,window)
+            return state,window
         if self.task.get('final_port'):
             # A card change and a completed task both require verified return.
             if (self.battle_key!=(state.get('session'),state.get('battle_seq')) or
@@ -1102,6 +1160,8 @@ class Daemon:
         done = self.task['completed']
         total = '%d/%d' % (done, self.task['count'])
         guard = ' · 前台守护' if self.task['guard'] else ''
+        if getattr(self,'collection',None) is not None:
+            return '已完成 %s · %s' % (total, self.collection.status())
         if self.task.get('switch_port'):
             return '已完成 %s · 回港切换至%s' % (total,duty_label(task_step(self.task)))
         if self.task.get('final_port'):
@@ -1145,6 +1205,13 @@ class Daemon:
         if 'game_pid' in card:
             card_key=(text,card['session'],card['battle_seq'],card['game_pid'],
                       card['pending'],card['run_token'],card['halt_token'])
+        visit = getattr(self,'collection',None)
+        if self.task and visit is not None:
+            if visit.lease and not self.stop_keys.signal.is_set():
+                card['daily_collection']=visit.lease
+            # Renew a short lease at the existing 2 Hz heartbeat, never
+            # carry an outstanding native action over a task boundary.
+            card_key += ('daily',card['at'])
         if state and window and (card_key != self.last_card or time.monotonic() - self.card_written > 2):
             try:
                 write_json(CARD, card, ascii_only=True)  # decoded by the client's Python 2

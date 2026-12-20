@@ -127,7 +127,7 @@ class ShipPickerTests(TestCase):
                 continue
             self.assertEqual([t.find('style/marginLeft') for t in texts],[None,None])
             rows.extend(self.bindings(texts[0],'text'))
-        self.assertEqual(rows,["'登录后自动值守'","'完成后退出游戏'","'前台守护'"])
+        self.assertEqual(rows,["'登录后自动值守'","'完成后退出游戏'","'前台守护'","'自动收集补给箱'"])
 
     def test_quantity_control_uses_a_single_contiguous_armory_row(self):
         field, = (f for f in self.panel.findall(".//block[@className='text_input_stepper']")

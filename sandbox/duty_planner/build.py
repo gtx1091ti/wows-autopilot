@@ -69,7 +69,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--snapshot', type=Path, help='Optional recorded local port-observation.json')
     parser.add_argument('--pool', default='extended', choices=['extended','port','pair','empty'])
-    parser.add_argument('--view', default='edit', choices=['edit','summary','start','review'])
+    parser.add_argument('--view', default='edit', choices=['edit','summary','start','review','settings'])
     parser.add_argument('--out', type=Path, default=ROOT/'output'/'duty-planner'/'index.html')
     args = parser.parse_args()
     print(build(args.out, args.snapshot, args.pool, args.view))

@@ -55,7 +55,7 @@ class PlannerTests(unittest.TestCase):
 
     def load(self,profile='extended',view='edit'):
         self.p.goto(self.html.as_uri()+'?pool='+profile+'&view='+view)
-        expect(self.el('h1')).to_have_text('值守计划')
+        expect(self.el('h1')).to_have_text('自动任务')
 
     def click(self,name):
         self.el(f'button[data-action="{name}"]:visible').first.click()
@@ -240,13 +240,52 @@ class PlannerTests(unittest.TestCase):
         self.assertGreater(self.row(ASYM).locator('.slot').count(),5)
         self.assertEqual(self.lineup()[0][-1],['demo-richelieu',1])
 
+    def test_direct_settings_demo_honours_saved_selection(self):
+        self.load('pair','settings')
+        expect(self.el('.box-choice[aria-pressed=true]')).to_have_attribute('data-type','2')
+        self.el('.box-choice').nth(2).click()
+        self.click('save')
+        self.load('pair','settings')
+        expect(self.el('.box-choice[aria-pressed=true]')).to_have_attribute('data-type','3')
+
+    def test_full_width_settings_and_box_picker(self):
+        self.load('pair','start')
+        self.click('settings')
+        expect(self.el('.box-types')).to_be_hidden()
+        collect=self.el('[data-pref="collect"]')
+        self.el('.settings-row').nth(3).click()
+        expect(self.el('.box-types')).to_be_visible()
+        for w,h in [(1920,1080),(1600,900),(1024,768),(880,640),(640,480),(390,844)]:
+            self.p.set_viewport_size(dict(width=w,height=h))
+            self.assertTrue(self.el('.basic-panel').evaluate("""panel=>{
+                const width=panel.clientWidth;
+                return [...panel.querySelectorAll('.settings-row')].every(row=>row.offsetWidth===width)
+                    && [...panel.querySelectorAll('.box-choice')].every(el=>el.scrollWidth<=el.clientWidth+1 &&
+                        el.querySelector('span').getBoundingClientRect().right<=el.querySelector('i').getBoundingClientRect().left+1);
+            }"""),(w,h))
+        for n in (1,4,3,2):
+            self.el('.box-choice').nth(n-1).click()
+            expect(collect).to_be_checked()
+            expect(self.el('.box-choice[aria-pressed=true]')).to_have_attribute('data-type',str(n))
+        self.el('.settings-row').nth(3).click()
+        expect(self.el('.box-types')).to_be_hidden()
+        self.el('.settings-row').nth(3).click()
+        expect(self.el('.box-choice[aria-pressed=true]')).to_have_attribute('data-type','2')
+
     def test_prefs_preview_and_file_roundtrip(self):
         self.load()
         self.click('settings')
         self.el('.settings-row').nth(1).click()
+        boxes=self.el('[data-action="box-type"]')
+        self.assertEqual(boxes.count(),4)
+        expect(boxes.nth(1)).to_be_disabled()
+        self.el('.settings-row').nth(3).click()
+        boxes.nth(1).click()
+        expect(boxes.nth(1)).to_have_attribute('aria-pressed','true')
         self.click('daily')
         self.click('review')
         expect(self.el('.finish')).to_contain_text('退出游戏')
+        expect(self.el('.finish')).to_contain_text('更多信号旗')
         with self.p.expect_download() as transfer:
             self.click('export')
         raw=transfer.value.path().read_bytes()

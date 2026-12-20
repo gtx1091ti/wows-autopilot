@@ -483,6 +483,34 @@ button:focus-visible{outline-offset:-2px}
 .mode-clear:hover{background:#367f85;border-color:#8df2dfc7}
 .mode-clear:active{background:#1b5057}
 .basic-panel{background:#0c2439cd}
+.basic-panel .settings-row{transition:background-color .11s}
+.basic-panel .settings-row:hover{background-color:#1ca8a220}
+.basic-panel .box-types:not([hidden]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#03111e5c}
+.box-choice{display:flex;align-items:center;gap:12px;position:relative;height:72px;padding:0 20px;color:#bfd2dd;
+ text-align:left;font-size:17px;font-weight:600;white-space:nowrap;transition:background-color .15s,color .15s}
+.box-choice+.box-choice:before{content:"";position:absolute;left:0;inset-block:14px;width:1px;background:var(--line)}
+.box-choice:hover{background-color:#4ab7cc39;color:white}
+.box-choice[aria-pressed=true]{color:white;background:linear-gradient(#165057b5,#166264c9);box-shadow:inset 0 -2px var(--aqua)}
+.box-choice[aria-pressed=true]:hover{background-color:#58bcc159}
+.box-choice i{flex:none;display:grid;place-items:center;width:16px;height:16px;border:1px solid #88b5c5a6;border-radius:50%;background:#02101bd6;margin-left:auto}
+.box-choice[aria-pressed=true] i:after{content:"";background:var(--aqua);width:8px;height:8px;border-radius:50%;box-shadow:0 0 6px #59e5d489}
+.box-choice:active{filter:brightness(.8)}
+@media(max-width:1050px){
+ .box-choice{padding-inline:14px;font-size:15px;gap:8px}
+ .box-choice .ico{width:26px;height:26px}
+}
+@media(max-width:850px){
+ .basic-panel .box-types:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .box-choice{height:56px}
+ .box-choice:nth-child(n+3){border-top:1px solid var(--line)}
+ .box-choice:nth-child(3):before{display:none}
+}
+@media(max-width:460px){
+ .box-choice{gap:6px;padding-inline:8px;font-size:13px}
+ .box-choice .ico{width:21px;height:21px}
+ .box-choice i{width:13px;height:13px}
+}
+@media(max-width:350px){.basic-panel .box-types:not([hidden]){grid-template-columns:minmax(0,1fr)}}
 .basic-panel .settings-row{padding:18px 24px;min-height:76px}
 .basic-panel .settings-row:last-child{border-bottom:none}
 .basic-panel input[type=checkbox]+i{transition:background-color .15s}

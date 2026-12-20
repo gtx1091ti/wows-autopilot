@@ -71,6 +71,20 @@ class AutoTask(object):
         self.external = False
         self.ship_choice = 0
         self.daily_plan = []
+        self.collect_containers = False
+        self.container_type = 3
+        self.barge_visit = None
+        self.daily_check_at = 0.
+        self.barge_sent = None
+        self.barge_started = 0
+        self.daily_bridge = False
+        support = self.root + '/container-support.json'
+        try:
+            if utils.isFile(support):
+                record = self.read_local(support)
+                self.daily_bridge = record.get('schema') == 1 and record.get('available') is True
+        except Exception:
+            pass
         self.prefs_ready = False
         self.selection_clear = False
         self.selection_entity = None
@@ -137,6 +151,10 @@ class AutoTask(object):
         settings = {'schema':1,'count':1,'guard':True,'login_start':False,'exit_when_done':False}
         if utils.isFile(path):
             settings = self.read_local(path)
+        kind = settings.get('container_type')
+        valid = type(kind) is int and 1 <= kind <= 4
+        self.collect_containers = valid and settings.get('collect_containers') is True
+        self.container_type = kind if valid else 3
         count = settings.get('count')
         if (settings.get('schema') != 1 or type(count) is not int or not 0 <= count <= 999
                 or any(type(settings.get(k)) is not bool for k in ('login_start','exit_when_done','guard'))):
@@ -281,9 +299,10 @@ class AutoTask(object):
         self.binding_prefs()
         previous_choice = self.ship_choice
         previous_plan = self.daily_plan
+        previous_boxes = (self.collect_containers, self.container_type)
         if self.external:
             prefs = self.external_prefs()
-            if prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan:
+            if prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan or previous_boxes != (self.collect_containers, self.container_type):
                 self.prefs = prefs
                 self.seq += 1
                 self.write()
@@ -306,11 +325,15 @@ class AutoTask(object):
         if changed and opened:
             self.panel_seq += 1
             self.start_receipt('panel_requested')
+        kind = section.get('gtxap_plan_box')
+        valid = type(kind) in (int, float) and kind in (1, 2, 3, 4)
+        self.collect_containers = valid and section.get('gtxap_plan_collect') == 1
+        self.container_type = int(kind) if valid else 3
         self.ship_choice = number('gtxap_ship',0)
         prefs = (section.get('gtxap_login') == 1, section.get('gtxap_exit') == 1, section.get('gtxap_guard') != 0,
                  max(1, min(999, number('gtxap_count', 1))), number('gtxap_run', 0), number('gtxap_halt', 0))
         self.daily_plan = daily_schedule(section, self.ship_choice, prefs[3])
-        if changed or prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan:
+        if changed or prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan or previous_boxes != (self.collect_containers, self.container_type):
             self.prefs = prefs
             self.seq += 1
             self.write()
@@ -342,6 +365,20 @@ class AutoTask(object):
         if self.in_battle or now < self.next_request or not hasattr(self.cc,'mods_DataComponent'):
             return
         self.next_request = now + .15
+        # A fresh daily command can only be issued after the *final*
+        # return. Never multiplex it with a ship or battle mode action.
+        daily = None
+        if self.collect_containers and self.daily_bridge and now >= self.daily_check_at:
+            daily = self.daily_command()
+            self.daily_check_at = now + (.15 if daily else .45)
+        elif self.barge_sent is not None and self.collect_containers and now < self.daily_check_at:
+            return
+        if daily is not None:
+            if daily != self.barge_sent:
+                self.post_selection(daily)
+                self.barge_sent = daily
+            return
+        self.barge_sent = None
         path = self.root + '/port-request.json'
         op = None
         if utils.isFile(path):
@@ -354,13 +391,97 @@ class AutoTask(object):
                 op = self.allowed_selection(req)
         if op is None and self.selection_clear:
             return
-        data = op or {'shipId': 0, 'modeId': 0}
+        self.post_selection(op or {'shipId': 0, 'modeId': 0})
+        self.selection_clear = not op
+
+    def post_selection(self, data):
+        self.selection_clear = False
+        data.setdefault('openDaily', 0)
         if self.selection_entity is None or not ui.hasComponent(self.selection_entity, self.cc.mods_DataComponent):
             self.selection_entity = ui.createUiElement()
             ui.addDataComponentWithId(self.selection_entity, 'autotask.selection', data)
         else:
             ui.updateUiElementData(self.selection_entity, data)
-        self.selection_clear = not op
+
+    def daily_command(self):
+        daemon = self.read_daemon()
+        if (not daemon or daemon.get('session') != self.session or daemon.get('running') is not True
+                or self.in_battle or self.panel_requested or not self.prefs_ready or not self.prefs):
+            return
+        command = daemon.get('daily_collection')
+        if not isinstance(command, dict):
+            return
+        now = epoch()
+        visit, op = command.get('visit'), command.get('op')
+        serial, kind = command.get('serial'), command.get('kind')
+        expected, target = command.get('expected'), command.get('target')
+        issued, reset = command.get('issued'), command.get('reset')
+        if (not 0 <= now-daemon['at'] <= 1.6 or not visit or len(visit) != 24
+                or type(serial) is not int or serial != self.battle_seq
+                or command.get('run') != self.prefs[4] or command.get('halt') != self.prefs[5]
+                or command.get('mode') != ('external' if self.external else 'internal')
+                or op not in ('enter','claim','back') or type(kind) is not int or kind != self.container_type
+                or type(expected) is not int or type(target) is not int or not 1 <= target <= 3
+                or not 0 <= expected <= target
+                or (op == 'back') != (expected == target)
+                or type(issued) not in (int,float) or not 0 <= now-issued <= 40
+                or type(reset) not in (int,float) or not now < reset):
+            return
+        cc = self.cc
+        def one(name):
+            rows = dataHub.getEntityCollections(name)
+            if rows is not None and len(rows) == 1:
+                return rows[0][getattr(cc, name)]
+        login = one('loginProgress')
+        windows = one('windowManager').windowQueue
+        if (login.isConnected is not True or login.doneLoading is not True
+                or not len(windows) or windows[len(windows)-1] != 'ChatNotificationsPanel'
+                or one('gamefaceGlobalState').gamefaceHasControl is not False
+                or len(dataHub.getEntityCollections('webBrowserGlobalState')) != 0
+                or len(dataHub.getEntityCollections('division')) != 0):
+            return
+        surveys = dataHub.getEntityCollections('surveyData')
+        if len(surveys) and not (command.get('closed_survey') is True and len(surveys) == 1
+                and surveys[0][cc.surveyData].type == 'radio' and surveys[0][cc.surveyData].answered is False):
+            return
+        routes = {}
+        for e in dataHub.getEntityCollections('route'):
+            route = e[cc.route]
+            if route.name in ('barge', 'port', 'main', 'balancer', 'research', 'ship_preview',
+                              'default_ship_preview', 'collection_preview', 'custom_ship_preview',
+                              'management', 'exterior', 'profile', 'battle_type_chooser_show',
+                              'battle_type_chooser_hide'):
+                if route.name in routes:
+                    return
+                routes[route.name] = route.isActive
+        if any(routes.get(k) is not False for k in ('balancer','research','ship_preview',
+                'default_ship_preview','collection_preview','custom_ship_preview','management',
+                'exterior','profile','battle_type_chooser_show')):
+            return
+        on_barge = routes.get('barge') is True and routes.get('port') is False and routes.get('main') is False
+        docked = (routes.get('port') is True and routes.get('main') is True
+                  and routes.get('barge') is False and routes.get('battle_type_chooser_hide') is True)
+        boxes = dataHub.getEntityCollections('lootboxConfigComponent')
+        if len(boxes) != 1:
+            return
+        cfg = boxes[0][cc.lootboxConfigComponent]
+        storage = boxes[0][cc.lootboxStorageComponent]
+        if (storage.dropAt != reset or storage.boughtToday != expected or cfg.maxBought != 3
+                or len(cfg.prices) != 3 or storage.lootExp < cfg.prices[target-1]):
+            return
+        key = (visit, serial, reset, kind, target)
+        if op == 'enter' and docked:
+            if self.barge_visit == key or issued <= self.barge_started:
+                return
+            self.barge_visit, self.barge_started = key, issued
+            return {'shipId': 0, 'modeId': 0, 'openDaily': 1}
+        if not on_barge or self.barge_visit != key:
+            return
+        # Expiry is in seconds, just like the original client dropAt.
+        return {'shipId': 0, 'modeId': 0, 'openDaily': 0,
+                'dailyOp': op, 'dailyVisit': visit, 'dailyIssued': float(issued),
+                'dailyUntil': float(daemon['at'])+1.6, 'dailyExpected': expected,
+                'dailyTarget': target, 'dailyKind': kind, 'dailyReset': reset}
 
     def allowed_selection(self, req):
         cc = self.cc
@@ -540,6 +661,8 @@ class AutoTask(object):
                  'control_mode': 'external' if self.external else 'internal',
                  'prefs_ready': self.prefs_ready, 'ship_choice': self.ship_choice, 'native_selection': 1,
                  'panel_seq': self.panel_seq, 'panel_open': self.panel_requested,
+                 'collect_containers': self.collect_containers, 'container_type': self.container_type,
+                 'daily_bridge': int(self.daily_bridge),
                 'daemon_read_error': self.daemon_read_error, 'daily_plan': self.daily_plan,
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
                  'in_battle': self.in_battle, 'battle_seq': self.battle_seq,

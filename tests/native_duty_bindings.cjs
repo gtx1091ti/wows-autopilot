@@ -16,7 +16,7 @@ for (const [verb,src] of binding) {
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
 function modal(prefs={}, owned=[true,true]){
-  const scope={stageWidth:1920,stageHeight:1080,apHas1:owned[0],apHas2:owned[1],apHas4:!!owned[2],apHas5:!!owned[3],apHas6:!!owned[4],apHas7:!!owned[5],apSection:prefs,apRunning:false};
+  const scope={stageWidth:1920,stageHeight:1080,apHas1:owned[0],apHas2:owned[1],apHas4:!!owned[2],apHas5:!!owned[3],apHas6:!!owned[4],apHas7:!!owned[5],apSection:prefs,apRunning:false,apOnline:true};
   const refresh=()=>{ for (const [key,watch] of watches) scope[key]=watch(scope); };
   for(const f of fields) Object.assign(scope,f(scope));
   refresh();
@@ -25,6 +25,7 @@ function modal(prefs={}, owned=[true,true]){
       for(const rule of writes)if(event===rule.event&&rule.op(scope)==='setUserPref'){
         const p=rule.write(scope);prefs[p.subName]=p.value;
       }
+      if(event==='apStart')continue; // Only preference writes precede the modal close dispatch.
       assert.ok(typeof event!=='string'||handlers.has(event),event);
       Object.assign(scope,typeof event==='string'?handlers.get(event)(scope):event);
       refresh();
@@ -132,6 +133,30 @@ for (const ship of [0,1,2,3,4,5,6]){
 }
 assert.equal(modal({gtxap_count:0}).scope.apDCount,1);
 assert.equal(modal().scope.apCanStart,false);
+// A change to the box type remains a draft until an explicit Save/Start.
+for (const n of [1,2,3,4]) {
+  const config={gtxap_count:1,gtxap_ship:1};
+  const u=modal(config,[true,true,true,true,true,true]);
+  assert.equal(u.scope.apDCollect,false);
+  assert.equal(u.scope.apDBox,3);
+  u.act('apOptionsPage','apBox1');
+  assert.equal(u.scope.apDBox,3);
+  u.act('apTglCollect','apBox'+n);
+  assert.equal(u.scope.apDCollect,true);
+  u.act('apPlanPage','apBox'+(n%4+1));
+  assert.equal(u.scope.apDBox,n);
+  u.act('apOptionsPage');
+  assert.equal(config.gtxap_plan_box,undefined);
+  u.act('apSave');
+  assert.equal(config.gtxap_plan_box,n);
+  assert.equal(config.gtxap_plan_collect,1);
+  const reopened=modal(config,[true,true,true,true,true,true]);
+  assert.equal(reopened.scope.apDCollect,true);
+  assert.equal(reopened.scope.apDBox,n);
+  reopened.act('apOptionsPage','apTglCollect','apStart');
+  assert.equal(config.gtxap_plan_box,n);
+  assert.equal(config.gtxap_plan_collect,0);
+}
 const three={gtxap_plan_c11:1008,gtxap_plan_c12:2005,gtxap_plan_c13:3002};
 let gap=modal(three,[false,true]).scope;
 assert.deepEqual([gap.pvLive11,gap.pvLive12,gap.pvLive13,gap.pvTotal],[0,1005,2002,7]);

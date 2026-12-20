@@ -79,8 +79,12 @@ class ContinuationTests(unittest.TestCase):
             d.child=Mock(pid=233)
             d.child_kind='next_battle'
             d.task=dict(completed=0,count=2,guard=True)
-            d.last_card=d.card_status({'in_battle':True})
-            d.card_written=55
+            # Seed the actual composite card identity. The three failures
+            # below exercise STATUS replacement, not a CARD write.
+            d.publish(dict(in_battle=True,seq=16),(22,42))
+            self.assertEqual(write.call_args.args[0],daemon.STATUS)
+            write.reset_mock()
+            d.last_status=None
             write.side_effect=[PermissionError(5,'busy'), PermissionError(5,'busy'),None]
             for n in (17,18):
                 d.publish(dict(in_battle=True,seq=n),(22,42))

@@ -49,6 +49,8 @@ def install_mod_files(base, *, backup_existing=True, control_mode=None):
     files.update(settings_files(base))
     from wows_autopilot.native_carousel import selection_files
     files.update(selection_files(base,mode))
+    from wows_autopilot.container_page import page_files
+    files.update(page_files(base, src/'AutoTask/daily_containers.js'))
     observer=src/'PortObserver/Main.py'
     if observer.is_file():
         files['PnFMods/PortObserver/Main.py']=observer.read_bytes()

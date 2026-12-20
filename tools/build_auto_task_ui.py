@@ -1,7 +1,7 @@
 """Generate the port "自动任务" button and its native-style settings window.
 
 The vanilla PortSwitcher is preserved. A single native modal hosts the plan,
-the three basic settings, and one command bar. Old single-ship tasks are
+the basic settings, and one command bar. Old single-ship tasks are
 imported as one asymmetric card.
 Never modifies the client.
 """
@@ -34,6 +34,9 @@ SELECTION = '''<bind name="primaryEntityDH" value="'apSelectionSource'; CC.mods_
 	<bind name="watchDH" value="'apSelection'; ['apSelectionSource.mods_DataComponent.evDataChanged']; apSelectionSource &amp;&amp; apSelectionSource.mods_DataComponent ? apSelectionSource.mods_DataComponent.data : null"/>
 	<bind name="watch" value="'apShipId'; apSelection ? apSelection.shipId : 0"/>
 	<bind name="watch" value="'apModeId'; apSelection ? apSelection.modeId : 0"/>
+	<bind name="watch" value="'apBarge'; apSelection ? apSelection.openDaily : 0"/>
+	<bind name="changeDispatch" value="apBarge; 'apBargeReady'"/>
+	<bind name="action" value="'apBargeReady'; apBarge == 1 ? 'navigateTo' : null; {route: SC.Ui_windows.ROUTE.BARGE}"/>
 	<bind name="changeDispatch" value="apShipId; 'apSelectReady'"/>
 	<bind name="action" value="'apSelectReady'; apShipId &gt; 0 ? 'selectShip' : null; {shipId: apShipId}"/>
 	<bind name="changeDispatch" value="apModeId; 'apModeReady'"/>
@@ -108,13 +111,17 @@ def field_caption(label, hint, width):
 """
 
 
-def check_row(var, event, label, hint, width=300, margin=12):
+def check_row(var, event, label, hint, width):
+    # Inset only the caption and checkbox. The highlight and the click
+    # surface have to meet both ends of the full-width dividers.
+    inset = 22
+    inner = width - 2*inset
     return '<block>\n' + f"""
-        <style><width value="{width}px"/><height value="64px"/><marginRight value="{margin}px"/>
+        <style><width value="{width}px"/><height value="64px"/>
             <align value="middle"/></style>
         <block>
-            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
-            {field_caption(label,hint,width-32)}
+            <style><width value="{inner}px"/><flow value="horizontal"/><align value="middle"/><marginLeft value="{inset}px"/></style>
+            {field_caption(label,hint,inner-20)}
             <block>
                 <style><width value="20px"/><height value="20px"/><hitTest value="false"/></style>
                 <bind name="instance" value="'CheckBox'; {{_isChecked: {var}}}"/>
@@ -377,7 +384,10 @@ def main():
     parser.add_argument('--game', type=Path, default=Path('D:/Games/World_of_Warships'))
     args = parser.parse_args()
     from client_resources import Resources
-    markup = Resources(args.game, args.build, 'gui').read('gui/unbound/markup.xml').decode('utf-8')
+    from tools.auto_task_plan_ui import verify_box_art
+    resources = Resources(args.game, args.build, 'gui')
+    verify_box_art(resources)
+    markup = resources.read('gui/unbound/markup.xml').decode('utf-8')
     data = build(markup).encode('utf-8')  # LF line endings, like the vanilla-derived mod files
     import xml.dom.minidom
     xml.dom.minidom.parseString(data)

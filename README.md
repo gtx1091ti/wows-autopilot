@@ -4,7 +4,7 @@
 
 ## 安装与更新
 
-**[下载完整安装器](https://github.com/gtx1091ti/wows-autopilot/releases/download/v1.0.27/WoWS-Autopilot-Setup.exe)** · **[下载小型更新器](https://github.com/gtx1091ti/wows-autopilot/releases/download/v1.0.27/WoWS-Autopilot-Update.exe)**（1.0.27，增量更新使用 OneDrive）
+**[下载完整安装器](https://github.com/gtx1091ti/wows-autopilot/releases/latest/download/WoWS-Autopilot-Setup.exe)** · **[下载小型更新器](https://github.com/gtx1091ti/wows-autopilot/releases/latest/download/WoWS-Autopilot-Update.exe)**（最新正式版，增量更新使用 OneDrive）
 
 - **首次安装**　退出游戏，运行安装器，选择包含 `bin` 的游戏根目录，点击「一键安装」。安装后值守服务和沙盘会自动启动。
 - **更新**　停止值守并退出游戏，运行游戏目录下的 `WoWSAutopilot\Update.cmd` 或小型更新器，点击「检查更新」。优先增量更新，本地文件无法复用时会下载完整包。
@@ -15,6 +15,8 @@
 | --- | --- |
 | 游戏内 | 在港口点击「自动任务」→「每日计划」，选择模式、舰船和局数，点「确定」后点「开始」。 |
 | 游戏外 | 先进入港口，再打开安装器或更新器的「任务控制」，添加船卡、设置顺序和局数，点「开始任务」。 |
+
+两个入口的「基本设置」都可开启「自动收集补给箱」，默认关闭。选定更多经济奖励、更多信号旗、更多煤炭或试试您的运气后，整份计划正常结束并回到港口时，系统会逐个领取已解锁的每日经验箱，不开箱。实际入库的箱型以游戏发放为准。若同时开启「完成后退出游戏」，将先领取并确认回港。中途换船、换模式或手动停止不会领取。若其他模组已改动补给箱页面，会保留该模组并提示无法自动领取。
 
 后台服务异常退出后会自动重连，沙盘单独重试。重连不会重复执行同一次登录任务。若计划中断，请核对已完成局数和当前战斗，按剩余局数重新设置并开始。
 

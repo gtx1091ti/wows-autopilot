@@ -69,6 +69,9 @@
 	<bind name="watchDH" value="'apSelection'; ['apSelectionSource.mods_DataComponent.evDataChanged']; apSelectionSource &amp;&amp; apSelectionSource.mods_DataComponent ? apSelectionSource.mods_DataComponent.data : null"/>
 	<bind name="watch" value="'apShipId'; apSelection ? apSelection.shipId : 0"/>
 	<bind name="watch" value="'apModeId'; apSelection ? apSelection.modeId : 0"/>
+	<bind name="watch" value="'apBarge'; apSelection ? apSelection.openDaily : 0"/>
+	<bind name="changeDispatch" value="apBarge; 'apBargeReady'"/>
+	<bind name="action" value="'apBargeReady'; apBarge == 1 ? 'navigateTo' : null; {route: SC.Ui_windows.ROUTE.BARGE}"/>
 	<bind name="changeDispatch" value="apShipId; 'apSelectReady'"/>
 	<bind name="action" value="'apSelectReady'; apShipId &gt; 0 ? 'selectShip' : null; {shipId: apShipId}"/>
 	<bind name="changeDispatch" value="apModeId; 'apModeReady'"/>
@@ -183,7 +186,7 @@
     <bind name="watchDH" value="'apHas7'; ['apOwn7.ownShip.evUpdateLock']; apOwn7 != null &amp;&amp; apOwn7.ownShip != null &amp;&amp; apOwn7.ownShip.isLocked == false"/>
 
     <bind name="watch" value="'apHasFleet'; apHas1 || apHas2 || apHas4 || apHas5 || apHas6 || apHas7"/>
-<bind name="var" value="{apPlan: true, apClosingNow: false, pvEdit: 0, pvFocus: 0, pvDrag: 0, pvInput: 1, pvEditing: false, pvFirst: (apSection &amp;&amp; apSection.gtxap_plan_first != null ? apSection.gtxap_plan_first : 0) == 2 ? 2 : 1, pvWasFirst: 1, pvJustSaved: false, pvRemoved1: false, pvBinFirst1: 1, pvScroll1: 0, pvRemoved2: false, pvBinFirst2: 1, pvScroll2: 0, pvCode11: (apSection &amp;&amp; apSection.gtxap_plan_c11 != null ? apSection.gtxap_plan_c11 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 1 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas11: 0, pvBin11: 0, pvCode12: (apSection &amp;&amp; apSection.gtxap_plan_c12 != null ? apSection.gtxap_plan_c12 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 2 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas12: 0, pvBin12: 0, pvCode14: (apSection &amp;&amp; apSection.gtxap_plan_c14 != null ? apSection.gtxap_plan_c14 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 3 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas14: 0, pvBin14: 0, pvCode15: (apSection &amp;&amp; apSection.gtxap_plan_c15 != null ? apSection.gtxap_plan_c15 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 4 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas15: 0, pvBin15: 0, pvCode16: (apSection &amp;&amp; apSection.gtxap_plan_c16 != null ? apSection.gtxap_plan_c16 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 5 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas16: 0, pvBin16: 0, pvCode17: (apSection &amp;&amp; apSection.gtxap_plan_c17 != null ? apSection.gtxap_plan_c17 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 6 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas17: 0, pvBin17: 0, pvCode13: (apSection &amp;&amp; apSection.gtxap_plan_c13 != null ? apSection.gtxap_plan_c13 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 0 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas13: 0, pvBin13: 0, pvCode21: (apSection &amp;&amp; apSection.gtxap_plan_c21 != null ? apSection.gtxap_plan_c21 : 0), pvWas21: 0, pvBin21: 0, pvCode22: (apSection &amp;&amp; apSection.gtxap_plan_c22 != null ? apSection.gtxap_plan_c22 : 0), pvWas22: 0, pvBin22: 0, pvCode24: (apSection &amp;&amp; apSection.gtxap_plan_c24 != null ? apSection.gtxap_plan_c24 : 0), pvWas24: 0, pvBin24: 0, pvCode25: (apSection &amp;&amp; apSection.gtxap_plan_c25 != null ? apSection.gtxap_plan_c25 : 0), pvWas25: 0, pvBin25: 0, pvCode26: (apSection &amp;&amp; apSection.gtxap_plan_c26 != null ? apSection.gtxap_plan_c26 : 0), pvWas26: 0, pvBin26: 0, pvCode27: (apSection &amp;&amp; apSection.gtxap_plan_c27 != null ? apSection.gtxap_plan_c27 : 0), pvWas27: 0, pvBin27: 0, pvCode23: (apSection &amp;&amp; apSection.gtxap_plan_c23 != null ? apSection.gtxap_plan_c23 : 0), pvWas23: 0, pvBin23: 0, apDLogin: (apSection &amp;&amp; apSection.gtxap_plan_login != null ? apSection.gtxap_plan_login : apSection &amp;&amp; apSection.gtxap_login != null ? apSection.gtxap_login : 0) == 1, apDExit: (apSection &amp;&amp; apSection.gtxap_plan_exit != null ? apSection.gtxap_plan_exit : apSection &amp;&amp; apSection.gtxap_exit != null ? apSection.gtxap_exit : 0) == 1, apDGuard: (apSection &amp;&amp; apSection.gtxap_plan_guard != null ? apSection.gtxap_plan_guard : apSection &amp;&amp; apSection.gtxap_guard != null ? apSection.gtxap_guard : 1) == 1}"/>
+<bind name="var" value="{apPlan: true, apClosingNow: false, pvEdit: 0, pvFocus: 0, pvDrag: 0, pvInput: 1, pvEditing: false, pvFirst: (apSection &amp;&amp; apSection.gtxap_plan_first != null ? apSection.gtxap_plan_first : 0) == 2 ? 2 : 1, pvWasFirst: 1, pvJustSaved: false, pvRemoved1: false, pvBinFirst1: 1, pvScroll1: 0, pvRemoved2: false, pvBinFirst2: 1, pvScroll2: 0, pvCode11: (apSection &amp;&amp; apSection.gtxap_plan_c11 != null ? apSection.gtxap_plan_c11 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 1 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas11: 0, pvBin11: 0, pvCode12: (apSection &amp;&amp; apSection.gtxap_plan_c12 != null ? apSection.gtxap_plan_c12 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 2 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas12: 0, pvBin12: 0, pvCode14: (apSection &amp;&amp; apSection.gtxap_plan_c14 != null ? apSection.gtxap_plan_c14 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 3 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas14: 0, pvBin14: 0, pvCode15: (apSection &amp;&amp; apSection.gtxap_plan_c15 != null ? apSection.gtxap_plan_c15 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 4 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas15: 0, pvBin15: 0, pvCode16: (apSection &amp;&amp; apSection.gtxap_plan_c16 != null ? apSection.gtxap_plan_c16 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 5 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas16: 0, pvBin16: 0, pvCode17: (apSection &amp;&amp; apSection.gtxap_plan_c17 != null ? apSection.gtxap_plan_c17 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 6 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas17: 0, pvBin17: 0, pvCode13: (apSection &amp;&amp; apSection.gtxap_plan_c13 != null ? apSection.gtxap_plan_c13 : apSection &amp;&amp; apSection.gtxap_plan_first == null &amp;&amp; apSection.gtxap_count != null &amp;&amp; (apSection.gtxap_ship != null ? apSection.gtxap_ship : 0) == 0 ? 1000 + (apSection.gtxap_count &gt; 0 &amp;&amp; apSection.gtxap_count &lt;= 999 ? Number(apSection.gtxap_count) : 1) : 0), pvWas13: 0, pvBin13: 0, pvCode21: (apSection &amp;&amp; apSection.gtxap_plan_c21 != null ? apSection.gtxap_plan_c21 : 0), pvWas21: 0, pvBin21: 0, pvCode22: (apSection &amp;&amp; apSection.gtxap_plan_c22 != null ? apSection.gtxap_plan_c22 : 0), pvWas22: 0, pvBin22: 0, pvCode24: (apSection &amp;&amp; apSection.gtxap_plan_c24 != null ? apSection.gtxap_plan_c24 : 0), pvWas24: 0, pvBin24: 0, pvCode25: (apSection &amp;&amp; apSection.gtxap_plan_c25 != null ? apSection.gtxap_plan_c25 : 0), pvWas25: 0, pvBin25: 0, pvCode26: (apSection &amp;&amp; apSection.gtxap_plan_c26 != null ? apSection.gtxap_plan_c26 : 0), pvWas26: 0, pvBin26: 0, pvCode27: (apSection &amp;&amp; apSection.gtxap_plan_c27 != null ? apSection.gtxap_plan_c27 : 0), pvWas27: 0, pvBin27: 0, pvCode23: (apSection &amp;&amp; apSection.gtxap_plan_c23 != null ? apSection.gtxap_plan_c23 : 0), pvWas23: 0, pvBin23: 0, apDLogin: (apSection &amp;&amp; apSection.gtxap_plan_login != null ? apSection.gtxap_plan_login : apSection &amp;&amp; apSection.gtxap_login != null ? apSection.gtxap_login : 0) == 1, apDExit: (apSection &amp;&amp; apSection.gtxap_plan_exit != null ? apSection.gtxap_plan_exit : apSection &amp;&amp; apSection.gtxap_exit != null ? apSection.gtxap_exit : 0) == 1, apDGuard: (apSection &amp;&amp; apSection.gtxap_plan_guard != null ? apSection.gtxap_plan_guard : apSection &amp;&amp; apSection.gtxap_guard != null ? apSection.gtxap_guard : 1) == 1, apDCollect: (apSection &amp;&amp; apSection.gtxap_plan_collect != null ? apSection.gtxap_plan_collect : apSection &amp;&amp; apSection.gtxap_collect != null ? apSection.gtxap_collect : 0) == 1, apDBox: ((apSection &amp;&amp; apSection.gtxap_plan_box != null ? apSection.gtxap_plan_box : 3) == 1 ? 1 : (apSection &amp;&amp; apSection.gtxap_plan_box != null ? apSection.gtxap_plan_box : 3) == 2 ? 2 : (apSection &amp;&amp; apSection.gtxap_plan_box != null ? apSection.gtxap_plan_box : 3) == 3 ? 3 : (apSection &amp;&amp; apSection.gtxap_plan_box != null ? apSection.gtxap_plan_box : 3) == 4 ? 4 : 3)}"/>
 <bind name="watch" value="&#x27;pvInputValid&#x27;; Number(pvInput) &gt;= 1 &amp;&amp; Number(pvInput) &lt;= 999 &amp;&amp; Number(pvInput) % 1 == 0"/>
 <bind name="watch" value="&#x27;pvCount&#x27;; pvInputValid ? Number(pvInput) : 1"/>
 <bind name="watch" value="&#x27;pvHas1&#x27;; apHas1"/>
@@ -326,6 +329,11 @@
 <bind name="catch" value="&#x27;apTglLogin&#x27;; {apDLogin: !apDLogin, pvJustSaved: false}"/>
 <bind name="catch" value="&#x27;apTglExit&#x27;; {apDExit: !apDExit, pvJustSaved: false}"/>
 <bind name="catch" value="&#x27;apTglGuard&#x27;; {apDGuard: !apDGuard, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;apTglCollect&#x27;; {apDCollect: !apDCollect, pvJustSaved: false}"/>
+<bind name="catch" value="&#x27;apBox1&#x27;; {apDBox: !apPlan &amp;&amp; apDCollect ? 1 : apDBox, pvJustSaved: !apPlan &amp;&amp; apDCollect ? false : pvJustSaved}"/>
+<bind name="catch" value="&#x27;apBox2&#x27;; {apDBox: !apPlan &amp;&amp; apDCollect ? 2 : apDBox, pvJustSaved: !apPlan &amp;&amp; apDCollect ? false : pvJustSaved}"/>
+<bind name="catch" value="&#x27;apBox3&#x27;; {apDBox: !apPlan &amp;&amp; apDCollect ? 3 : apDBox, pvJustSaved: !apPlan &amp;&amp; apDCollect ? false : pvJustSaved}"/>
+<bind name="catch" value="&#x27;apBox4&#x27;; {apDBox: !apPlan &amp;&amp; apDCollect ? 4 : apDBox, pvJustSaved: !apPlan &amp;&amp; apDCollect ? false : pvJustSaved}"/>
 <bind name="catch" value="&#x27;pvDecrease&#x27;; {pvEditing: false, pvInput: pvCount &gt; 1 ? pvCount - 1 : 1}"/>
 <bind name="catch" value="&#x27;pvIncrease&#x27;; {pvEditing: false, pvInput: pvCount &lt; 999 ? pvCount + 1 : 999}"/>
 <bind name="catch" value="&#x27;pvApply&#x27;; {pvCode11: pvLive11, pvCode12: pvLive12, pvCode14: pvLive14, pvCode15: pvLive15, pvCode16: pvLive16, pvCode17: pvLive17, pvCode13: pvLive13, pvCode21: pvLive21, pvCode22: pvLive22, pvCode24: pvLive24, pvCode25: pvLive25, pvCode26: pvLive26, pvCode27: pvLive27, pvCode23: pvLive23, pvFocus: 0, pvEdit: 0, pvEditing: false, pvDrag: 0, pvJustSaved: false}"/>
@@ -455,9 +463,11 @@
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c26&#x27;, value: pvLive26}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c27&#x27;, value: pvLive27}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c23&#x27;, value: pvLive23}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_box&#x27;, value: apDBox}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_login&#x27;, value: apDLogin ? 1 : 0}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_exit&#x27;, value: apDExit ? 1 : 0}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_guard&#x27;, value: apDGuard ? 1 : 0}"/>
+<bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_collect&#x27;, value: apDCollect ? 1 : 0}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_login&#x27;, value: apCanStart &amp;&amp; apDLogin ? 1 : 0}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_exit&#x27;, value: apDExit ? 1 : 0}"/>
 <bind name="action" value="&#x27;apSave&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_guard&#x27;, value: apDGuard ? 1 : 0}"/>
@@ -478,9 +488,11 @@
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c26&#x27;, value: pvLive26}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c27&#x27;, value: pvLive27}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_c23&#x27;, value: pvLive23}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_box&#x27;, value: apDBox}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_login&#x27;, value: apDLogin ? 1 : 0}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_exit&#x27;, value: apDExit ? 1 : 0}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_guard&#x27;, value: apDGuard ? 1 : 0}"/>
+<bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_plan_collect&#x27;, value: apDCollect ? 1 : 0}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_login&#x27;, value: apCanStart &amp;&amp; apDLogin ? 1 : 0}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_exit&#x27;, value: apDExit ? 1 : 0}"/>
 <bind name="action" value="&#x27;apStart&#x27;; &#x27;setUserPref&#x27;; {name: &#x27;chatBoxWidth&#x27;, subName: &#x27;gtxap_guard&#x27;, value: apDGuard ? 1 : 0}"/>
@@ -534,20 +546,20 @@
 <bind name="appear" value="&#x27;lagAfterAddedToStage&#x27;; 0.19; 0.135; {alpha: 0, top: 9}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
 <bind name="appear" value="&#x27;startHide&#x27;; 0.14; 0.066; {alpha: 1, top: 0}; {alpha: 0, top: -6}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
 <block>
-<style><position value="absolute"/><top value="0px"/><width value="924px"/><height value="196px"/></style>
+<style><position value="absolute"/><top value="0px"/><width value="924px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; !apPlan"/>
 <bind name="transition" value="!apPlan; 0.15; {alpha: 0, left: 10}; {alpha: 1, left: 0}; {alpha: 0, left: 10}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.07"/>
 <block>
-<style><width value="924px"/><height value="196px"/><backgroundColor value="0xD30A2032"/></style>
+<style><width value="924px"/><backgroundColor value="0xD30A2032"/></style>
 <block>
-<style><width value="892px"/><marginLeft value="16px"/></style>
+<style><width value="924px"/></style>
 <bind name="transition" value="!apPlan; 0.16; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.050"/>
 <block>
 
-        <style><width value="892px"/><height value="64px"/><marginRight value="0px"/>
+        <style><width value="924px"/><height value="64px"/>
             <align value="middle"/></style>
         <block>
-            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
+            <style><width value="880px"/><flow value="horizontal"/><align value="middle"/><marginLeft value="22px"/></style>
             <block>
             <style><width value="860px"/><hitTest value="false"/></style>
             <block type="text">
@@ -583,14 +595,14 @@
 			</style>
 		</block>
 <block>
-<style><width value="892px"/><marginLeft value="16px"/></style>
+<style><width value="924px"/></style>
 <bind name="transition" value="!apPlan; 0.16; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.085"/>
 <block>
 
-        <style><width value="892px"/><height value="64px"/><marginRight value="0px"/>
+        <style><width value="924px"/><height value="64px"/>
             <align value="middle"/></style>
         <block>
-            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
+            <style><width value="880px"/><flow value="horizontal"/><align value="middle"/><marginLeft value="22px"/></style>
             <block>
             <style><width value="860px"/><hitTest value="false"/></style>
             <block type="text">
@@ -626,14 +638,14 @@
 			</style>
 		</block>
 <block>
-<style><width value="892px"/><marginLeft value="16px"/></style>
+<style><width value="924px"/></style>
 <bind name="transition" value="!apPlan; 0.16; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.120"/>
 <block>
 
-        <style><width value="892px"/><height value="64px"/><marginRight value="0px"/>
+        <style><width value="924px"/><height value="64px"/>
             <align value="middle"/></style>
         <block>
-            <style><width value="100%"/><flow value="horizontal"/><align value="middle"/><marginLeft value="6px"/></style>
+            <style><width value="880px"/><flow value="horizontal"/><align value="middle"/><marginLeft value="22px"/></style>
             <block>
             <style><width value="860px"/><hitTest value="false"/></style>
             <block type="text">
@@ -659,6 +671,81 @@
             <bind name="instance" value="'AutoTaskSettingHit'; {_toggle: 'apTglGuard'}"/>
         </block>
     </block>
+</block>
+		<block className="HorizontalDividerTwoPx">
+			<style>
+				<width value="100%"/>
+				<height value="2px"/>
+				<backgroundSize value="fill"/>
+				<backgroundImage value="url:../service_kit/dividers/divider_h.png"/>
+			</style>
+		</block>
+<block>
+<style><width value="924px"/></style>
+<bind name="transition" value="!apPlan; 0.16; {alpha: 0, top: 6}; {alpha: 1, top: 0}; {alpha: 0, top: 6}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; apPlan ? 0 : 0.155"/>
+<block>
+
+        <style><width value="924px"/><height value="64px"/>
+            <align value="middle"/></style>
+        <block>
+            <style><width value="880px"/><flow value="horizontal"/><align value="middle"/><marginLeft value="22px"/></style>
+            <block>
+            <style><width value="860px"/><hitTest value="false"/></style>
+            <block type="text">
+                <styleClass value="$TextDefault17NM"/>
+                <style><width value="100%"/><multiline value="false"/></style>
+                <bind name="text" value="'自动收集补给箱'"/>
+            </block>
+            <block type="text">
+                <styleClass value="$TextDefault13NM"/>
+                <style><width value="100%"/><marginTop value="9px"/><fontSize value="14"/><multiline value="true"/></style>
+                <bind name="class" value="'$FontColorStrongBlueish'"/>
+                <bind name="text" value="'计划完成回港后领取，不自动开箱。'"/>
+            </block>
+        </block>
+
+            <block>
+                <style><width value="20px"/><height value="20px"/><hitTest value="false"/></style>
+                <bind name="instance" value="'CheckBox'; {_isChecked: apDCollect}"/>
+            </block>
+        </block>
+        <block>
+            <styleClass value="$FullsizeAbsolute"/>
+            <bind name="instance" value="'AutoTaskSettingHit'; {_toggle: 'apTglCollect'}"/>
+        </block>
+    </block>
+</block>
+<block>
+<style><width value="924px"/><height value="0px"/><overflow value="hidden"/></style>
+<bind name="style" value="&#x27;hitTest&#x27;; !apPlan &amp;&amp; apDCollect"/>
+<bind name="transition" value="!apPlan &amp;&amp; apDCollect; 0.18; {height: 0, alpha: 0}; {height: 74, alpha: 1}; {height: 0, alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+		<block className="HorizontalDividerTwoPx">
+			<style>
+				<width value="100%"/>
+				<height value="2px"/>
+				<backgroundSize value="fill"/>
+				<backgroundImage value="url:../service_kit/dividers/divider_h.png"/>
+			</style>
+		</block>
+<block>
+<style><width value="924px"/><height value="72px"/><flow value="horizontal"/></style>
+<block>
+<style><width value="231px"/><height value="72px"/></style>
+<bind name="instance" value="&#x27;AutoTaskBoxOption&#x27;; {_title: &#x27;更多经济奖励&#x27;, _asset: &#x27;ecoboost&#x27;, _first: true, _press: &#x27;apBox1&#x27;, _active: apDBox == 1, _blocked: apPlan || !apDCollect}"/>
+</block>
+<block>
+<style><width value="231px"/><height value="72px"/></style>
+<bind name="instance" value="&#x27;AutoTaskBoxOption&#x27;; {_title: &#x27;更多信号旗&#x27;, _asset: &#x27;signals&#x27;, _first: false, _press: &#x27;apBox2&#x27;, _active: apDBox == 2, _blocked: apPlan || !apDCollect}"/>
+</block>
+<block>
+<style><width value="231px"/><height value="72px"/></style>
+<bind name="instance" value="&#x27;AutoTaskBoxOption&#x27;; {_title: &#x27;更多煤炭&#x27;, _asset: &#x27;coal&#x27;, _first: false, _press: &#x27;apBox3&#x27;, _active: apDBox == 3, _blocked: apPlan || !apDCollect}"/>
+</block>
+<block>
+<style><width value="231px"/><height value="72px"/></style>
+<bind name="instance" value="&#x27;AutoTaskBoxOption&#x27;; {_title: &#x27;试试您的运气&#x27;, _asset: &#x27;random&#x27;, _first: false, _press: &#x27;apBox4&#x27;, _active: apDBox == 4, _blocked: apPlan || !apDCollect}"/>
+</block>
+</block>
 </block>
 </block>
 </block>
@@ -1300,6 +1387,14 @@
 </block>
 </block>
 </block>
+<block>
+<style><width value="924px"/><height value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="!apPlan &amp;&amp; !pvPair; 0.15; {height: 0}; {height: 66}; {height: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><width value="924px"/><height value="0px"/><hitTest value="false"/></style>
+<bind name="transition" value="!apPlan &amp;&amp; apDCollect; 0.18; {height: 0}; {height: 74}; {height: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
 </block>
 <block>
 <style><width value="924px"/><marginTop value="12px"/></style>
@@ -1367,6 +1462,58 @@
 <style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="0px"/><top value="13px"/><width value="174px"/><textAlign value="center"/></style>
 <styleClass value="$TextDefaultBold19NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
 <bind name="text" value="_title"/>
+</block>
+</block>
+<block className="AutoTaskBoxOption">
+<style><width value="231px"/><height value="72px"/><backgroundColor value="0x5903111E"/></style>
+<bind name="controller" value="&#x27;lesta.unbound.controls.UbInteractiveController&#x27;"/>
+<bind name="soundSet" value="(!_blocked) ? &#x27;button_secondary&#x27; : &#x27;&#x27;"/>
+<bind name="style" value="&#x27;hitTest&#x27;; !_blocked"/>
+<bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? _press : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="231px"/><height value="72px"/><hitTest value="false"/><background9Slice value="[3,3]"/><backgroundImage value="url:../service_kit/panel_backgrounds/menu_item_panel.png"/></style>
+<bind name="transition" value="_active; 0.16; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="231px"/><height value="72px"/><hitTest value="false"/><backgroundColor value="0x394AB7CC"/></style>
+<bind name="transition" value="rollOver &amp;&amp; !_blocked; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="231px"/><height value="72px"/><hitTest value="false"/><backgroundColor value="0x49041925"/></style>
+<bind name="transition" value="mouseDown &amp;&amp; !_blocked; 0.06; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="70px"/><width value="231px"/><height value="2px"/><hitTest value="false"/><backgroundColor value="0xFF72EAD8"/></style>
+<bind name="transition" value="_active; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="14px"/><width value="1px"/><height value="44px"/><hitTest value="false"/><backgroundColor value="0x387EA9B9"/></style>
+<bind name="visible" value="!_first"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="12px"/><top value="12px"/><width value="48px"/><height value="48px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="transition" value="_active || rollOver; 0.12; {alpha: 0.76}; {alpha: 1}; {alpha: 0.76}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<bind name="style" value="&#x27;backgroundImage&#x27;; &#x27;url:../service_kit/lootbox_types/&#x27; + _asset + &#x27;.png&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="67px"/><top value="0px"/><width value="120px"/><height value="72px"/><align value="middle"/><hitTest value="false"/></style>
+<bind name="transition" value="_active || rollOver; 0.12; {alpha: 0.76}; {alpha: 1}; {alpha: 0.76}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/><width value="120px"/></style>
+<styleClass value="$TextDefaultBold19NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="_title"/>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><right value="16px"/><top value="23px"/><width value="25px"/><height value="25px"/><hitTest value="false"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/buttons/radio_button/default.png"/></style>
+</block>
+<block>
+<style><position value="absolute"/><right value="16px"/><top value="23px"/><width value="25px"/><height value="25px"/><hitTest value="false"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/buttons/radio_button/over.png"/></style>
+<bind name="transition" value="rollOver &amp;&amp; !_active &amp;&amp; !_blocked; 0.18; {alpha: 0}; {alpha: 0.7}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
+</block>
+<block>
+<style><position value="absolute"/><right value="16px"/><top value="23px"/><width value="25px"/><height value="25px"/><hitTest value="false"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/buttons/radio_button/check.png"/></style>
+<bind name="transition" value="_active; 0.1; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
 </block>
 </block>
 <block className="AutoTaskPlanMode">

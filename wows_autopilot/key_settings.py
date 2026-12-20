@@ -48,7 +48,9 @@ def resources(build, package, wanted):
             path = '/'.join(reversed(parts))
             if path not in wanted:
                 continue
-            if length > 1024*1024:
+            # Only the native container page needs the larger size ceiling.
+            limit = 3*1024*1024 if path == 'gui/gameface/build/barge/index.js' else 1024*1024
+            if length > limit:
                 raise ValueError('oversized UI resource')
             stream.seek(offset)
             data = stream.read(length)

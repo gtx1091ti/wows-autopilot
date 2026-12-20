@@ -378,6 +378,7 @@ def plan_fields():
     for suffix, key, initial in OPTIONS:
         legacy = f'apSection && apSection.gtxap_{key} != null ? apSection.gtxap_{key} : {initial}'
         data['apD'+suffix] = f'{pref(key, legacy)} == 1'
+    data['apDBox'] = choose(pref('box', 3), {i:i for i in BOX_TYPES}, 3)
     out = bind('var', expr(data))
     out += watch('pvInputValid', 'Number(pvInput) >= 1 && Number(pvInput) <= 999 && Number(pvInput) % 1 == 0')
     out += watch('pvCount', 'pvInputValid ? Number(pvInput) : 1')
@@ -440,7 +441,25 @@ def plan_fields():
     return out
 
 
-OPTIONS = (('Login', 'login', 0), ('Exit', 'exit', 0), ('Guard', 'guard', 1))
+OPTIONS = (('Login', 'login', 0), ('Exit', 'exit', 0), ('Guard', 'guard', 1),
+           ('Collect', 'collect', 0))
+BOX_TYPES = {1:'更多经济奖励', 2:'更多信号旗', 3:'更多煤炭', 4:'试试您的运气'}
+# Same mapping as the client's ChooseDailyLootbox. Refer to installed
+# textures by name. No account or reward actions belong to the picker.
+BOX_ICONS = {1:'ecoboost', 2:'signals', 3:'coal', 4:'random'}
+BOX_WIDTH = WIDTH // len(BOX_TYPES)
+BOX_HEIGHT = 72
+BOX_STRIP_HEIGHT = BOX_HEIGHT + 2
+BOX_RADIO = ('default', 'over', 'check')
+BOX_PANEL = 'panel_backgrounds/menu_item_panel.png'
+
+
+def verify_box_art(resources):
+    paths = ([f'lootbox_types/{name}.png' for name in BOX_ICONS.values()]
+             + [f'buttons/radio_button/{name}.png' for name in BOX_RADIO] + [BOX_PANEL])
+    for path in paths:
+        if not resources.read('gui/service_kit/'+path).startswith(b'\x89PNG\r\n\x1a\n'):
+            raise ValueError('incompatible daily reward texture: '+path)
 
 
 def enter_mode(m, slot=0):
@@ -546,6 +565,9 @@ def events():
     for suffix, _, _ in OPTIONS:
         key = 'apD'+suffix
         out += hook('apTgl'+suffix, {key: f'!{key}', 'pvJustSaved':'false'})
+    for kind in BOX_TYPES:
+        out += hook('apBox'+str(kind), dict(apDBox=f'!apPlan && apDCollect ? {kind} : apDBox',
+                    pvJustSaved='!apPlan && apDCollect ? false : pvJustSaved'))
     out += hook('pvDecrease', dict(pvEditing='false', pvInput='pvCount > 1 ? pvCount - 1 : 1'))
     out += hook('pvIncrease', dict(pvEditing='false', pvInput='pvCount < 999 ? pvCount + 1 : 999'))
     out += hook('pvApply', dict(done, pvJustSaved='false'))
@@ -585,6 +607,7 @@ def user_write(event, key, value, gate=None):
 def task_actions(done):
     # Commit all ranks and quantities before publishing the run token.
     draft = [('first', 'pvRow1')] + [(f'c{c}', f'pvLive{c}') for c in CELLS]
+    draft += [('box', 'apDBox')]
     draft += [(key, 'apD'+suffix+' ? 1 : 0') for suffix, key, _ in OPTIONS]
     out = ''
     for ev in ('apSave', 'apStart'):
@@ -821,22 +844,68 @@ def timeline():
     return header_row + block(rows, style(width=WIDTH, height=76, overflow='hidden'))
 
 
+def box_option():
+    # The daily reward dialog uses 48 px monochrome symbols. Keep the
+    # entire cell clickable, including its passive native radio indicator.
+    w, h = BOX_WIDTH, BOX_HEIGHT
+    body = interactive()
+    body += block(fade('_active', .16), style(position='absolute', left=0, top=0,
+                  width=w, height=h, hitTest='false', background9Slice='[3,3]',
+                  backgroundImage='url:../service_kit/'+BOX_PANEL))
+    body += shade(w, h, '0x394AB7CC', 'rollOver && !_blocked')
+    body += shade(w, h, '0x49041925', 'mouseDown && !_blocked', duration=.06)
+    body += shade(w, 2, ACTIVE, '_active', y=h-2)
+    body += rect(1, h-28, 0, 14, '0x387EA9B9', '!_first')
+    opacity = tween('_active || rollOver', dict(alpha=.76), dict(alpha=1), .12)
+    icon = bind('style', "'backgroundImage'; 'url:../service_kit/lootbox_types/' + _asset + '.png'")
+    body += block(opacity + icon, style(position='absolute', left=12, top=12,
+                  width=48, height=48, backgroundSize='fill', hitTest='false'))
+    caption = label('_title', 'TextDefaultBold19NM', width=120)
+    body += block(opacity + caption, style(position='absolute', left=67, top=0,
+                  width=120, height=h, align='middle', hitTest='false'))
+    # Mirror the 25px RadioButtonView from the client's settings. It uses
+    # the whole option's rollover and never takes the click from it.
+    radio = ('', tween('rollOver && !_active && !_blocked',dict(alpha=0),dict(alpha=.7),.18),
+             fade('_active', .10))
+    for layer, animation in zip(BOX_RADIO, radio):
+        body += block(animation, style(position='absolute', right=16, top=(h-25)//2,
+                      width=25, height=25, hitTest='false', backgroundSize='fill',
+                      backgroundImage='url:../service_kit/buttons/radio_button/'+layer+'.png'))
+    return block(body, style(width=w, height=h, backgroundColor='0x5903111E'),
+                 cls='AutoTaskBoxOption')
+
+
+def box_strip(ui):
+    choices = ''.join(block(instance('AutoTaskBoxOption', _title=quoted(title),
+                    _asset=quoted(BOX_ICONS[kind]), _first='true' if kind == 1 else 'false',
+                    _press=quoted('apBox'+str(kind)), _active=f'apDBox == {kind}',
+                    _blocked='apPlan || !apDCollect'), style(width=BOX_WIDTH, height=BOX_HEIGHT))
+                    for kind,title in BOX_TYPES.items())
+    row = block(choices, style(width=WIDTH, height=BOX_HEIGHT, flow='horizontal'))
+    strip = (bind('style', "'hitTest'; !apPlan && apDCollect")
+             + tween('!apPlan && apDCollect', dict(height=0,alpha=0),
+                     dict(height=BOX_STRIP_HEIGHT,alpha=1), .18)
+             + ui.DIVIDER + row)
+    return block(strip, style(width=WIDTH, height=0, overflow='hidden'))
+
+
 def options(ui):
     hints = [
         ('Login', '登录后自动值守', '登录并进入港口后，自动开始可执行的每日计划。'),
         ('Exit', '完成后退出游戏', '完成全部局数并返回港口后，自动退出游戏。'),
         ('Guard', '前台守护', "保持游戏窗口在前台。局外按 ' + (apData != null &amp;&amp; apData.toggleKey ? "
          "apData.toggleKey : 'Insert') + ' 可停止任务。"),
+        ('Collect', '自动收集补给箱', '计划完成回港后领取，不自动开箱。'),
     ]
     body = ''
     for n, (key, title, hint) in enumerate(hints):
         if n:
             body += ui.DIVIDER
-        line = ui.check_row('apD'+key, 'apTgl'+key, title, hint, width=892, margin=0)
+        line = ui.check_row('apD'+key, 'apTgl'+key, title, hint, width=WIDTH)
         lift = tween('!apPlan', dict(alpha=0, top=6), dict(alpha=1, top=0),
                      .16, f'apPlan ? 0 : {0.05+n*.035:.3f}')
-        body += block(lift+line, style(width=892, marginLeft=16))
-    return block(body, style(width=WIDTH, height=196, backgroundColor='0xD30A2032'))
+        body += block(lift+line, style(width=WIDTH))
+    return block(body + box_strip(ui), style(width=WIDTH, backgroundColor='0xD30A2032'))
 
 
 def pages(ui):
@@ -845,12 +914,18 @@ def pages(ui):
     settings = (bind('style', "'hitTest'; !apPlan") +
                 tween('!apPlan', dict(alpha=0, left=10), dict(alpha=1, left=0), .15,
                       'apPlan ? 0 : 0.07') + options(ui))
-    settings = block(settings, style(position='absolute', top=0, width=WIDTH, height=196))
+    settings = block(settings, style(position='absolute', top=0, width=WIDTH))
     plan = (bind('style', "'hitTest'; apPlan")
             + tween('apPlan', dict(alpha=0, left=-10), dict(alpha=1, left=0), .16,
                     'apPlan ? 0.06 : 0') + mode_tabs() + editor(ui) + timeline())
     plan = block(plan, style(width=WIDTH, marginBottom=8))
-    return reveal(settings + plan, 1.1, width=WIDTH)
+    # A one-row plan is 196 px high. Extend its footprint only when
+    # settings are visible, so the last control can never overlap the footer.
+    spacer = block(tween('!apPlan && !pvPair', dict(height=0), dict(height=66), .15),
+                   style(width=WIDTH, height=0, hitTest='false'))
+    spacer += block(tween('!apPlan && apDCollect', dict(height=0), dict(height=BOX_STRIP_HEIGHT), .18),
+                    style(width=WIDTH, height=0, hitTest='false'))
+    return reveal(settings + plan + spacer, 1.1, width=WIDTH)
 
 
 def footer(ui):
@@ -882,6 +957,6 @@ def contents(ui):
     controls = (viewport + ui.ship_bindings() + plan_fields() + events()
                 + bind('style', "'hitTest'; !apClosingNow") + style(width=WIDTH, align='center')
                 + header() + pages(ui) + footer(ui))
-    return (controls + '</block>\n' + tab_tile() + mode_tile() + ship_face()
+    return (controls + '</block>\n' + tab_tile() + box_option() + mode_tile() + ship_face()
             + picker_arrow(True) + picker_arrow(False)
             + ship_tile(drag=False) + ship_tile(drag=True) + mode_line() + mode_drop() + drop_zone())

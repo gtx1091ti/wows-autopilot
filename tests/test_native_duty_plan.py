@@ -23,7 +23,54 @@ class PlanMarkupTests(TestCase):
         cls.parts = {b.get('className'): b for b in doc.findall('block')}
         cls.modal = cls.parts['AutoTaskWindowContent']
 
-    def test_same_modal_one_plan_and_three_options(self):
+    def test_settings_hover_and_daily_selector_have_independent_full_width_rows(self):
+        parents = {child:parent for parent in self.modal.iter() for child in parent}
+        def px(node, dimension):
+            return int(node.find('style/'+dimension).get('value').removesuffix('px'))
+        def holders(name):
+            return [parents[b] for b in self.modal.iter('bind')
+                    if b.get('name')=='instance' and b.get('value','').startswith("'"+name+"'")]
+        hits=holders('AutoTaskSettingHit')
+        self.assertEqual(len(hits),4)
+        for hit in hits:
+            self.assertEqual(hit.find('styleClass').get('value'),'$FullsizeAbsolute')
+            row=parents[hit]
+            panel=parents[parents[row]]
+            self.assertEqual(px(panel,'width'),924)
+            for node in (row,parents[row]):
+                self.assertEqual(px(node,'width'),px(panel,'width'))
+                self.assertIsNone(node.find('style/marginLeft'))
+                self.assertIsNone(node.find('style/marginRight'))
+            content=row.find('block')
+            self.assertEqual(px(content,'width')+2*px(content,'marginLeft'),924)
+            self.assertNotIn('AutoTaskBoxOption',ET.tostring(row,encoding='unicode'))
+        choices=holders('AutoTaskBoxOption')
+        self.assertEqual(len(choices),4)
+        strip=parents[choices[0]]
+        self.assertEqual(sum(px(n,'width') for n in choices),924)
+        self.assertEqual(px(strip,'width'),924)
+        self.assertEqual(px(strip,'height'),72)
+        self.assertIn("'hitTest'; !apPlan && apDCollect",bindings(parents[strip],'style'))
+        for n,(node,icon) in enumerate(zip(choices,('ecoboost','signals','coal','random')),1):
+            self.assertIs(parents[node],strip)
+            config=bindings(node,'instance')[0]
+            self.assertIn("_asset: '"+icon+"'",config)
+            self.assertIn('_active: apDBox == '+str(n),config)
+            self.assertIn("_press: 'apBox"+str(n)+"'",config)
+        card=self.parts['AutoTaskBoxOption']
+        self.assertIn('service_kit/lootbox_types/',str(bindings(card,'style')))
+        self.assertFalse(bindings(card,'action'))
+        radio=[b for b in card.iter('block') if b.find('style/backgroundImage') is not None
+               and '/radio_button/' in b.find('style/backgroundImage').get('value')]
+        self.assertEqual(len(radio),3)
+        for name,layer in zip(('default','over','check'),radio):
+            self.assertTrue(layer.find('style/backgroundImage').get('value').endswith('/'+name+'.png'))
+            self.assertEqual(layer.find('style/hitTest').get('value'),'false')
+            self.assertEqual(px(layer,'width'),25)
+        self.assertIn('rollOver',bindings(radio[1],'transition')[0])
+        self.assertIn('_active',bindings(radio[2],'transition')[0])
+
+    def test_same_modal_one_plan_and_four_options(self):
         names = bindings(self.modal, 'instance')
         self.assertEqual(len([s for s in names if "'AutoTaskTab'" in s]), 2)
         fields = self.modal.findall(".//block[@className='text_input_stepper']")
@@ -31,7 +78,8 @@ class PlanMarkupTests(TestCase):
         self.assertEqual(bindings(fields[0],'name'), ["'AutoTaskPlanCountInput'"])
         self.assertEqual([s.split("_title: ")[1].split(',')[0] for s in names if "'AutoTaskTab'" in s],
                          ["'每日计划'","'基本设置'"])
-        self.assertEqual(sum("AutoTaskSettingHit" in n for n in names),3)
+        self.assertEqual(sum("AutoTaskSettingHit" in n for n in names),4)
+        self.assertEqual(sum("'AutoTaskBoxOption'" in n for n in names),4)
         removals = [n for n in names if 'btn_remove_mode_' in n]
         self.assertEqual(len(removals), 2)
         for n in removals:
@@ -69,7 +117,11 @@ class PlanMarkupTests(TestCase):
     def test_live_preference_isolation(self):
         events = bindings(self.modal, 'action')
         writes = [a for a in events if a.startswith("'apSave';") and "'gtxap_plan_" in a]
-        self.assertEqual(len(writes), 18)
+        self.assertEqual(len(writes), 20)
+        for event in ('apSave', 'apStart'):
+            for key in ('collect', 'box'):
+                self.assertEqual(len([s for s in events if s.startswith("'"+event+"';") and
+                                      "'gtxap_plan_"+key+"'" in s]), 1)
         for mode in (1,2):
             for slot in (1,2,3,4,5,6,7):
                 self.assertTrue(any(f'gtxap_plan_c{mode}{slot}' in a for a in writes))

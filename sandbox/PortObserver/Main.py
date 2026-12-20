@@ -71,7 +71,7 @@ def port_routes(hub, cc):
             name = route.name
             if name not in ('balancer', 'port', 'main', 'ship_preview', 'default_ship_preview',
                             'collection_preview', 'custom_ship_preview', 'research', 'management',
-                            'exterior', 'profile', 'battle_type_chooser_show', 'battle_type_chooser_hide'):
+                            'exterior', 'profile', 'barge', 'battle_type_chooser_show', 'battle_type_chooser_hide'):
                 continue
             if name in flags:
                 return {'state': 'ambiguous'}
@@ -115,6 +115,34 @@ def port_inventory(hub, cc):
     return out
 
 
+def daily_boxes(hub, cc):
+    # One entity owns the three cumulative XP thresholds and today's count.
+    # An unopened inventory is not evidence of eligibility.
+    try:
+        entities = hub.getEntityCollections('lootboxConfigComponent')
+        if entities is None or len(entities) != 1:
+            return {'state': 'unavailable'}
+        entity = entities[0]
+        config = entity[cc.lootboxConfigComponent]
+        storage = entity[cc.lootboxStorageComponent]
+        row = extract(storage, ('lootExp', 'boughtToday', 'dropAt', 'inStorage', 'chosenBoxType'))
+        prices = config.prices
+        if not 0 < len(prices) <= 8:
+            return {'state': 'invalid'}
+        row.update(state='observed', prices=[scalar(v) for v in prices],
+                   maxBought=scalar(config.maxBought))
+    except Exception:
+        return {'state': 'unavailable'}
+    # Some builds instantiate the animation controller only on the barge.
+    try:
+        entries = hub.getEntityCollections('lootboxAnimationState')
+        if entries is not None and len(entries) == 1:
+            row['animation'] = extract(entries[0][cc.lootboxAnimationState], ('active', 'open'))
+    except Exception:
+        pass
+    return row
+
+
 def sample(hub, cc, terminal=False):
     out = {}
     # DefaultDock/ResultsScreen branch on division, the spectator dialog on
@@ -129,6 +157,7 @@ def sample(hub, cc, terminal=False):
     if not terminal:
         out['port_routes'] = port_routes(hub, cc)
         out['inventory'] = port_inventory(hub, cc)
+        out['daily_boxes'] = daily_boxes(hub, cc)
         # A positive preparing flag vetoes interpreting a route change as a
         # return to dock. Never collect player lists, counts, or queue times.
         try:

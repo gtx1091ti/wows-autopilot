@@ -2,6 +2,10 @@
 (function(root){
 'use strict';
 const paths={
+  economy:'M3 8h14v13H3zM3 13h14M9 8V6a2 2 0 0 1 2-2h5M14 17l2-3.8 4.3-.5-3.1-2.9L18 6l-3.8 1.9L11 6l.4 3.8L9 12.7l3.4.5Z',
+  signals:'M4 22V3m0 1c4-5 10 5 16 0l-2 5 2 5c-7 5-10-5-16 0M10 4l5 11M15 6l-5 7',
+  coal:'M2 8h20l-2 10H4zM4 8l3-4 3 2 4-4 6 6M4 12h17M6 20a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0Zm9 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0Z',
+  luck:'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M12 7h.1M6 11l.1.1M9 16h.1M15 16h.1M18 11h.1M18 15h.1M15 12h.1',
   close:'M5 5l14 14M19 5L5 19',add:'M5 12h14M12 5v14',remove:'M5 12h14',
   up:'M5 15l7-7 7 7',down:'M5 9l7 7 7-7',right:'M9 5l7 7-7 7',left:'M15 5l-7 7 7 7',
   save:'M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 20v-7h10v7',
