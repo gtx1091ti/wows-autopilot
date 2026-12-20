@@ -38,6 +38,60 @@ class GameVisibilityTests(unittest.TestCase):
             self.assertEqual(evidence['endpoint_game_km'],list(calls[-1][1]))
         self.assertEqual(len(calls),4)
 
+    def test_short_hit_requires_mapped_land_on_intended_ray(self):
+        import numpy as np
+        model=GameVisibility(ROOT,'13699633')
+        model.lower=0.
+        model.cell=.1
+        model.grid=np.zeros((16,16),dtype=np.uint16)
+        model.grid[2,5]=100
+        model.review=lambda *args,**kwargs:dict(clear=True,range_km=1.,**kwargs)
+        def check(x,z,h):
+            return model.review_solution(SimpleNamespace(native_unit_km=.03),(.1,.25),(1.1,.25),
+                {'gunPos':{'y':.6},'hitPos':{'x':x/.03,'z':z/.03,'y':h/30}},(1.1/.03,.5,.25/.03))
+        result=check(.55,.25,20.)
+        self.assertFalse(result['clear'])
+        self.assertAlmostEqual(result['short_land_contact_km'],.45)
+        self.assertAlmostEqual(result['start_m'],18.)
+        self.assertAlmostEqual(result['end_m'],15.)
+        for point in ((.55,.25,35.),(.3,.25,20.),(.55,.5,10.),(.55,.25,0.)):
+            self.assertTrue(check(*point)['clear'])
+
+    def test_libertad_hawke_same_horizontal_line_across_ridge(self):
+        # 28_naval_mission, frames 774/778. The second water-level line
+        # intersects the sampled ridge. Neither shot needs a lateral offset.
+        world = SimpleNamespace(map_name='28_naval_mission', map_width_km=42., map_height_km=42.)
+        sight = GameVisibility(ROOT, '13699633', 4255105360)
+        rays = [
+            ((9.295482186305982, -14.059004575200495),
+             (3.900422262549167, -3.49107314313266), .15, 27.27),
+            ((9.285818315479814, -14.144254339825505),
+             (3.9000601817120915, -3.489506018377139), -.41, 26.71),
+        ]
+        for origin, aim, low, high in rays:
+            with self.subTest(aim=aim):
+                water = sight.review(world, origin, aim, end_m=0.)
+                above = sight.review(world, origin, aim, end_m=28.2)
+                self.assertAlmostEqual(water['clearance_m'], low, delta=.01)
+                self.assertAlmostEqual(above['clearance_m'], high, delta=.01)
+                self.assertEqual(water['clear'], low > 0.)
+                self.assertTrue(above['clear'])
+        blocked = sight.review(world, (9.348035805954835, -13.468842283899297),
+                               (3.3325674564152132, -3.212063807033865), end_m=28.2)
+        self.assertFalse(blocked['clear'])
+
+
+    def test_low_coast_between_zero_height_crossings(self):
+        # Two clipped patches with high corners outside the crossings.
+        world = SimpleNamespace(map_name='52_Britain', map_width_km=42., map_height_km=42.)
+        sight = GameVisibility(ROOT, '13699633', 4172268336)
+        sight.bind(world)
+        result = sight.review(world, (-6.469762161787848, -3.5387563070858086),
+                              (-18.45982446343543, -12.983671858347744), end_m=1.44)
+        self.assertTrue(result['clear'])
+        self.assertAlmostEqual(result['clearance_m'], 291.806824628, places=6)
+
+
     def test_two_runtime_readers_agree(self):
         cases={}
         rng=random.Random(1337)

@@ -22,6 +22,9 @@ function bindProfile(catalog,parameterId,policy,referenceId=4074714928){
   const torpedoRangeKm=Math.max(0,...facts.batteries.torpedoes.flatMap(b=>(b.mounts||[])
     .flatMap(m=>(m.ammo||[]).map(a=>Number.isFinite(a.range_raw)?a.range_raw*.03:0))));
   const mainAmmo=facts.batteries.artillery.flatMap(c=>c.mounts.flatMap(m=>m.ammo));
+  const hulls=facts.hull_variants||[];
+  const deckHeightM=hulls.length&&hulls.every(h=>Number.isFinite(h.deck_height_m)&&h.deck_height_m>0)?
+    Math.min(...hulls.map(h=>h.deck_height_m)):null;
   const hasMainBattery=mainAmmo.length>0;
   const nominal=finite(facts.nominal_alpha_capacity_per_second_interval[1],'nominal alpha capacity')/
     positive(reference.nominal_alpha_capacity_per_second_interval[1],'reference alpha capacity');
@@ -33,7 +36,7 @@ function bindProfile(catalog,parameterId,policy,referenceId=4074714928){
     maxAcceleration:positive(policy.accelerationUpperKnotsS,'acceleration bound'),opportunity:1,
     torpedoCapable:facts.batteries.torpedoes.length>0,torpedoRangeKm:torpedoRangeKm||null,
     binding:{parameterId,build:catalog.build,sourceHash:facts.source_sha256,policySource:policy.source,policyVersion:policy.version,
-      kind:facts.kind,baseHealth:facts.base_health,
+      kind:facts.kind,deckHeightM,baseHealth:facts.base_health,
       maximumMainCaliberMm:Math.max(0,...mainAmmo.map(a=>(a.caliber_m||0)*1000)),
       mainBatteryAvailable:hasMainBattery,airThreatModelled:false,
       rangeRole:hasMainBattery?'main_battery_policy_bound':'secondary_or_declared_defensive_bound',
@@ -137,14 +140,21 @@ class DecisionFoundation{
     const observedInstruction=packet.combatInstruction;
     const active=!!instruction&&observedInstruction?.name===instruction.rageModeName&&
       observedInstruction.active===true&&observedInstruction.state===3;
+    // A temporary increase in secondary range can open fire immediately.
+    // Matching speed and planning a turn back need the sustained range.
+    const priorRange=changed?null:this.normalSecondaryRange;
+    const knownRange=packet.ownWeaponRanges?.secondaryKnown===true;
+    const planningRange=active?Math.min(secondaryRange,
+      priorRange??secondaryRange/Math.max(1,instruction.modifiers.GSMaxDist??1)):secondaryRange;
     const nominalScale=active?{...this.model.nominalScale,
       secondary:(this.model.nominalScale?.secondary??1)*(instruction.modifiers.GSAlphaFactor??1)/instruction.modifiers.GSShotDelay}
       :this.model.nominalScale;
     const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,carrierSearch:packet.carrierSearch,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
-      combatProfile:this.model.combatProfile,
+      combatProfile:this.model.combatProfile,salvoObservation:packet.salvoObservation,
       torpedoViewTarget:packet.torpedoViewTarget??null,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
+      sustainedSecondaryRangeKm:planningRange,
       secondaryInstruction:instruction?{name:instruction.rageModeName,active,
         ready:observedInstruction?.ready===true&&observedInstruction?.state===2,
         fastestReloadSeconds:Math.min(...armament.secondary.mounts.map(m=>m.reloadSeconds))*instruction.modifiers.GSShotDelay,
@@ -170,6 +180,7 @@ class DecisionFoundation{
     decision.strategy.target=decision.combo.target;
     decision.strategy.destination=packet.navigationObjective||null;
     decision.strategy.goalOwner='strategy';decision.strategy.tacticalFeasibilityConsidered=true;
+    this.normalSecondaryRange=knownRange&&!active?secondaryRange:priorRange;
     this.context=packet.battleId;this.ownParameterId=packet.ownParameterId;this.sequence=packet.sequence;this.lastClock=clock;this.memory=memory;this.planner=planner;this.mapSignature=mapSignature;
     const selected=enemies.find(e=>e.id===decision.combo.target&&e.visible&&e.active);
     const observedSectorFits=selected?inCommittedSector(signed(bearing(own,selected)-own.h),decision.combo.side):null;

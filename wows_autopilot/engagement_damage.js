@@ -143,6 +143,37 @@ function killTime(hp,dps,salvo,first,reload,horizon){
   }
   return dps>0&&last+remaining/dps<=horizon?last+remaining/dps:null;
 }
+// Counterfactual damage arriving before our next maneuvering decision.
+// Only fired groups and allocated secondary mounts contribute. This is a
+// target preference, never a removal, a reload receipt or a safety waiver.
+function finishBudget(enemy,seconds,assumptions={}){
+  const hp=absoluteHealth(enemy),kind=enemy.kind??enemy.profile?.binding?.kind;
+  if(!(hp>0&&seconds>0)||!enemy.active||enemy.visible===false)return null;
+  const dps=(assumptions.secondaryDps?.[kind]??DEFAULT_ASSUMPTIONS.secondaryDps[kind]??0)*
+    (assumptions.nominalScale?.secondary??1);
+  const rangeModel=assumptions.referenceRangeKm?assumptions:DEFAULT_ASSUMPTIONS;
+  const impacts=[],support=[];
+  let deadline=seconds;
+  return {
+    restrict(at){deadline=Math.min(deadline,at);},
+    salvo(at,damage){
+      if(at<=deadline&&damage>0)impacts.push({at,damage});
+    },
+    support(at,km,fractionSeconds){
+      if(at<=deadline&&fractionSeconds>0)support.push(at,fractionSeconds*dps*distanceMultiplier(km,rangeModel));
+    },
+    result(){
+      // The reserve boundary is the present rollout step. Main salvos
+      // can still be in flight at that step, including staggered groups.
+      let main=0,secondary=0;
+      for(const p of impacts)if(p.at<=deadline)main+=p.damage;
+      for(let i=0;i<support.length;i+=2)if(support[i]<=deadline)secondary+=support[i+1];
+      return {id:enemy.id,hp,deadline,main,secondary,coverage:(main+secondary)/hp,
+        killGuaranteed:false};
+    }
+  };
+}
+
 function damageEstimate(own,enemy,options={},geometry=null){
   const a=assumptionSet(options.assumptions),g=geometry||motionGeometry(own,enemy,a.closeDangerRangeKm);
   const hp=absoluteHealth(enemy),kind=enemy.kind??enemy.profile?.binding?.kind;
@@ -267,4 +298,4 @@ function validateSecondaryAllocations(allocations){
   if([...sums.values()].some(n=>n>1+1e-9))throw Error('secondary bank allocation exceeds one per side');
   return true;
 }
-module.exports={K,DEFAULT_ASSUMPTIONS,assumptionSet,absoluteHealth,motionGeometry,relationshipForecast,damageEstimate,threatAssessment,validateSecondaryAllocations};
+module.exports={K,finishBudget,DEFAULT_ASSUMPTIONS,assumptionSet,absoluteHealth,motionGeometry,relationshipForecast,damageEstimate,threatAssessment,validateSecondaryAllocations};

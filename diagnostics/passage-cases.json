@@ -1,0 +1,553 @@
+[
+  {
+    "label": "canada-outside",
+    "map": "IDS_SPACES/38_CANADA",
+    "source": {
+      "sequence": 34,
+      "observed_start": false
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 3539908432,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF005_SM_SignalFlag",
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM024_Engine_Mod_II",
+        "PCM031_SecondaryWeapon_Mod_I",
+        "PCM035_SteeringGear_Mod_III",
+        "PCM036_SpeedBooster_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        43.165,
+        8.662,
+        true
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+      "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+    },
+    "start": {
+      "x": 2.546384910375989,
+      "n": -6.908811310729391,
+      "h": 16.083005711474925,
+      "v": 32.704001259607026,
+      "gear": 4
+    },
+    "initial": null,
+    "controls": {
+      "telegraph": 4,
+      "rudder": 0
+    },
+    "goal": {
+      "x": 5.380280196541795,
+      "n": 2.9203904255388906
+    }
+  },
+  {
+    "label": "atlantic-exit",
+    "map": "IDS_SPACES/14_ATLANTIC",
+    "source": {
+      "sequence": 36,
+      "observed_start": false
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 3539908432,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF005_SM_SignalFlag",
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM024_Engine_Mod_II",
+        "PCM031_SecondaryWeapon_Mod_I",
+        "PCM035_SteeringGear_Mod_III",
+        "PCM036_SpeedBooster_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        43.165,
+        8.662,
+        true
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+      "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+    },
+    "start": {
+      "x": 6.048725983732718,
+      "n": 10.437608595792023,
+      "h": 221.6792893272617,
+      "v": 34.89422690698131,
+      "gear": 4
+    },
+    "initial": null,
+    "controls": {
+      "telegraph": 4,
+      "rudder": 0
+    },
+    "goal": {
+      "x": 3.2132454061378426,
+      "n": 0.45652708101395234
+    }
+  },
+  {
+    "label": "giant-strait",
+    "map": "IDS_SPACES/47_SLEEPING_GIANT",
+    "source": {
+      "sequence": 35,
+      "observed_start": false
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 3539908432,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF005_SM_SignalFlag",
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM024_Engine_Mod_II",
+        "PCM031_SecondaryWeapon_Mod_I",
+        "PCM035_SteeringGear_Mod_III",
+        "PCM036_SpeedBooster_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        43.165,
+        8.662,
+        true
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+      "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+    },
+    "start": {
+      "x": -0.393734347607816,
+      "n": -2.4931802445758033,
+      "h": 121.71164283979266,
+      "v": 37.7135049095503,
+      "gear": 4
+    },
+    "initial": null,
+    "controls": {
+      "telegraph": 4,
+      "rudder": 0
+    },
+    "goal": {
+      "x": 9.936641317873692,
+      "n": -2.4821138224053962
+    }
+  },
+  {
+    "label": "shards-chain",
+    "map": "IDS_SPACES/23_SHARDS",
+    "source": {
+      "sequence": 58,
+      "observed_start": false
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 4284429648,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM020_DamageControl_Mod_I",
+        "PCM023_DamageControl_Mod_II",
+        "PCM039_CrashCrew_Mod_I",
+        "PCM072_AbilityWorktimeBoost_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        33.75,
+        13.571,
+        false
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "8babdfab9db1f865c4fea4c76502ff0039358a9c5c2cf0a4070d19358a602d75",
+      "candidate_sha256": "2d8485477c5213d54b97d23d973e905bef22c875e6cc3cfaa116588ace0130c5"
+    },
+    "start": {
+      "x": -13.64330502873906,
+      "n": -14.527618017409752,
+      "h": 24.26742732436179,
+      "v": 25.709987532823572,
+      "gear": 4
+    },
+    "initial": null,
+    "controls": {
+      "telegraph": 4,
+      "rudder": 0
+    },
+    "goal": {
+      "x": -4.58729708977874,
+      "n": -12.123283065242513
+    }
+  },
+  {
+    "label": "shards-gate",
+    "map": "IDS_SPACES/23_SHARDS",
+    "source": {
+      "sequence": 58,
+      "observed_start": false
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 4284429648,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM020_DamageControl_Mod_I",
+        "PCM023_DamageControl_Mod_II",
+        "PCM039_CrashCrew_Mod_I",
+        "PCM072_AbilityWorktimeBoost_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        33.75,
+        13.571,
+        false
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "8babdfab9db1f865c4fea4c76502ff0039358a9c5c2cf0a4070d19358a602d75",
+      "candidate_sha256": "2d8485477c5213d54b97d23d973e905bef22c875e6cc3cfaa116588ace0130c5"
+    },
+    "start": {
+      "x": 0.9536214737005606,
+      "n": 9.416108485365337,
+      "h": 42,
+      "v": 28.020130031635112,
+      "gear": 4
+    },
+    "initial": null,
+    "controls": {
+      "telegraph": 4,
+      "rudder": 0
+    },
+    "goal": {
+      "x": 8.053621473700561,
+      "n": 9.416108485365337
+    }
+  },
+  {
+    "label": "canada-turn",
+    "map": "IDS_SPACES/38_CANADA",
+    "source": {
+      "sequence": 34,
+      "observed_start": false
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 3539908432,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF005_SM_SignalFlag",
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM024_Engine_Mod_II",
+        "PCM031_SecondaryWeapon_Mod_I",
+        "PCM035_SteeringGear_Mod_III",
+        "PCM036_SpeedBooster_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        43.165,
+        8.662,
+        true
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+      "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+    },
+    "start": {
+      "x": -9.257437478405162,
+      "n": 2.2483004444503694,
+      "h": 193.250406436008,
+      "v": 36.2226209381356,
+      "gear": 4
+    },
+    "initial": null,
+    "controls": {
+      "telegraph": 4,
+      "rudder": 0
+    },
+    "goal": {
+      "x": -0.9910380768861131,
+      "n": 8.740313022550552
+    }
+  },
+  {
+    "label": "brothers-678",
+    "map": "IDS_SPACES/20_NE_TWO_BROTHERS",
+    "source": {
+      "sequence": 678,
+      "observed_start": true
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 4284429648,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM020_DamageControl_Mod_I",
+        "PCM023_DamageControl_Mod_II",
+        "PCM039_CrashCrew_Mod_I",
+        "PCM072_AbilityWorktimeBoost_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        33.75,
+        13.571,
+        false
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "8babdfab9db1f865c4fea4c76502ff0039358a9c5c2cf0a4070d19358a602d75",
+      "candidate_sha256": "2d8485477c5213d54b97d23d973e905bef22c875e6cc3cfaa116588ace0130c5"
+    },
+    "start": null,
+    "initial": {
+      "x": 13.519636355236095,
+      "north": 24.60130349168365,
+      "heading_deg": 95.2041560643417,
+      "speed_knots": 27.69721810317683,
+      "rudder_fraction": 0.0313252633215474,
+      "yaw_rate_deg_s": 1.3102287293945922,
+      "engine_power": -0.02920217734136737,
+      "engine_previous_gear": 3,
+      "engine_downshift": true,
+      "course_slip_deg": 2.784511443908012,
+      "turn_drag_fraction": 0.4424691227963446,
+      "engine_cruising": false,
+      "speed_source": "five_point",
+      "n_points": 5,
+      "obstructed": false,
+      "contact_velocity": [
+        27.69721810317683,
+        1.6244894798325618
+      ],
+      "boost_remaining_s": null,
+      "engine_rebuilding": false
+    },
+    "controls": {
+      "telegraph": 3,
+      "rudder": 0
+    },
+    "goal": {
+      "x": 0,
+      "n": 7.6499998569488525
+    }
+  },
+  {
+    "label": "giant-100",
+    "map": "IDS_SPACES/47_SLEEPING_GIANT",
+    "source": {
+      "sequence": 100,
+      "observed_start": true
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 3539908432,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF005_SM_SignalFlag",
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM024_Engine_Mod_II",
+        "PCM031_SecondaryWeapon_Mod_I",
+        "PCM035_SteeringGear_Mod_III",
+        "PCM036_SpeedBooster_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        43.165,
+        8.662,
+        true
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+      "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+    },
+    "start": null,
+    "initial": {
+      "x": 21.38556585788727,
+      "north": 32.100538258552554,
+      "heading_deg": 170.32569774779358,
+      "speed_knots": 38.176486639420666,
+      "rudder_fraction": -0.16732310104137196,
+      "yaw_rate_deg_s": -3.305243584997885,
+      "engine_power": 2.854664924964919,
+      "engine_previous_gear": 4,
+      "engine_downshift": false,
+      "course_slip_deg": -6.0327933977191535,
+      "turn_drag_fraction": 0.6722261777101879,
+      "engine_cruising": false,
+      "speed_source": "five_point",
+      "n_points": 5,
+      "obstructed": false,
+      "contact_velocity": [
+        38.275428368405,
+        -7.542566980399158
+      ],
+      "boost_remaining_s": 192.74481122420957,
+      "engine_rebuilding": false
+    },
+    "controls": {
+      "telegraph": 4,
+      "rudder": 1
+    },
+    "goal": {
+      "x": 1.1484375,
+      "n": -10.6640625
+    }
+  },
+  {
+    "label": "giant-104",
+    "map": "IDS_SPACES/47_SLEEPING_GIANT",
+    "source": {
+      "sequence": 104,
+      "observed_start": true
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 3539908432,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF005_SM_SignalFlag",
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM024_Engine_Mod_II",
+        "PCM031_SecondaryWeapon_Mod_I",
+        "PCM035_SteeringGear_Mod_III",
+        "PCM036_SpeedBooster_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        43.165,
+        8.662,
+        true
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+      "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+    },
+    "start": null,
+    "initial": {
+      "x": 21.410300946235658,
+      "north": 31.894616932868956,
+      "heading_deg": 170.64581505381375,
+      "speed_knots": 37.93213326403402,
+      "rudder_fraction": 0.26173046291017815,
+      "yaw_rate_deg_s": 0.20905628109891938,
+      "engine_power": 2.854664924964919,
+      "engine_previous_gear": 4,
+      "engine_downshift": false,
+      "course_slip_deg": 1.1916042699924319,
+      "turn_drag_fraction": 0.5435128079900271,
+      "engine_cruising": false,
+      "speed_source": "five_point",
+      "n_points": 5,
+      "obstructed": false,
+      "contact_velocity": [
+        37.98657064493629,
+        -0.1319909006298019
+      ],
+      "boost_remaining_s": 190.73770682180157,
+      "engine_rebuilding": false
+    },
+    "controls": {
+      "telegraph": 4,
+      "rudder": 2
+    },
+    "goal": {
+      "x": 1.1484375,
+      "n": -10.6640625
+    }
+  },
+  {
+    "label": "okinawa-675",
+    "map": "IDS_SPACES/40_OKINAWA",
+    "source": {
+      "sequence": 675,
+      "observed_start": true
+    },
+    "recipe": {
+      "build": "13699633",
+      "ship_parameter_id": 3539908432,
+      "hull": "A_Hull",
+      "engine": "A_Engine",
+      "equipment": [
+        "PCEF005_SM_SignalFlag",
+        "PCEF007_ID_SignalFlag",
+        "PCEF012_MY6_SignalFlag",
+        "PCM012_SecondaryGun_Mod_II",
+        "PCM024_Engine_Mod_II",
+        "PCM031_SecondaryWeapon_Mod_I",
+        "PCM035_SteeringGear_Mod_III",
+        "PCM036_SpeedBooster_Mod_I",
+        "PCM074_AuxiliaryArmament_Mod_I"
+      ],
+      "mobility": [
+        43.165,
+        8.662,
+        true
+      ],
+      "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+      "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+      "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+    },
+    "start": null,
+    "initial": {
+      "x": 18.95854429424854,
+      "north": 24.376203146455943,
+      "heading_deg": 156.42417941508282,
+      "speed_knots": 21.449359724428636,
+      "rudder_fraction": 0.7481628169201923,
+      "yaw_rate_deg_s": 1.6408937195521647,
+      "engine_power": 1.8850193880611226,
+      "engine_previous_gear": 4,
+      "engine_downshift": false,
+      "course_slip_deg": 2.1990898443612816,
+      "turn_drag_fraction": 0.8872711285809877,
+      "engine_cruising": false,
+      "speed_source": "five_point",
+      "n_points": 5,
+      "obstructed": false,
+      "contact_velocity": [
+        21.449129807502867,
+        1.6181688855398022
+      ],
+      "boost_remaining_s": 223.90577149895807,
+      "engine_rebuilding": false
+    },
+    "controls": {
+      "telegraph": 4,
+      "rudder": 2
+    },
+    "goal": {
+      "x": 1.4001338481903076,
+      "n": -0.11585962772369385
+    }
+  }
+]

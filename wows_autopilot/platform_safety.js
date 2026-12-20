@@ -161,6 +161,48 @@ function checkPath(points,ctx,baseline,hold=null){
   }
   return {map,minimumBoundary,ship,shipBy,torpedo,torpedoBy,hazards:[...hazards].sort(),...(waived.length?{waived}:{}),...(ctx.terrainField?{proxy,field}:{})};
 }
+// Independent acknowledgements do not mean both notches arrive together.
+// The executor also checks an immediate key, a lost second axis and a
+// fast convergence. Mirror these on a field-bound transit so a nominally
+// clear course does not keep asking for a key the executor must refuse.
+function transitSteps(model,ctx,start,goal,baseline,hold){
+  const a=ctx.current;
+  if(!ctx.forwardTransit||!ctx.independent_helm||!ctx.terrainField||!(ctx.fieldBufferKm>0)||
+     ctx.pending_axes?.length||ctx.pending_navigation||ctx.degradedIntent||ctx.degradedEscape||
+     ctx.confirmed_contact||ctx.initial.obstructed||ctx.tracks.length||ctx.existingHazards.length||
+     ctx.jammed_axes?.length||a.telegraph===goal.telegraph&&a.rudder===goal.rudder)return [];
+  const cap=model.parameters?.propulsion?.max_forward;
+  if(!(cap>0)||typeof ctx.terrainField.at!=='function')return [];
+  const gap=ctx.terrainField.at(start.x-ctx.width/2,start.north-ctx.height/2);
+  if(gap>16*Math.max(cap,Math.abs(start.speed_knots))*.0026854+.6+ctx.fieldBufferKm)return [];
+  const one=(n,m)=>n+Math.sign(m-n);
+  const step=(c,g)=>({telegraph:one(c.telegraph,g.telegraph),rudder:one(c.rudder,g.rudder)});
+  const next=step(a,goal);
+  const branches=[];
+  function check(mode,first,delay,converge=false){
+    const points=[start];let applied=first;
+    for(let i=0;i<64;i++){
+      if(i===delay)applied=next;
+      if(converge&&i>=delay+2&&i%2===0)applied=step(applied,goal);
+      points.push(model.advance(points.at(-1),applied,.25));
+    }
+    const proof={mode,...checkPath(points,ctx,baseline,hold),end:points.at(-1)};
+    branches.push(proof);
+    return !proof.hazards.length;
+  }
+  if(!check('immediate_hold',next,0))return branches;
+  if(next.rudder!==goal.rudder||next.telegraph!==goal.telegraph){
+    if(!check('immediate_convergence',next,0,true)||!check('quick_convergence',a,2,true))return branches;
+  }
+  if(next.rudder!==a.rudder&&next.telegraph!==a.telegraph){
+    for(const k of ['telegraph','rudder']){
+      const initial={...a,[k]:next[k]};
+      if(!check('only_'+k,initial,Infinity)||!check('leading_'+k,initial,8))break;
+    }
+  }
+  return branches;
+}
+
 function steeringSafety(model,ctx,desired,keepPath=false,receiptAware=false){
   receiptAware=receiptAware||ctx.independent_helm===true;
   let start=ctx.initial;
@@ -182,8 +224,93 @@ function steeringSafety(model,ctx,desired,keepPath=false,receiptAware=false){
     add(name,nominal);
     if(platform)add(name+'_platform',rollout(platform));
   }
+  if(branches.every(b=>!b.hazards.length))
+    branches.push(...transitSteps(model,ctx,start,desired,baseline,hold));
   return {allowed:ctx.existingHazards.length===0&&branches.every(b=>!b.hazards.length),branches};
 }
+// A clear full turn is not necessarily reversible. Before spending the
+// last rudder notch, check the first release the actuator will actually
+// have to accept: 1 s to replan plus 2 s to acknowledge, then 16 s in
+// which the NEXT pulse could remain latched. Keep the safe half-rudder
+// only when it also has a verified path back to neutral.
+function releaseReserve(model,ctx,order){
+  const c=ctx.current,buffer=ctx.fieldBufferKm;
+  if(!ctx.forwardTransit||!ctx.independent_helm||!ctx.terrainField||!(buffer>0)||
+     ctx.pending_axes?.length||ctx.pending_navigation||ctx.existingHazards.length||
+     ctx.tracks.length||ctx.jammed_axes?.length||ctx.initial.obstructed||ctx.confirmed_contact||
+     ctx.degradedIntent||ctx.degradedEscape||c.telegraph<1||order.telegraph!==c.telegraph||
+     Math.abs(order.rudder)!==2||c.rudder*order.rudder<0||
+     ctx.initial.speed_knots<=9.5||!model.parameters?.propulsion||typeof ctx.terrainField.at!=='function')return null;
+  const half={...c,rudder:Math.sign(order.rudder)};
+  let initial=ctx.initial;
+  for(let dt=ctx.age;dt>1e-9;dt-=.25)initial=model.advance(initial,c,Math.min(dt,.25));
+  const field=ctx.terrainField;
+  const first=field.at(initial.x-ctx.width/2,initial.north-ctx.height/2);
+  const leadSeconds=3,turnAt=4*leadSeconds,end=turnAt+64;
+  const reach=(16+leadSeconds)*Math.max(model.parameters.propulsion.max_forward,Math.abs(initial.speed_knots))*.0026854;
+  if(first>reach+.5+buffer)return null;
+  const trial=(command,next)=>{
+    let ship=initial;
+    const poses=[];
+    for(let i=0;i<=end;i++){
+      poses.push([ship.x-ctx.width/2,ship.north-ctx.height/2,ship.heading_deg]);
+      if(i<end)ship=model.advance(ship,i<2&&c.rudder===0?half:i<turnAt?command:next,.25);
+    }
+    return Math.min(...field.capsule(poses));
+  };
+  const unwind=trial(order,half);
+  if(unwind>=buffer)return null;
+  const hold=trial(order,order);
+  const neutral=trial(half,{...c,rudder:0});
+  if(neutral<buffer)return null;
+  // A fallback must satisfy today's full set of independent constraints.
+  // An unsafe hold, or one which needs a waiver, cannot earn this choice.
+  const proof=steeringSafety(model,ctx,half,false,true);
+  if(!proof.allowed||proof.branches.some(b=>!(b.field>=buffer)||b.waived?.length))return null;
+  return {state:'alternative_checked',selected:half,selectionReason:'preserve_rudder_release',
+    releaseReserve:{unwindKm:unwind,continuedKm:hold,neutralKm:neutral,bufferKm:buffer,leadSeconds},
+    evaluated:2,eligible:1};
+}
+
+// When a vetoed correction would otherwise leave the old helm latched,
+// try changing only throttle and re-test the refused helm after the change.
+// No future pulse is sent or authorised here. A fresh observation must
+// still pass the independent execution guard before any second step.
+function reenableHelm(model,ctx,order,original,best){
+  const c=ctx.current;
+  if(!ctx.forwardTransit||!ctx.independent_helm||!ctx.terrainField||!ctx.fieldBufferKm||
+     ctx.initial.obstructed||ctx.confirmed_contact||ctx.degradedIntent||ctx.degradedEscape||
+     ctx.pending_axes?.length||ctx.pending_navigation||ctx.jammed_axes?.length||
+     ctx.tracks.length||ctx.existingHazards.length||c.rudder===order.rudder||
+     c.telegraph<1||order.telegraph<1||Math.abs(c.rudder)!==2||
+     best.rudder!==c.rudder||best.telegraph!==c.telegraph||
+     !original.branches.some(b=>b.hazards.includes('public_obstacle'))||
+     original.branches.some(b=>b.hazards.some(h=>h!=='public_obstacle')))return null;
+  const verified=proof=>proof.allowed&&proof.branches.every(b=>b.field>=ctx.fieldBufferKm&&!b.waived?.length);
+  for(const gear of [c.telegraph+1,c.telegraph-1]){
+    if(gear<1||gear>4)continue;
+    const first={...c,telegraph:gear};
+    const following={...order,telegraph:gear};
+    const test=steeringSafety(model,ctx,first,false,true);
+    if(!verified(test))continue;
+    let projected=ctx.initial,elapsed=0;
+    const checks=[];
+    for(const actual of [.5,1,2]){
+      while(actual-elapsed>1e-9){
+        const dt=Math.min(.25,actual-elapsed);
+        projected=model.advance(projected,first,dt);
+        elapsed+=dt;
+      }
+      const after=steeringSafety(model,{...ctx,initial:projected,current:first},following,false,true);
+      if(!verified(after))break;
+      checks.push({afterSeconds:actual,minimumKm:Math.min(...after.branches.map(b=>b.field))});
+    }
+    if(checks.length===3)return {selected:first,selectionReason:'recover_helm_with_independent_throttle',
+      releaseReserve:{following,checks,forecastOnly:true}};
+  }
+  return null;
+}
+
 function selectPlatformControl(model,ctx,order) {
   const after=next(ctx.current,order);
   if(!ctx.terrainField&&!alternative(after,0)&&!alternative(order,0))return {state:'single_curve',selected:order};
@@ -193,6 +320,10 @@ function selectPlatformControl(model,ctx,order) {
   // whenever the requested order is vetoed, or is a stop while stationary.
   const stopEscape=!!ctx.terrainField&&!!ctx.degradedEscape&&!ctx.existingHazards.length&&
     (!original.allowed||(order.telegraph===0&&Math.abs(ctx.safeSpeed)<STALL_KN));
+  if(!stopEscape&&original.allowed){
+    const reserve=releaseReserve(model,ctx,order);
+    if(reserve)return reserve;
+  }
   if(!stopEscape&&(original.allowed||ctx.existingHazards.length||(!ctx.terrainField&&nominal.some(b=>b.hazards.length))))
     return {state:original.allowed?'clear':'existing_veto',selected:order};
   const reference=nominal.find(b=>b.mode==='ack_paced_convergence').path;
@@ -255,7 +386,11 @@ function selectPlatformControl(model,ctx,order) {
   // escape (robust >= +25 m forward options); keep the stop when there is none.
   const stopOnly=stopEscape&&pool.length>0&&!movers.some(c=>c.telegraph>0);
   if(stopEscape&&!stopOnly&&fullReverse)return moverResult(fullReverse,movers.length);
-  if(best&&!stopOnly)return {state:'alternative_checked',selected:best.selected,eligible,evaluated,nominalPathRmsM:1000*Math.sqrt(best.rank[0])};
+  if(best&&!stopOnly){
+    const recovery=reenableHelm(model,ctx,order,original,best.selected);
+    if(recovery)return {state:'alternative_checked',eligible,evaluated,...recovery};
+    return {state:'alternative_checked',selected:best.selected,eligible,evaluated,nominalPathRmsM:1000*Math.sqrt(best.rank[0])};
+  }
   if(ctx.terrainField){
     // Complete the 60 s horizon, best 16 s bound first (retained intent always in
     // full); prune candidates that cannot reach either ranking band.
@@ -348,4 +483,4 @@ function selectPlatformControl(model,ctx,order) {
 }
 function hullPairGap(ax,an,ah,bx,bn,bh){return hullGap({x:ax,north:an,heading_deg:ah},{h:bh},bx,bn);}
 function hullBoundaryGap(x,n,h,w,ht){return boundaryGap({x,north:n,heading_deg:h},w,ht);}
-module.exports={checkPath,TORPEDO_GAP_KM,hullPairGap,hullBoundaryGap,alternative,steeringSafety,selectPlatformControl,preferDegraded,projectWithReceipt,ESCAPE_FLOOR_KM,STALL_KN,STALL_S,ESCAPE_REVERSE_HOLD_S};
+module.exports={releaseReserve,checkPath,TORPEDO_GAP_KM,hullPairGap,hullBoundaryGap,alternative,steeringSafety,selectPlatformControl,preferDegraded,projectWithReceipt,ESCAPE_FLOOR_KM,STALL_KN,STALL_S,ESCAPE_REVERSE_HOLD_S};

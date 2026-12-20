@@ -364,9 +364,12 @@ class BoundedTrainingScope:
     def _check_lease(self, lease, now_game, now_monotonic):
         if not isinstance(lease, TrainingLease) or self._leases.get(lease.source_sequence) is not lease:
             raise ValueError('lease does not belong to this training scope')
-        if (not lease.issued_at <= now_game <= lease.effective_expires_at or
-                now_monotonic > lease.deadline_monotonic):
+        if not now_game>=lease.issued_at:
             raise ValueError('original foundation proposal expired or future')
+        if now_game>lease.effective_expires_at or now_monotonic>lease.deadline_monotonic:
+            # The deadline can pass between current() and an actuator tick.
+            # Reject the input, then use the normal fresh-observation path.
+            raise ObservationExpired('original foundation proposal expired or future')
 
     def check(self, lease, world, frame, *, action, now_game, now_monotonic, fire_mode=None,consumable_name=None):
         self.observe(world, frame, now_game=now_game, now_monotonic=now_monotonic)

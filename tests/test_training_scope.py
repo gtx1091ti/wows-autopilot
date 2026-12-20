@@ -54,6 +54,20 @@ class TrainingScopeTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             lease.expires_at = 200
 
+    def test_proposal_can_expire_between_actor_check_and_mouse_tick(self):
+        from wows_autopilot.observation_expiry import ObservationExpired
+        scope, world, frame, proposal = self.fixture()
+        lease = self.lease(scope, world, frame, proposal)
+        scope._check_lease(lease,101.5,51.5)
+        with self.assertRaises(ObservationExpired):
+            scope._check_lease(lease,101.5,51.50001)
+        with self.assertRaises(ObservationExpired):
+            scope._check_lease(lease,101.50001,51.5)
+        with self.assertRaises(ValueError) as invalid:
+            scope._check_lease(lease,99.9,50.)
+        self.assertNotIsInstance(invalid.exception,ObservationExpired)
+        self.assertEqual(scope.budget['reserved']['physical_clicks'],0)
+
     def test_binding_rejects_other_capture_session_battle_build_and_own_ship(self):
         mutations = [lambda f: f['probe_sampling']['capture_limits'].update(id='other'),
                      lambda f: f.update(session='other'), lambda f: f.update(battle_serial=2),

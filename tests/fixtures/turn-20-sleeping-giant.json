@@ -1,0 +1,171 @@
+{
+  "source": "Autonomous replay, 47_SLEEPING_GIANT, 20261219T103005, own state only",
+  "map": "IDS_SPACES/47_SLEEPING_GIANT",
+  "recipe": {
+    "build": "13699633",
+    "ship_parameter_id": 3539908432,
+    "hull": "A_Hull",
+    "engine": "A_Engine",
+    "equipment": [
+      "PCEF005_SM_SignalFlag",
+      "PCEF007_ID_SignalFlag",
+      "PCEF012_MY6_SignalFlag",
+      "PCM012_SecondaryGun_Mod_II",
+      "PCM024_Engine_Mod_II",
+      "PCM031_SecondaryWeapon_Mod_I",
+      "PCM035_SteeringGear_Mod_III",
+      "PCM036_SpeedBooster_Mod_I",
+      "PCM074_AuxiliaryArmament_Mod_I"
+    ],
+    "mobility": [
+      43.165,
+      8.662,
+      true
+    ],
+    "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+    "configuration_sha256": "50b2d1f36ef88fcd8c7801485dd6af665642ab18fc278a110efe7f646d8b476c",
+    "candidate_sha256": "f8fd7a034e49c55a151638d30e92762d64e177f134bbd8248744b7d4e661fd0a"
+  },
+  "frames": [
+    {
+      "seq": 99,
+      "initial": {
+        "x": 21.383632950782776,
+        "north": 32.152466053962705,
+        "heading_deg": 172.14371651993255,
+        "speed_knots": 38.70170047023605,
+        "rudder_fraction": -0.31279709629279956,
+        "yaw_rate_deg_s": -3.7614106871967063,
+        "engine_power": 2.854664924964919,
+        "engine_previous_gear": 4,
+        "engine_downshift": false,
+        "course_slip_deg": -6.93281725455271,
+        "turn_drag_fraction": 0.7559436465652194,
+        "engine_cruising": false,
+        "speed_source": "five_point",
+        "n_points": 5,
+        "obstructed": false,
+        "contact_velocity": [
+          38.7097819561033,
+          -7.6919967878533555
+        ],
+        "boost_remaining_s": 192.74481122420957,
+        "engine_rebuilding": false
+      },
+      "current": {
+        "telegraph": 4,
+        "rudder": 0
+      },
+      "order": {
+        "telegraph": 4,
+        "rudder": 2
+      },
+      "age": 0.052439
+    },
+    {
+      "seq": 100,
+      "initial": {
+        "x": 21.38556585788727,
+        "north": 32.100538258552554,
+        "heading_deg": 170.32569774779358,
+        "speed_knots": 38.176486639420666,
+        "rudder_fraction": -0.16732310104137196,
+        "yaw_rate_deg_s": -3.305243584997885,
+        "engine_power": 2.854664924964919,
+        "engine_previous_gear": 4,
+        "engine_downshift": false,
+        "course_slip_deg": -6.0327933977191535,
+        "turn_drag_fraction": 0.6722261777101879,
+        "engine_cruising": false,
+        "speed_source": "five_point",
+        "n_points": 5,
+        "obstructed": false,
+        "contact_velocity": [
+          38.275428368405,
+          -7.542566980399158
+        ],
+        "boost_remaining_s": 192.74481122420957,
+        "engine_rebuilding": false
+      },
+      "current": {
+        "telegraph": 4,
+        "rudder": 1
+      },
+      "order": {
+        "telegraph": 4,
+        "rudder": 2
+      },
+      "age": 0.068425
+    },
+    {
+      "seq": 104,
+      "initial": {
+        "x": 21.410300946235658,
+        "north": 31.894616932868956,
+        "heading_deg": 170.64581505381375,
+        "speed_knots": 37.93213326403402,
+        "rudder_fraction": 0.26173046291017815,
+        "yaw_rate_deg_s": 0.20905628109891938,
+        "engine_power": 2.854664924964919,
+        "engine_previous_gear": 4,
+        "engine_downshift": false,
+        "course_slip_deg": 1.1916042699924319,
+        "turn_drag_fraction": 0.5435128079900271,
+        "engine_cruising": false,
+        "speed_source": "five_point",
+        "n_points": 5,
+        "obstructed": false,
+        "contact_velocity": [
+          37.98657064493629,
+          -0.1319909006298019
+        ],
+        "boost_remaining_s": 190.73770682180157,
+        "engine_rebuilding": false
+      },
+      "current": {
+        "telegraph": 4,
+        "rudder": 2
+      },
+      "order": {
+        "telegraph": 3,
+        "rudder": 0
+      },
+      "age": 0.048235
+    },
+    {
+      "seq": 108,
+      "initial": {
+        "x": 21.450266547203064,
+        "north": 31.69050102710724,
+        "heading_deg": 176.77217963192354,
+        "speed_knots": 37.89350038088618,
+        "rudder_fraction": 0.7379527567062893,
+        "yaw_rate_deg_s": 2.7173066405641095,
+        "engine_power": 2.854664924964919,
+        "engine_previous_gear": 4,
+        "engine_downshift": false,
+        "course_slip_deg": 9.822403408471448,
+        "turn_drag_fraction": 0.9146911708043846,
+        "engine_cruising": false,
+        "speed_source": "five_point",
+        "n_points": 5,
+        "obstructed": false,
+        "contact_velocity": [
+          37.89350038088618,
+          7.225009850199598
+        ],
+        "boost_remaining_s": 188.7212382223629,
+        "engine_rebuilding": false
+      },
+      "current": {
+        "telegraph": 4,
+        "rudder": 2
+      },
+      "order": {
+        "telegraph": 2,
+        "rudder": -2
+      },
+      "age": 0.047668
+    }
+  ]
+}

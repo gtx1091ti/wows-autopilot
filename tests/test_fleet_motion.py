@@ -78,6 +78,35 @@ class FleetMotionTests(unittest.TestCase):
         self.assertIsNone(changed.alternative_platform(Controls(3,2),15.))
         self.assertNotEqual(export['identity']['candidate_sha256'],bundle['identity']['candidate_sha256'])
 
+    def test_speed_modifier_changes_only_the_full_ahead_turn_drag(self):
+        from wows_autopilot.fleet_motion import fleet_model, replay_motion_model
+        from wows_autopilot.fleet_response import full_power_turn_loss
+        self.assertEqual(full_power_turn_loss(.204,'Cruiser',36.225,34.5),.204)
+        self.assertEqual(full_power_turn_loss(.15,'Destroyer',50.,35.),.15)
+        self.assertAlmostEqual(full_power_turn_loss(.245,'Battleship',35.4,30.),.257)
+        self.assertAlmostEqual(full_power_turn_loss(.204,'Cruiser',46.,34.5),.239)
+        for boosted in (False,True):
+            c=resolve(LAT,[ENGINE,HEAVY,FLAG],boost=boosted)
+            model,new=fleet_model(c)
+            previous,old=fleet_model(c,legacy_turn_loss=True)
+            self.assertEqual(previous.parameters,model.parameters)
+            diff={k for k,v in new['kinematics'].items() if old['kinematics'][k]!=v}
+            self.assertEqual(diff,{'full_ahead_turn_drag_loss'} if boosted else set())
+            initial=MotionState(1.,2.,348.,29.,0.,0.,2.)
+            for gear,rudder in ((4,0),(2,-2),(4,2)):
+                a=b=initial
+                for _ in range(60):
+                    a=previous.advance(a,Controls(gear,rudder),.25)
+                    b=model.advance(b,Controls(gear,rudder),.25)
+                if boosted and (gear,rudder)==(4,2):
+                    self.assertLess(b.speed_knots,a.speed_knots)
+                else:self.assertEqual(a,b)
+            for profile in (new,old):
+                r=dict(profile['identity'],mobility=[None,None,boosted])
+                self.assertEqual(replay_motion_model(r).kinematics,profile['kinematics'])
+                with self.assertRaises(ValueError):
+                    replay_motion_model(dict(r,candidate_sha256='0'*64))
+
     def test_cross_language_hold_helm_changes_and_reverse(self):
         import subprocess
         from dataclasses import asdict

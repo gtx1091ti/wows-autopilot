@@ -31,7 +31,7 @@ function threatOf(own,e){
   const d=Math.max(.1,distance(own,e)-(e.uncertainty||0)),p=e.profile||{};
   const kind=kindOf(e);
   let threat=0;
-  if(d<=(p.range||16)&&!(e.cruiserDefense&&(e.incomingBlocked||d>CRUISER_REVIEW_KM)))
+  if(d<=(p.range||16)&&!e.incomingBlocked&&!(e.cruiserDefense&&d>CRUISER_REVIEW_KM))
     threat+=(p.main??1)*clamp((12/Math.max(2,d))**1.2,.2,4);
   // Destroyers inside torpedo reach threaten the hull directly regardless of guns.
   if(kind==='Destroyer'&&d<=8)threat+=1.2*clamp((8-d)/4,0,1)+.4;
@@ -86,6 +86,56 @@ function rankTargets(own,enemies,options={}){
   }
   return rows.sort((a,b)=>a.tier-b.tier||(a.tier===2?a.rangeKm-b.rangeKm:b.value-a.value)||a.rangeKm-b.rangeKm);
 }
+// All-source HP loss can make an opportunistic shot too late. It cannot
+// clear a threat, award us a kill or justify committing to a new target.
+// Ignore the largest hit and require continuing damage in the recent half
+// of the observation. A heal or a break in visibility invalidates the trend.
+function sustainedLossTime(samples,now){
+  if(samples.length<3||samples.at(-1).at!==now)return null;
+  const span=now-samples[0].at,hp=samples.at(-1).hp;
+  if(!(span>=4&&hp>0))return null;
+  let largest=0,recent=0;
+  for(let i=1;i<samples.length;i++){
+    const a=samples[i-1],b=samples[i],loss=a.hp-b.hp;
+    if(!Number.isFinite(loss)||loss<0||b.at<=a.at||b.at-a.at>2)return null;
+    largest=Math.max(largest,loss);
+    if(b.at>now-span/2)recent+=loss;
+  }
+  const loss=Math.min(samples[0].hp-hp-largest,2*recent);
+  return loss>0?span*hp/loss:null;
+}
+
+// A one-salvo estimate presumes immediate access to all turrets. Compare
+// the actual arrival window before it can bypass the near-band preference.
+// Keep every ship available to forced responses and physical threat checks.
+function contestFinish(ranking,current,yields,secondaryRangeKm){
+  const held=ranking.find(r=>r.id===current);
+  if(!held?.shootable||!held.healthKnown||!(held.hp>0&&held.rangeKm<=secondaryRangeKm)||
+     !(held.rangeKm<=held.bandLimitKm)||ranking[0]===held)return ranking;
+  const local=yields.find(v=>v.id===current);
+  if(!local||local.terrainBlocked||local.secondaryTerrainUncertain||
+     !(local.secondary>0||local.main>0&&Number.isFinite(local.firstImpactSeconds)))return ranking;
+  const keep=[],deferred=[];
+  for(const r of ranking){
+    if(r.shootable&&r.healthKnown&&r.salvosToKill===1&&r.hp>0&&
+       r.rangeKm>r.bandLimitKm&&r.threat<held.threat&&r.kind!=='Destroyer'&&r.kind!=='Submarine'){
+      const v=yields.find(y=>y.id===r.id);
+      const arrival=v?.firstImpactSeconds,loss=v?.sustainedLossSeconds;
+      if(v?.secondary===0&&!v.secondaryTerrainUncertain&&Number.isFinite(arrival)&&
+         Number.isFinite(loss)&&loss<arrival&&local.score>v.score&&
+         (local.secondary>0||local.firstImpactSeconds<=arrival)){
+        deferred.push({...r,finishDeferred:{reason:'damage_trend_precedes_first_impact',
+          firstImpactSeconds:arrival,sustainedLossSeconds:loss,held:current}});
+        continue;
+      }
+    }
+    keep.push(r);
+  }
+  if(!deferred.length)return ranking;
+  keep.splice(keep.indexOf(held)+1,0,...deferred);
+  return keep;
+}
+
 /* Decide whether the strategic focus should move to the top-ranked opponent.
    current: id of the present focus (may be missing/invisible). since: time the focus was taken. */
 function chooseFocus(ranking,current,now,since,options={}){
@@ -140,4 +190,4 @@ function chooseFocus(ranking,current,now,since,options={}){
       ratio:+ratio.toFixed(2),top,current:cur};
   return {focus:cur.id,switch:false,reason:dwelled?'priority_gap_below_switch_ratio':'focus_dwell_hysteresis',ratio:+ratio.toFixed(2),top,current:cur};
 }
-module.exports={rankTargets,rankingBattery,chooseFocus,threatOf,TARGET_PRIORITY_DEFAULTS:DEFAULTS};
+module.exports={rankTargets,rankingBattery,chooseFocus,threatOf,sustainedLossTime,contestFinish,TARGET_PRIORITY_DEFAULTS:DEFAULTS};

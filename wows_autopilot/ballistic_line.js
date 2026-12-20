@@ -5,7 +5,7 @@
 // WP15: map-specific nested boxes and a build-bound game profile. The
 // projected endpoint is already on the selected game object, no blind end gap.
 const fs=require('node:fs'),path=require('node:path');
-const {decodeColumns,columnClearance}=require('./terrain_columns.js');
+const {decodeColumns,surfaceClearance}=require('./terrain_columns.js');
 const BUILD='13699633';
 const CALIBRATION={verticalMetresPerRaw:30,marginM:0,endExclusionKm:0};
 
@@ -74,10 +74,15 @@ function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
   const index=grid?null:indexBoxes(model.boxes);
   const scale=calibration.verticalMetresPerRaw,margin=calibration.marginM,end=calibration.endExclusionKm||0;
   const memo=new Map();
-  return function arc(a,b){
-    if(![a.x,a.n,b.x,b.n].every(Number.isFinite))return null;
-    const key=a.x+','+a.n+'|'+b.x+','+b.n;
-    const hit=memo.get(key);if(hit)return hit;
+  return function arc(a,b,endM=0){
+    const {x,n}=a,u=b.x,v=b.n;
+    if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(u)||!Number.isFinite(v))return null;
+    // Numeric hash is an index only. A collision can cause a cache miss,
+    // never reuse the result of a neighbouring ray at a ridge.
+    if(!Number.isFinite(endM)||endM<0)return null;
+    const key=(x*103.13+n)*907.37+u*101.97+v+endM*37.47;
+    const hit=memo.get(key);
+    if(hit&&hit.x===x&&hit.n===n&&hit.u===u&&hit.v===v&&hit.endM===endM)return hit.result;
     const d=Math.hypot(b.x-a.x,b.n-a.n);
     let worst=Infinity,blocking=null;
     if(grid){
@@ -85,9 +90,9 @@ function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
       const [i,w]=rangeIndex(table,d),left=table.heightsM[i-1],right=table.heightsM[i];
       const height=u=>{
         const k=u*(left.length-1),j=Math.min(left.length-2,Math.floor(k)),v=k-j;
-        return (left[j]+(left[j+1]-left[j])*v)*(1-w)+(right[j]+(right[j+1]-right[j])*v)*w;
+        return (left[j]+(left[j+1]-left[j])*v)*(1-w)+(right[j]+(right[j+1]-right[j])*v)*w+u*endM;
       };
-      const result=columnClearance(grid,a,b,d,height,scale);
+      const result=surfaceClearance(grid,a,b,d,height,scale,left.length-1);
       if(!result)return null;
       worst=result.clearanceM;blocking=result.blockingBox;
     }else if(d>end)for(const box of candidates(index,a,b)){
@@ -100,7 +105,7 @@ function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
     }
     const result={source:'shell_arc_terrain_boxes',clear:worst>margin,clearanceM:worst,blockingBox:worst<=margin?blocking:null,rangeKm:d};
     if(memo.size>=8192)memo.clear();
-    memo.set(key,result);
+    memo.set(key,{x,n,u,v,endM,result});
     return result;
   };
 }
@@ -126,7 +131,8 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
       r.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(t[i])||t[i]<=0||
         (i&&(v<=r[i-1]||t[i]<=t[i-1]))||h[i].length!==f.length||
         h[i].some(y=>!Number.isFinite(y))))throw Error('invalid game visibility table');
-  const columns=decodeColumns(model);
+  const coast=path.join(assets,'ballistics',BUILD,'coasts',space+'.json');
+  const columns=decodeColumns(model,fs.existsSync(coast)?JSON.parse(fs.readFileSync(coast,'utf8')):null);
   return {space,arc:createBallisticLine(model,table,CALIBRATION,columns),flightSeconds:km=>flightSeconds(table,km),
     incoming:require('./incoming_fire.js').incomingArcs(columns,CALIBRATION.verticalMetresPerRaw)};
 }

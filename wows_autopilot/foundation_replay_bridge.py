@@ -15,6 +15,34 @@ from .surface_ship_facts import load_surface_catalog,surface_weapon_summary
 def signed(angle):return (angle+180)%360-180
 
 
+def mount_reload(gun,index,clock,nominal,previous=None):
+    """Separate ready-now status from the period used after the next shot."""
+    state=gun.get('state')
+    timer=gun.get('reload_progress') or {}
+    p=timer.get('progress') or {}
+    high,value=p.get('max'),p.get('value')
+    # READY publishes a normalized full bar (1/1), including on batteries
+    # with a 30+ second cycle. Only an actual RELOAD can measure duration.
+    measured=(state==3 and timer.get('binding')=='same_main_gun_ui_entity'
+              and timer.get('gun_id')==index<<8 and timer.get('state')=='candidate_observation'
+              and p.get('min')==0 and type(high) in (int,float) and type(value) in (int,float)
+              and 1<high<=120 and 0<=value<=high)
+    old=previous or {}
+    if measured:
+        return dict(state=state,ready=clock+max(.01,high-value),duration=high,measured_at=clock)
+    # Keep a fresh measurement for this mount only. An unavailable mount,
+    # a clock discontinuity or an old reading falls back to the bound ship.
+    when=old.get('measured_at')
+    if state not in (1,3) or when is None or not 0<=clock-when<=old['duration']:
+        delay,when=nominal,None
+    else:
+        delay=old['duration']
+    ready=clock if state==1 else clock+delay
+    if state==3 and old.get('state')==3 and (when is not None or old.get('measured_at') is None):
+        ready=max(clock+.5,old['ready'])
+    return dict(state=state,ready=ready,duration=delay,measured_at=when)
+
+
 class MapContactMotion:
     """Minimap continuity for route planning. Never promote a gap to measured motion."""
     def __init__(self):
@@ -76,6 +104,26 @@ class MapContactMotion:
         elapsed=p[-1][0]-p[0][0]
         return {'turnRateDegS':rate,'spanSeconds':span,
                 'eastKmPerSecond':(p[-1][1]-p[0][1])/elapsed,'northKmPerSecond':(p[-1][2]-p[0][2])/elapsed}
+
+    def local_drift(self,clock):
+        """Independent chords for near torpedo lead, including repeated map samples.
+
+        A pair of 3 s endpoints can contain three or four actual minimap
+        updates. Fit all positions. Use short and medium heading trends to
+        distinguish a new turn from an old one that is unwinding.
+        """
+        recent=[p for p in self.positions if clock-p[0]<4.5]
+        short=[p for p in self.headings if clock-p[0]<2.2]
+        medium=[p for p in self.headings if clock-p[0]<5.]
+        if (len(short)<3 or len(recent)<5 or recent[-1][0]-recent[0][0]<2.
+                or short[-1][0]-short[0][0]<1. or
+                any(b[0]-a[0]>1.1 for a,b in zip(medium,medium[1:]))):
+            return None
+        def slope(rows,index):
+            mid=sum(p[0] for p in rows)/len(rows)
+            return sum((p[0]-mid)*(p[index]-rows[0][index]) for p in rows)/sum((p[0]-mid)**2 for p in rows)
+        return dict(east=slope(recent,1),north=slope(recent,2),turn=slope(short,1),
+                    medium=slope(medium,1),span=recent[-1][0]-recent[0][0])
 
     def observe(self,clock,x,n,heading,upper,base,previous_clock):
         samples=self.samples
@@ -154,6 +202,10 @@ class MapContactMotion:
             'accelerationKmS2':accel,'accelerationSpanSeconds':accel_span,'course':course,
             'eastKmPerSecond':vx,'northKmPerSecond':vn,'rejectedSpeedKnots':rejected,
             'speedBoundKnots':upper,'continuousSpanSeconds':span,'continuousSamples':len(samples)}
+        if measured and state=='position_difference':
+            drift=self.local_drift(clock)
+            if drift and math.hypot(drift['east'],drift['north'])<=upper*.0026854*1.2:
+                estimate['localDrift']=drift
         return speed,yaw,estimate
 
 
@@ -304,24 +356,9 @@ class FoundationReplayBridge:
             if not isinstance(raw,(int,float)):raise ValueError('recorded gun yaw unavailable')
             yaw=signed(math.degrees(raw)-motion.heading_deg-m['base']);self.bank_audit['samples']+=1
             if m['sector'][0]!=m['sector'][1] and not m['sector'][0]-.6<=yaw<=m['sector'][1]+.6:self.bank_audit['mechanical_violations']+=1
-            state=g.get('state');old=self.reloads.get(index)
-            if state==1:ready=clock
-            elif state==3:
-                ready=old['ready'] if old and old['state']==3 else clock+delay
-                ready=max(ready,clock+.5)
-            else:ready=clock+delay
-            # When supplied, use the actual UI timer of this gun, including
-            # a changed reload duration. A timer never marks an unready gun ready.
-            countdown=g.get('reload_progress') or {}
-            progress=countdown.get('progress') or {}
-            high,value=progress.get('max'),progress.get('value')
-            if (countdown.get('binding')=='same_main_gun_ui_entity' and countdown.get('gun_id')==index<<8
-                    and countdown.get('state')=='candidate_observation' and progress.get('min')==0
-                    and type(high) in (float,int) and type(value) in (float,int) and 0<=value<=high and 0<high<=120):
-                delay=high
-                if state==3:ready=clock+max(.01,high-value)
-            self.reloads[index]={'state':state,'ready':ready}
-            bank.append({'yaw':yaw,'readyAt':ready,'available':state in (1,3),'reloadSeconds':delay})
+            reload=self.reloads[index]=mount_reload(g,index,clock,delay,self.reloads.get(index))
+            bank.append({'yaw':yaw,'readyAt':reload['ready'],'available':reload['state'] in (1,3),
+                         'reloadSeconds':reload['duration']})
         seed=None
         # Old snapshots may contain a rounded on-axis track that the planner
         # cannot accept. Forget that advisory intent, keeping real observations.

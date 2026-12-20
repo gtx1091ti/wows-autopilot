@@ -21,7 +21,7 @@ function table(id){
 }
 function incomingArcs(grid,scale){
   const models=new Map();
-  return (source,own,predict=null)=>{
+  return (source,own,predict=null,clearOnly=false)=>{
     const parameter=source.parameterId??source.profile?.binding?.parameterId;
     if(!Number.isInteger(parameter)||!grid)return null;
     let curves=models.get(parameter);
@@ -48,9 +48,14 @@ function incomingArcs(grid,scale){
         const idx=lo*c.cols+j,upper=idx+c.cols,h=c.heights;
         return ((h[idx]*(1-f)+h[idx+1]*f)*(1-w)+(h[upper]*(1-f)+h[upper+1]*f)*w)*.1;
       };
-      const result=columnClearance(grid,source,p,range,height,scale);
+      const result=columnClearance(grid,source,p,range,height,scale,clearOnly);
       if(!result){unknown=true;continue;}
       const clearanceM=result.clearanceM;
+      if(clearOnly){
+        if(clearanceM>0)return {clear:true};
+        best={clear:false};
+        continue;
+      }
       if(!best||clearanceM>best.clearanceM)
         best={clear:clearanceM>0,clearanceM,ammo:c.ammo,flight,range,point:{x:p.x,n:p.n}};
       if(clearanceM>0)return best;
@@ -63,12 +68,22 @@ function threatWeight(distance){
   if(distance>CRUISER_REVIEW_KM)return 0;
   return 1-.8*Math.max(0,distance-10)/(CRUISER_REVIEW_KM-10);
 }
-function incomingLine(obs,e,own){
+function incomingLine(obs,e,own,source=e){
+  if(e.profile?.binding?.mainBatteryAvailable===false)return false;
+  if(e.incomingReviewed){
+    if(own===obs.own&&source===e&&!e.futurePosition)return !e.incomingBlocked;
+    // Once the hull or source moves, today's island shadow is no
+    // evidence of cover in the new position.
+    if(obs.incomingForecast)return obs.incomingForecast(e,own,source);
+    return true;
+  }
   if(cruiser(obs)&&e.cruiserDefense)return !e.incomingBlocked;
-  return !obs.lineOfFire||obs.lineOfFire.mainClear(e,own);
+  return !obs.lineOfFire||obs.lineOfFire.mainClear(source,own);
 }
 function reviewIncoming(obs,ballistic,planner){
-  if(!cruiser(obs))return obs;
+  const light=cruiser(obs);
+  if(!light&&!ballistic?.incoming)return obs;
+  const radiusKm=light?CRUISER_REVIEW_KM:16;
   const samples=[obs.own];
   // The baseline is the present helm coasting to neutral. It cannot change
   // when only the offensive target or trained turret group changes.
@@ -86,13 +101,32 @@ function reviewIncoming(obs,ballistic,planner){
   const enemies=obs.enemies.map(e=>{
     if(!e.active||(e.kind||e.profile?.binding?.kind)!=='Battleship')return e;
     const km=Math.hypot(e.x-obs.own.x,e.n-obs.own.n);
-    const reachable=km<=Math.min(CRUISER_REVIEW_KM,e.profile.range)&&e.profile.binding?.mainBatteryAvailable!==false;
+    const reachable=km<=Math.min(radiusKm,e.profile.range)&&e.profile.binding?.mainBatteryAvailable!==false;
     const arc=reachable&&e.visible!==false&&ballistic?.incoming?ballistic.incoming(e,obs.own,coast):null;
     const blocked=arc?.clear===false;
     checks.push({id:e.id,km,visible:e.visible!==false,reachable,blocked,clear:arc?.clear??null,
       clearanceM:Number.isFinite(arc?.clearanceM)?arc.clearanceM:null,flight:arc?.flight??null,possibleAmmo:arc?.ammo??null});
-    return {...e,cruiserDefense:true,incomingBlocked:blocked||e.profile.binding?.mainBatteryAvailable===false};
+    return {...e,cruiserDefense:light,incomingReviewed:!!ballistic?.incoming,
+      incomingBlocked:blocked||e.profile.binding?.mainBatteryAvailable===false};
   });
-  return {...obs,enemies,incomingReview:{radiusKm:CRUISER_REVIEW_KM,checks}};
+  // Exact shared pose prefixes only. Never persist a visibility result
+  // between decisions. The extrapolated impact uses the candidate's
+  // course (including hull slip) rather than the target of our guns.
+  const slices=new WeakMap();
+  const incomingForecast=ballistic?.incoming?(e,own,p=e)=>{
+    if(e.visible===false||!e.parameterId)return true;
+    let cache=slices.get(own);
+    if(!cache){cache=new Map();slices.set(own,cache);}
+    const prev=cache.get(e.id);
+    if(prev&&prev.x===p.x&&prev.n===p.n)return prev.clear;
+    const h=((own.h||0)-(own.courseSlip||0))*Math.PI/180;
+    const dx=(own.speed||0)*.0026854*Math.sin(h),dn=(own.speed||0)*.0026854*Math.cos(h);
+    const arc=ballistic.incoming(p===e?e:{parameterId:e.parameterId,x:p.x,n:p.n},own,
+      t=>({x:own.x+t*dx,n:own.n+t*dn}),true);
+    const clear=arc?.clear!==false;
+    cache.set(e.id,{x:p.x,n:p.n,clear});
+    return clear;
+  }:null;
+  return {...obs,enemies,incomingForecast,incomingReview:{radiusKm,checks}};
 }
 module.exports={incomingArcs,reviewIncoming,cruiser,incomingLine,threatWeight,CRUISER_REVIEW_KM};

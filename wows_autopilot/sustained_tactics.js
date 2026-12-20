@@ -4,9 +4,10 @@
 const {create}=require('./board_planner.js');
 const {hullGeometry}=require('./alpha_capsule.js');
 const {cruiser,incomingLine,threatWeight,CRUISER_REVIEW_KM}=require('./incoming_fire.js');
-const {threatAssessment,damageEstimate,motionGeometry,DEFAULT_ASSUMPTIONS}=require('./engagement_damage.js');
+const {threatAssessment,damageEstimate,finishBudget,motionGeometry,DEFAULT_ASSUMPTIONS}=require('./engagement_damage.js');
 const hullCycle=require('./reload_hull_cycle.js');
 const {FlowObserver,flowForecast}=require('./battle_flow.js');
+const {firingPasses,powerSchedule,timeFactor,impactExposure,movementReserve,opportunity:engagementWindow,projectedRoom,controlFrontier,rejoinGain}=require('./salvo_cycle.js');
 const {fireBlocked}=require('./firing_position.js');
 const {rankTargets,rankingBattery,chooseFocus,TARGET_PRIORITY_DEFAULTS}=require('./target_priority.js');
 const {MAIN_LINE_MIN_P}=require('./line_of_fire.js');
@@ -126,16 +127,55 @@ function readyMounts(model,bank,relative,now){
   return bank.map((b,i)=>i).filter(i=>bank[i].available!==false&&bank[i].readyAt<=now+1e-9&&canBear(model.mounts[i],relative)&&
     Math.abs(signed(relative-model.mounts[i].base-bank[i].yaw))<=1.);
 }
-function salvoReadiness(model,bank,relative,now,maxWait=2){
-  const arc=bank.map((b,i)=>i).filter(i=>bank[i].available!==false&&canBear(model.mounts[i],relative));
-  const ready=readyMounts(model,bank,relative,now),barrels=ready.reduce((n,i)=>n+model.mounts[i].barrels,0);
-  const arcBarrels=arc.reduce((n,i)=>n+model.mounts[i].barrels,0);
-  const waiting=arc.filter(i=>!ready.includes(i)).map(i=>Math.max(0,bank[i].readyAt-now,
-    Math.abs(destination(model.mounts[i],relative,bank[i].yaw)-bank[i].yaw)/(model.mounts[i].rotationSpeedDegS||6)));
-  const briefWait=waiting.length>0&&Math.max(...waiting)<=maxWait;
-  return {arc,ready,barrels,arcBarrels,briefWait,waitingSeconds:Math.max(0,...waiting),
-    canFire:barrels>0&&barrels>=Math.min(4,arcBarrels)&&!briefWait};
+function salvoReadiness(model,bank,relative,now,maxWait=2,near=false){
+  const arc=[],ready=[];
+  let barrels=0,arcBarrels=0,waitingSeconds=0,allAligned=true;
+  for(let i=0;i<bank.length;i++){
+    const b=bank[i],m=model.mounts[i];
+    if(b.available===false)continue;
+    if(!canBear(m,relative)){allAligned=false;continue;}
+    arc.push(i);arcBarrels+=m.barrels;
+    const aligned=Math.abs(signed(relative-m.base-b.yaw))<=1;
+    if(b.readyAt<=now+1e-9&&aligned){ready.push(i);barrels+=m.barrels;continue;}
+    if(!aligned||b.readyAt<=now)allAligned=false;
+    waitingSeconds=Math.max(waitingSeconds,b.readyAt-now,
+      Math.abs(destination(m,relative,b.yaw)-b.yaw)/(m.rotationSpeedDegS||6));
+  }
+  const briefWait=arc.length>ready.length&&waitingSeconds<=maxWait&&(!near||allAligned);
+  return {arc,ready,barrels,arcBarrels,briefWait,waitingSeconds,
+    canFire:barrels>0&&(near||barrels>=Math.min(4,arcBarrels))&&!briefWait};
 }
+// The near sight line sweeps during turret training. Follow the projected
+// game lead, not the current map icon. All angles remain hull-relative.
+function crossingBearing(own,e,flight){
+  const t=Number.isFinite(flight)?flight:0;
+  const course=rad(e.h+(e.yaw||0)*t*.5),run=t*K*(e.speed||0);
+  return signed(deg(Math.atan2(e.x-own.x+run*Math.sin(course),e.n-own.n+run*Math.cos(course)))-own.h);
+}
+
+function crossingWindow(model,physics,obs,e){
+  if(!obs.applied||!obs.combatProfile||!physics?.step||!e.motionEstimate?.speedIsMeasured||
+     !Number.isFinite(e.h)||!(distance(obs.own,e)<=4))return null;
+  const bank=obs.bank.map(b=>({...b}));
+  if(!bank.some(b=>b.available!==false&&b.readyAt<=obs.now+6))return null;
+  let own=obs.own;
+  const dt=.25;
+  for(let i=0;i<=24;i++){
+    const t=i*dt,course=rad(e.h+(e.yaw||0)*t*.5),run=t*K*(e.speed||0);
+    if(i)own=physics.step(own,obs.applied.gear,obs.applied.rudder,dt);
+    const p={x:e.x+Math.sin(course)*run,n:e.n+Math.cos(course)*run,
+      speed:e.speed,h:e.h+(e.yaw||0)*t,yaw:e.yaw};
+    const d=distance(own,p);
+    const aim=crossingBearing(own,p,obs.lineOfFire?.flightSeconds?.(d)??d*.75);
+    if(i)trainBank(model,bank,aim,dt);
+    const r=salvoReadiness(model,bank,aim,obs.now+t,2,true);
+    if(r.canFire)return {at:t,barrels:r.barrels,relative:aim};
+  }
+  // The horizon is a lower bound, not a claim that an unobserved
+  // turret will become ready just after six seconds.
+  return {at:null,barrels:0,reviewed:6};
+}
+
 function mainQuality(enemy,own,obs){
   const a=axis(bearing(enemy,own)-enemy.h);
   const finish=enemy.hp!==undefined&&enemy.hp<=20?1.25:1;
@@ -209,26 +249,27 @@ function trackConfidence(e){
   if(e.visible!==false)return 1;
   return Math.max(.05,1-clamp(((e.lastSeenAge||0)-12)/48,0,1));
 }
-function pressure(own,enemies,posture=null){
+function pressure(own,enemies,posture=null,inbound=null,totalOnly=false){
   let total=0,dominant=null;const threats=[];
   for(const e of enemies){
     if(!e.active)continue;
     const centerDistance=distance(own,e),uncertainty=e.uncertainty||0;
     const d=Math.max(.1,centerDistance-uncertainty),p=e.profile;
-    if(d>p.range||e.cruiserDefense&&(e.incomingBlocked||d>CRUISER_REVIEW_KM))continue;
+    if(d>p.range||e.incomingBlocked||e.cruiserDefense&&d>CRUISER_REVIEW_KM)continue;
+    if(inbound&&e.futurePosition&&e.incomingReviewed&&e.wasScreened&&!inbound(e,own))continue;
     const b=bearing(own,e);
-    const angular=uncertainty>=centerDistance?90:deg(Math.asin(uncertainty/Math.max(.1,centerDistance)));
+    const angular=uncertainty>=centerDistance?90:uncertainty?deg(Math.asin(uncertainty/Math.max(.1,centerDistance))):0;
     const bowAngle=Math.abs(signed(b-own.h));
     const a=Math.min(90,Math.min(bowAngle,180-bowAngle)+angular);
     const range=clamp((12/Math.max(2,d))**1.2,.2,4);
-    let exposureShape=Math.sin(rad(a))**3;
-    if((e.kind||p.binding?.kind)==='Battleship'&&bowAngle<=90){
+    let exposureShape;
+    if((e.kind||p.binding?.kind)==='Battleship'){
       // Schlieffen handling preference against battleship fire. This score
       // ranks postures; it is not a penetration probability.
-      const bowCost=.25*clamp((30-Math.max(0,bowAngle-angular))/30,0,1)**2;
+      const bowCost=.25*clamp((30-Math.max(0,Math.min(bowAngle,180-bowAngle)-angular))/30,0,1)**2;
       const sideCost=clamp((a-40)/50,0,1);
       exposureShape=Math.max(bowCost,sideCost);
-    }
+    }else exposureShape=Math.sin(rad(a))**3;
     // §37 fade applies to every battleship aspect, bow or stern side (a stern-side-only full cost made the
     // pressure jump tenfold across 90 deg at long range; Codex review 12-10).
     if((e.kind||p.binding?.kind)==='Battleship')exposureShape*=e.cruiserDefense?threatWeight(d):beamWeight(d);
@@ -241,13 +282,15 @@ function pressure(own,enemies,posture=null){
     // nothing credited speed itself). Up to 30 % less hit pressure at full speed beyond ~14 km, none inside 4 km.
     const evasion=globalThis.__WP14_NO_SPEED_EVASION?1:  // switch: SIM A/B only
       1-SPEED_EVASION*clamp(Math.abs(own.speed||0)/30,0,1)*clamp((d-4)/10,0,1);
-    const main=p.main*range*exposure*relief*evasion;
+    const fireWeight=e.fireWeight??1;
+    const main=p.main*range*exposure*relief*evasion*fireWeight;
     const kind=e.kind||p.binding?.kind;
     const smallTorpedo=p.torpedoCapable&&(kind==='Destroyer'||kind==='Cruiser'||kind==='Submarine');
     // This inner loop needs only the two radial components. Building a
     // complete CPA/relationship report here dominated the Okinawa replay.
-    const ownKnots=(own.speed||0)*Math.cos(rad(own.h-b));
-    const enemyKnots=(e.speed||0)*Math.cos(rad(e.h-b));
+    const needClosure=!totalOnly||smallTorpedo;
+    const ownKnots=needClosure?(own.speed||0)*Math.cos(rad(own.h-b)):0;
+    const enemyKnots=needClosure?(e.speed||0)*Math.cos(rad(e.h-b)):0;
     const closingKnots=ownKnots-enemyKnots;
     const leaving=smallTorpedo&&Math.abs(e.speed)>=2&&enemyKnots*K>.005;
     const departing=leaving&&closingKnots*K<-.003;
@@ -265,8 +308,8 @@ function pressure(own,enemies,posture=null){
       (d<=4||closingKnots>=0);
     const confidence=trackConfidence(e);
     const contribution=confidence*(main+close);
-    const row={id:e.id,distance:d,bearing:b,angle:a,pressure:contribution,weight:p.main*range*confidence,
-      closeDangerRange,closeThreatEligible};
+    const row={id:e.id,distance:d,bearing:b,angle:a,pressure:contribution,weight:p.main*range*confidence*fireWeight,
+      fireWeight,closingKmS:closingKnots*K,closeDangerRange,closeThreatEligible};
     total+=contribution;threats.push(row);
     if(!dominant||row.pressure>dominant.pressure)dominant=row;
     if(posture){
@@ -292,10 +335,10 @@ function pressure(own,enemies,posture=null){
 // Relatives for one own pose and one enemy forecast slice. Pressure already
 // computed each close approach: don't look up and project every torpedo ship
 // again inside the time integration loop.
-function poseThreats(own,enemies,zone){
+function poseThreats(own,enemies,zone,inbound){
   const sample={x:own.x,n:own.n,h:own.h,speed:own.speed,zone,bb:[],minTorp:Infinity,
     torpRisk:0,close:false,pressure:null,priority:null,credit:null};
-  sample.pressure=pressure(own,enemies,sample);
+  sample.pressure=pressure(own,enemies,sample,inbound);
   return sample;
 }
 
@@ -303,8 +346,8 @@ function poseThreats(own,enemies,zone){
 // state and actual applied orders are interchangeable. No quantized position,
 // previous proposal, gun bank or held control is ever replayed.
 class RolloutMemo {
-  constructor(dt,zone){
-    this.dt=dt;this.zone=zone;
+  constructor(dt,zone,inbound){
+    this.dt=dt;this.zone=zone;this.inbound=inbound;
     this.steps=new WeakMap();this.views=new WeakMap();
     this.stepCount=0;this.viewCount=0;
   }
@@ -332,8 +375,8 @@ class RolloutMemo {
     const row=byX?.get(own.x);
     if(row&&Object.is(row.x,own.x)&&Object.is(row.n,own.n)&&
        Object.is(row.h,own.h)&&Object.is(row.speed,own.speed))return row;
-    const v=poseThreats(own,enemies,this.zone);
-    if(this.viewCount<5000){
+    const v=poseThreats(own,enemies,this.zone,this.inbound);
+    if(this.viewCount<16000){
       if(!byX){byX=new Map();this.views.set(enemies,byX);}
       byX.set(own.x,v);this.viewCount++;
     }
@@ -518,15 +561,26 @@ function threatEscapeRisk(state,enemies,obs,physics){
   // This enemy forecast belongs to one hypothesis. Its positions do not
   // depend on our escape order, firing target, or propulsion branch.
   let best=null;
+  // Four exits often issue the same first rudder orders. Only an exact
+  // prefix under this physics instance, start state and forecast can
+  // reuse a terrain-checked step and cumulative pressure.
+  const root={};
   for(const heading of [state.h,away,away-60,away+60].map(h=>(h+360)%360)){
-    let s=state,risk=0,blocked=false;
+    let s=state,risk=0,blocked=false,parent=root;
     for(let t=THREAT_ESCAPE_DT;t<=THREAT_ESCAPE_SECONDS+1e-9;t+=THREAT_ESCAPE_DT){
-      s=physics.step(s,4,routeRudder(s,heading),THREAT_ESCAPE_DT);
+      const rudder=routeRudder(s,heading),key=rudder+2;
+      if(parent[key]){
+        parent=parent[key];s=parent.s;risk=parent.risk;
+        if(best&&risk>=best.risk)break;
+        continue;
+      }
+      s=physics.step(s,4,rudder,THREAT_ESCAPE_DT);
       if(terrain&&obs.terrainGap(s)<margin){blocked=true;break;}
       const moved=positions[t]??=active.map(e=>{const go=Math.max(0,e.speed||0)*K*t;
         return {...e,x:e.x+Math.sin(rad(e.h||0))*go,n:e.n+Math.cos(rad(e.h||0))*go};});
       const pace=clamp(Math.abs(s.speed)/30,0,1);
-      risk+=pressure(s,moved).total*(1+.5*(1-pace)+(s.speed<-.5?.2:0))*THREAT_ESCAPE_DT;
+      risk+=pressure(s,moved,null,null,true).total*(1+.5*(1-pace)+(s.speed<-.5?.2:0))*THREAT_ESCAPE_DT;
+      parent[key]={s,risk};parent=parent[key];
       if(best&&risk>=best.risk)break; // Only nonnegative costs remain.
     }
     if(!blocked&&(best===null||risk<best.risk))best={risk,heading};
@@ -594,7 +648,7 @@ function coverCourses(obs){
   const threats=obs.enemies.filter(e=>e.active&&e.visible!==false&&
     (e.kind||e.profile?.binding?.kind)==='Battleship'&&
     distance(obs.own,e)<=Math.min(light?CRUISER_REVIEW_KM:BEAM_NONE_KM,e.profile.range)&&
-    (light?incomingLine(obs,e,obs.own):mainLineClear(obs,e,obs.own)));
+    (light||e.incomingReviewed?incomingLine(obs,e,obs.own):mainLineClear(obs,e,obs.own)));
   // The two extreme bearings alone miss the balanced course between a
   // close battleship and a second, more distant crossing line.
   const candidates=threats.map(e=>{
@@ -621,12 +675,19 @@ function coverCourses(obs){
 // firing forecast for yield, but always use the envelope of physical risk.
 const HIGH_RISK_FIELDS=['collision','maxDualBeamRun','earlyBeamSeconds','maxBroadsideRun','earlyPeakAspect',
   'broadsideExposureSeconds','crossfireSeconds','closeTorpedoExposureSeconds','torpedoHits','geometryCost',
-  'terminalThreatRisk','risk','peak','tailPressure','coverCost','outsideRisk','angleDebt'];
+  'terminalThreatRisk','risk','peak','tailPressure','coverCost','outsideRisk','angleDebt','flightExposure','mobilityDebt','armedPass'];
 function guardedForecast(variants){
   const result={...variants.reduce((a,b)=>a.score<b.score?a:b),branchCount:variants.length};
   if(variants.length>1)for(const v of variants){
+    if(result.finish&&(!v.finish||result.finish.main>0&&
+        (v.finish.main===0||v.finish.coverage<result.finish.coverage)))result.finish=v.finish;
+    // A rejoin must gain ground in every retained motion hypothesis.
+    if(result.rejoinGainKm!=null)
+      result.rejoinGainKm=Math.min(result.rejoinGainKm,v.rejoinGainKm??0);
     if(v.terminalThreatRisk>result.terminalThreatRisk)result.terminalThreatHeading=v.terminalThreatHeading;
     for(const key of HIGH_RISK_FIELDS)if(v[key]>result[key])result[key]=v[key];
+    for(const key of ['escapeRoom','minimumBeamDistance','exitSpeed','responseRoom'])
+      if(v[key]<result[key])result[key]=v[key];
     if(v.earlyMinTorpedoKm<result.earlyMinTorpedoKm)result.earlyMinTorpedoKm=v.earlyMinTorpedoKm;
     if(v.minimumTorpedoDistance!=null&&v.minimumTorpedoDistance<(result.minimumTorpedoDistance??Infinity))
       result.minimumTorpedoDistance=v.minimumTorpedoDistance;
@@ -650,7 +711,7 @@ function compareSameFlank(paths,nominated,{ranking=[],finishing=null}={}){
   const value=id=>ranking.find(c=>c.id===id)?.value;
   const nominatedValue=value(nominated);
   const productiveGain=v=>{
-    if(finishing===nominated)return false;
+    if(finishing===nominated||ranking.find(r=>r.id===v.combo.target)?.finishDeferred)return false;
     const candidateValue=value(v.combo.target);
     // Compare the value of useful damage, including the strategic benefit
     // of removing a low-health vessel. Do not let a better helm score erase it.
@@ -733,6 +794,23 @@ function protectedCruiserCourses(pool,obs,strategy){
      !pool.every(v=>v.collision===0&&Number.isFinite(v.angleDebt)))return pool;
   const best=Math.min(...pool.map(v=>v.angleDebt));
   const safe=pool.filter(v=>v.angleDebt<=best+2);
+  const window=obs.engagementWindow;
+  if(window?.target&&!window.front&&!window.reserved){
+    // The aft full battery can require more than 40 degrees from the
+    // stern. Compare the real arc before settling for a single mount.
+    for(const v of pool)if(v.combo.target===window.target&&v.combo.side===window.side&&
+      v.combo.mode==='track'&&v.combo.angle===window.angle&&v.combo.gear>0&&
+      !v.maxDualBeamRun&&v.earlyBeamSeconds===0&&!v.torpedoHits&&v.firstFullSalvo!=null&&
+      v.angleDebt<=best+Math.max(2,150-window.angle)&&
+      v.armedPass===0&&v.flightExposure<=Math.min(...safe.map(s=>s.flightExposure))+.25)safe.push(v);
+  }
+  // A stationary course with a marginally better aspect may otherwise
+  // exclude every powered exit before mobility and salvo timing are scored.
+  if(obs.engagementWindow&&safe.every(v=>v.combo.gear<2)){
+    const debt=Math.min(...safe.map(v=>v.mobilityDebt));
+    for(const v of pool)if(v.combo.gear>=2&&v.mobilityDebt<debt&&v.angleDebt<=best+6&&
+      !v.torpedoHits&&v.earlyBeamSeconds===0&&!v.maxDualBeamRun)safe.push(v);
+  }
   const result=pool.filter(v=>safe.includes(v)||!safe.some(s=>
     s.torpedoHits<=v.torpedoHits&&s.maxDualBeamRun<=v.maxDualBeamRun&&
     s.earlyBeamSeconds<=v.earlyBeamSeconds&&s.closeTorpedoExposureSeconds<=v.closeTorpedoExposureSeconds+.5&&
@@ -774,6 +852,37 @@ function lineRankedFocus(strategy,line,ranking){
     ranking:(line.targetPriority?.ranking||ranking||[]).slice(0,6)};
   return next;
 }
+// A secondary-range DD is normally the preferred subject. Do not let a
+// distant, late-arriving shot supersede a nearer, more dangerous and more
+// productive subject merely because the DD briefly cleared a headland.
+function destroyerPriority(obs,destroyers,urgent){
+  const line=obs.engagementLine,ranking=line?.targetPriority?.ranking;
+  const subject=ranking?.find(r=>r.id===line.engagementSubject);
+  const deferred=[];
+  if(urgent)return {selected:destroyers.find(d=>d.id===urgent.id)?.id,deferred};
+  for(const d of destroyers){
+    const current=subject&&obs.lineReview?.get(subject.id);
+    const challenger=obs.lineReview?.get(d.id);
+    // Ranking can be abbreviated for the status panel, or the DD
+    // absent because its forecast fired through a short-lived opening.
+    // The strategic nomination is authoritative in either case.
+    const inside=subject&&Number.isFinite(subject.bandLimitKm)&&
+      subject.rangeKm<=subject.bandLimitKm&&d.rangeKm>subject.bandLimitKm;
+    const dominates=inside&&
+      subject.shootable&&current?.blocked===false&&challenger?.blocked===false&&
+      Number.isFinite(current.readySeconds)&&Number.isFinite(challenger.readySeconds)&&
+      Number.isFinite(current.seconds)&&current.seconds<challenger.seconds&&
+      current.readySeconds<=challenger.readySeconds;
+    const imminent=d.closeTorpedoThreat||d.effectiveApproachThreat===true&&
+      Number.isFinite(d.timeToRelationshipBreakSeconds)&&
+      d.timeToRelationshipBreakSeconds<=Math.max(challenger?.seconds||0,obs.damageAssumptions?.mainReloadSeconds||0);
+    if(!dominates||imminent)return {selected:d.id,deferred};
+    deferred.push({id:d.id,impact:challenger.seconds,retained:subject.id,
+      retainedImpact:current.seconds,reason:'earlier_higher_threat_in_working_band'});
+  }
+  return {selected:undefined,deferred};
+}
+
 class SustainedPlanner{
   constructor(model,options={}){
     this.flowObserver=new FlowObserver();
@@ -827,6 +936,10 @@ class SustainedPlanner{
     times.sort((a,b)=>a.seconds-b.seconds);let barrels=0,eta=null;
     const bearingBarrels=times.reduce((n,row)=>n+row.barrels,0);
     for(const row of times){barrels+=row.barrels;if(barrels>=Math.min(4,bearingBarrels)&&bearingBarrels>0){eta=row.seconds+.8;break;}}
+    const crossing=own===obs.own&&bank===obs.bank?crossingWindow(this.model,this.motion,obs,enemy):null;
+    if(crossing?.at!=null)return {mainInArc:true,mainBarrelFraction:crossing.barrels/this.fullBarrels,
+      mainFirstReadySeconds:crossing.at+.8,crossing};
+    if(crossing&&eta!==null)eta=Math.max(eta,crossing.reviewed+.8);
     const availableAtEta=eta===null?0:times.filter(r=>r.seconds<=eta).reduce((n,r)=>n+r.barrels,0);
     return {mainInArc:eta!==null,mainBarrelFraction:availableAtEta/this.fullBarrels,mainFirstReadySeconds:eta};
   }
@@ -886,7 +999,7 @@ class SustainedPlanner{
     return guide.memo.get(key);
   }
   command(own,enemies,combo,now=this.lastObservedNow,applied=null,search=false){
-    const target=enemies.find(e=>e.id===combo.target&&e.active&&e.visible!==false);
+    const target=combo.mode==='track'?enemies.find(e=>e.id===combo.target&&e.active&&e.visible!==false):null;
     let desired=own.h;
     const phase=combo.reloadHull&&hullCycle.basisKey(combo)===combo.reloadHull.basis?
       hullCycle.phaseAt(combo.reloadHull,now):null;
@@ -948,7 +1061,14 @@ class SustainedPlanner{
     // Hold order `hold` for one input interval, then centre: the rudder walks notch by notch toward the order
     // whenever the input interval has elapsed (exactly as advance()). Returns degrees turned until the hull is
     // settled, the seconds that took, and the displacement in the current body frame (km forward/right).
-    const key=[this.navigationIntervalSeconds,gear,level,hold,Math.round(own.speed*2),Math.round(own.yaw*40),Math.round((own.rudder||0)*40),Math.round(wait*4)].join(',');
+    // Pack the same quantized search key; no change to physical inputs
+    // or the isolated cache used for a real command.
+    const v=Math.round(own.speed*2),yaw=Math.round(own.yaw*40),rud=Math.round((own.rudder||0)*40),w0=Math.round(wait*4);
+    const key=this.navigationIntervalSeconds===.5&&Number.isInteger(gear)&&gear>=-1&&gear<=4&&
+      Number.isInteger(level)&&Math.abs(level)<=2&&Number.isInteger(hold)&&Math.abs(hold)<=2&&
+      v>=-128&&v<=127&&Math.abs(yaw)<512&&Math.abs(rud)<64&&w0>=0&&w0<32?
+      ((((((gear*5+level)*5+hold)*256+v)*1024+yaw)*128+rud)*32+w0):
+      [this.navigationIntervalSeconds,gear,level,hold,v,yaw,rud,w0].join(',');
     const cached=cache.get(key);if(cached!==undefined)return cached;
     let s={...own,x:0,n:0,h:0},r=level,w=Math.max(0,wait),t=0,turned=0;const dt=.25,until=Math.max(0,wait)+this.navigationIntervalSeconds;
     while(t<60){
@@ -963,9 +1083,9 @@ class SustainedPlanner{
   }
   advance(own,applied,enemies,combo,dt,physics=this.motion,now=this.lastObservedNow,memo=null){
     if(own.obstructed)return {...own,speed:0,yaw:0};
-    const wish=this.command(own,enemies,combo,now,applied,true);
     applied.navigationWait=Math.max(0,applied.navigationWait||0);
     if(applied.navigationWait<=1e-9){
+      const wish=this.command(own,enemies,combo,now,applied,true);
       if(this.independentHelm){
         const gearStep=Math.sign(wish.gear-applied.gear),rudderStep=Math.sign(wish.rudder-applied.rudder);
         applied.gear+=gearStep;applied.rudder+=rudderStep;
@@ -1047,6 +1167,8 @@ class SustainedPlanner{
     const secondaryRange=obs.secondaryRangeKm??this.secondaryRangeKm;
     const interventionBudget=.65*Math.sqrt(Math.max(.2,obs.healthFraction??1))*(obs.duelStrength||1)*Math.max(.25,operational/this.fullBarrels);
     let interventionRun=0,firstIntervention=null,interventionTarget=null,outsideRisk=0;
+    let flightExposure=0,mobilityDebt=0,armedPass=0,minimumBeamDistance=Infinity,minimumWaterRoom=Infinity;
+    const window=obs.engagementWindow;
     let earlyBeamSeconds=0,earlyMinTorpedoKm=Infinity,earlyPeakAspect=0,coverCost=0,angleDebt=0;
     const light=cruiser(obs),defenseLimit=light?CRUISER_REVIEW_KM:BEAM_NONE_KM;
     let closeRun=0;
@@ -1054,12 +1176,17 @@ class SustainedPlanner{
     let broadsideExposureSeconds=0,crossfireSeconds=0,closeTorpedoExposureSeconds=0,broadsideRun=0,maxBroadsideRun=0,dualBeamRun=0,maxDualBeamRun=0;
     let minimumTorpedoDistance=null;
     const count=Math.min(forecast.length-1,Math.floor(horizonSeconds/this.dt)),horizon=count*this.dt;
+    const budget=window?.paired&&window.rivals.includes(target?.id)&&
+      distance(obs.own,target)<=secondaryRange&&!obs.lineReview?.get(target.id)?.blocked&&
+      !obs.lineSearch?.urgent&&!obs.unresolvedTorpedoCount&&!obs.torpedoes?.length&&
+      !obs.engagementLine?.homeDefense?.returning?
+      finishBudget(target,Math.min(horizon,obs.damageAssumptions?.mainReloadSeconds||27),obs.damageAssumptions):null;
     const cycle=combo.reloadHull,cycleSamples=[];let cycleFullShotAt=null,cycleRecoveredAt=null;
-    const bbPeakAngles={};
+    const bbPeakAngles={},focusAt=forecast[0].findIndex(e=>e.id===combo.target);
     for(let i=0;i<=count;i++){
       const elapsed=i*this.dt,now=obs.now+elapsed,enemies=forecast[i];
-      const focus=enemies.find(e=>e.id===combo.target&&e.active);
-      const shared=memo?memo.view(own,enemies):poseThreats(own,enemies,2*this.model.motion.turning_radius_km+.65);
+      const focus=focusAt>=0&&enemies[focusAt]?.id===combo.target?(enemies[focusAt].active?enemies[focusAt]:null):enemies.find(e=>e.id===combo.target&&e.active);
+      const shared=memo?memo.view(own,enemies):poseThreats(own,enemies,2*this.model.motion.turning_radius_km+.65,obs.incomingForecast);
       const p=shared.pressure;
       if(cycle){
         for(const threat of p.threats){
@@ -1096,6 +1223,18 @@ class SustainedPlanner{
         // Joint engagement geometry is evaluated against EVERY threatening BB,
         // independently of which enemy this candidate proposes to shoot.
         const battleships=shared.bb;
+        if(obs.impacts?.size)flightExposure+=impactExposure(obs.impacts.get(i),own,this.torpedoHull);
+        if(window&&i%4===0&&elapsed<=Math.min(32,horizon))
+          mobilityDebt+=movementReserve(own,battleships,window.cruise,window.radius,window.helm)*2/Math.min(32,horizon);
+        if(window)for(const r of battleships){
+          if(r.angle>=60){
+            minimumBeamDistance=Math.min(minimumBeamDistance,r.distance);
+            if(elapsed<=TURN_WINDOW)armedPass+=this.dt*r.fireWeight*clamp((12-r.distance)/5,0,1);
+          }
+          minimumWaterRoom=Math.min(minimumWaterRoom,r.distance-.65-2*window.radius);
+          if(budget&&r.distance<.65+2*window.radius+Math.max(0,r.closingKmS||0)*window.restore)
+            budget.restrict(elapsed);
+        }
         if(obs.crossfireCourse&&elapsed<=16){
           for(const r of battleships)if(obs.crossfireCourse.ids.includes(r.id))
             earlyPeakAspect=Math.max(earlyPeakAspect,r.angle);
@@ -1107,25 +1246,37 @@ class SustainedPlanner{
             const angle=coverAngle(obs,r.distance);
             if(r.angle<=(light?30:angle))continue;
             const source=enemies.find(e=>e.id===r.id);
-            if(light?!incomingLine(obs,source,own):!mainLineClear(obs,source,own))continue;
+            if(light||source.incomingReviewed?!incomingLine(obs,source,own):!mainLineClear(obs,source,own))continue;
             const weight=light?threatWeight(r.distance):beamWeight(r.distance);
-            excess=Math.max(excess,weight*(r.angle-30));
+            // An observed reload buys room to unmask guns. Keep the
+            // cost of a full broadside even during the estimated gap.
+            const availability=Math.max(r.fireWeight,clamp((r.angle-45)/20,0,1));
+            const transient=window?.distant.includes(r.id);
+            if(!transient)excess=Math.max(excess,weight*availability*(r.angle-30));
             worst=Math.max(worst,r.weight*weight*clamp((r.angle-angle)/20,0,1));
           }
           coverCost+=worst*this.dt/16;
           if(light)angleDebt+=excess*this.dt/Math.min(horizon,16);
         }
-        broadsideExposureSeconds+=Math.max(0,...battleships.map(r=>clamp((r.angle-45)/30,0,1)*
-          (light?threatWeight(r.distance):beamWeight(r.distance))))*this.dt;
-        broadsideRun=battleships.some(r=>r.angle>=60&&r.distance<=defenseLimit)?broadsideRun+this.dt:0;
-        const beamThreats=battleships.filter(r=>r.distance<=12&&r.angle>=60&&
-          enemies.find(e=>e.id===r.id)?.visible!==false);
+        let exposure=0,showing=false;
+        const beamThreats=[];
+        for(const r of battleships){
+          if(r.angle>45)exposure=Math.max(exposure,clamp((r.angle-45)/30,0,1)*
+            (light?threatWeight(r.distance):beamWeight(r.distance))*r.fireWeight*
+            (window?.distant.includes(r.id)?.35:1));
+          if(r.angle>=60){
+            if(r.distance<=defenseLimit)showing=true;
+            if(r.distance<=12&&enemies.find(e=>e.id===r.id)?.visible!==false)beamThreats.push(r);
+          }
+        }
+        broadsideExposureSeconds+=exposure*this.dt;
+        broadsideRun=showing?broadsideRun+this.dt:0;
         let clearBeams=0,closeThreat=null;
         for(const r of beamThreats){
           const near=elapsed<=TURN_WINDOW&&r.distance<=BEAM_FULL_KM;
           if(!near&&elapsed>=16&&beamThreats.length<2&&!obs.lastSeenBattleships?.length)continue;
           const source=enemies.find(e=>e.id===r.id);
-          if(light?!incomingLine(obs,source,own):!mainLineClear(obs,own,source))continue;
+          if(light||source.incomingReviewed?!incomingLine(obs,source,own):!mainLineClear(obs,own,source))continue;
           clearBeams++;
           if(near&&(source.kind||source.profile?.binding?.kind)==='Battleship')closeThreat=r.id;
           if(clearBeams>=2&&(closeThreat!==null||elapsed>TURN_WINDOW))break;
@@ -1140,7 +1291,11 @@ class SustainedPlanner{
         dualBeamRun=clearBeams>=2?dualBeamRun+this.dt:0;
         maxDualBeamRun=Math.max(maxDualBeamRun,dualBeamRun);
         maxBroadsideRun=Math.max(maxBroadsideRun,broadsideRun);
-        if(battleships.some((a,j)=>battleships.slice(0,j).some(b=>axis(a.bearing-b.bearing)>60)))crossfireSeconds+=this.dt;
+        crossing:for(let u=1;u<battleships.length;u++)for(let v=0;v<u;v++){
+          if(axis(battleships[u].bearing-battleships[v].bearing)>60){
+            crossfireSeconds+=this.dt;break crossing;
+          }
+        }
         if(shared.minTorp<Infinity){
           if(elapsed<16)earlyMinTorpedoKm=Math.min(earlyMinTorpedoKm,shared.minTorp);
           minimumTorpedoDistance=Math.min(minimumTorpedoDistance??Infinity,shared.minTorp);
@@ -1176,19 +1331,22 @@ class SustainedPlanner{
       if(firstPosture===null&&combo.mode==='track'&&focus&&focus.visible!==false&&
          Math.abs(signed(bearing(own,focus)-own.h-combo.side*combo.angle))<=HOLD_BAND_DEG)firstPosture=elapsed;
       if(i&&focus&&focus.visible!==false){
-        const relative=signed(bearing(own,focus)-own.h),sectorFits=inCommittedSector(relative,combo.side);
+        const km=distance(own,focus),near=km<=4&&!!obs.combatProfile&&focus.motionEstimate?.speedIsMeasured===true;
+        const relative=near?crossingBearing(own,focus,obs.lineOfFire?.flightSeconds?.(km)??km*.75):
+          signed(bearing(own,focus)-own.h);
+        const sectorFits=inCommittedSector(relative,combo.side);
         if(sectorFits)trainBank(this.model,bank,relative,i?this.dt:0);
         else if(i)offSectorSeconds+=this.dt;
-        const battery=salvoReadiness(this.model,bank,relative,now,this.maxSalvoWaitSeconds);
-        const lineP=sectorFits&&distance(own,focus)<=mainRange?mainLineP(obs,own,focus):0;
+        const battery=salvoReadiness(this.model,bank,relative,now,this.maxSalvoWaitSeconds,near);
+        const lineP=sectorFits&&km<=mainRange&&(battery.canFire||elapsed<=10)?mainLineP(obs,own,focus):0;
         const accessAllowed=lineP>=MAIN_LINE_MIN_P;
-        const mounts=accessAllowed?battery.ready:[];
+        const mounts=battery.ready;
         if(DEBUG_FIRE&&Math.abs(obs.now-DEBUG_FIRE)<.3&&combo.mode==='track'&&combo.angle===140&&combo.side===1&&combo.gear===4&&i%4===1)  // diagnostics only
           console.error('FIRE',obs.now.toFixed(1),'t',(i*this.dt).toFixed(1),'rel',relative.toFixed(0),'sector',sectorFits,'dist',distance(own,focus).toFixed(2),'range',mainRange,
             'clear',lineP.toFixed(2),'canFire',battery.canFire,'ready',JSON.stringify(battery.ready),'readyAt',bank.map(b=>(b.readyAt-now).toFixed(1)).join('/'),
             'yaw',bank.map(b=>Math.round(b.yaw)).join('/'),'avail',bank.map(b=>b.available).join('/'),'side',combo.side,'commit',JSON.stringify(obs.commitment&&{s:obs.commitment.side,t:obs.commitment.target}));
-        ready=mounts.reduce((n,k)=>n+this.model.mounts[k].barrels,0);
-        const arcCount=this.model.mounts.reduce((n,m,i)=>n+(bank[i].available!==false&&canBear(m,relative)?m.barrels:0),0);
+        ready=accessAllowed?battery.barrels:0;
+        const arcCount=battery.arcBarrels;
         if(i&&sectorFits&&arcCount===operational){
           fullSeconds+=this.dt;
           if(operational>0&&accessAllowed&&elapsed<=10)earlyFullArc+=this.dt;
@@ -1202,6 +1360,14 @@ class SustainedPlanner{
             const access=this.fireAccess(obs,focus,own,bank,now);
             processing=damageEstimate(own,focus,{...access,mainFirstReadySeconds:0,mainBarrelFraction:ready/this.fullBarrels});
             processing.startAfterSeconds=elapsed;
+          }
+          if(budget){
+            const group=processing.startAfterSeconds===elapsed?processing:
+              damageEstimate(own,focus,{mainFirstReadySeconds:0,mainInArc:true,
+                mainAmmo:obs.mainAmmo,mainBarrelFraction:ready/this.fullBarrels,
+                projectileFlightSeconds:obs.lineOfFire?.flightSeconds?.(km)??km*.75,
+                assumptions:obs.damageAssumptions});
+            budget.salvo(elapsed+group.projectileFlightSeconds,group.nominalMainSalvoDamage*lineP);
           }
           for(const k of mounts)bank[k].readyAt=now+(bank[k].reloadSeconds||27);
           if(firstUseful===null)firstUseful=elapsed;
@@ -1219,6 +1385,11 @@ class SustainedPlanner{
           if(targetId===combo.target&&fraction>0){
             if(firstTargetSecondary===null)firstTargetSecondary=elapsed;
             targetSecondarySeconds+=fraction*this.dt;
+            if(budget&&focus){
+              const km=distance(own,focus);
+              budget.support(elapsed+km*(obs.damageAssumptions?.assumedFlightSecondsPerKm??
+                DEFAULT_ASSUMPTIONS.assumedFlightSecondsPerKm),km,fraction*this.dt);
+            }
           }
           secondaryRawSeconds+=fraction*this.dt;
           secondaryDistanceWeightedSeconds+=fraction*effect.rangeEffect*this.dt;
@@ -1229,7 +1400,7 @@ class SustainedPlanner{
       if(details&&i%2===0)rows.push({t:elapsed,x:own.x,n:own.n,h:own.h,speed:own.speed,pressure:p.total,ready,enemy:clone(enemies)});
       if(i<count){
         const steer=turnReserve&&elapsed>=turnReserve.after?
-          {target:turnReserve.threat,side:turnReserve.side,mode:'track',angle:turnReserve.angle,gear:4}:
+          turnReserve.follow||{target:turnReserve.threat,side:turnReserve.side,mode:'track',angle:turnReserve.angle,gear:4}:
           terrainSteeringAt(combo,elapsed,this.routeGuide);
         const before=own;own=this.advance(own,applied,enemies,steer,this.dt,physics,now,memo);
         if(Math.round((i+1)*this.dt*2)%2===0)trajectory.push({t:(i+1)*this.dt,own});
@@ -1240,7 +1411,10 @@ class SustainedPlanner{
     // User (12-08): Schlieffen is strong at close range; while healthy the planner accepts more
     // exposure for main/secondary output instead of treating every encirclement as fatal.
     const health=Math.max(.2,obs.healthFraction??1),aversion=1.1/Math.sqrt(health);
-    const secondaryWeight=.008;
+    // The former proxy credited 125 full-side seconds as one salvo.
+    // Compare the nominal damage achievable in the same reload cycle.
+    const secondaryWeight=obs.combatProfile&&obs.secondaryRangeKnown&&this.secondaryAllocator?
+      clamp(.025*(this.model.nominalScale?.secondary||1),.012,.035):.008;
     const switched=obs.commitment&&combo.side!==obs.commitment.side;
     // Processing time is only a tie-break preference. Never remove a forecast
     // enemy because this conditional damage estimate says it might die.
@@ -1304,14 +1478,31 @@ class SustainedPlanner{
       const endKm=obs.approachRoute.cost(own,routeGuide.goal);
       if(Number.isFinite(endKm))routeProgressKm=routeGuide.startKm-endKm;
     }
-    const effectiveOutput=opportunity+targetSecondarySeconds*secondaryWeight+completionPreference+removalPreference;
-    const score=opportunity+secondary*secondaryWeight+completionPreference+removalPreference+terminalPostureValue-aversion*coverCost+
+    const escapeRoom=window?Math.min(minimumWaterRoom,projectedRoom(own,terminalEnemies,window.radius,
+        clamp(window.look-horizon+window.helm,12,30))):Infinity;
+    if(window?.converging){
+      mobilityDebt+=Math.min(3,Math.max(0,2-escapeRoom))*.85+
+        Math.max(0,.6-own.speed/window.cruise)*1.7;
+    }
+    const finish=budget?.result();
+    // Replace the static estimate in a contested window. The same kill
+    // must not earn both a static removal bonus and a trajectory bonus.
+    const removal=finish?(finish.main>0?clamp(3*(finish.coverage-.8),0,2):0):
+      completionPreference+removalPreference;
+    const effectiveOutput=opportunity+targetSecondarySeconds*secondaryWeight+removal;
+    const score=opportunity+secondary*secondaryWeight+removal+terminalPostureValue-
+      aversion*(coverCost+flightExposure*.85+mobilityDebt*2)+
       APPROACH_ROUTE_WEIGHT*(routeProgressKm??0)-(shoreStall?SHORE_STALL_PENALTY:0)-aversion*((risk+terminalThreatRisk)/45+tailPressure*.8)-collision*100-
       // WP11: the real cost of a side change (exposure while turning, firepower lost while the turrets
       // traverse) is in the forecast above; this is only an anti-dither margin.
       (switched?.04:0)-(obs.commitment&&combo.target!==obs.commitment.target?.04:0);
     const geometryCost=(broadsideExposureSeconds+.8*crossfireSeconds+closeTorpedoExposureSeconds)/Math.max(this.dt,horizon);
-    const result={combo,score,effectiveOutput,coverCost,risk,peak,tailPressure,terminalThreatRisk,terminalThreatHeading,opportunity,secondary,collision,uncertainContactSeconds,trajectory,firstLandContact,terminalLandApproach,deadEnd,pinned,shoreStall,minTerrainGap:Number.isFinite(minTerrainGap)?minTerrainGap:null,torpedoHits,routeProgressKm,firstDanger,firstDangerReason,firstIntervention,interventionTarget,outsideRisk,firstUseful,fullSeconds,shots,rows,offSectorSeconds,processing,
+    // Re-evaluate after one helm response at the end of a complete
+    // tactical rollout. Do not project another 20-30 s of unchanged
+    // controls as a precondition for holding both bow sectors today.
+    const responseRoom=window?.paired?Math.min(minimumWaterRoom,
+      projectedRoom(own,terminalEnemies,window.radius,Math.max(window.turn,window.helm))):escapeRoom;
+    const result={combo,score,effectiveOutput,coverCost,responseRoom,finish,flightExposure,mobilityDebt,armedPass,minimumBeamDistance,escapeRoom,exitSpeed:own.speed,risk,peak,tailPressure,terminalThreatRisk,terminalThreatHeading,opportunity,secondary,collision,uncertainContactSeconds,trajectory,firstLandContact,terminalLandApproach,deadEnd,pinned,shoreStall,minTerrainGap:Number.isFinite(minTerrainGap)?minTerrainGap:null,torpedoHits,routeProgressKm,firstDanger,firstDangerReason,firstIntervention,interventionTarget,outsideRisk,firstUseful,fullSeconds,shots,rows,offSectorSeconds,processing,
       terminalPostureValue,terminalBarrels,terminalProtected:protectedEnd,earlyFullArc,firstFullSalvo,earlyPeakAspect,angleDebt,
       secondaryRawSeconds,targetSecondarySeconds,firstTargetSecondary,firstPosture,secondaryDistanceWeightedSeconds,secondaryExitReserveDiscountSeconds,
       secondaryOpportunityModel:{rangeKm:secondaryRange,responseSeconds:this.secondaryResponseSeconds,
@@ -1324,12 +1515,13 @@ class SustainedPlanner{
       initialTargetDistance:target?distance(obs.own,target):null,
       terminalTargetDistance:forecast[count].some(e=>e.id===combo.target)?distance(own,forecast[count].find(e=>e.id===combo.target)):null,
       weaponReleaseAuthorized:false,missingTarget:!target};
+    if(window?.returnDue&&combo.target===window.target&&terminalTarget)
+      result.rejoinGainKm=rejoinGain(obs.own,own,terminalTarget,horizon);
     if(later)deferred.set(result,{own,terminalEnemies,physics,aversion});
     return result;
   }
-  estimateReloadHullTimes(obs,combo,forecast){
+  estimateReloadHullTimes(obs,combo,forecast,defensive=hullCycle.defensiveAngleFor(combo.angle)){
     let own=clone(obs.own),applied=clone(obs.applied),bank=clone(obs.bank),elapsed=0;
-    const defensive=hullCycle.defensiveAngleFor(combo.angle);
     const move=(angle,requireFull)=>{
       const start=elapsed;
       while(elapsed<Math.min(this.horizon-1,75)){
@@ -1350,6 +1542,53 @@ class SustainedPlanner{
     const closeSeconds=move(defensive,false),openSeconds=closeSeconds===null?null:move(combo.angle,true);
     const recoverSeconds=openSeconds===null?null:move(defensive,false);
     return {closeSeconds,openSeconds,recoverSeconds,source:'acknowledged rudder plus moving target and per-mount rotation rollout'};
+  }
+  planExchange(obs,window,forecast){
+    if(!window.target||window.converging||window.returnDue||!window.rivals.length||obs.openingDeparture?.active||
+       obs.commitment?.side&&obs.commitment.side!==window.side||
+       obs.engagementLine?.progress?.recovery||obs.own.speed<.42*window.cruise)return;
+    const target=obs.enemies.find(e=>e.id===window.target);
+    const rel=signed(bearing(obs.own,target)-obs.own.h);
+    if(Math.abs(rel-window.side*window.angle)>23)return;
+    // No clock on a different flank can be borrowed for our own opening.
+    const spread=obs.enemies.filter(e=>window.rivals.includes(e.id)).some(e=>
+      Math.abs(signed(bearing(obs.own,e)-bearing(obs.own,target)))>28);
+    const reload=hullCycle.reloadState(obs.bank,obs.now);
+    if(spread||!Number.isFinite(reload.firstReadyAt))return;
+    const until=Math.max(0,reload.firstReadyAt-obs.now);
+    const base={mode:'track',angle:window.angle,target:window.target,side:window.side,gear:window.match};
+    const timing=this.estimateReloadHullTimes(obs,base,forecast,window.guardAngle);
+    // Recalculate the departure deadline on the new measured pose. A
+    // failed round trip never justifies holding a loaded partial turret.
+    const open=timing.openSeconds;
+    const returnTime=timing.recoverSeconds;
+    // Re-open against the measured bank traverse, even when the
+    // geometric six-degree cycle would take much longer. Acceleration
+    // and closing the aspect have independent lead times.
+    const prepare=until<=(open??window.turn)+this.navigationIntervalSeconds;
+    const coverLead=Math.max(1,returnTime??window.turn)+this.navigationIntervalSeconds;
+    const enemyRecover=window.loadedSoon||window.window>0&&window.window<=coverLead;
+    const powerPlan=powerSchedule(obs,window,this.motion,this.navigationIntervalSeconds);
+    const power=powerPlan.gear;
+    const exposure=axis(window.angle)-axis(window.guardAngle);
+    const lowSpeed=obs.applied.gear<=2&&obs.own.speed<window.cruise*.6;
+    const canOpen=!enemyRecover||exposure<=6||until<.5;
+    let phase,angle,gear;
+    if(prepare&&canOpen){
+      phase='open_salvo';angle=window.angle;
+      gear=power;
+    }else if(enemyRecover){
+      phase='power_and_cover';angle=window.guardAngle;gear=power;
+    }else if(window.phase==='reloading'){
+      phase='match_and_fire';angle=window.angle;gear=power;
+    }else if(!lowSpeed&&Number.isFinite(open)&&Number.isFinite(returnTime)){
+      phase='reload_closed';angle=window.guardAngle;gear=window.tightening||!window.front?power:Math.max(3,power);
+    }else{
+      phase='steady_battery';angle=window.angle;gear=power;
+    }
+    window.control={phase,angle,gear,ownReadyIn:until,openSeconds:open,returnSeconds:returnTime,
+      openIn:open==null?null:until-open-this.navigationIntervalSeconds,
+      defenseIn:window.window-coverLead,powerPlan,weaponReleaseAuthorized:false};
   }
   applyReloadHull(obs,chosen,branches,strategy){
     const original=hullCycle.stripCycle(chosen.combo),reload=hullCycle.reloadState(obs.bank,obs.now);
@@ -1478,7 +1717,8 @@ class SustainedPlanner{
   openWaterGearFloor(obs){
     const speed=Math.max(Math.abs(obs.own.speed||0),Math.abs(obs.own.hudSpeed??0));
     const edge=obs.mapBounds?Math.min(obs.own.x-obs.mapBounds.xmin,obs.mapBounds.xmax-obs.own.x,obs.own.n-obs.mapBounds.nmin,obs.mapBounds.nmax-obs.own.n):Infinity;
-    const land=Math.min(edge,...(obs.obstacles||[]).map(c=>distance(obs.own,c)-c.radiusKm));
+    const land=typeof obs.terrainGap==='function'?Math.min(edge,obs.terrainGap(obs.own)):
+      Math.min(edge,...(obs.obstacles||[]).map(c=>distance(obs.own,c)-c.radiusKm));
     const contact=!!(obs.grounded||obs.executionFeedback?.collision||obs.executionFeedback?.ownConstraint?.collision);
     this.gearFloorReason=contact?'contact_recovery':speed<=9.5&&land<1.2?'low_speed_close_quarters':null;
     if(this.gearFloorReason)return -1;
@@ -1583,11 +1823,23 @@ class SustainedPlanner{
       const {chosen,quiet,alternate,urgent,sameFlank=[]}=obs.lineSearch,prior=obs.commitment;
       const side=prior?.side||1,gear=obs.applied.gear;
       const cover=obs.lineSearch.cover||[];
+      const timing=obs.engagementWindow;
       if(quiet&&prior&&!alternate&&!sameFlank.length&&!cover.length&&!obs.crossfireCourse){
         this.searchScope={targetIds:[chosen],visibleEnemies:obs.enemies.filter(e=>e.active&&e.visible!==false).length,threatsRetained:obs.enemies.filter(e=>e.active).length,allThreatsRetained:true,pruningApplied:true};
         return [{...prior}];
       }
       const choices=[];
+      if(timing?.control&&timing.target===chosen)choices.push({target:chosen,mode:'track',
+        side:timing.side,angle:timing.control.angle,gear:timing.control.gear});
+      if(timing?.target&&timing.target===chosen){
+        // All controls are evaluated by the same hull, fire and threat
+        // rollouts. Timing never sends a separate steering command.
+        for(const speed of new Set([timing.match,3,4])){
+          choices.push({target:chosen,side:timing.side,mode:'track',angle:timing.angle,gear:speed});
+          if(timing.control||!timing.front||timing.phase==='recover'||timing.phase==='guard'&&timing.tightening)
+            choices.push({target:chosen,side:timing.side,mode:'track',angle:timing.guardAngle,gear:speed});
+        }
+      }
       for(const course of cover){
         for(const id of [chosen,...sameFlank.map(e=>e.id)].filter(Boolean)){
           const e=obs.enemies.find(v=>v.id===id);
@@ -1643,6 +1895,19 @@ class SustainedPlanner{
       }
       const target=obs.enemies.find(e=>e.id===chosen);
       const courses=[heading,obs.own.h,...this.freedomCourses(obs,[chosen])];
+      if(timing?.converging&&chosen&&!urgent){
+        // Find an open flank before the bow enters the crossing. These
+        // trajectories are still compared against all armed opponents.
+        const pressing=obs.enemies.filter(e=>e.active&&e.visible!==false&&!e.incomingBlocked&&
+          timing.rivals.includes(e.id));
+        const centroid=pressing.reduce((a,e)=>({x:a.x+(e.x-obs.own.x)/pressing.length,
+          n:a.n+(e.n-obs.own.n)/pressing.length}),{x:obs.own.x,n:obs.own.n});
+        const away=signed(bearing(centroid,obs.own)-obs.own.h);
+        for(const offset of [-65,65,-105,105,away-36,away+36]){
+          const h=wrap(obs.own.h+offset),flank=Math.sign(signed(bearing(obs.own,target)-h))||side;
+          choices.push({target:chosen,side:flank,mode:'heading',heading:h,gear:4});
+        }
+      }
       if(urgent&&target)courses.push(wrap(bearing(target,obs.own)));
       choices.push(...this.routeChoices(obs,[chosen],side,[...new Set([4,gear])]));
       for(const h of new Set(courses))for(const speed of speeds){
@@ -1758,11 +2023,18 @@ class SustainedPlanner{
       for(let i=1;i<rows.length;i++){
         const prior=new Map(rows[i-1].map(e=>[e.id,e]));
         rows[i]=rows[i].map(e=>{
+          if(e.fireCycle)e.fireWeight=timeFactor(e.fireCycle,i*this.dt);
+          if(e.incomingReviewed){
+            e.wasScreened=e.incomingBlocked;
+            e.incomingBlocked=e.profile?.binding?.mainBatteryAvailable===false;
+            e.futurePosition=true;
+          }
           if(stopped.has(e.id))return {...e,...stopped.get(e.id),speed:0,yaw:0,forecastStoppedAtLand:true};
           const before=prior.get(e.id);
           // A straight-course forecast cannot move a hull through an island.
           // Leave observed contacts inside coarse proxies untouched.
-          if(before&&!obstacles.some(c=>distance(before,c)<c.radiusKm)&&!clearShot(before,e,obstacles)){
+          if(before&&(obs.waterGap?obs.waterGap(before)>0&&obs.waterGap(e)<=0:
+              !obstacles.some(c=>distance(before,c)<c.radiusKm)&&!clearShot(before,e,obstacles))){
             const position={x:before.x,n:before.n};
             stopped.set(e.id,position);
             return {...e,...position,speed:0,yaw:0,forecastStoppedAtLand:true};
@@ -1798,7 +2070,7 @@ class SustainedPlanner{
       }
       if(targets.size)obs.approachRoute={targets,cost};
     }
-    const memo=this.reuseRollouts?new RolloutMemo(this.dt,2*this.model.motion.turning_radius_km+.65):null;
+    const memo=this.reuseRollouts?new RolloutMemo(this.dt,2*this.model.motion.turning_radius_km+.65,obs.incomingForecast):null;
     const evaluate=(c,horizonSeconds)=>branches.flatMap(f=>this.motionHypotheses.map(physics=>this.simulate(obs,c,f,{physics,horizonSeconds,memo})));
     let cyclePreview=null;
     if(this.reloadHullCycles&&!obs.openingDeparture?.active&&obs.commitment?.mode==='track'&&focus){
@@ -1957,7 +2229,9 @@ class SustainedPlanner{
     const destroyers=obs.secondaryRangeKnown===false?[]:assessments.filter(a=>(!obs.lineTargetIds||obs.lineTargetIds.has(a.id))&&a.kind==='Destroyer'&&
       a.rangeKm<=obs.secondaryRangeKm).sort((a,b)=>Number(b.id===urgent?.id)-Number(a.id===urgent?.id)||
         Number(b.id===focus?.id)-Number(a.id===focus?.id)||b.priority-a.priority||a.rangeKm-b.rangeKm);
-    const priorityDD=destroyers[0]?.id;
+    const ddReview=destroyerPriority(obs,destroyers,urgent);
+    const priorityDD=ddReview.selected;
+    if(ddReview.deferred?.length)strategy.destroyerPriorityReview=ddReview;
     const localContacts=obs.enemies.filter(e=>e.active&&e.visible!==false&&distance(obs.own,e)<=(obs.mainRangeKm||16));
     const distantFocus=focus&&distance(obs.own,focus)>(obs.mainRangeKm||16)&&localContacts.length>0;
     const searchStrategy=priorityDD?{...strategy,lockTarget:false,requestedThreat:priorityDD}:distantFocus?{...strategy,lockTarget:false}:strategy;
@@ -2014,6 +2288,14 @@ class SustainedPlanner{
     // WP12 (user rule): in open water the ship escapes and repositions by turning only - full speed
     // or down to half speed. Stop and reverse are legal only at low speed in close quarters
     // (land within 1.2 km) or after a contact/grounding; the director's recovery handles those.
+    const window=engagementWindow(obs,this.model,this.motion,this.salvoPostures);
+    if(window){
+      obs.engagementWindow=window;
+      this.planExchange(obs,window,branches[0]);
+      if(window.control){this.reloadHullPlan=null;cyclePreview=null;}
+      strategy.engagementWindow=window;
+      if((window.target||window.converging)&&obs.lineSearch)obs.lineSearch.quiet=false;
+    }
     const gearFloor=this.openWaterGearFloor(obs);
     const gearSeen=new Set();
     const legalCandidates=this.candidates(obs,searchStrategy).map(c=>c.gear<gearFloor?{...c,gear:gearFloor}:c).filter(c=>{
@@ -2066,7 +2348,40 @@ class SustainedPlanner{
         if(!Number.isFinite(start)||!Number.isFinite(end))continue;
         const closing=Math.max(0,start-8)-Math.max(0,end-8);
         const healthUrgency=1+clamp((.5-(obs.healthFraction??1))/.5,0,1);
-        v.score+=1.2*healthUrgency*clamp(closing,-5,5);
+        // The gain is earned on reaching the working band. Do not
+        // pay a closure bonus to a trajectory that loses its way out.
+        if(!window?.converging||v.escapeRoom>=0||closing<0)v.score+=1.2*healthUrgency*clamp(closing,-5,5);
+        if(window&&window.target===c.target&&!v.collision&&!v.torpedoHits){
+          const plan=window.control;
+          if(plan&&c.side===window.side&&c.mode==='track'&&v.earlyBeamSeconds===0){
+            const covered=plan.angle===c.angle;
+            const paced=plan.gear===c.gear;
+            v.score+=(covered?.8:0)+(paced?.5:0);
+          }
+          if(!window.front&&c.side===window.side&&c.mode==='track'&&
+              c.angle===window.angle&&v.firstFullSalvo!=null&&v.earlyBeamSeconds===0)
+            v.score+=Math.min(1.6,v.fullSeconds/tacticalHorizon*1.6);
+          const nearGunSide=c.side===window.side;
+          const room=Math.max(0,window.centre-end)-Math.max(0,window.centre-start);
+          // Losing room below a useful distance is a cost only if we
+          // are still closing. A kiting target can instead be pursued.
+          if(room>0&&window.tightening)v.score-=Math.min(3,room)*.7;
+          if(window.phase==='reloading'&&nearGunSide&&c.mode==='track'&&
+              Math.abs(c.angle-window.angle)<2&&v.firstUseful!==null){
+            v.score+=.65/(1+Math.abs(c.gear-window.match));
+          }
+          if(!window.front&&window.opening&&nearGunSide&&c.mode==='track'&&c.angle>90){
+            v.score-=Math.min(2.5,Math.max(0,end-(window.sustainedSecondaryRangeKm??obs.secondaryRangeKm)+.6));
+            if(c.gear===window.match&&end>=window.centre-.7)v.score+=.45;
+          }
+          // Small changes in the instantaneous radial speed do not call
+          // for two opposite telegraph steps inside a single fire phase.
+          if(!window.converging&&nearGunSide&&c.mode==='track'&&window.d>5&&
+             !window.opening&&window.d<obs.secondaryRangeKm&&window.phase==='guard'&&c.gear>=2)
+            v.score+=.34/(1+Math.abs(c.gear-window.match));
+          if(!window.control&&window.phase==='recover'&&nearGunSide&&c.mode==='track'&&
+              Math.abs(c.angle-window.guardAngle)<2&&c.gear>=3)v.score+=.55*c.gear/4;
+        }
         const radius=obs.secondaryRangeKm;
         const stern=obs.lineSearch?.stern;
         if(stern&&c.target===stern.id&&!v.collision&&!v.torpedoHits&&v.firstDanger===null){
@@ -2103,6 +2418,15 @@ class SustainedPlanner{
       return result;
     };
     const allResults=legalCandidates.map(c=>scoreCourse(c));
+    for(const {approach,turn} of firingPasses(obs,window,allResults)){
+      const staged=scoreCourse(approach,turn);
+      delete staged.trajectory;
+      if(staged.firstUseful!=null&&staged.firstUseful<=turn.after&&!staged.collision&&
+         !staged.torpedoHits&&!staged.maxDualBeamRun&&!staged.deadEnd&&!staged.pinned&&
+         staged.escapeRoom>0&&staged.minimumBeamDistance>=5.5&&staged.closeTorpedoExposureSeconds<=.5){
+        allResults.push(staged);
+      }
+    }
     if(turnReserve){
       const approach=legalCandidates.find(c=>c.target===turnReserve.threat&&c.mode==='track'&&
         c.angle===this.salvoPostures.bow&&c.side===turnReserve.side&&c.gear===4&&!c.reloadHull);
@@ -2140,17 +2464,26 @@ class SustainedPlanner{
         (s.torpedoHits||0)<=(v.torpedoHits||0)&&s.closeTorpedoExposureSeconds<=v.closeTorpedoExposureSeconds+.000001));
     }
     strategy.dualBeamAdmission={before:originalPool.length,after:collisionEligible.length};
+    const covered=[];
+    collisionEligible=controlFrontier(collisionEligible,obs,window,covered);
+    // Only now choose between already protected approaches and early
+    // exits. No predicted sinking is passed into the physical forecasts.
+    if(covered.length){
+      const offers=covered.filter(v=>v.finish?.main>0&&v.finish.coverage>=1);
+      window.finishWindow={protected:covered.length,offers:offers.length};
+      collisionEligible.push(...offers);
+    }
     // First compare each candidate hull path against the whole threat picture.
     // A different gun target cannot make a broadside safe.
     const earlySafe=collisionEligible.filter(v=>v.earlyBeamSeconds<2&&v.maxDualBeamRun<2&&v.combo.gear>=2);
     const beforeBeam=collisionEligible.length;
-    if(earlySafe.length)collisionEligible=collisionEligible.filter(v=>v.earlyBeamSeconds<4||
+    if(earlySafe.length&&!window?.reserved)collisionEligible=collisionEligible.filter(v=>v.earlyBeamSeconds<4||
       !earlySafe.some(s=>s.torpedoHits<=v.torpedoHits&&
         s.earlyMinTorpedoKm>=Math.min(v.earlyMinTorpedoKm,2*this.model.motion.turning_radius_km+.65)&&
         (s.earlyMinTorpedoKm>=Math.min(7,v.earlyMinTorpedoKm-.15)||
          s.earlyMinTorpedoKm>=6&&s.closeTorpedoExposureSeconds<=v.closeTorpedoExposureSeconds)));
     strategy.beamReview={before:beforeBeam,after:collisionEligible.length,earlySafe:earlySafe.length};
-    if(obs.crossfireCourse){
+    if(obs.crossfireCourse&&!window?.reserved){
       const safe=collisionEligible.filter(v=>v.collision===0&&v.torpedoHits===0&&v.maxDualBeamRun<2);
       const slow=safe.filter(v=>v.combo.gear>=0&&v.combo.gear<=2);
       const peak=Math.min(...safe.map(v=>v.earlyPeakAspect));
@@ -2162,10 +2495,19 @@ class SustainedPlanner{
         v.earlyBeamSeconds<=Math.max(2,leastExposure+this.dt)&&v.closeTorpedoExposureSeconds<=leastClose+.5);
       const fast=safe.filter(v=>v.combo.gear>=3&&v.earlyPeakAspect<=peak+3&&
         v.earlyPeakAspect<50&&v.earlyBeamSeconds===0&&v.closeTorpedoExposureSeconds<=leastClose+.5);
-      const controlled=balanced.length>0&&!fast.length;
+      const mobile=safe.filter(v=>v.combo.gear>=2&&v.earlyPeakAspect<=peak+6&&
+        v.earlyPeakAspect<55&&v.earlyBeamSeconds<=leastExposure+this.dt&&v.closeTorpedoExposureSeconds<=leastClose+.5&&
+        v.mobilityDebt<Math.min(...balanced.map(s=>s.mobilityDebt)));
+      const controlled=balanced.length>0&&!fast.length&&!mobile.length;
       strategy.crossfireCourse={...obs.crossfireCourse,minimumPeak:Number.isFinite(peak)?peak:null,
-        controlled,eligible:balanced.length,protectedForward:fast.length};
-      if(controlled)collisionEligible=balanced;
+        controlled,eligible:balanced.length,protectedForward:fast.length,escapeCourses:mobile.length};
+      if(controlled){
+        const powered=safe.filter(v=>v.combo.gear>=2&&v.earlyBeamSeconds<=leastExposure+1&&
+          v.closeTorpedoExposureSeconds<=leastClose+.5&&v.earlyPeakAspect<=peak+5);
+        // Do not stop in a narrowing fork merely because a zero-speed
+        // course wins a three-degree tie at the 16 second cutoff.
+        collisionEligible=window?.converging&&powered.length?powered:balanced;
+      }
     }
     collisionEligible=protectedCruiserCourses(collisionEligible,obs,strategy);
     if(deferred){
@@ -2220,14 +2562,16 @@ class SustainedPlanner{
       v.combo.target===strategy.requestedThreat&&v.firstUseful!==null&&
       v.firstUseful+distance(obs.own,urgent)*.75<=strategy.responseWindowSeconds):[];
     let results=timelyThreat.length?timelyThreat:geometryEligible;
-    if(['pursue_small_craft','pursue_favorable_engagement'].includes(strategy.mode)){
+    const pacing=window?.control||window?.converging||window?.returnDue||window?.target!=null&&window.target===strategy.focus&&
+      (window.tightening||window.phase!=='guard'||!window.front&&window.opening);
+    if(!pacing&&['pursue_small_craft','pursue_favorable_engagement'].includes(strategy.mode)){
       const closing=geometryEligible.filter(v=>v.combo.target===strategy.focus&&
         v.terminalTargetDistance!==null&&v.terminalTargetDistance<v.initialTargetDistance-.2&&
         (v.combo.mode!=='track'||v.combo.angle<90));
       if(closing.length)results=closing;
       else {strategy.mode='reorganize_engagement';strategy.reason='no_viable_joint_pursuit_relationship';}
     }
-    if(strategy.mode==='sustain_kiting_engagement'){
+    if(strategy.mode==='sustain_kiting_engagement'&&!window?.opening&&!window?.returnDue){
       const kiting=geometryEligible.filter(v=>v.combo.target===strategy.focus&&
         (v.combo.mode==='track'?v.combo.angle>90:Math.abs(signed(bearing(obs.own,focus)-v.combo.heading))>=115));
       if(kiting.length)results=kiting;
@@ -2241,7 +2585,7 @@ class SustainedPlanner{
       (advanceTarget.enemyApproachKmPerSecond<=.005||crossingCourse);
     const departingDestroyer=advanceTarget?.kind==='Destroyer'&&
       advanceTarget.orientation==='withdrawing_and_separating'&&advanceTarget.effectiveApproachThreat===false;
-    const sustainChase=!obs.openingDeparture?.active&&(loneBattleship||departingDestroyer)&&
+    const sustainChase=!pacing&&!obs.openingDeparture?.active&&(loneBattleship||departingDestroyer)&&
       Math.abs(advanceTarget.ownRelativeBearingDeg)<=65&&
       (obs.healthFraction??1)>=.3&&!urgent&&!(obs.torpedoes||[]).length&&
       (danger===null||danger>this.secondaryResponseSeconds);
@@ -2331,6 +2675,18 @@ class SustainedPlanner{
       if(choice.selected!==nominated)strategy.engagementLine.engagementSubject=choice.selected;
     }
     if(obs.lineSearch?.alternate){
+      const proposed=strategy.engagementLine.targetPriority?.closeOut;
+      if(proposed){
+        const held=results.filter(v=>v.combo.target===proposed.held&&v.finish?.main>0&&v.finish.coverage>=1&&
+          !v.collision&&!v.torpedoHits&&v.earlyBeamSeconds<2&&!v.maxDualBeamRun);
+        if(held.length)results=held;
+        else if(results.some(v=>v.combo.target===proposed.threat)){
+          obs.lineSearch.chosen=proposed.threat;
+          strategy.engagementLine.finishingTarget=null;
+          strategy.engagementLine.engagementSubject=proposed.threat;
+        }
+        proposed.protectedFinishAvailable=held.length>0;
+      }
       const nominated=results.filter(v=>v.combo.target===obs.lineSearch.chosen);
       if(nominated.length)results=nominated;
     }
@@ -2416,6 +2772,30 @@ class SustainedPlanner{
       const best=new Map();for(const r of results)if(!best.has(r.combo.gear))best.set(r.combo.gear,r);
       for(const [g,r] of best)console.log('GEAR',obs.now.toFixed(1),g,JSON.stringify(r.combo),JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k,v])=>typeof v==="number").map(([k,v])=>[k,+v.toFixed(3)]))));
     }
+    // Compare one executable same-sector program, not the instantaneous
+    // danger number of an unrelated cross-flank opponent. The guard and
+    // the open shot share the same tested pool and the same deadlines.
+    let clockSelected=false;
+    if(window?.control&&!window.reserved&&!urgent&&results[0]?.combo.target===window.target){
+      const preferred=window.control;
+      const prior=results[0];
+      const available=results.filter(v=>v.combo.target===window.target&&v.combo.side===window.side&&
+        v.combo.mode==='track'&&v.combo.gear>=2&&!v.collision&&!v.torpedoHits&&!v.maxDualBeamRun&&
+        !v.deadEnd&&!v.pinned&&!v.earlyBeamSeconds&&v.flightExposure<=prior.flightExposure+.15&&
+        v.terminalThreatRisk<=prior.terminalThreatRisk+4&&v.closeTorpedoExposureSeconds<=prior.closeTorpedoExposureSeconds+.5&&
+        v.escapeRoom>=Math.min(1,prior.escapeRoom)&&v.earlyMinTorpedoKm>=Math.min(5,prior.earlyMinTorpedoKm-.1)&&
+        (v.combo.angle===preferred.angle||v.combo.angle===window.angle||v.combo.angle===window.guardAngle)&&
+        (v.targetSecondarySeconds>0||v.firstUseful!=null));
+      const rank=v=>v.score+(v.combo.gear===preferred.gear?.8:0)+(v.combo.angle===preferred.angle?.8:0)-
+        Math.abs(v.combo.gear-obs.applied.gear)*.18;
+      available.sort((a,b)=>rank(b)-rank(a));
+      const best=available[0];
+      if(best&&(rank(best)>=prior.score||window.distant.length&&best.risk<=prior.risk*1.25+1&&
+          best.targetSecondarySeconds>=prior.targetSecondarySeconds)){
+        results=[best,...results.filter(v=>v!==best)];
+        clockSelected=true;
+      }
+    }
     const current=obs.commitment?results.find(r=>comboKey(r.combo)===comboKey(obs.commitment)&&r.combo.gear===obs.commitment.gear):null;
     let chosen=results[0],reason='best_joint_combination';
     if(chosen.combo.target&&chosen.terminalTargetAxis!==null&&chosen.terminalTargetAxis<20&&
@@ -2434,7 +2814,8 @@ class SustainedPlanner{
       chosen.collision===0&&chosen.torpedoHits===0&&chosen.firstDanger===null&&
       chosen.geometryCost<=current.geometryCost+.01&&chosen.targetSecondarySeconds>current.targetSecondarySeconds;
     if(avoidExit)reason='maintain_productive_range';
-    if(current&&current.collision===0&&!avoidExit){
+    if(clockSelected)reason='timed_salvo_and_cover';
+    if(!clockSelected&&current&&current.collision===0&&!avoidExit){
       const critical=!['sustain_duel','hold_engagement_relation','reassess_contacts','sustain_priority_target'].includes(strategy.mode);
       const threshold=obs.now<this.holdUntil?.35:.12;
       // Live 2026-12-09 (battle 3, 4834-4846 s): critical modes re-chose the best combination every tick.
@@ -2462,7 +2843,7 @@ class SustainedPlanner{
     // Reorganizing the engagement must survive small ranking fluctuations.
     // Compare the best feasible alternative on the old side/target, not only
     // the exact old rudder/speed tuple. Emergency contacts may interrupt it.
-    if(obs.commitment&&this.engagementPhase==='combat'&&!urgent){
+    if(!clockSelected&&obs.commitment&&this.engagementPhase==='combat'&&!urgent){
       const meaningfulRiskReduction=(before,after)=>before.collision>after.collision||
         (before.peak>2.2*Math.max(.35,obs.healthFraction??1)&&after.risk<before.risk*.75&&after.peak<before.peak*.9);
       if(chosen.combo.side!==obs.commitment.side){
@@ -2531,7 +2912,7 @@ class SustainedPlanner{
     // open/recover excursion for a marginal heading/telegraph score change.
     // This is value hysteresis, not a timed lock: new threats, useful earlier
     // fire, geometry improvement or a substantial yield gain interrupt it.
-    if(!avoidExit&&cyclePreview&&this.reloadHullPlan&&current?.combo.reloadHull&&!urgent&&
+    if(!window?.reserved&&!window?.control&&!avoidExit&&cyclePreview&&this.reloadHullPlan&&current?.combo.reloadHull&&!urgent&&
        ['sustain_duel','pursue_favorable_engagement','sustain_kiting_engagement','reassess_contacts'].includes(strategy.mode)&&
        chosen.combo.target===current.combo.target&&chosen.combo.side===current.combo.side){
       const remaining=cyclePreview.remainingForecast;
@@ -2548,7 +2929,7 @@ class SustainedPlanner{
         thresholdsArePolicyAssumptions:true};
       if(!materialRisk&&!materialFire&&alternative.score-remaining.score<.35){chosen=current;reason='retain_validated_reload_program_for_marginal_gain';}
     }
-    const speedDecision=selectStableSpeed(current,chosen,{enabled:this.speedStability&&!avoidExit,strategyMode:strategy.mode,urgent:!!urgent});
+    const speedDecision=selectStableSpeed(current,chosen,{enabled:this.speedStability&&!avoidExit&&!clockSelected,strategyMode:strategy.mode,urgent:!!urgent});
     chosen=speedDecision.chosen;
     if(speedDecision.audit.retained)reason='retain_telegraph_for_marginal_gain';
     // Live battle 4: outside sustain_duel (and whenever the posture key changed, e.g. a heading posture
@@ -2558,7 +2939,7 @@ class SustainedPlanner{
     const priorGear=obs.commitment?.gear;
     if(Number.isInteger(priorGear)&&chosen.combo.gear!==priorGear&&!globalThis.__WP14_NO_GEAR_DWELL){  // switch: SIM A/B only
       // Battle 8: target/posture flicker left no exact 'current' plan, which exempted every tick (full/3/4 flicker).
-      const exempt=avoidExit||!!urgent||!!current&&current.collision>0||chosen.collision>0||(obs.torpedoes||[]).length>0||
+      const exempt=avoidExit||!!urgent||window?.phase==='recover'&&chosen.combo.gear>priorGear||!!current&&current.collision>0||chosen.collision>0||(obs.torpedoes||[]).length>0||
         chosen.combo.gear<0&&!!this.gearFloorReason;
       const retained=!exempt&&obs.now<this.gearHoldUntil?dwellForecast(results,chosen,priorGear):null;
       if(retained){chosen=retained;reason='telegraph_dwell';}
@@ -2607,7 +2988,10 @@ class SustainedPlanner{
     }
     if(chosen.turnReserve)strategy.approachReserve={...chosen.turnReserve,
       minimumKm:chosen.minimumTorpedoDistance,forecastOnly:true};
-    const reloadHull=chosen.turnReserve?{chosen,audit:{active:false,reason:'verified_turn_reserve'}}:
+    const coordinated=window?.control&&chosen.combo.target===window.target;
+    const reloadHull=coordinated?{chosen,audit:{active:true,reason:'joint_firing_and_recovery_window',
+      phase:window.control.phase,baseAngle:window.angle,activeAngle:chosen.combo.angle??null,
+      weaponReleaseAuthorized:false}}:chosen.turnReserve?{chosen,audit:{active:false,reason:'verified_turn_reserve'}}:
       this.applyReloadHull(obs,chosen,branches,strategy);
     chosen=reloadHull.chosen;strategy.reloadHullCycle=reloadHull.audit;
     if(strategy.openingDeparture&&chosen.departurePath)strategy.openingDeparture.selected={
@@ -2643,6 +3027,10 @@ class SustainedPlanner{
       reason='planned_terrain_break';
     }
     strategy.terrainBreak=chosen.plannedBreakAt!=null?{plannedAt:chosen.plannedBreakAt,heading:chosen.breakHeading,due:reason==='planned_terrain_break'}:null;
+    if(strategy.engagementWindow)Object.assign(strategy.engagementWindow,{
+      finish:chosen.finish,responseRoom:chosen.responseRoom,rejoinGainKm:chosen.rejoinGainKm,
+      mobilityDebt:chosen.mobilityDebt,flightExposure:chosen.flightExposure,selectedGear:chosen.combo.gear,
+      selectedAngle:chosen.combo.angle??null,terminalDistance:chosen.terminalTargetDistance,escapeRoom:chosen.escapeRoom});
     const anyReadyInWindow=obs.bank.some(b=>b.available!==false&&b.readyAt<=obs.now+strategy.responseWindowSeconds);
     strategy.withholdMainForEmergency=!!strategy.withholdMainForEmergency&&
       (chosen.combo.target===strategy.requestedThreat||!anyReadyInWindow);
@@ -2675,4 +3063,4 @@ class SustainedPlanner{
       predictionUsesFutureScenarioSchedule:false,execute:false};
   }
 }
-module.exports={coverAngle,opensFiringLine,approachReserve,guardedForecast,salvoPostures,turnPassageChoice,beamWeight,trackConfidence,sternContact,coverCourses,compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};
+module.exports={crossingWindow,crossingBearing,destroyerPriority,coverAngle,opensFiringLine,approachReserve,guardedForecast,salvoPostures,turnPassageChoice,beamWeight,trackConfidence,sternContact,coverCourses,compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};

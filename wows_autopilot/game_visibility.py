@@ -24,6 +24,7 @@ class GameVisibility:
         table = json.loads((assets/'ballistics'/self.build/arc_file(ammo_id)).read_bytes())
         if table['build'] != self.build or table['ammo_id'] != ammo_id or not table.get('near_display'):
             raise ValueError('incompatible game curve profile')
+        self.coasts = assets/'ballistics'/self.build/'coasts'
         self.ranges = table['rangesKm']
         self.heights = table['heightsM']
         self.key = self.grid = None
@@ -54,11 +55,61 @@ class GameVisibility:
         raw = zlib.decompress(base64.b64decode(m['data'], validate=True))
         if len(raw)!=size*size*2 or hashlib.sha256(raw).hexdigest()!=m['digest']:
             raise ValueError('game column checksum mismatch')
-        self.grid = np.frombuffer(raw,dtype='<u2').reshape(size,size)
+        grid = np.frombuffer(raw,dtype='<u2').reshape(size,size)
+        coast = self.coasts/(m['space']+'.json')
+        if coast.is_file():
+            patch = json.loads(coast.read_bytes())
+            if (patch['schema'] != 1 or patch['build'] != self.build or patch['space'] != m['space']
+                    or patch['source'] != m['digest'] or not 0 < patch['count'] <= size*size):
+                raise ValueError('incompatible shell shelf')
+            payload = zlib.decompress(base64.b64decode(patch['heights'],validate=True))
+            if hashlib.sha256(payload).hexdigest() != patch['digest']:
+                raise ValueError('corrupt shell shelf')
+            fitted = np.frombuffer(payload,dtype='<u2')
+            mask = grid == 400
+            if (len(fitted) != patch['count'] or len(fitted) != np.count_nonzero(mask)
+                    or not fitted.min() or fitted.max() > 400):
+                raise ValueError('invalid shell shelf')
+            grid = grid.copy()
+            grid[mask] = fitted
+        self.grid = grid
         self.lower, self.cell = m['lowerKm'],m['cellKm']
         self.reason = None
 
-    def review(self, world, origin, endpoint):
+    def review_solution(self, world, origin, endpoint, hoop, aim_native):
+        """The fired ray has a measured start and a hull endpoint above water.
+
+        A projection onto the reticle alone cannot distinguish a closer piece
+        of terrain on the same pixel. Check an observed short contact only if
+        it lands on mapped land, in front of the target by more than a hull.
+        """
+        unit = world.native_unit_km
+        eye = (hoop.get('gunPos') or {}).get('y')
+        start_m = eye*unit*1000 if type(eye) in (int,float) and math.isfinite(eye) and eye>0 else None
+        end_m = max(0., aim_native[1]*unit*1000)
+        result = self.review(world,origin,endpoint,start_m=start_m,end_m=end_m)
+        if self.grid is None or result.get('clear') is not True:
+            return result
+        hit = hoop.get('hitPos') or {}
+        if not all(type(hit.get(k)) in (float,int) and math.isfinite(hit[k]) for k in ('x','y','z')):
+            return result
+        x,n = hit['x']*unit,hit['z']*unit
+        dx,dn = x-origin[0],n-origin[1]
+        distance = math.hypot(dx,dn)
+        length = result['range_km']
+        if distance < .01 or distance+.4 >= length or hit['y'] <= .02:
+            return result
+        ux,un = (endpoint[0]-origin[0])/length,(endpoint[1]-origin[1])/length
+        if dx*ux+dn*un <= 0 or abs(dx*un-dn*ux) > self.cell:
+            return result
+        i,j = math.floor((x-self.lower)/self.cell),math.floor((n-self.lower)/self.cell)
+        if 0<=i<self.grid.shape[1] and 0<=j<self.grid.shape[0] and self.grid[j,i]:
+            ground_m = float(self.grid[j,i])*.3
+            if hit['y']*unit*1000 <= ground_m:
+                result.update(clear=False, short_land_contact_km=distance,contact_height_m=ground_m)
+        return result
+
+    def review(self, world, origin, endpoint, *, start_m=None, end_m=0.):
         self.bind(world)
         if self.grid is None:
             return dict(clear=None, reason=self.reason)
@@ -70,19 +121,26 @@ class GameVisibility:
         i = max(1,bisect_left(self.ranges,d))
         w = max(0.,(d-self.ranges[i-1])/(self.ranges[i]-self.ranges[i-1]))
         low,high = self.heights[i-1],self.heights[i]
+        # Shift the tabulated curve by the difference of its endpoint chord.
+        # Preserve its curvature, including the independently calibrated near range.
+        rise = 0. if start_m is None else start_m-((1-w)*low[0]+w*high[0])
         def height(t):
             k = t*(len(low)-1)
             j = min(int(k),len(low)-2)
             v = k-j
             return ((low[j]+(low[j+1]-low[j])*v)*(1-w)
-                    +(high[j]+(high[j+1]-high[j])*v)*w)
+                    +(high[j]+(high[j+1]-high[j])*v)*w + (1-t)*rise + t*end_m)
         x0,y0,x1,y1 = ((v-self.lower)/self.cell for v in (a,b,x,y))
         size = self.grid.shape[0]
         if min(x0,y0,x1,y1)<0 or max(x0,y0,x1,y1)>=size:
             return dict(clear=None, reason='outside_grid')
-        # A cell interval is bounded by consecutive vertical or horizontal
-        # grid crossings. Its midpoint identifies the half-open cell.
+        # The raw map stores samples, not solid columns. Match the JS
+        # bilinear surface and split at profile knots as well as cell edges.
+        smooth=min(x0,y0,x1,y1)>=.5 and max(x0,y0,x1,y1)<size-.5
+        if smooth:
+            x0,y0,x1,y1=(s-.5 for s in (x0,y0,x1,y1))
         cuts = [0.,1.]
+        if smooth:cuts.extend(k/(len(low)-1) for k in range(1,len(low)-1))
         for start,stop in ((x0,x1),(y0,y1)):
             lo,hi = sorted((start,stop))
             cuts.extend((k-start)/(stop-start) for k in range(int(lo)+1,math.ceil(hi)))
@@ -93,9 +151,31 @@ class GameVisibility:
             if right<=left:
                 continue
             t = (left+right)*.5
-            cell = self.grid[int(y0+t*dy),int(x0+t*dx)]
-            if cell:
-                gap = min(gap,min(height(left),height(right))-int(cell)*.01*30)
+            i,j=int(x0+t*dx),int(y0+t*dy)
+            p=int(self.grid[j,i])
+            if not smooth:
+                if p:gap=min(gap,min(height(left),height(right))-p*.3)
+                continue
+            q=int(self.grid[j,i+1]);r=int(self.grid[j+1,i]);s=int(self.grid[j+1,i+1])
+            if not (p or q or r or s):continue
+            def ground(at):
+                u,v=x0+at*dx-i,y0+at*dy-j
+                return ((1-v)*((1-u)*p+u*q)+v*((1-u)*r+u*s))*.3
+            # A coastal patch can have positive height between two
+            # zero-height crossings. Include the limits at both crossings,
+            # except for all-water edges and the shot's own water endpoints.
+            if (not dx or not dy) and ground(t) <= 0:
+                continue
+            zl,zr=ground(left),ground(right)
+            fl,fr=height(left)-zl,height(right)-zr
+            if zl>0 or left>0:gap=min(gap,fl)
+            if zr>0 or right<1:gap=min(gap,fr)
+            # Check also the interior minimum of the quadratic difference.
+            curve=-(p-q-r+s)*.3*dx*dy*(right-left)**2
+            slope=fr-fl-curve
+            if curve>0 and -2*curve<slope<0:
+                at=left-(right-left)*slope/(2*curve)
+                if ground(at)>0:gap=min(gap,fl-slope*slope/(4*curve))
         return dict(source='shell_arc_terrain_boxes',space=self.key[0],range_km=d,
                     clearance_m=gap if math.isfinite(gap) else None,clear=gap>0,
-                    below_table=d<self.ranges[0])
+                    below_table=d<self.ranges[0],start_m=start_m,end_m=end_m)

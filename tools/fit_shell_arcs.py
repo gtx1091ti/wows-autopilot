@@ -16,13 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE_M = 30.
 
 
-def fly(elevations, h0, g, drag, v0, mass, caliber, cd, dt=.02, fractions=None, ranges=None):
+def fly(elevations, h0, g, drag, v0, mass, caliber, cd, dt=.02, fractions=None, ranges=None, *, impact=False):
     """Vectorised RK4. Returns landing ranges, or with fractions/ranges the heights at those fractions."""
     k = .5 * cd * drag * math.pi * (caliber / 2) ** 2 / mass
     th = np.radians(np.asarray(elevations, float))
     x = np.zeros_like(th); y = np.full_like(th, h0); vx = v0 * np.cos(th); vy = v0 * np.sin(th)
     land = np.full(th.shape, np.nan)
     land_s = np.full(th.shape, np.nan)
+    if impact:
+        exit_x = np.full_like(land_s, np.nan)
+        exit_y = np.full_like(land_s, np.nan)
     track = [] if fractions is not None else None
 
     def rho(y):
@@ -48,9 +51,14 @@ def fly(elevations, h0, g, drag, v0, mass, caliber, cd, dt=.02, fractions=None, 
         f = np.where(hit, y / np.maximum(y - ny, 1e-9), 0)
         land = np.where(hit, x + (nx - x) * f, land)
         land_s = np.where(hit, (step + f) * dt, land_s)
+        if impact:
+            exit_x = np.where(hit, vx+(nvx-vx)*f, exit_x)
+            exit_y = np.where(hit, vy+(nvy-vy)*f, exit_y)
         x, y, vx, vy = nx, ny, nvx, nvy
         if not np.isnan(land).any():
             break
+    if impact:
+        return land,land_s,np.hypot(exit_x,exit_y),np.degrees(np.arctan2(-exit_y,exit_x))
     if track is None:
         return (land, land_s) if fractions is False else land
     xs = np.array([t[0] for t in track]); ys = np.array([t[1] for t in track])

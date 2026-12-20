@@ -242,6 +242,28 @@ test('Faroe: unanswered opening commands do not divert to a recovery waypoint at
   assert.deepEqual(check(109,false).progress.recovery.point,edge);
 });
 
+test('Sleeping Giant: the next opening pretrains the wide view, without issuing a target or helm',()=>{
+  const d=director();d.hasMadeWay=true;
+  const approach={point:{x:2,n:1},goal:'move_to_clear_firing_position',sourceTarget:'A'};
+  const s={own:{x:0,n:-8,h:236},enemies:[ship('A')],now:10};
+  const combo={mode:'heading',heading:270,gear:3,side:1,target:null};
+  const decision={combo:{...combo},strategy:{}};
+  d.openingFirePosition={target:'A',openingBearing:205,arrivalSeconds:18,projectedClear:true};
+  d.watchSector(s,decision,approach,approach.point);
+  assert.deepEqual(decision.combo,combo);
+  assert.equal(decision.strategy.watchBearing.source,'opening_sector');
+  assert.equal(decision.strategy.watchBearing.contactId,null);
+  assert.equal(decision.strategy.watchBearing.heading,205);
+  d.openingFirePosition.openingBearing=230;
+  d.watchSector({...s,now:10.5},decision,approach,approach.point);
+  assert.equal(decision.strategy.watchBearing.heading,210);
+  d.watchSector({...s,now:11,torpedoes:[{}]},decision,approach,approach.point);
+  assert.notEqual(decision.strategy.watchBearing.source,'opening_sector');
+  d.openingFirePosition.projectedClear=false;
+  d.watchSector({...s,now:12},decision,approach,approach.point);
+  assert.notEqual(decision.strategy.watchBearing.source,'opening_sector');
+});
+
 test('Faroe: brief obstruction or target loss keeps the camera off the detour',()=>{
   const d=director();d.hasMadeWay=true;
   const decision={combo:{target:null,side:1},strategy:{}};

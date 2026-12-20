@@ -1,14 +1,19 @@
 /* Strategic flank assignment, using observed spawn and public objectives. */
 const km=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
 const K=.0026854;
-const {rankTargets,rankingBattery,chooseFocus,threatOf}=require('./target_priority.js');
-const {fireBlocked}=require('./firing_position.js');
+const {rankTargets,rankingBattery,chooseFocus,threatOf,sustainedLossTime,contestFinish}=require('./target_priority.js');
+const {fireBlocked,windowChoice}=require('./firing_position.js');
 const FINISH_REENTRY_SECONDS=6;  // policy assumptions (battle 12)
 const SUBJECT_LOSS_GRACE_SECONDS=4;  // policy assumption: a frame or two of lost spotting, not a real disappearance
 const valid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.n);
 function unit(x,n){const length=Math.hypot(x,n);return length>1e-6?{x:x/length,n:n/length}:null;}
 function nearest(point,items){return items.reduce((a,b)=>km(point,a)<=km(point,b)?a:b);}
 
+const DISTANT_PROBES=[-.2,-.1,-.05,-.025,.025,.05,.1,.2].map(cross=>[0,cross]);
+for(const along of [-.2,-.1,.1,.2]){
+  DISTANT_PROBES.push([along,0]);
+  for(const sign of [-1,1])DISTANT_PROBES.push([along*Math.SQRT1_2,sign*along*Math.SQRT1_2]);
+}
 // Compare distant alternatives only during the first half of a long reload.
 // Four compact replays: 25-30 s projections had a 196 m median cross-track
 // error. Probe that scale and narrower offsets using only this frame's map.
@@ -29,8 +34,11 @@ function stableDistantView(choice,obs,reload){
     const {origin:o,point:p}=row,dx=p.x-o.x,dn=p.n-o.n,d=Math.hypot(dx,dn);
     if(!(d>0))return null;
     let blocked=0;
-    for(const shift of [-.2,-.1,-.05,-.025,.025,.05,.1,.2]){
-      const result=obs.lineOfFire.arc(o,{x:p.x+shift*dn/d,n:p.n-shift*dx/d});
+    // At a sloping ridge a shorter lead also lowers the shell over
+    // the crest. Include radial and diagonal errors at the same radii.
+    for(const [along,cross] of DISTANT_PROBES){
+      const result=obs.lineOfFire.arc(o,{x:p.x+(along*dx+cross*dn)/d,
+        n:p.n+(along*dn-cross*dx)/d},row.endM);
       if(typeof result?.clear!=='boolean')return null;
       if(!result.clear)blocked++;
     }
@@ -41,7 +49,19 @@ function stableDistantView(choice,obs,reload){
   const held=sensitivity(rows[0]);
   if(held===null||held>challenger||held===challenger&&
       !((rows[0].clearanceM??Infinity)>(rows[1].clearanceM??Infinity)))return null;
-  return {held,challenger,probes:8};
+  return {held,challenger,probes:DISTANT_PROBES.length};
+}
+
+// An approaching battleship may change the defensive heading immediately.
+// Spending the already prepared salvo is a different decision. Restrict
+// it to the first impact plus a short period of supporting secondary fire.
+function closingSalvo(held,intervening,reload){
+  if(!held||!intervening||!held.damage?.mainEnabled||
+     held.terrainBlocked||held.secondaryTerrainUncertain||intervening.closeTorpedoThreat)return false;
+  const impact=held.damage.mainFirstImpactSeconds,finish=held.processingTime?.nominal;
+  if(!(impact>=0&&Number.isFinite(impact)&&finish>0&&finish<=reload&&
+       finish<=impact+Math.min(4,.17*reload)))return false;
+  return finish+8<Math.min(held.timeToDangerSeconds??Infinity,intervening.timeToDangerSeconds??Infinity);
 }
 
 class EngagementLine{
@@ -217,7 +237,8 @@ class EngagementLine{
     const next=current.get(other.id);
     const turned=before&&Math.abs((next.heading-before.heading+540)%360-180)>=25;
     const closingIn=before&&before.range-next.range>=1;
-    const newThreat=!before||turned||closingIn;
+    const revisit=this.pendingCrossfire?.held===previous.id&&this.pendingCrossfire.threat===other.id;
+    const newThreat=!before||turned||closingIn||revisit;
     if(!newThreat)current.set(other.id,before);
     const incoming=newThreat&&next.bow<=60&&reachable.some(e=>e.id===other.id)&&
       (next.bow<=30&&(prior.enemyBowAngleDeg>=120||next.range<=current.get(previous.id).range+1)||
@@ -358,7 +379,8 @@ class EngagementLine{
       // Fractional reloads smooth the ranking, but cannot finish a ship.
       const ownWindowDamage=Math.floor(salvos)*(d?.nominalMainSalvoDamage||0)+secondary;
       return {id:e.id,rangeKm:km(obs.own,e),main,secondary,ownWindowDamage,firstImpactSeconds:impact,removal,
-        observedHealthFinishSeconds:observedFinish,healthTrendIncludesAllDamageSources:true,
+        observedHealthFinishSeconds:observedFinish,sustainedLossSeconds:sustainedLossTime(health,obs.now),
+        healthTrendIncludesAllDamageSources:true,
         terrainBlocked:blocked(e),
         secondaryTerrainUncertain:a?.secondaryTerrainUncertain===true,
         score:damage+(removal?Math.max(damage*.5,(d.nominalMainSalvoDamage||0)*.5):0)};
@@ -367,7 +389,8 @@ class EngagementLine{
     // Finishing the current local opponent is a strategic objective. A larger
     // full-health damage total elsewhere must not silently cancel that task.
     // HP deltas include allied salvos and repairs. Only our own predicted
-    // opportunity can justify a finish commitment; the trend is diagnostic.
+    // opportunity can justify a finish commitment. A sustained loss may
+    // only devalue a switch that we would be too late to exploit.
     const canFinish=(ship,card)=>ship&&card&&card.score>0&&Number.isFinite(ship.hpAbsolute)&&
       ship.hpAbsolute>0&&(card.removal||ship.hpAbsolute<=card.ownWindowDamage);
     const enterFinishing=canFinish(previous,prior);
@@ -401,7 +424,9 @@ class EngagementLine{
     let finishing=!!this.finishing;
     // Rank potential threats first, then compare current access and near-term progress.
     const defenders=defense?reachable.filter(e=>defense.contacts.includes(e.id)):[];
-    const ranking=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked,...rankingBattery(obs)});
+    const ranked=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked,...rankingBattery(obs)});
+    const available=obs.lineReview&&!defenders.length?windowChoice(ranked,obs.lineReview,previous?.id):ranked;
+    const ranking=defenders.length?available:contestFinish(available,previous?.id,yields,obs.secondaryRangeKm);
     // Live battle 9 (381 s): the subject dropped out of view for one frame and the lock jumped to another ship
     // without any hysteresis. A subject unseen for under SUBJECT_LOSS_GRACE_SECONDS (and not removed) is kept.
     if(previous)this.subjectSeenAt=obs.now;
@@ -416,7 +441,19 @@ class EngagementLine{
     let selected=stability?previous.id:choice.focus??previous?.id;
     if(finishing)selected=this.finishing.id;
     const relation=this.crossfireFocus(obs,reachable,previous,estimates);
-    if(relation&&!defenders.length&&ranking.some(r=>r.id===relation.id)&&ranking.some(r=>r.id===selected&&r.kind==='Battleship')){
+    const pending=this.pendingCrossfire;
+    this.pendingCrossfire=null;
+    const priorContact=estimates.get(previous?.id);
+    const crossfire=relation&&!defenders.length&&ranking.some(r=>r.id===relation.id)&&
+      ranking.some(r=>r.id===selected&&r.kind==='Battleship');
+    if(crossfire&&previous&&relation.id!==previous.id&&finishing&&enterFinishing&&selected===previous.id&&
+       !obs.torpedoes?.length&&!obs.unresolvedTorpedoCount&&
+       closingSalvo(priorContact,estimates.get(relation.id),reload)){
+      const expiry=pending?.held===selected&&pending.threat===relation.id?pending.until:
+        obs.now+priorContact.processingTime.nominal;
+      if(obs.now<expiry)this.pendingCrossfire={held:selected,threat:relation.id,until:expiry};
+    }
+    if(crossfire&&!this.pendingCrossfire){
       selected=relation.id;
       if(relation.reason!=='crossfire_relation_unchanged')this.crossfireOwner=selected;
       if(finishing&&this.finishing.id!==selected){
@@ -430,7 +467,14 @@ class EngagementLine{
     this.priorityReview={selected,reason:relation&&selected===relation.id?relation.reason:
       finishing?'finishing_current_target':stability?'steadier_distant_view_during_reload':choice.reason,
       ratio:choice.ratio??null,ranking:ranking.slice(0,6)};
+    if(this.pendingCrossfire)this.priorityReview.closeOut={...this.pendingCrossfire,
+      expectedSeconds:priorContact.processingTime.nominal,killGuaranteed:false};
     if(stability&&selected===previous.id)this.priorityReview.viewSensitivity=stability;
+    if(available[0]?.id!==ranking[0]?.id&&selected===previous?.id&&!finishing&&!relation){
+      const skipped=ranking.find(r=>r.id===available[0].id);
+      this.priorityReview.opportunity={id:skipped.id,...skipped.finishDeferred};
+      this.priorityReview.reason='retain_productive_target_before_late_finish';
+    }
     const subject=reachable.find(e=>e.id===selected)||(brieflyLost?obs.enemies.find(e=>e.id===selected&&e.active):null)||
       (reachable.length?nearest(obs.own,reachable):null);
     const search=this.searchContact?lastSeen[0]:lastSeen.length?nearest(obs.own,lastSeen):null;
@@ -470,4 +514,4 @@ class EngagementLine{
       destination:{point:!returning&&objective.recovery?.point||{x:destination.x,n:destination.n},goal,sourceTarget:destination.id??null}};
   }
 }
-module.exports={EngagementLine,stableDistantView,SUBJECT_LOSS_GRACE_SECONDS};
+module.exports={EngagementLine,stableDistantView,closingSalvo,SUBJECT_LOSS_GRACE_SECONDS};

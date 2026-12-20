@@ -22,6 +22,19 @@ from .weapon_ui import decode_main_ui
 from .control_rollout import MotionParameters
 
 
+def fresh_salvo_evidence(previous,current):
+    """Invalidate cached orders on an actual firing or loss of evidence."""
+    if current.get('shells') or (previous or {}).get('shells'):
+        return True
+    def guns(r):
+        return {(s['id'],s['parameterId'],g['index']):g['age']
+                for s in (r or {}).get('sources',()) for g in s['fired']}
+    earlier=guns(previous)
+    newer=guns(current)
+    return earlier.keys()!=newer.keys() or any(age+.1<earlier[key] for key,age in newer.items())
+
+
+
 def checked_public_map(value):
     """Accept explicit map geometry only; never synthesize an obstacle-free map."""
     if not isinstance(value, dict):
@@ -103,6 +116,8 @@ class DirectorWorker(FoundationWorker):
         packet['trainedBattery']=self.trained_target
         packet['publicMap'] = copy.deepcopy(self.public_map)
         packet['map']['calibrationId'] = self.public_map['calibrationId']
+        if getattr(self,'salvo_observation',None) is not None:
+            packet['salvoObservation']=self.salvo_observation
         packet['observedTorpedoes'] = copy.deepcopy(self.observed_torpedoes)
         packet['unresolvedTorpedoCount'] = self.unresolved_torpedoes
         packet['ownTorpedoes'] = copy.deepcopy(getattr(self, 'own_torpedoes', []))
@@ -123,6 +138,12 @@ class DirectorWorker(FoundationWorker):
 
 class DirectorTrainingBridge(FoundationReplayBridge):
     offline_only = True
+
+    def observe_live_salvos(self,path):
+        """Attach the optional plain stream only on a formal battle host."""
+        from .salvo_observation import SalvoObserver
+        self.salvo_observer=SalvoObserver(path,self.catalog)
+        self.cached=None
 
     def __init__(self, root, public_map, interval=1.5, *, use_live_weapon_ranges=False,motion_bundle=None,offline_terrain_report=None):
         public_map = checked_public_map(public_map)
@@ -264,6 +285,11 @@ class DirectorTrainingBridge(FoundationReplayBridge):
                 'h': math.degrees(math.atan2(track['vx'], track['vn'])) % 360,
                 'speed': math.hypot(track['vx'], track['vn'])/.0026854})
         self.worker.observed_torpedoes = observed_torpedoes
+        if getattr(self,'salvo_observer',None) is not None:
+            evidence=self.salvo_observer.observe(world,frame)
+            if fresh_salvo_evidence(getattr(self.worker,'salvo_observation',None),evidence):
+                self.cached=None
+            self.worker.salvo_observation=evidence
         # Our own running torpedoes: a second salvo at a target waits until none can still hit it.
         self.worker.own_torpedoes = [{'x': t['x']-world.map_width_km/2, 'n': t['north']-world.map_height_km/2,
             'vx': t['vx'], 'vn': t['vn'], 'id': t['id']}

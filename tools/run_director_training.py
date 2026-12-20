@@ -158,7 +158,7 @@ def current_battle_fields(paused,capture):
 
 def source_hashes():
     names=set(SOURCES)
-    for folder in ('assets/fleet','assets/ballistics/13699633'):
+    for folder in ('assets/fleet','assets/ballistics/13699633','assets/ballistics/13699633/coasts'):
         names.update(p.relative_to(ROOT).as_posix() for p in (ROOT/folder).glob('*.json'))
     for extension in ('*.py','*.js'):
         names.update(path.relative_to(ROOT).as_posix() for path in (ROOT/'wows_autopilot').glob(extension))
@@ -822,6 +822,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             elif event.get('kind')=='release_check' and event.get('game_visibility'):
                 display_state['latest_visibility_check']={'at':event.get('at'),'geometry':event['game_visibility'],
                     'aim_error':event.get('aim_error_ui_pixels'),'ray_error':event.get('hoop_ray_error_ui_pixels'),
+                    'battery':event.get('battery_readiness'),'motion_change_m':event.get('motion_offset_change_game_m'),
                     'aim_part':event.get('aim_part'),
                     'holds':[k for k,v in event.get('conditions',{}).items() if not v]}
             elif event.get('kind') in ('shot_input','shot_outcome','camera_phase','reload_view_cycle_started','reload_view_preaim_window'):
@@ -906,6 +907,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             provider = provider_type(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
                 offline_terrain_report=plan['public_map_report'] if formal else None)
             provider.fleet_models=fleet_models
+            if formal and callable(getattr(provider,'observe_live_salvos',None)):
+                from wows_autopilot.runtime_paths import game_root
+                provider.observe_live_salvos(game_root()/'replays/temp.wowsreplay')
             emit({'kind':'static_execution_models_preloaded','gameplay_inputs':0,'motion_model':motion_bundle['identity']})
             while True:
                 now = time.monotonic()

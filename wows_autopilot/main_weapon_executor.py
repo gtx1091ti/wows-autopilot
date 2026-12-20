@@ -489,6 +489,11 @@ class MainWeaponExecutor:
         range_native=(hypot(camera[0]-point[0],camera[2]-point[2]) if isinstance(camera,(list,tuple)) and
                       isinstance(point,(list,tuple)) and len(camera)==3 and len(point)==3 else None)
         close_final=self.pending is not None and 0<flight<=BRIEF_FLIGHT_S
+        if close_final and self.cadence.state!='moving':
+            # Never interpret a newly selected hull anchor as target drift.
+            cadence_key=(self.context,'final',lead['aim_part'])
+        elif close_final and self.cadence.key is not None:
+            cadence_key=self.cadence.key
         action = self.cadence.observe(cadence_key,
                                      sequence, error, mono-age, mono, range_native=range_native,
                                      close_final=close_final)

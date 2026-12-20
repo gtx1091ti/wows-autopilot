@@ -469,7 +469,10 @@ class StructuredMainAim:
             if all(type(eye.get(axis)) in (float,int) and isfinite(eye[axis]) for axis in ('x','z')):
                 origin = (eye['x']*unit,eye['z']*unit)
             endpoint = tuple(preparation['position_native'][i]*unit for i in (0,2))
-            visibility = self.visibility.review(world,origin,endpoint)
+            if hasattr(self.visibility,'review_solution'):
+                visibility = self.visibility.review_solution(world,origin,endpoint,view,preparation['position_native'])
+            else:
+                visibility = self.visibility.review(world,origin,endpoint)
             # Compact display provenance. A later camera sample can belong to
             # another target or another frame even while this is the latest check.
             if visibility.get('source')=='shell_arc_terrain_boxes':

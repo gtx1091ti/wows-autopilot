@@ -208,7 +208,7 @@ def reference_equivalent(config,profile,root=ROOT):
             and asdict(config.inputs().propulsion)==profile['parameters']['propulsion'])
 
 
-def fleet_model(config,root=ROOT):
+def fleet_model(config,root=ROOT,*,legacy_turn_loss=False):
     # Preserve the verified response exactly for an identical hull + engine +
     # movement modifiers. Never transfer an absolute speed to a different ship.
     if config.ship_id in (SCHLIEFFEN,VON_ZUCKERHOFF):
@@ -219,12 +219,12 @@ def fleet_model(config,root=ROOT):
             bundle['identity']=model.identity=identity
             return model,bundle
     from .fleet_response import generalized
-    model,bundle=generalized(config)
+    model,bundle=generalized(config,legacy_turn_loss=legacy_turn_loss)
     if config.boost:
         # effective_config removed only the additive active boost. Keep
         # the active skill, equipment and signal multipliers at this anchor.
         from dataclasses import replace
-        normal,post=fleet_model(replace(config,boost={}),root)
+        normal,post=fleet_model(replace(config,boost={}),root,legacy_turn_loss=legacy_turn_loss)
         model.after_boost=normal
         bundle['after_boost']=post
     model.identity.update(candidate_sha256=canonical_hash(bundle['kinematics']),
@@ -379,10 +379,14 @@ def replay_motion_model(recipe,root=ROOT):
                  engine=recipe.get('engine'),root=root)
     if base.catalogue_digest!=recipe.get('source_sha256'):
         raise ValueError('motion catalogue changed')
-    m,_=fleet_model(effective_config(base,recipe['mobility'],root),root)
-    if any(m.identity.get(k)!=recipe.get(k) for k in ('configuration_sha256','candidate_sha256')):
-        raise ValueError('replay motion profile differs from the available solver')
-    return m
+    config=effective_config(base,recipe['mobility'],root)
+    # Old archives must use the exact model under which they were issued.
+    # Neither a legacy flag nor a version string can waive a hash mismatch.
+    for legacy in (False,True):
+        m,_=fleet_model(config,root,legacy_turn_loss=legacy)
+        if all(m.identity.get(k)==recipe.get(k) for k in ('configuration_sha256','candidate_sha256')):
+            return m
+    raise ValueError('replay motion profile differs from the available solver')
 
 
 # For unknown ships retain the legacy capsule. A contact with multiple possible

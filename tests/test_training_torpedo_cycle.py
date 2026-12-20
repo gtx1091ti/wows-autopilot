@@ -148,6 +148,33 @@ class TrainingCycleTests(unittest.TestCase):
         self.assertEqual(self.step(),'waiting_reload')
         self.io.training_torpedo_click.assert_called_once()
 
+    def test_actual_vessel_length_and_launcher_range_limit(self):
+        from wows_autopilot.training_torpedo_cycle import target_length_m,solve_intercept
+        def length(pid):
+            frame={'visible_ships':[{'uiId':7,'parameter_binding':{'parameter_id':pid}}]}
+            return target_length_m(frame,7)
+        self.assertAlmostEqual(length(4181669680),250.5)
+        self.assertNotEqual(length(4181669840),length(4181669680))
+        track={'projectileRangeKm':4.,'projectileSpeedKmS':.15,'path':[[0,0,3.],[30,0,4.5]]}
+        self.assertIsNone(solve_intercept(track,(0.,0.),.5))
+        track['projectileRangeKm']=5.
+        self.assertAlmostEqual(solve_intercept(track,(0.,0.),.5)[2],4.5375,places=4)
+        self.assertIsNone(solve_intercept(dict(point={'x':0,'n':5},projectileRangeKm=4.),(0.,0.),0.))
+
+    def test_large_camera_sweep_does_not_restart_on_each_unfinished_observation(self):
+        self.align()
+        self.turn_view(-radians(15))
+        self.assertEqual(self.step(),'adjust_view')
+        key=self.cycle.camera.key
+        self.turn_view(radians(1))
+        self.frame['sequence']=self.plan['sourceSequence']=407
+        when=self.now+1/60
+        self.frame['game_clock']=self.plan['issuedAt']=when
+        self.assertFalse(self.cycle.camera.finished(when))
+        self.assertEqual(self.cycle.update(self.frame,self.plan,when,self.io,15.),'adjust_view')
+        self.assertEqual(key,self.cycle.camera.key)
+        self.io.training_torpedo_click.assert_not_called()
+
     def test_camera_servo_is_one_smooth_stroke_corrected_every_frame(self):
         self.align()
         self.turn_view(-radians(6))

@@ -61,7 +61,8 @@ class IslandWorker(FoundationWorker):
         shutil.copyfile(baseline,engine/'battle_director.js')
         # Relative imports in the staged JS engine resolve one level up.
         fleet=folder/'assets/fleet';fleet.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(ROOT/'assets/fleet/weapons.json',fleet/'weapons.json')
+        for name in ('weapons.json','roles.json','motion.json','gunnery.json','incoming-arcs.json'):
+            shutil.copyfile(ROOT/'assets/fleet'/name,fleet/name)
         self.root=ROOT
         self._start([shutil.which('node'),str(ROOT/'tools/island_training_worker.cjs'),str(engine.resolve())]+(['--wp2b'] if candidate_hash else []))
 

@@ -30,8 +30,18 @@ class TorpedoTracker:
             if track:
                 dt=clock-track[-1][0]
                 if not 0<dt<=2 or hypot(x-track[-1][1],north-track[-1][2])>.4*dt+.05:track.clear()
-            track.append((clock,x,north))
-            while len(track)>2 and clock-track[1][0]>=1.5:track.popleft()
+            # A terminal torpedo can remain at its last contact position
+            # for several frames. A fit through those duplicate points
+            # invents a slow torpedo that follows the ship after impact.
+            # Keep the last reliable motion, never declare it harmless.
+            frozen=False
+            if not self.own and raw.get('type')=='normal' and len(track)>=2:
+                t0,x0,n0=track[0];t1,x1,n1=track[-1]
+                expected=hypot(x1-x0,n1-n0)*(clock-t1)/(t1-t0)
+                frozen=hypot(x-x1,north-n1)<min(.05,expected*.25)
+            if not frozen:
+                track.append((clock,x,north))
+                while len(track)>2 and clock-track[1][0]>=1.5:track.popleft()
             vx=vn=None;error=.05
             if len(track)>=2:
                 mean_t=sum(r[0] for r in track)/len(track);mean_x=sum(r[1] for r in track)/len(track);mean_n=sum(r[2] for r in track)/len(track)
@@ -39,6 +49,10 @@ class TorpedoTracker:
                 vx=sum((r[0]-mean_t)*(r[1]-mean_x) for r in track)/denominator
                 vn=sum((r[0]-mean_t)*(r[2]-mean_n) for r in track)/denominator
                 error+=max(hypot(r[1]-mean_x-vx*(r[0]-mean_t),r[2]-mean_n-vn*(r[0]-mean_t)) for r in track)
+            if frozen:
+                # The track remains at its measured location. The extra
+                # radius also covers continuing at the previous velocity.
+                error+=hypot(x1+vx*(clock-t1)-x,n1+vn*(clock-t1)-north)
             result.append({'id':list(identity),'x':x,'north':north,'vx':vx,'vn':vn,'type':raw.get('type'),
                            'uncertainty_km':error,'observations':len(track),'velocity_known':vx is not None})
         self.history={i:t for i,t in self.history.items() if i in visible}

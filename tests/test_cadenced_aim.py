@@ -2,6 +2,28 @@ import unittest
 from wows_autopilot.cadenced_aim import CadencedAim, vertical_prior_factor
 
 class CadencedAimTests(unittest.TestCase):
+    def test_close_moving_error_is_intercepted_without_relaxing_four_pixels(self):
+        for speed in [80.,-80.,0.]:
+            c=CadencedAim()
+            commands=[(-1.,0)]
+            for i in range(480):
+                t=i/240
+                if i%8==0:
+                    capture=t-.02
+                    before=next(q for at,q in reversed(commands) if at<=capture)
+                    error=40+speed*capture-before*c.reference_scale[0]
+                    c.observe('target',i,(error,0.),capture,t,54.,close_final=True)
+                    if c.state=='holding' and abs(error)<=4 and capture-commands[-1][0]>=.03:
+                        break
+                delta=c.step(t)
+                if delta:
+                    c.committed(delta,t)
+                    commands.append((t,commands[-1][1]+delta[0]))
+            else:self.fail('near alignment never reached')
+            self.assertEqual(c.tolerance,4)
+            c.observe('different-target',i+1,(0.,0.),t,t,54.,close_final=True)
+            self.assertFalse(c.close_drift)
+
     def test_close_final_never_cancels_for_a_pre_packet_projection(self):
         c=CadencedAim()
         c.observe('a',1,(140.,0.),0.,0.,close_final=True)

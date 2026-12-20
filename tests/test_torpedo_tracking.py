@@ -21,6 +21,37 @@ class TorpedoTests(unittest.TestCase):
         self.assertEqual(self.tracker.update(self.w,self.f,50,30),[])
         self.assertEqual(self.tracker.history,{})
 
+    def test_frozen_contact_cannot_turn_into_a_decoy_at_one_third_speed(self):
+        # Normal torpedo 119, 28_naval_mission, seq 845-849. Keep its
+        # measured speed through two repeated impact positions.
+        torp=self.f['visible_torpedoes'][0]
+        torp['type']='normal'
+        track=[]
+        for i,(x,n) in enumerate([(9.0194,-15.2634),(9.0781,-15.3284),(9.1390,-15.3958),
+                                  (9.1418,-15.3989),(9.1418,-15.3989)]):
+            self.w.game_clock=i*.51
+            torp['position']={'x':x/.03,'z':n/.03}
+            track.append(self.tracker.update(self.w,self.f,50,30)[0])
+        self.assertAlmostEqual(track[-1]['vx'],track[2]['vx'])
+        self.assertAlmostEqual(track[-1]['vn'],track[2]['vn'])
+        self.assertGreater(track[-1]['uncertainty_km'],track[2]['uncertainty_km'])
+        self.assertAlmostEqual(track[-1]['x'],25.+9.1418-.3)
+        self.w.game_clock=3
+        self.f['visible_torpedoes']=[]
+        self.assertEqual(self.tracker.update(self.w,self.f,50,30),[])
+        self.assertFalse(self.tracker.history)
+
+    def test_no_frozen_inference_for_a_new_or_resumed_track(self):
+        torp=self.f['visible_torpedoes'][0]
+        torp['type']='normal'
+        for t,x in [(0,20),(.5,20),(1,20),(1.5,22.5),(2,25),(2.5,27.5),(3,30)]:
+            self.w.game_clock=t
+            torp['position']['x']=x
+            result=self.tracker.update(self.w,self.f,50,30)[0]
+            if t==0:self.assertFalse(result['velocity_known'])
+            if t==1:self.assertEqual(result['vx'],0)
+        self.assertAlmostEqual(result['vx'],.15)
+
     def test_friendly_torpedoes_are_not_hostile_tracks(self):
         self.f['visible_torpedoes'][0]['ownerTeamId']=0
         self.assertEqual(self.tracker.update(self.w,self.f,50,30),[])

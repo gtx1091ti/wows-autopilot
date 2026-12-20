@@ -36,6 +36,27 @@ class FieldRouter{
   }
   point(id){return {x:-this.field.width/2+Math.floor(id/this.nn)*grid,n:-this.field.height/2+(id%this.nn)*grid};}
   clearance(p){return Math.min(this.field.at(p.x,p.n)-this.uncertainty,this.field.width/2-Math.abs(p.x),this.field.height/2-Math.abs(p.n));}
+  // Build a second search graph over the same authenticated samples.
+  // This only proposes an alternative. The original narrow water graph
+  // remains available and controls still use the original hull margin.
+  withClearance(required){
+    if(!(required>this.margin))return this;
+    if(this.wider?.margin===required)return this.wider;
+    const alt=Object.create(FieldRouter.prototype);
+    for(const k of ['field','trackingKm','manoeuvreKm','nearShoreSlowdown','uncertainty','nx','nn','gap'])
+      alt[k]=this[k];
+    alt.margin=required;
+    alt.trees=new Map();alt.treeLimit=Math.min(4,this.treeLimit);alt.expansions=0;
+    alt.water=new Uint8Array(this.water.length);
+    const safe=required+grid/Math.sqrt(2);
+    for(let id=0;id<this.water.length;id++){
+      const value=this.gap[id];
+      const g=Math.min(Math.abs(value-safe),Math.abs(value-required))<1e-6?this.clearance(this.point(id)):value;
+      alt.water[id]=g>=safe?2:g>=required?1:0;
+    }
+    this.wider=alt;
+    return alt;
+  }
   weight(id){
     if(!this.manoeuvreKm||!this.nearShoreSlowdown)return 1;
     return 1+this.nearShoreSlowdown*Math.max(0,this.manoeuvreKm-this.gap[id])/this.manoeuvreKm;
@@ -127,6 +148,20 @@ class FieldRouter{
       id=tree[id];const q=this.point(id);if(!this.segment(p,q,required))break;toward=q;
     }
     return {km:best.km,toward,direct:false};
+  }
+  // A transit rollout must compare the same metric on both sides of the
+  // direct-visibility boundary. Use the length of checked water chords,
+  // not octile grid costs on one side and Euclidean length on the other.
+  transitGuide(p,goal){
+    if(this.clearance(p)<this.margin)return this.costToGo(p,goal);
+    const route=this.route(p,goal);
+    if(!route.reachable||!route.points.length)return this.costToGo(p,goal);
+    let km=0,previous=p;
+    for(const point of route.points){
+      km+=distance(previous,point);
+      previous=point;
+    }
+    return {km,toward:route.points[0],direct:route.points.length===1};
   }
   route(own,goal){
     const margin=this.margin;

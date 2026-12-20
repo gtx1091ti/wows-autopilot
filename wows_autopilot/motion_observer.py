@@ -28,6 +28,26 @@ class MotionSample:
         return self.state,self.controls
 
 
+def align_yaw_rate(previous, sample, model):
+    """Blend the lagging marker derivative with one causal model step.
+
+    Preserve the observed rudder, heading, hidden power and speed, and
+    don't feed a corrected yaw back into the next independent sample.
+    """
+    dt=sample.game_clock-previous.game_clock
+    a,b=previous.state,sample.state
+    if ((previous.session,previous.battle_serial,previous.sequence+1)!=
+            (sample.session,sample.battle_serial,sample.sequence) or
+            not .1<=dt<=.8 or min(a.speed_knots,b.speed_knots)<5 or
+            a.obstructed or b.obstructed or a.engine_power is None):
+        return sample
+    expected=model.advance(a,previous.controls,dt)
+    yaw=expected.yaw_rate_deg_s
+    if not isfinite(yaw) or abs(yaw)>10 or abs(yaw-b.yaw_rate_deg_s)>6:
+        return sample
+    return replace(sample,state=replace(b,yaw_rate_deg_s=(yaw+b.yaw_rate_deg_s)*.5))
+
+
 def marker_turn_step(previous, current, model):
     """One interval only, from an unchanged marker and independent native travel."""
     if not previous or model is None:return None
@@ -126,6 +146,7 @@ class MotionObserver:
         self.position_speed=PositionSpeed()
         self._marker_anchor=None
         self._last_marker=None
+        self._yaw_anchor=None
 
     def sample(self,world):
         state,controls=self.update(world)
@@ -134,10 +155,17 @@ class MotionObserver:
                             sampled_power_delta=self.sampled_power_delta,
                             residual_power_delta=self.residual_power_delta)
         own=next(s for s in world.ships if s.own)
-        if self.dynamics is None or own_navigation_position(world,own,self.width,self.height)[2]!='native_affine':
+        source=own_navigation_position(world,own,self.width,self.height)[2] if self.dynamics else None
+        structural=bool(getattr(self.dynamics,'kinematics',{}).get('fleet_response'))
+        if source!='native_affine' and not (structural and source=='native_settled'):
             self._marker_anchor=None
             self._last_marker=None
+            self._yaw_anchor=None
             return sample
+        previous=self._yaw_anchor
+        self._yaw_anchor=(self.dynamics,sample)
+        if structural and previous and previous[0] is self.dynamics and not world.jammed_axes:
+            sample=align_yaw_rate(previous[1],sample,self.dynamics)
         obs=(sample,own.map_xy,own.heading_degrees)
         turn=marker_turn_step(self._marker_anchor,obs,self.dynamics)
         self._marker_anchor=obs if self._last_marker!=obs[1:] else None
@@ -164,6 +192,7 @@ class MotionObserver:
         if key!=self.context:
             self._marker_anchor=None
             self._last_marker=None
+            self._yaw_anchor=None
             self.previous=None;self.history.clear();self.context=key
             self._power_anchor=None
             self.power_residual=PowerResidual()

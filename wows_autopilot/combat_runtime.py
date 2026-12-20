@@ -41,22 +41,22 @@ SECONDARY_WANT_GRACE_SECONDS=2.  # one-frame dropouts of the wanted lock do not 
 SECONDARY_DECLINED_REASONS=frozenset(('retain_confirmed_secondary_priority','attempts_pending_or_suppressed',
     'already_confirmed','secondary_lock_not_allowed','target_not_current_enemy','target_outside_window','stage_dimensions_unavailable'))
 
-def camera_view_status(status,proposal,target_id,now):
+def camera_view_status(status,proposal,target_id,now,*,entering=False):
     # Keep a future opportunity in the plan, but do not zoom into an island
     # solely because the UI reopened early. Never extend the decision lease.
-    if not status or status.get('reason')!='available_unfired_guns':
-        return status
-    left=status.get('remaining_seconds')
-    if type(left) not in (int,float) or not left>status.get('preaim_seconds',5.):
-        return status
+    left=(status or {}).get('remaining_seconds')
+    early=bool(status and status.get('reason')=='available_unfired_guns'
+               and type(left) in (int,float) and left>status.get('preaim_seconds',5.))
+    if not (entering or early):return status
     issued,expires=proposal.get('issuedAt'),proposal.get('expiresAt')
     if not (all(type(t) in (int,float) and isfinite(t) for t in (issued,expires))
             and issued<=now<=min(expires,issued+1.5)):
         return status
     rows=(proposal.get('strategy') or {}).get('currentLineReview') or []
     row=next((r for r in rows if r.get('target')==str(target_id)),None)
-    if row and (row.get('cameraNow') or {}).get('blocked') is True:
-        return dict(status,phase='wide_reload',wide_reload=True,reason='early_view_behind_terrain')
+    view=(row or {}).get('cameraNow') or {}
+    if view.get('blocked') is True and (early or entering and view.get('screened') is True):
+        return dict(status or {},phase='wide_reload',wide_reload=True,reason='early_view_behind_terrain')
     return status
 
 
@@ -699,7 +699,10 @@ class CombatRuntime:
         # Canada, Duncan 598-637 s: reopening a 3 s mark window every 8 s
         # discarded the uninterrupted observation history. Mark
         # retries belong to BattleSupport. They never request a zoom change.
-        self.reload_status=camera_view_status(self.reload_status,proposal,target_id,now_game)
+        # Never interrupt a locked aim for a coarse sector forecast. While
+        # wide, prepare the motion history without zooming into a closed lane.
+        self.reload_status=camera_view_status(self.reload_status,proposal,target_id,now_game,
+            entering=self.mode not in ('aim','acquire') and not camera.get('isBinocular'))
         retry_wide=now_game<self._lock_retry_after
         motion_state=getattr(getattr(self,'_motion_sample',None),'state',None)
         speed_warming=getattr(motion_state,'speed_source',None) in ('hud_provisional','short_fit')

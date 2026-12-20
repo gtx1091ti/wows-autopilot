@@ -41,7 +41,19 @@ def response_shape(hull,stock_speed):
         drift_center=bound(.786274-.019567*b-.018841*a,.60,.95))
 
 
-def generalized(config):
+def full_power_turn_loss(base, kind, maximum, reference):
+    """Empirical excess at full ahead, before multiplying by actual helm load.
+
+    Fit on matched input histories across two hull classes. A speed flag
+    alone is below the observed knee. Bound extrapolation beyond the
+    observed speed boosts and leave unsupported classes untouched.
+    """
+    if kind not in ('Cruiser','Battleship') or not reference>0:
+        return base
+    return base + .15*bound(maximum/reference-1.10,0.,.24)
+
+
+def generalized(config, *, legacy_turn_loss=False):
     source=config.inputs()
     hull,engine=config.hull,config.engine
     stock=hull['maxSpeed']*(1+engine['speedCoef'])
@@ -61,9 +73,10 @@ def generalized(config):
         propulsion=prop,turning_radius_km=radius,km_per_second_per_knot=.0026854,
         rudder_rate_per_second=actuator['rudder_rate_per_second'],max_rudder_angle_deg=actuator['max_rudder_angle_deg'],
         yaw_tau=tau,full_rudder_speed_loss=loss,steering_calibrated=False)
+    full_loss=loss if legacy_turn_loss else full_power_turn_loss(loss,config.kind,vmax,stock)
     k=dict(turning_radius_km=radius,yaw_tau_s=tau,normalization_speed_knots=vmax,
            km_per_second_per_knot=params.km_per_second_per_knot,
-           rudder_exponent_at_full_speed=1.,turn_drag_loss=loss,full_ahead_turn_drag_loss=loss,
+           rudder_exponent_at_full_speed=1.,turn_drag_loss=loss,full_ahead_turn_drag_loss=full_loss,
            turn_drag_exponent=.29,turn_drag_tau_s=.40,cruise_turn_compensation=1.,
            braking_turn_drag_fraction=.68,require_balanced_cruise_snap=True,preserve_power_reversal=True,
            downshift_from_speed=True,regularized_turn_drag=.10,brake_release_fraction=.1,

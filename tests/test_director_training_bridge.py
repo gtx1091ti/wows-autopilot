@@ -50,6 +50,30 @@ class DirectorTrainingBridgeTests(unittest.TestCase):
         self.addCleanup(bridge.close)
         return bridge
 
+    def test_shells_and_reload_evidence_refresh_the_correct_battle_proposal(self):
+        from unittest.mock import Mock
+        bridge=self.make_bridge()
+        bridge.observe_live_salvos(ROOT/'not-a-live-file')
+        self.assertIs(bridge.salvo_observer.catalog,bridge.catalog)
+        def tick(seq,age=None,state='observed'):
+            now=10+seq*.1
+            sources=[] if age is None else [dict(id='9',parameterId=4276041424,
+                mounts=3,baseReload=30,fired=[dict(index=1,age=age,interval=30)])]
+            bridge.salvo_observer.observe=Mock(return_value=dict(
+                clock=now,lag=.1,state=state,shells=[],sources=sources))
+            return bridge.observe(*observation(seq,now,enemies=(enemy(),)))
+        self.assertTrue(tick(1)['refreshed'])
+        self.assertFalse(tick(2)['refreshed'])
+        seen=tick(3,1.)
+        self.assertTrue(seen['refreshed'])
+        receipt=seen['proposal']['strategy']['salvoObservation']
+        self.assertEqual(receipt['sources'][0]['observed'],1)
+        self.assertEqual(receipt['sources'][0]['guardIn'],0)
+        self.assertFalse(tick(4,1.1)['refreshed'])
+        self.assertTrue(tick(5,.2)['refreshed'])
+        self.assertTrue(tick(6,state='stale')['refreshed'])
+        self.assertFalse(tick(7,state='stale')['refreshed'])
+
     def test_close_torpedo_candidate_refresh_before_normal_planning_interval(self):
         from unittest.mock import patch
         bridge = self.make_bridge()

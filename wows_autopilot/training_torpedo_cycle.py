@@ -216,7 +216,7 @@ def _signed(angle):
 def _catalog():
     try:
         from .surface_ship_facts import load_surface_catalog
-        return load_surface_catalog(Path(__file__).resolve().parents[1])
+        return load_surface_catalog(Path(__file__).resolve().parents[1])['ships']
     except (OSError, ValueError, KeyError):
         return {}
 
@@ -251,6 +251,8 @@ def solve_intercept(track, origin, delay):
     """
     velocity=track.get('projectileSpeedKmS',TORPEDO_KM_PER_GAME_S)
     if type(velocity) not in (int,float) or not .02<=velocity<=.5:return None
+    maximum=track.get('projectileRangeKm')
+    if maximum is not None and (type(maximum) not in (int,float) or not 0<maximum<=30):return None
     samples = track.get('path')
     if isinstance(samples, list) and len(samples) >= 2:
         previous = None
@@ -261,6 +263,7 @@ def solve_intercept(track, origin, delay):
             if gap <= 0:
                 t0 = t-.5
                 seconds = t if previous is None else t0+.5*previous/(previous-gap)
+                if maximum is not None and seconds*velocity>maximum:return None
                 x, n = _path_point(samples, delay+seconds)
                 return degrees(atan2(x-origin[0], n-origin[1])) % 360, seconds, seconds*velocity
             previous = gap
@@ -269,6 +272,7 @@ def solve_intercept(track, origin, delay):
     if not all(type(point.get(k)) in (int, float) for k in ('x', 'n')):
         return None
     distance = hypot(point['x']-origin[0], point['n']-origin[1])
+    if maximum is not None and distance>maximum:return None
     return degrees(atan2(point['x']-origin[0], point['n']-origin[1])) % 360, distance/velocity, distance
 
 
@@ -553,7 +557,10 @@ class TrainingTorpedoCycle:
         if not isfinite(counts_per_degree) or counts_per_degree<=0:
             return self.finish('missing_calibration')
         # Closed loop every fresh frame: the stroke keeps its key, later frames only correct it.
-        if self.camera.key is None or abs(error)>6.:
+        # A large residual during a commanded sweep is expected. Restart
+        # only on a new stroke or an endpoint outside the correction budget.
+        if (self.camera.key is None or (self.camera.finished(now) and abs(error)>6.) or
+                abs(error*counts_per_degree-(self.camera.goal[0]-self.camera.sent[0]))>self.camera.total_limit):
             self.epoch += 1
         self.camera.observe((self.target,self.epoch),frame['sequence'],(error*counts_per_degree,0.),
                             min(now,frame['game_clock']),now)
