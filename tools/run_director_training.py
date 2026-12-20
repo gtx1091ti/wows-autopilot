@@ -813,7 +813,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 if summary is not None:
                     pending_ui_receipts.append(summary)
                     if len(pending_ui_receipts)>16:del pending_ui_receipts[:-16]
-            elif event.get('kind')=='consumable_binding_change':
+            elif event.get('kind') in ('consumable_binding_change','main_ready_without_reload'):
                 display_operations.append(dict(event))
             elif event.get('kind')=='scoped_input':
                 receipt=event.get('receipt') or {}

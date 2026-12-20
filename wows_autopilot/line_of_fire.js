@@ -14,8 +14,8 @@ const SAMPLE_KM=.05,END_EXCLUSION_KM=.3;
 const CALIBRATION=[[0,.998],[.3,.985],[.45,.897],[.8,.797],[1.25,.614],[1.75,.563],[2.5,.398],[4,.2]];
 // A main salvo is credited when the line is more likely clear than not; its value is weighted by pClear.
 const MAIN_LINE_MIN_P=.5;
-// Secondary shells fly flatter and there is no labelled secondary data: only lines the main-battery data shows
-// as practically always clear (land < 0.3 km) are credited.
+// Unbound legacy fixtures and previews without a 3D grid retain this proxy.
+// In battle the director binds the active ship's secondary trajectories.
 const SECONDARY_LAND_LIMIT_KM=.3;
 
 function probabilityForLand(landKm){
@@ -75,6 +75,49 @@ function torpedoSpreadTerrain(field, lanes){
   });
   return {paths,clearCount:paths.filter(path=>path.status==='water').length};
 }
+// A sufficient obstruction for *potential* direct torpedo fire at a
+// sampled pose. Endpoints may lie anywhere on either hull. For 13699633
+// the largest of the bound surface capsules extends 0.3496 km from its
+// centre. At a fixed fraction of the line, the same-radius disk covers
+// every combination of launch and contact offsets. A signed field whose
+// upper bound over that disk is strictly negative proves an obstruction.
+// Missing field, grazing coast or uncertain endpoints keep the threat.
+// This is never used to discard torpedoes already observed on the water.
+function torpedoBarrier(field,a,b){
+  const bound=field?.gradientBound;
+  if(!field?.alpha||!Number.isFinite(bound)||bound<=0||
+      ![a.x,a.n,b.x,b.n].every(Number.isFinite)||
+      Math.max(Math.abs(a.x),Math.abs(b.x))>=field.width/2||
+      Math.max(Math.abs(a.n),Math.abs(b.n))>=field.height/2)return false;
+  const x=b.x-a.x,n=b.n-a.n,d=Math.hypot(x,n);
+  if(!d||field.at(a.x,a.n)<=0||field.at(b.x,b.n)<=0)return false;
+  const count=Math.ceil(d/.12),drop=bound*d/count,margin=bound*.35;
+  for(let i=1;i<count;i++){
+    const u=i/count,gap=field.at(a.x+x*u,a.n+n*u)+margin;
+    if(gap<0)return true;
+    if(gap>drop)i+=Math.floor((gap-1e-9)/drop);
+  }
+  return false;
+}
+
+// Re-evaluated on each candidate pose. A ship about to round an
+// island cannot be dismissed solely because the present ray is blocked.
+// Include a launch from its current position and a moving launch point.
+function screenedApproach(field,own,enemy){
+  if(![own?.h,own?.speed,enemy?.h,enemy?.speed].every(Number.isFinite)||
+     enemy.visible===false||enemy.motionEstimate?.speedIsMeasured===false||
+     !torpedoBarrier(field,own,enemy))return false;
+  const course=(own.h-(own.courseSlip||0))*Math.PI/180,other=enemy.h*Math.PI/180;
+  const vx=own.speed*.0026854*Math.sin(course),vn=own.speed*.0026854*Math.cos(course);
+  const sx=enemy.speed*.0026854*Math.sin(other),sn=enemy.speed*.0026854*Math.cos(other);
+  for(let t=4;t<=16;t+=4){
+    const ship={x:own.x+t*vx,n:own.n+t*vn};
+    if(!torpedoBarrier(field,ship,enemy)||
+       !torpedoBarrier(field,ship,{x:enemy.x+t*sx,n:enemy.n+t*sn}))return false;
+  }
+  return true;
+}
+
 // ballistic: loadBallisticLine() result for this map, or null. With it the main battery is judged by the shell arc
 // against the terrain (WP15, the one main-battery criterion); secondaries and torpedoes keep their own models.
 function createLineOfFire(field,obstacles=[],ballistic=null){
@@ -113,6 +156,8 @@ function createLineOfFire(field,obstacles=[],ballistic=null){
   };
   return {
     measure,
+    torpedoBarrier:field?.alpha?(a,b)=>torpedoBarrier(field,a,b):null,
+    screenedApproach:field?.alpha?(a,b)=>screenedApproach(field,a,b):null,
     torpedoSpread:lanes=>torpedoSpreadTerrain(field,lanes),
     arc:ballistic?.arc??null,
     flightSeconds:ballistic?.flightSeconds??null,
@@ -121,7 +166,9 @@ function createLineOfFire(field,obstacles=[],ballistic=null){
       return arc?(arc.clear?1:0):measure(a,b).pClear;
     },
     mainClear:(a,b)=>ballistic?.arc(a,b)?.clear??(measure(a,b).pClear>=MAIN_LINE_MIN_P),
-    secondaryClear:(a,b)=>{const m=measure(a,b);return m.source==='terrain_field'?m.landKm<SECONDARY_LAND_LIMIT_KM:m.pClear>=1;},
+    secondaryClear:ballistic?.secondary?.()??((a,b)=>{
+      const m=measure(a,b);return m.source==='terrain_field'?m.landKm<SECONDARY_LAND_LIMIT_KM:m.pClear>=1;
+    }),
   };
 }
-module.exports={torpedoWaterPath,torpedoSpreadTerrain,createLineOfFire,probabilityForLand,circleClear,MAIN_LINE_MIN_P,SECONDARY_LAND_LIMIT_KM,CALIBRATION};
+module.exports={torpedoBarrier,torpedoWaterPath,torpedoSpreadTerrain,createLineOfFire,probabilityForLand,circleClear,MAIN_LINE_MIN_P,SECONDARY_LAND_LIMIT_KM,CALIBRATION};

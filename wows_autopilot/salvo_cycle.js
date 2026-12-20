@@ -1,4 +1,5 @@
 'use strict';
+const {interruptsManeuver}=require('./torpedo_course.js');
 // Times are local game seconds. A received shot proves that one tube group
 // discharged, not that the rest of a ship or flank is unable to fire.
 const finite=Number.isFinite,rad=Math.PI/180,K=.0026854;
@@ -203,11 +204,15 @@ function rejoinGain(own,course,enemy,seconds){
 // single-beam transit at range can be preferable. Collision/torpedo/dual
 // beam exclusions remain in force. The analysis never needs a gun target.
 function controlFrontier(pool,obs,window,covered=[]){
-  if(window?.returnDue&&!obs.torpedoes?.length&&!obs.unresolvedTorpedoCount&&!window.converging){
+  if(window?.returnDue&&!interruptsManeuver(obs)&&!window.converging){
+    // Keep a protected firing leg if a full turn would run through
+    // another loaded battery before we can recover the angle. Evaluate
+    // the same physical envelope for every subject.
     const current=pool.filter(v=>v.combo.target===window.target);
     const rejoin=current.filter(v=>v.combo.gear>=3&&v.combo.side===window.side&&
       !v.collision&&!v.torpedoHits&&!v.maxDualBeamRun&&v.minimumBeamDistance>=8&&
       !v.deadEnd&&!v.pinned&&v.escapeRoom>=0&&v.combo.mode==='track'&&v.combo.angle<90&&
+      !(v.armedBeamSeconds>0)&&
       v.rejoinGainKm>0&&
       v.flightExposure<=Math.min(...current.map(q=>q.flightExposure))+.25);
     if(rejoin.length){
@@ -215,8 +220,7 @@ function controlFrontier(pool,obs,window,covered=[]){
       return rejoin;
     }
   }
-  if(!window?.converging||obs.lineSearch?.urgent||obs.torpedoes?.length||
-     obs.unresolvedTorpedoCount||obs.grounded||obs.own.obstructed||
+  if(!window?.converging||obs.lineSearch?.urgent||interruptsManeuver(obs)||obs.grounded||obs.own.obstructed||
      obs.engagementLine?.homeDefense?.returning||!pool.length)return pool;
   const free=pool.filter(v=>!v.collision&&!v.torpedoHits&&v.maxDualBeamRun<2&&
     v.closeTorpedoExposureSeconds<.5&&v.earlyMinTorpedoKm>=5&&!v.deadEnd&&!v.pinned);
@@ -318,7 +322,7 @@ function powerSchedule(obs,w,physics,interval){
 // Schedule from the battery's observed ready timestamp. No fresh interval
 // is granted on each replan, and no assumed kill removes any enemy.
 function firingPasses(obs,w,paths){
-  if(!w?.converging||obs.lineSearch?.urgent||obs.torpedoes?.length||obs.unresolvedTorpedoCount||
+  if(!w?.converging||obs.lineSearch?.urgent||interruptsManeuver(obs)||
      obs.grounded||obs.own.obstructed||obs.engagementLine?.homeDefense?.returning||
      obs.openingDeparture?.active||obs.own.speed<.55*w.cruise)return [];
   const active=w.rivals.map(id=>obs.enemies.find(e=>e.id===id&&incoming(e))).filter(Boolean);
@@ -405,7 +409,7 @@ function opportunity(obs,model,physics,postures){
   const data={rivals:rivals.map(e=>e.id),paired,rivalDistance,distant,fork,pressing:present.length,window,loadedSoon,restore,recover,turn,cruise,radius,helm,look,free,converging,
     phase:window>restore+2?'reloading':window>0?'recover':'guard'};
   if(!focused||!(radiusKm>0)||!obs.secondaryRangeKnown||obs.lineSearch.urgent||
-      obs.torpedoes?.length||obs.unresolvedTorpedoCount||obs.crossfireCourse||own.obstructed||
+      interruptsManeuver(obs)||obs.crossfireCourse||own.obstructed||
       obs.engagementLine.homeDefense?.returning)return data;
   const d=range(own,focused),b=Math.atan2(focused.x-own.x,focused.n-own.n)/rad;
   const rel=signed(b-own.h),side=Math.sign(rel)||obs.commitment?.side||1;
@@ -432,8 +436,11 @@ function opportunity(obs,model,physics,postures){
   // radial velocity at the paced order too, before commanding a reversal.
   const pacedClosure=cruise*match/4*component-axial;
   const separation=d-Math.max(closure,pacedClosure)*K*turnBack;
-  const returnDue=!front&&closure<0&&d>=centre&&separation>=sustained-.25&&
-    (axial>=-2||pacedClosure<0)&&
+  // A marginally positive range rate is not a recovery if even the
+  // better of the held and paced orders stays outside for a full turn.
+  const stranded=d>sustained&&separation>sustained;
+  const returnDue=!front&&d>=centre&&(stranded||
+    closure<0&&separation>=sustained-.25&&(axial>=-2||pacedClosure<0))&&
     rivals.every(e=>e.id===focused.id||e.battleshipTrend?.trend==='declining'&&range(own,e)>sustained);
   if((returnDue||d<=Math.min(obs.mainRangeKm||16,radiusKm+4))&&d>2*radius+.65){
     const guardAngle=front?Math.min(angle,light?29:32):Math.max(angle,light?151:148);

@@ -184,10 +184,17 @@ class TorpedoEvasion {
         const t=a.lastTracks.get(id);if(!t)return false;
         return !passed(start,t,ctx.age+(now-t.clock),ctx.ownHull);
       });
-      if(!remaining.length)return this.finish('wave_passed',clock);
       const elapsed=clock-a.startedAt;
       const observed=remaining.map(id=>known.get(id)).filter(Boolean);
-      if(elapsed>=a.horizon&&!observed.length)return this.finish('horizon_elapsed',clock);
+      if(!remaining.length||elapsed>=a.horizon&&!observed.length){
+        const finished=this.finish(remaining.length?'horizon_elapsed':'wave_passed',clock);
+        // A new fan can arrive on the same sample that retires the old
+        // one. Test the new order before handing back the helm. finish()
+        // cleared active, so this can enter the discovery path only once.
+        if(tracks.some(t=>!a.wave.has(JSON.stringify(t.id))))
+          return this.update(model,ctx,wish,now,{terrainCheck})||finished;
+        return finished;
+      }
       if(elapsed>=MAX_PASSAGE_S){
         // Renew from current observations only. Never run on an expired
         // commitment or grant a free strategic tick in front of a new wave.
@@ -260,4 +267,4 @@ class TorpedoEvasion {
   }
 }
 module.exports={TorpedoEvasion,planEvasion,project,pathGaps,trackGap,stepGap,axisSegmentDistance,programs,waveHorizon,
-  advanceAge,TRIGGER_KM,SATURATION_KM,WAVE_KM,CONTACT_KM,HALF_BEAM,AXIS,ACK_SECONDS,DT,MAX_PASSAGE_S};
+  advanceAge,TRIGGER_KM,SATURATION_KM,WAVE_KM,CONTACT_KM,HALF_BEAM,AXIS,ACK_SECONDS,DT,MAX_HORIZON_S,MAX_PASSAGE_S};

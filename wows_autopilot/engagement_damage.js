@@ -225,7 +225,9 @@ function threatAssessment(own,enemy,options={}){
   const small=kind==='Destroyer'||kind==='Cruiser'||kind==='Submarine';
   // Distance marks a potential interaction zone. It does not tell us who is
   // pursuing whom, whether an opponent can be removed, or what speed to use.
-  const closeTorpedo=enemy.active!==false&&torpedo&&small&&g.rangeKm<=a.torpedoConcernRangeKm;
+  const potential=enemy.active!==false&&torpedo&&small&&g.rangeKm<=a.torpedoConcernRangeKm;
+  const screened=potential&&enemy.visible!==false&&options.directTorpedoScreened===true;
+  const closeTorpedo=potential&&!screened;
   const knownMotion=enemy.visible!==false&&enemy.active!==false;
   const enemyApproaching=g.enemyApproachKmPerSecond>.005;
   const enemyDeparting=g.enemyApproachKmPerSecond<-.005;
@@ -276,7 +278,8 @@ function threatAssessment(own,enemy,options={}){
   return {...g,kind,torpedoCapable:torpedo,concernRangeKm:a.torpedoConcernRangeKm,
     relation,enemyInitiatedApproach,...joint,
     pursuitIs:'relationship_permission_not_a_safe_route_or_speed_order',
-    closeDangerRangeKm:a.closeDangerRangeKm,closeTorpedoThreat:closeTorpedo,potentialTorpedoInteraction:closeTorpedo,
+    closeDangerRangeKm:a.closeDangerRangeKm,closeTorpedoThreat:closeTorpedo,potentialTorpedoInteraction:potential,
+    ...(screened?{directTorpedoScreened:true}:{}),
     effectiveApproachThreat:effective,manageableBeforeDanger:manageable,
     manageableBeforeRelationshipBreak:manageableRelationship,
     relationshipProcessingMarginSeconds:breakTime===null||conservative===null?null:breakTime-conservative-a.reactionReserveSeconds,

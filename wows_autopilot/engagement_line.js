@@ -1,3 +1,4 @@
+const {interruptsManeuver}=require('./torpedo_course.js');
 /* Strategic flank assignment, using observed spawn and public objectives. */
 const km=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
 const K=.0026854;
@@ -259,7 +260,7 @@ class EngagementLine{
     // A flight suggests a search region only. Don't turn away from a
     // current sighting, recent ship fix, base defense or confirmed threat.
     if(visible.length||remembered.some(e=>(e.lastSeenAge??0)<45)||
-       obs.torpedoes?.length||obs.unresolvedTorpedoCount||obs.grounded||obs.own.obstructed||
+       interruptsManeuver(obs)||obs.grounded||obs.own.obstructed||
        !(account.notConfirmedSunk===1||this.cleared||this.visited&&account.confirmedSunk>0))return null;
     const token=h.owner+'/'+h.at;
     if(this.searchedFlight===token)return null;
@@ -314,11 +315,25 @@ class EngagementLine{
     // Keep one unsearched fix until it is visited, superseded or confirmed sunk.
     const knownRemainder=!visible.length&&unconfirmed.length>0&&unconfirmed.length<this.roster.size&&
       unconfirmed.every(id=>this.seen.has(id));
-    const searchPool=knownRemainder&&!defense?remembered.filter(e=>unconfirmed.includes(e.id)):[];
+    const recent=!visible.length&&!defense&&remembered.find(e=>e.id===this.lastFiringSubject&&
+      !this.sunk.has(e.id)&&e.lastSeenAge<=Math.max(1,...(obs.bank||[]).map(g=>g.reloadSeconds||0)));
+    const searchPool=knownRemainder&&!defense?remembered.filter(e=>unconfirmed.includes(e.id)&&!this.sunk.has(e.id)):
+      recent?[recent]:[];
     if(searchPool.length){
-      const cost=e=>(this.waterKm?.(obs.own,e)??km(obs.own,e))+Math.min(120,e.lastSeenAge||0)*.02;
-      const best=searchPool.find(e=>e.id===this.searchContact)||
-        searchPool.reduce((a,b)=>cost(a)<=cost(b)?a:b);
+      // Canada 1134: a local cruiser unseen for 263 s displaced the
+      // battleship just lost from view. Compare the water distance plus
+      // the area that must be searched, not just the nearest stale fix.
+      const score=e=>{
+        const age=Math.max(0,e.lastSeenAge||0);
+        const uncertainty=Number.isFinite(e.uncertainty)?Math.max(0,e.uncertainty):
+          age*K*(e.profile?.maxSpeed||e.policy?.speedUpperKnots||0);
+        const cost=this.waterKm?.(obs.own,e);
+        const water=Number.isFinite(cost)?cost:km(obs.own,e);
+        return water+Math.min(this.scale,Math.max(.02*age,uncertainty))*.8;
+      };
+      const prior=searchPool.find(e=>e.id===this.searchContact);
+      const next=searchPool.reduce((a,b)=>score(a)<=score(b)?a:b);
+      const best=prior&&score(prior)<=score(next)+Math.max(.5,this.scale*.04)?prior:next;
       if(best.id!==this.searchContact){
         this.progress=null;this.recovery=null;
         transfer={from:this.lanes[this.current].label,reason:'remaining_last_observation',toward:best.id};
@@ -447,7 +462,7 @@ class EngagementLine{
     const crossfire=relation&&!defenders.length&&ranking.some(r=>r.id===relation.id)&&
       ranking.some(r=>r.id===selected&&r.kind==='Battleship');
     if(crossfire&&previous&&relation.id!==previous.id&&finishing&&enterFinishing&&selected===previous.id&&
-       !obs.torpedoes?.length&&!obs.unresolvedTorpedoCount&&
+       !interruptsManeuver(obs)&&
        closingSalvo(priorContact,estimates.get(relation.id),reload)){
       const expiry=pending?.held===selected&&pending.threat===relation.id?pending.until:
         obs.now+priorContact.processingTime.nominal;
@@ -477,6 +492,7 @@ class EngagementLine{
     }
     const subject=reachable.find(e=>e.id===selected)||(brieflyLost?obs.enemies.find(e=>e.id===selected&&e.active):null)||
       (reachable.length?nearest(obs.own,reachable):null);
+    if(subject?.visible!==false&&subject)this.lastFiringSubject=subject.id;
     const search=this.searchContact?lastSeen[0]:lastSeen.length?nearest(obs.own,lastSeen):null;
     const advanceTarget=(this.visited||resolved)&&local.length?nearest(obs.own,local):null;
     const approach=this.approach(obs.own,resolve);

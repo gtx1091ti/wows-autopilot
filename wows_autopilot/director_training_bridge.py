@@ -120,6 +120,7 @@ class DirectorWorker(FoundationWorker):
             packet['salvoObservation']=self.salvo_observation
         packet['observedTorpedoes'] = copy.deepcopy(self.observed_torpedoes)
         packet['unresolvedTorpedoCount'] = self.unresolved_torpedoes
+        packet['unresolvedTorpedoPositions'] = copy.deepcopy(getattr(self, 'unresolved_positions', []))
         packet['ownTorpedoes'] = copy.deepcopy(getattr(self, 'own_torpedoes', []))
         proposal=super().request(packet)
         binding=getattr(self,'binding',None)
@@ -276,15 +277,18 @@ class DirectorTrainingBridge(FoundationReplayBridge):
             self.worker.steering_context['pending_navigation']=getattr(self,'navigation_pending',None)
             self.worker.steering_context['pending_axes']=getattr(self,'navigation_pending_axes',[])
             self.worker.steering_context['independent_helm']=bool(getattr(self,'independent_helm',False))
-        observed_torpedoes = []
+        observed_torpedoes, unresolved_positions = [], []
         for track in tracks:
+            position = {'x': track['x']-world.map_width_km/2, 'n': track['north']-world.map_height_km/2,
+                        'uncertaintyKm': track['uncertainty_km']}
             if not track['velocity_known']:
+                unresolved_positions.append(position)
                 continue
-            observed_torpedoes.append({'x': track['x']-world.map_width_km/2,
-                'n': track['north']-world.map_height_km/2,
+            observed_torpedoes.append({**position,
                 'h': math.degrees(math.atan2(track['vx'], track['vn'])) % 360,
                 'speed': math.hypot(track['vx'], track['vn'])/.0026854})
         self.worker.observed_torpedoes = observed_torpedoes
+        self.worker.unresolved_positions = unresolved_positions
         if getattr(self,'salvo_observer',None) is not None:
             evidence=self.salvo_observer.observe(world,frame)
             if fresh_salvo_evidence(getattr(self.worker,'salvo_observation',None),evidence):
@@ -306,7 +310,10 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         if (previous or {}).get('target')!=(battery or {}).get('target'):self.cached=None
         self.worker.trained_target=battery
         self.worker.unresolved_torpedoes = len(tracks)-len(observed_torpedoes)
-        if tracks:
+        # Re-evaluate the disappearance edge too. A real wave remains
+        # owned by TorpedoEvasion until the swept passage is complete.
+        cached_strategy = (self.cached or {}).get('strategy') or {}
+        if tracks or cached_strategy.get('torpedoCourse') or cached_strategy.get('torpedoEvasion'):
             self.cached = None
         try:
             result = super().observe(world, frame, motion, current, assessment, objective, legacy_focus)

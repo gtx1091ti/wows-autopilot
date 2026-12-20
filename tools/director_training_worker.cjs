@@ -11,6 +11,7 @@ const {terrainSteeringAt}=require('../wows_autopilot/sustained_tactics.js');
 const {CloseQuartersReverse}=require('../wows_autopilot/close_quarters_reverse.js');
 const {selectPlatformControl,steeringSafety,checkPath,STALL_KN,STALL_S,ESCAPE_REVERSE_HOLD_S}=require('../wows_autopilot/platform_safety.js');
 const {TorpedoEvasion,project:projectProgram,advanceAge,DT:evasionDt}=require('../wows_autopilot/torpedo_evasion.js');
+const {bindTorpedoCourse,interruptsManeuver}=require('../wows_autopilot/torpedo_course.js');
 const {BattleTerrainBinding}=require('../wows_autopilot/terrain_field.js');
 const {FieldRouter}=require('../wows_autopilot/field_router.js');
 // WP14: route clearance measured from the live forecast audit (tools/wp14_measured_margins.py).
@@ -63,7 +64,8 @@ function indexMountCoverage(mounts) {
     edges.add(wrap(m.baseDegrees+limit));
   const sorted=[...edges].sort((a,b)=>a-b);
   const coverage=angle=>mounts.map((mount,i)=>canBear(mount,angle)?i:-1).filter(i=>i>=0);
-  const intervals=sorted.slice(1).map((end,i)=>({key:i,indices:coverage((sorted[i]+end)/2)}));
+  const entry=(key,indices)=>({key,indices,bits:indices.reduce((s,i)=>s|(1<<i),0)});
+  const intervals=sorted.slice(1).map((end,i)=>entry(i,coverage((sorted[i]+end)/2)));
   return angle=>{
     const bearing=wrap(angle);
     let low=0,high=sorted.length-1;
@@ -72,7 +74,7 @@ function indexMountCoverage(mounts) {
       if(sorted[mid]<=bearing)low=mid;else high=mid;
     }
     if(Math.min(bearing-sorted[low],sorted[high]-bearing)<1e-8)
-      return {key:'edge/'+angle,indices:coverage(angle)};
+      return entry('edge/'+angle,coverage(angle));
     return intervals[low];
   };
 }
@@ -81,7 +83,7 @@ function createSecondaryAllocation(bundle) {
   validateBundle(bundle);
   const mounts=clone(bundle.mounts),fullSideReference=bundle.fullSideReference;
   let range=null,declaredRange=null,rangeRole='unavailable',cache=new Map(),stats={};
-  const coverageAt=indexMountCoverage(mounts);
+  const coverageAt=indexMountCoverage(mounts),byCalibre=new WeakMap();
   const reset=(packet)=>{
     declaredRange=typeof packet.secondaryRangeKm==='number'&&Number.isFinite(packet.secondaryRangeKm)&&packet.secondaryRangeKm>0?packet.secondaryRangeKm:null;
     range=packet.ownWeaponRanges&&packet.ownWeaponRanges.secondaryKnown!==true?null:declaredRange;
@@ -103,25 +105,69 @@ function createSecondaryAllocation(bundle) {
     }
     if(!eligible.length)return {allocations:[],totalAssignedFraction:0,opportunityKnown:true};
     const priorityId=priority==null?null:String(priority);
-    // Calibrated terrain-field line when the planner supplies it (feedback.md §36); circle proxy otherwise.
-    const ordered=typeof lineClear==='function'?eligible.filter(e=>lineClear(own,e.contact)):
+    // A single ship can carry two secondary calibres. Only their own
+    // projectile arcs can grant individual mounts a route over an island.
+    const ballistic=typeof lineClear?.mask==='function'&&typeof lineClear?.bitFor==='function';
+    // Inspect a target's projectiles only while a mount can still be
+    // assigned to it. Sorting and then skipping a masked recipient is
+    // equivalent to discarding it before sorting. A bit identifies a
+    // physical mount in this bundle, independently of its ammunition.
+    const fast=ballistic&&mounts.length<=30;
+    const ordered=fast?eligible:ballistic?eligible.filter(e=>(e.ammoMask=lineClear.mask(own,e.contact))!==0):
+      typeof lineClear==='function'?eligible.filter(e=>lineClear(own,e.contact)):
       obstacles.length?eligible.filter(e=>proxyLineClear(own,e.contact,obstacles)):eligible;
     ordered.sort((a,b)=>(a.id===priorityId?-1:0)-(b.id===priorityId?-1:0)||a.distance-b.distance||a.id.localeCompare(b.id));
-    for(const target of ordered){
+    let key=null;
+    if(fast){
+      let groups=byCalibre.get(lineClear);
+      if(!groups){
+        const bank=new Map();
+        for(let k=0;k<mounts.length;k++){
+          const bit=lineClear.bitFor(mounts[k]);
+          if(!bit)throw Error('secondary projectile identity mismatch');
+          bank.set(bit,(bank.get(bit)||0)|(1<<k));
+        }
+        groups=Array.from(bank,([bit,guns])=>({bit,guns}));
+        byCalibre.set(lineClear,groups);
+      }
+      let remaining=(1<<mounts.length)-1,n=0;
+      key='arc';
+      for(const target of ordered){
+        const e=target.contact,angle=(Math.atan2(e.x-own.x,e.n-own.n)*180/Math.PI+360)%360-own.h;
+        const free=coverageAt(angle).bits&remaining;
+        if(!free)continue;
+        let needed=0;
+        for(const group of groups)if(group.guns&free)needed|=group.bit;
+        const open=lineClear.mask(own,e,needed);
+        if(!open)continue;
+        let seats=0;
+        for(const group of groups)if(open&group.bit)seats|=free&group.guns;
+        if(!seats)continue;
+        remaining&=~seats;
+        target.seats=seats;ordered[n++]=target;
+        if(n<=4)key+='|'+(typeof e.id==='number'?'n':'s')+target.id.length+':'+target.id+'='+seats;
+        if(!remaining)break;
+      }
+      ordered.length=n;
+    }else for(const target of ordered){
       const angle=(Math.atan2(target.contact.x-own.x,target.contact.n-own.n)*180/Math.PI+360)%360-own.h;
       target.coverage=coverageAt(angle);
     }
-    // Visibility, range, occlusion and priority/distance order are already
-    // resolved. Only the ordered recipients and their bearing mounts can now
-    // affect the allocation. Preserve numeric vs string target identifiers.
-    const occlusionSource=typeof lineClear==='function'?'calibrated_terrain_field_line':'conservative_navigation_circle_line_proxy';
-    const key=ordered.length<=4?JSON.stringify([occlusionSource,ordered.map(t=>[t.contact.id,t.coverage.key])]):null;
+    const occlusionSource=ballistic?'secondary_projectile_arc':typeof lineClear==='function'?
+      'calibrated_terrain_field_line':'conservative_navigation_circle_line_proxy';
+    if(ordered.length>4)key=null;
+    else if(!fast)key=JSON.stringify([occlusionSource,ordered.map(t=>[t.contact.id,t.coverage.key,t.ammoMask])]);
     if(key!==null&&cache.has(key)){stats.cacheHits++;return cache.get(key);}
     if(key===null)stats.largeSetCacheBypasses++;
     const used=new Set(),allocations=[];
     for(const target of ordered){
       const ids=[];let fraction=0;
-      for(const i of target.coverage.indices)if(!used.has(i)){
+      if(fast){
+        for(let bits=target.seats;bits;bits&=bits-1){
+          const mount=mounts[31-Math.clz32(bits&-bits)];
+          ids.push(mount.id);fraction+=mount.nominalAlphaPerSecond/fullSideReference;
+        }
+      }else for(const i of target.coverage.indices)if(!used.has(i)&&(!ballistic||(target.ammoMask&lineClear.bitFor(mounts[i])))){
         used.add(i);ids.push(mounts[i].id);fraction+=mounts[i].nominalAlphaPerSecond/fullSideReference;
       }
       if(ids.length)allocations.push({targetId:target.contact.id,fraction,mountIds:ids});
@@ -129,7 +175,7 @@ function createSecondaryAllocation(bundle) {
     }
     stats.physicalEvaluations++;
     const compact={allocations,totalAssignedFraction:allocations.reduce((n,r)=>n+r.fraction,0),opportunityKnown:true,
-      horizontalOnly:true,occlusionSource,
+      horizontalOnly:!ballistic,occlusionSource,
       physicalBallisticClearanceVerified:false,damagedMountStateKnown:false};
     if(key!==null&&cache.size<20000)cache.set(key,compact);
     stats.cacheEntries=cache.size;
@@ -194,7 +240,8 @@ function secondaryRangeTime(points,packet,targetId){
 function headingForecast(planner,packet,proposal){
   const combo=proposal.tactical,feedback=proposal.execution.intentFeedback;
   if(!['heading','track'].includes(combo?.mode)||combo.releaseRudder!=null||combo.reloadHull||packet.own.obstructed||
-     !feedback?.feasible||!planner.independentHelm||packet.unresolvedTorpedoCount>0)return null;
+     !feedback?.feasible||!planner.independentHelm||
+     (proposal.strategy?.torpedoCourse?.uncertain??(packet.unresolvedTorpedoCount>0)))return null;
   const contact=packet.visibleEnemies?.find(e=>e.id===combo.target);
   const velocity=contact?.motionEstimate;
   if(combo.mode==='track'&&(!velocity?.speedIsMeasured||
@@ -265,7 +312,11 @@ class DirectorFoundation extends DecisionFoundation {
     if (!Array.isArray(torpedoes) || torpedoes.length > 256 || torpedoes.some(t =>
       !['x','n','h','speed'].every(k => Number.isFinite(t[k])) || t.speed < 0 || t.speed > 150))
       throw Error('bounded observed torpedo tracks required');
-    if (!Number.isInteger(packet.unresolvedTorpedoCount || 0) || (packet.unresolvedTorpedoCount || 0) < 0)
+    const unknown=packet.unresolvedTorpedoPositions??[];
+    if (!Number.isInteger(packet.unresolvedTorpedoCount ?? 0) || (packet.unresolvedTorpedoCount ?? 0) < 0 ||
+        !Array.isArray(unknown)||unknown.length>256||unknown.length>(packet.unresolvedTorpedoCount??0)||
+        unknown.some(t=>!Number.isFinite(t?.x)||!Number.isFinite(t?.n))||
+        [...unknown,...torpedoes].some(t=>t.uncertaintyKm!=null&&(!Number.isFinite(t.uncertaintyKm)||t.uncertaintyKm<0)))
       throw Error('invalid unresolved torpedo count');
     if (this.context !== packet.battleId) {
       // Existing DecisionFoundation exposes planner/state fields rather than a
@@ -285,10 +336,13 @@ class DirectorFoundation extends DecisionFoundation {
       this.arrival=new TerminalArrival();
       this.planner = {
         decide: obs => {
-          const threat=this.stopGoal && ((this.currentTorpedoes.length>0)||this.unresolvedStopThreat||
+          obs=bindTorpedoCourse({...obs,torpedoes:this.currentTorpedoes,
+            unresolvedTorpedoCount:this.unresolvedTorpedoCount,unresolvedTorpedoPositions:this.unknownPositions,
+            evasionCommitted:this.torpedoEvasionContext===this.context&&!!this.torpedoEvasion?.active},this.director.planner);
+          const threat=this.stopGoal && (interruptsManeuver(obs)||
             obs.enemies.some(e=>e.active&&Math.hypot(e.x-obs.own.x,e.n-obs.own.n)<=(obs.mainRangeKm||16)));
           this.terminalThreat=!!threat;
-          const decision = this.director.decide({...obs, torpedoes: this.currentTorpedoes, unresolvedTorpedoCount:this.unresolvedTorpedoCount, allies: this.currentAllies||[],
+          const decision = this.director.decide({...obs, allies: this.currentAllies||[],
             intentFeedback:this.pendingIntentFeedback||null,
             offlineTransitGoal:this.testTerrainField?this.testDestination:null,
             terminalDestination:this.stopGoal,terminalThreat:this.terminalThreat});
@@ -301,6 +355,7 @@ class DirectorFoundation extends DecisionFoundation {
       throw Error('public map geometry changed within battle');
     }
     this.currentTorpedoes = clone(torpedoes);
+    this.unknownPositions=clone(unknown);
     this.unresolvedTorpedoCount = packet.unresolvedTorpedoCount || 0;
     if(packet.offlineTransitGoal&&!this.testTerrainField)throw Error('offline navigation goal not enabled');
     this.testDestination=packet.offlineTransitGoal;
@@ -318,7 +373,6 @@ class DirectorFoundation extends DecisionFoundation {
     if(this.stopGoal && (this.stopGoal.arrival!=='stop'||!Number.isFinite(this.stopGoal.x)||!Number.isFinite(this.stopGoal.n)
        ||Math.abs(this.stopGoal.x)>=map.widthKm/2||Math.abs(this.stopGoal.n)>=map.heightKm/2))
       throw Error('invalid strategic stopping destination');
-    this.unresolvedStopThreat=packet.unresolvedTorpedoCount>0;
     if(!this.stopGoal)this.arrival.reset();
     this.secondaryAllocation.reset(packet);
     // WP7: the verdict on the previous intent, with the Python execution guard's result merged in.
@@ -436,7 +490,8 @@ class DirectorFoundation extends DecisionFoundation {
       mapName: map.mapName, calibrationId: map.calibrationId, mapSource: map.source,
       planCount: this.director.planCount, observedTorpedoes: torpedoes.length,
       unresolvedTorpedoes: packet.unresolvedTorpedoCount || 0,
-      secondaryModel:{...this.secondaryProvenance,...this.secondaryAllocation.diagnostics()},
+      secondaryModel:{...this.secondaryProvenance,...this.secondaryAllocation.diagnostics(),
+        ...(this.director.ballistic?.secondary?{horizontalOnly:false,occlusionSource:'secondary_projectile_arc'}:{})},
       motionModel:this.model.sharedMotion?{shared:true,identity:this.model.sharedMotion.identity}:{shared:false,role:'legacy_replay_only'},
     };
     if (packet.unresolvedTorpedoCount) proposal.integrationVetoes.push('observed_torpedo_motion_unresolved');

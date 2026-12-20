@@ -226,7 +226,7 @@ function turningPath(own,point,radius){
   }
   return best;
 }
-function approachShot(own,target,router,line,range,{model,previous=null,forecast=null}){
+function approachShot(own,target,router,line,range,{model,previous=null,forecast=null,requireSecondary=false}){
   const rad=Math.PI/180;
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
   const motion=model.motion,radius=motion.turning_radius_km;
@@ -267,6 +267,7 @@ function approachShot(own,target,router,line,range,{model,previous=null,forecast
     if(span!==null&&span<3)return null;
     const secondary=d<=range&&line.secondaryClear(point,target)&&
       (!motionKnown||dist(point,future)<=range&&line.secondaryClear(point,future));
+    if(requireSecondary&&(!secondary||!usable))return null;
     const room=router.clearance?router.clearance(point):Infinity;
     const penalty=Math.max(0,(router.manoeuvreKm||0)-room)*2;
     const cost=costKm+(usable?0:2*radius)+(secondary?0:Math.min(2,1.5*radius))+

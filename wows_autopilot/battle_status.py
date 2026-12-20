@@ -118,6 +118,8 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
         'fire_lane_hold':strategy.get('fireLaneHold'),
         'watch_bearing':strategy.get('watchBearing'),
         'torpedo_mobility':strategy.get('torpedoMobility'),
+        'torpedo_course':strategy.get('torpedoCourse'),
+        'stance_recovery':strategy.get('stanceRecovery'),
         'posture_trim':strategy.get('postureTrim'),
         'torpedo_posture':strategy.get('torpedoPostureHull'),
         'torpedo_turn_holds':[r.get('id') for r in (strategy.get('torpedoTerrainReview') or [])
@@ -126,6 +128,9 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
         'incoming_review':strategy.get('incomingReview'),
         'salvo_observation':strategy.get('salvoObservation'),
         'engagement_window':strategy.get('engagementWindow'),
+        'engagement_course':strategy.get('engagementCourse'),
+        'opening_flank':strategy.get('openingFlank'),
+        'secondary_access':strategy.get('secondaryAccess'),
         'navigation_guard':strategy.get('navigationGuard'),
         'course_review':strategy.get('courseReview'),
         'cruiser_protection':strategy.get('cruiserProtection'),

@@ -80,17 +80,38 @@ function columnClearance(grid,a,b,d,height,scale,clearOnly=false){
   });
   return {clearanceM:worst,blockingBox:box};
 }
+// The bilinear patch at (i,j) samples just one extra column and row,
+// not three entire neighbouring tiles. Reuse their exact upper bound
+// across rays, tied to this decoded (and coast-adjusted) immutable grid.
+const patchBounds=new WeakMap();
+function patchPeaks(grid){
+  let result=patchBounds.get(grid);
+  if(result)return result;
+  const {size,tile,side,peaks,cells}=grid;
+  result=peaks.slice();
+  for(let j=0;j<side;j++)for(let i=0;i<side;i++){
+    const x=(i+1)*tile,y=(j+1)*tile;
+    let top=peaks[j*side+i];
+    if(x<size)for(let k=y-tile;k<y;k++)top=Math.max(top,cells[k*size+x]);
+    if(y<size)for(let k=x-tile;k<=x&&k<size;k++)top=Math.max(top,cells[y*size+k]);
+    result[j*side+i]=top;
+  }
+  patchBounds.set(grid,result);
+  return result;
+}
+
 // Heights are samples at cell centres. Use the continuous surface between
 // them for a main shell, not the vertical face of the nearest sample. On a
 // straight segment the bilinear terrain is quadratic, and the tabulated
 // shell profile is piecewise linear. Check the interior minimum as well
 // as both ends of each piece. Nothing here relaxes the water mask.
-function surfaceClearance(grid,a,b,d,height,scale,segments){
+function surfaceClearance(grid,a,b,d,height,scale,segments,clearOnly=false){
   const {size,lowerKm,cellKm,tile,side,peaks,cells,rawPerUnit}=grid;
+  const extent=clearOnly?patchPeaks(grid):null;
   const x=(a.x-lowerKm)/cellKm-.5,y=(a.n-lowerKm)/cellKm-.5;
   const dx=(b.x-a.x)/cellKm,dy=(b.n-a.n)/cellKm;
   if(Math.min(x,y,x+dx,y+dy)<0||Math.max(x,y,x+dx,y+dy)>=size-1)
-    return columnClearance(grid,a,b,d,height,scale);
+    return columnClearance(grid,a,b,d,height,scale,clearOnly);
   const m=scale*rawPerUnit;
   let worst=Infinity,box=null;
   function fine(i,j,lo,hi){
@@ -107,7 +128,7 @@ function surfaceClearance(grid,a,b,d,height,scale,segments){
     const take=(t,gap,z)=>{
       if(gap<worst&&(z>0||(t>0&&t<1))){
         worst=gap;
-        box={column:i,row:j,topM:z,fromKm:lo*d,toKm:hi*d,atKm:t*d};
+        if(!clearOnly)box={column:i,row:j,topM:z,fromKm:lo*d,toKm:hi*d,atKm:t*d};
       }
     };
     let left=lo,zl=ground(left),fl=height(left)-zl;
@@ -125,16 +146,21 @@ function surfaceClearance(grid,a,b,d,height,scale,segments){
         const t=left-delta*slope/(2*curve);
         take(t,fl-slope*slope/(4*curve),ground(t));
       }
+      if(clearOnly&&worst<=0)return false;
       left=right;fl=fr;
     }
   }
   walk(x,y,dx,dy,tile,0,1,(i,j,lo,hi)=>{
     const k=j*side+i;
     // A patch can have a neighbour across each high tile edge.
-    const top=Math.max(peaks[k],i+1<side?peaks[k+1]:0,j+1<side?peaks[k+side]:0,
+    const top=extent?extent[k]:Math.max(peaks[k],i+1<side?peaks[k+1]:0,j+1<side?peaks[k+side]:0,
       i+1<side&&j+1<side?peaks[k+side+1]:0);
-    if(!top||Math.min(height(lo),height(hi))-top*m>=worst)return;
-    walk(x,y,dx,dy,1,lo,hi,fine);
+    // Every low arc supplied here is concave within a range interval.
+    // A binary query can also skip a whole tile known to be clear.
+    if(!top)return;
+    const lower=Math.min(height(lo),height(hi))-top*m;
+    if(clearOnly?lower>0:lower>=worst)return;
+    return walk(x,y,dx,dy,1,lo,hi,fine);
   });
   return {clearanceM:worst,blockingBox:box};
 }

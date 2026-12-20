@@ -43,6 +43,7 @@ class MainWeaponExecutor:
         self.fire_policy_report = None
         self._feedback_frames = {}
         self._fire_observation_pending = {}
+        self._unacknowledged_inputs = {}
         self._navigation_camera_key = None
 
     @property
@@ -70,18 +71,61 @@ class MainWeaponExecutor:
         if not any(s is shot for s in self._inflight_shots):self._inflight_shots.append(shot)
         if shot.get('input_inserted'):
             self.fire_policy.confirmed_input()
+            # Each turret owns its receipt. An early RELOAD edge for one
+            # gun cannot make another gun's pre-click READY frame reusable.
+            receipt=shot.get('input_progress') or {}
+            complete=(not receipt.get('transport_outcome_unverified',True) and
+                      not receipt.get('release_outcome_unverified',True) and
+                      receipt.get('mouse_downs_confirmed')==receipt.get('mouse_ups_confirmed')==
+                      receipt.get('completed_clicks') and (receipt.get('completed_clicks') or 0)>0)
             self._fire_observation_pending[shot['number']]={'context':tuple(shot['context']),
-                'gun_ids':tuple(shot['aimed_ready_guns_before']),
-                'after':shot.get('last_input_game_clock') or shot['input_game_clock']}
+                'gun_ids':set(shot['aimed_ready_guns_before']), 'ready':{}, 'shot':shot,
+                'balanced_input':complete,'after':shot.get('last_input_game_clock') or shot['input_game_clock']}
 
     def _acknowledge_fired_guns(self,ui,now_game):
         states=self._gun_states(ui)
         stamp=ui.get('weapon_observed_at',ui.get('observed_at'))
         if not states or not number(stamp) or not 0<=now_game-stamp<=.75:return
+        if not self._fire_observation_pending:return
+        checked=observed_battery(ui)
+        frame=ui.get('source_frame')
         for number_,pending in list(self._fire_observation_pending.items()):
-            if (ui.get('context')==pending['context'][0]+'/'+str(pending['context'][1]) and stamp>pending['after'] and
-                    any(states.get(i)=='RELOAD' for i in pending['gun_ids'])):
-                self._fire_observation_pending.pop(number_)
+            ctx=pending['context']
+            if ui.get('context')!=ctx[0]+'/'+str(ctx[1]) or stamp<=pending['after']:continue
+            for gun in tuple(pending['gun_ids']):
+                identity=(*ctx,gun)
+                if states.get(gun)=='RELOAD':
+                    pending['gun_ids'].remove(gun)
+                    self._unacknowledged_inputs.pop(identity,None)
+                    continue
+                # Canada #13 and #14: both input sequences completed, yet
+                # 0, 256 and 512 stayed READY through hundreds of new frames.
+                # Age alone never clears a pending trigger. Require independent
+                # observations of a complete battery for this battle.
+                if not (pending['balanced_input'] and checked and type(frame) is int and
+                        frame>(pending['shot'].get('check') or {}).get('frame',-1) and gun in checked['loaded']):
+                    pending['ready'].pop(gun,None)
+                    continue
+                prev=pending['ready'].get(gun)
+                if prev and (frame<=prev[0] or stamp<=prev[1]):continue
+                if not prev or stamp-prev[1]>.85:
+                    first,count=stamp,1
+                else:
+                    first,count=prev[2],prev[3]+1
+                pending['ready'][gun]=(frame,stamp,first,count)
+                misses=self._unacknowledged_inputs.get(identity,0)
+                if count<3 or stamp-first<1. or stamp-pending['after']<min(6.,2.+2.*misses):continue
+                self._unacknowledged_inputs[identity]=misses+1
+                pending['gun_ids'].remove(gun)
+                # Close the old observation, not the flight or the budget.
+                # A later reload must not be credited to this old request.
+                shot=pending['shot']
+                shot.setdefault('ready_without_reload',{})[str(gun)]=dict(source_frame=frame,
+                    game_clock=stamp,observations=count,elapsed_seconds=stamp-pending['after'])
+                self.events.append(dict(kind='main_ready_without_reload',number=number_,gun=gun,
+                    source_frame=frame,game_clock=stamp,observations=count,weapon_release_authorized=False))
+                self.candidate=None
+            if not pending['gun_ids']:self._fire_observation_pending.pop(number_)
 
     def refresh_fire_policy(self,proposal,world,ui,now_game,*,target_id,order_expires_at,reload_observation=None):
         self.synchronize((world.source_session,world.battle_serial,target_id),now_game)
@@ -184,6 +228,7 @@ class MainWeaponExecutor:
             row = shot['gun_reload_feedback'][key]
             row['latest_observed_state'] = states.get(identity)
             row['latest_observed_frame'] = world.sequence
+            if key in (shot.get('ready_without_reload') or {}):continue
             if (before is not None and before.get(key) == 'READY' and states.get(identity) == 'RELOAD' and
                     world.game_clock > shot['input_game_clock'] and not row['reload_transition_verified']):
                 row.update(reload_transition_verified=True, first_reload_frame=world.sequence,
@@ -223,6 +268,9 @@ class MainWeaponExecutor:
         if len(context) != 3 or context[2] is None or not isfinite(now_game):
             raise ValueError('battle and target identity required')
         if self.context != context:
+            if self.context is not None and self.context[:2]!=context[:2]:
+                self._fire_observation_pending.clear()
+                self._unacknowledged_inputs.clear()
             self.cadence.halt()
             self.pending = self.candidate = None
             self.last_observation_sequence = None

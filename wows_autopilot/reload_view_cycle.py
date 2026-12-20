@@ -39,6 +39,8 @@ class ReloadViewCycle:
                 continue
             key = (*self.context[:2], shot.get('number'))
             if key in self.seen:
+                if self.cycle and self.cycle['shot']==key and shot.get('ready_without_reload'):
+                    self.cycle['not_fired']={int(i) for i in shot['ready_without_reload']}
                 continue
             stamp = shot.get('input_game_clock')
             if not number(stamp) or stamp > now_game:
@@ -50,6 +52,7 @@ class ReloadViewCycle:
             estimate = median(self.durations[-3:]) if self.durations else self.nominal
             self.cycle = {'shot': key, 'shot_at': stamp, 'guns': frozenset(ids), 'phase': 'wide_reload',
                 'salvo': shot.get('fire_mode')=='salvo', 'seen_reload': set(), 'pending_ready': set(),
+                'not_fired':{int(i) for i in shot.get('ready_without_reload',{})},
                 'estimate': estimate, 'busy_at': None, 'learned': False, 'last_frame': None,
                 'reason': 'confirmed_shot_input', 'remaining_source': 'observed_reload_edges_estimate' if self.durations else self.duration_source,
                 'estimate_source': 'observed_reload_edges_estimate' if self.durations else self.duration_source,
@@ -126,7 +129,11 @@ class ReloadViewCycle:
             unsettled=(aimed & c['guns'])-c['seen_reload'] if c['salvo'] else set()
             available=(aimed-unsettled) | (unsettled & c['pending_ready'])
             c['pending_ready']=unsettled if c['seen_reload'] else set()
-            if ready_reopen_allowed is True and c['busy_at'] is not None and available:
+            if aimed & c.get('not_fired',set()):
+                # Camera scheduling only. A new order still has to acquire,
+                # aim and pass every final release check independently.
+                c.update(phase='scope_preaim', reason='ready_without_reload')
+            elif ready_reopen_allowed is True and c['busy_at'] is not None and available:
                 c.update(phase='scope_preaim', reason='available_unfired_guns')
             elif (c['reason']=='available_unfired_guns' and c['salvo'] and
                     all(states.get(i)=='RELOAD' for i in c['guns']) and not aimed):

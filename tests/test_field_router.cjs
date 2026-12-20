@@ -80,3 +80,32 @@ test('skipping proven water preserves exact land samples including shore tangenc
   }
   assert(reads<slowReads/2);
 });
+
+test('changing the clearance creates its own directed edges without changing the weight of a water cell',()=>{
+  const env={width:9,height:7,dx:.02,dn:.02,gradientBound:1,at:(x,n)=>Math.max(Math.abs(x)-.95,Math.abs(n)-2.85)};
+  const router=new FieldRouter(env,{...opts,margin:.12}),wide=router.withClearance(.7);
+  const a={x:-2,n:0},b={x:2,n:0};
+  assert.ok(router.costToGo(a,b));assert.equal(wide.costToGo(a,b),null);
+  const cold=router.route(a,b);
+  for(const goal of [a,b])router.tree(router.anchor(goal,false));
+  assert.deepEqual(router.route(a,b),cold);
+  assert.equal(wide.costToGo(a,b),null);
+  assert.notEqual(router.edges,wide.edges);
+  for(let k=0;k<router.water.length;k++){
+    assert.equal(router.weightKm[2*k],.10*router.weight(k));
+    assert.equal(router.weightKm[2*k+1],Math.SQRT2*.10*router.weight(k));
+  }
+});
+
+test('route segment acceleration is identical to full sampling including near tangencies',()=>{
+  const fast=new FieldRouter(field,opts);
+  const slow=Object.create(fast);
+  slow.field={...field,at:(x,n)=>field.at(x,n),gradientBound:undefined};
+  let seed=740;
+  const rnd=()=>((seed=seed*16807%2147483647)/2147483647);
+  const point=()=>({x:(rnd()-.5)*field.width,n:(rnd()-.5)*field.height});
+  for(let i=0;i<1400;i++){
+    const a=point(),b=point(),margin=i%3?opts.margin:opts.manoeuvreKm;
+    assert.equal(fast.segment(a,b,margin),slow.segment(a,b,margin));
+  }
+});

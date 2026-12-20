@@ -1,19 +1,40 @@
 'use strict';
 const DEFAULT_MARGIN=.650, grid=.10, sample=.025;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.n-b.n);
+// Keep the original binary heap and tie order. Parallel arrays avoid
+// allocating a new [distance, id] pair on every successful relaxation.
 class Queue{
-  constructor(){this.items=[];}
-  push(item){
-    const a=this.items;let i=a.length;a.push(item);
-    while(i){const p=(i-1)>>1;if(a[p][0]<=item[0])break;a[i]=a[p];i=p;}a[i]=item;
+  constructor(){
+    this.dist=new Float64Array(256);
+    this.ids=new Int32Array(256);
+    this.length=0;
+  }
+  push(cost,id){
+    if(this.length===this.ids.length){
+      const costs=new Float64Array(this.length*2),ids=new Int32Array(this.length*2);
+      costs.set(this.dist);ids.set(this.ids);
+      this.dist=costs;this.ids=ids;
+    }
+    const {dist,ids}=this;
+    let i=this.length++;
+    while(i){
+      const p=(i-1)>>1;
+      if(dist[p]<=cost)break;
+      dist[i]=dist[p];ids[i]=ids[p];i=p;
+    }
+    dist[i]=cost;ids[i]=id;
   }
   pop(){
-    const a=this.items,head=a[0],last=a.pop();
-    if(a.length){let i=0;
-      while(2*i+1<a.length){let child=2*i+1;if(child+1<a.length&&a[child+1][0]<a[child][0])child++;
-        if(last[0]<=a[child][0])break;a[i]=a[child];i=child;}
-      a[i]=last;
-    }return head;
+    const {dist,ids}=this,n=--this.length;
+    if(!n)return;
+    const cost=dist[n],id=ids[n];
+    let i=0;
+    while(2*i+1<n){
+      let k=2*i+1;if(k+1<n&&dist[k+1]<dist[k])k++;
+      if(cost<=dist[k])break;
+      dist[i]=dist[k];ids[i]=ids[k];i=k;
+    }
+    dist[i]=cost;ids[i]=id;
   }
 }
 class FieldRouter{
@@ -30,6 +51,7 @@ class FieldRouter{
         const gap=this.gap[id]=this.clearance(this.point(id));
         this.water[id]=gap>=margin+grid/Math.sqrt(2)?2:(gap>=margin?1:0);
       }
+    this.prepareGrid();
     this.trees=new Map();
     this.treeLimit=Math.max(1,Math.min(16,Math.floor(48*1024*1024/(13*this.water.length))));
     this.expansions=0;
@@ -54,8 +76,24 @@ class FieldRouter{
       const g=Math.min(Math.abs(value-safe),Math.abs(value-required))<1e-6?this.clearance(this.point(id)):value;
       alt.water[id]=g>=safe?2:g>=required?1:0;
     }
+    alt.prepareGrid(this);
     this.wider=alt;
     return alt;
+  }
+  prepareGrid(sameField=null){
+    const n=this.nn;
+    this.edges=new Uint16Array(this.water.length);
+    this.offsets=new Int32Array([-n-1,-n,-n+1,-1,1,n-1,n,n+1]);
+    if(sameField){
+      this.weightKm=sameField.weightKm;
+      return;
+    }
+    this.weightKm=new Float64Array(2*this.water.length);
+    for(let k=0;k<this.water.length;k++){
+      const w=this.weight(k);
+      this.weightKm[2*k]=grid*w;
+      this.weightKm[2*k+1]=Math.SQRT2*grid*w;
+    }
   }
   weight(id){
     if(!this.manoeuvreKm||!this.nearShoreSlowdown)return 1;
@@ -65,11 +103,15 @@ class FieldRouter{
     const d=distance(a,b);
     for(const spacing of [sample,sample/4,sample/16]){
       const steps=Math.max(1,Math.ceil(d/spacing)),bound=required+d/(2*steps);
+      const drop=Math.max(1,this.field.gradientBound)*d/steps;
       let proven=true;
       for(let i=0;i<=steps;i++){
         const u=i/steps,clear=this.clearance({x:a.x+(b.x-a.x)*u,n:a.n+(b.n-a.n)*u});
         if(clear<required)return false;
         if(clear<bound)proven=false;
+        // The field and map edge are Lipschitz. Skip only samples whose
+        // clearance is provably above this exact pass's original bound.
+        else if(drop>0&&clear>bound+drop)i+=Math.min(steps-i,Math.floor((clear-bound-1e-9)/drop));
       }
       if(proven)return true;
     }
@@ -101,19 +143,39 @@ class FieldRouter{
       next.costs=new Float64Array(this.water.length).fill(Infinity);
       next.costs[goal]=0;
       entry={next,queue:new Queue(),done:new Uint8Array(this.water.length)};
-      entry.queue.push([0,goal]);
+      entry.queue.push(0,goal);
       if(this.trees.size>=this.treeLimit)this.trees.delete(this.trees.keys().next().value);
     }else this.trees.delete(goal);
     this.trees.set(goal,entry);
     const {next,queue,done}=entry,costs=next.costs;
-    while(queue.items.length&&!done[stop]){
-      const [d,id]=queue.pop();if(costs[id]!==d)continue;
+    const {water,nx,nn,edges,weightKm,offsets}=this;
+    while(queue.length&&!done[stop]){
+      const d=queue.dist[0],id=queue.ids[0];
+      queue.pop();
+      if(costs[id]!==d)continue;
       done[id]=1;this.expansions++;
-      const i=Math.floor(id/this.nn),j=id%this.nn;
-      for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){
-        if((!di&&!dj)||i+di<0||i+di>=this.nx||j+dj<0||j+dj>=this.nn)continue;
-        const q=(i+di)*this.nn+j+dj,nd=d+(di&&dj?Math.SQRT2:1)*grid*this.weight(q);
-        if(this.water[q]&&nd<costs[q]&&((this.water[id]===2&&this.water[q]===2)||this.segment(this.point(id),this.point(q)))){next[q]=id;costs[q]=nd;queue.push([nd,q]);}
+      const i=Math.floor(id/nn),j=id-i*nn;
+      // Neighbour order is unchanged, including tie breaks. Each bit
+      // refers to one directed edge under this router's exact margin.
+      let mask=edges[id];
+      if(!mask){
+        mask=256;
+        for(let di=-1,bit=1;di<=1;di++)for(let dj=-1;dj<=1;dj++){
+          if(!di&&!dj)continue;
+          if(i+di>=0&&i+di<nx&&j+dj>=0&&j+dj<nn){
+            const q=id+di*nn+dj;
+            if(water[q]&&((water[id]===2&&water[q]===2)||this.segment(this.point(id),this.point(q))))mask|=bit;
+          }
+          bit<<=1;
+        }
+        edges[id]=mask;
+      }
+      for(let k=0;k<8;k++){
+        if(!(mask&(1<<k)))continue;
+        const q=id+offsets[k];
+        if(done[q])continue;
+        const nd=d+weightKm[2*q+(k===0||k===2||k===5||k===7?1:0)];
+        if(nd<costs[q]){next[q]=id;costs[q]=nd;queue.push(nd,q);}
       }
     }
     return next;
