@@ -78,6 +78,7 @@ def load_pass(tag, archive):
         raise ValueError('missing pair')
     rows, samples, times = [], {}, {}
     session = TrainingSession(read(OUT / (tag + '.json')))
+    consumed = TrainingSession(session.plan)
     fly_in = min(k for k, d in trace.items() if d['actions'])
     with (archive / (tag + '.jsonl')).open('rb') as src:
         for line in src:
@@ -92,9 +93,13 @@ def load_pass(tag, archive):
             if rows and raw['time'] <= rows[-1]['time']:
                 continue
             rows.append(raw)
-            if presses[0] - 125 <= seq <= presses[1] + 55:
+            if presses[0] - 230 <= seq <= presses[1] + 55:
                 sample = session.read(raw)
-                samples[seq] = sample
+                # Preserve every pose for physical receipt timestamps. Only
+                # consumed observations may influence any decision estimate.
+                decision = consumed.read(raw) if seq in trace else None
+                if seq >= presses[0] - 125:
+                    samples[seq] = decision if decision is not None else sample
                 for m in starboard(sample.ship):
                     if sample.ready[m.key] == 3 and m.key not in times:
                         times[m.key] = (raw['time'], seq, origin(sample.self_state, m.offset))
