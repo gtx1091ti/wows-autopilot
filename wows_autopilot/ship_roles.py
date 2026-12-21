@@ -4,7 +4,7 @@ from functools import lru_cache
 import json
 
 from .fleet_weapons import BUILD, ROOT, battery
-from .ship_identity import PORT_SHIPS, supported_ship
+from .ship_identity import PORT_SHIPS, supported_ship, KNIFE_SHIPS
 
 
 @dataclass(frozen=True)
@@ -24,12 +24,16 @@ def _by_ship():
     result={}
     for name,row in db['roles'].items():
         if (set(row)!={'label','ship_class','solver','ships','main_ammunition'} or not row['ships'] or
-                row['main_ammunition'] not in ('keep_selected','HE')):
+                row['main_ammunition'] not in ('keep_selected','HE','torpedo_only')):
             raise ValueError('invalid ship role definition')
         role=ShipRole(name,row['label'],row['ship_class'],row['solver'],row['main_ammunition'])
         for ship in row['ships']:
             if ship in result or not supported_ship(ship):
                 raise ValueError('duplicate or unapproved combat role member')
+            knife=ship in KNIFE_SHIPS
+            if (knife != (role.solver=='knife_destroyer') or knife != (role.main_ammunition=='torpedo_only')
+                    or knife != (role.ship_class=='Destroyer') or knife != (name=='knife_destroyer')):
+                raise ValueError('ship or weapon policy outside role')
             result[ship]=role
     if set(result)!=set(PORT_SHIPS):
         raise ValueError('missing combat role')

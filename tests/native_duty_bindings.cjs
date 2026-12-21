@@ -16,7 +16,7 @@ for (const [verb,src] of binding) {
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
 function modal(prefs={}, owned=[true,true]){
-  const scope={stageWidth:1920,stageHeight:1080,apHas1:owned[0],apHas2:owned[1],apHas4:!!owned[2],apHas5:!!owned[3],apHas6:!!owned[4],apHas7:!!owned[5],apSection:prefs,apRunning:false,apOnline:true};
+  const scope={stageWidth:1920,stageHeight:1080,apHas1:owned[0],apHas2:owned[1],apHas4:!!owned[2],apHas5:!!owned[3],apHas6:!!owned[4],apHas7:!!owned[5],apHas8:!!owned[6],apHas9:!!owned[7],apSection:prefs,apRunning:false,apOnline:true};
   const refresh=()=>{ for (const [key,watch] of watches) scope[key]=watch(scope); };
   for(const f of fields) Object.assign(scope,f(scope));
   refresh();
@@ -34,17 +34,35 @@ function modal(prefs={}, owned=[true,true]){
   };
   return {scope,act};
 }
+// A player who owns only Kleber gets no event-battle wildcard. Editing
+// either mode must not erase the card already saved in the other one.
+{
+  const roster=Array(7).fill(false).concat(true);
+  const prefs={gtxap_plan_first:2};
+  const editor=modal(prefs,roster);
+  assert.equal(editor.act('pvOpen1').pvPoolSize,0);
+  const co=editor.act('pvOpen2');
+  assert.equal(co.pvHas9,true);
+  assert.equal(co.pvHas3,true);
+  assert.equal(co.pvPoolSize,2);
+  editor.act('pvPick9','pvApply','pvOpen1');
+  assert.equal(editor.scope.pvHas9,false);
+  assert.equal(editor.scope.pvRank29,1000);
+  editor.act('apStart');
+  assert.equal(prefs.gtxap_plan_c29,1001);
+  assert.equal(prefs.gtxap_plan_c19,0);
+}
 const prefs={gtxap_guard:0,gtxap_count:6,gtxap_ship:2,gtxap_plan_first:1};
 // All inventory masks, including holes, locked variants and no playable ship.
 // Order 3 is the legacy "any ship" identifier and appears at the end.
-const fleet = [1,2,4,5,6,7];
-assert.equal(reveal.size,14);
-for(let mask=0;mask<64;++mask) {
+const fleet = [1,2,4,5,6,7,8,9];
+assert.equal(reveal.size,18);
+for(const mode of [1,2]) for(let mask=0;mask<256;++mask) {
   const owned=fleet.map((_,i)=>!!(mask&(1<<i)));
-  const visible=fleet.filter((_,i)=>owned[i]);
+  const visible=fleet.filter((s,i)=>(mode===2||s!==9)&&owned[i]);
   if(visible.length) visible.push(3);
   const ui=modal({},owned);
-  const state=ui.act('pvOpen1');
+  const state=ui.act('pvOpen'+mode);
   const rows=Math.ceil(visible.length/3);
   assert.equal(state.pvPoolSize,visible.length);
   assert.equal(state.pvPoolRows,rows);
@@ -58,12 +76,10 @@ for(let mask=0;mask<64;++mask) {
     assert.ok(85+state.pvPickExtra+42<=state.pvSheetHeight-7);
     assert.ok((400+state.pvSheetHeight)*state.pvScale+64<=h);
     visible.forEach((slot,i)=>{
-      for(const mode of [1,2]) {
-        const row=reveal.get('pvModify'+mode+slot)(state);
-        assert.equal(row,Math.floor(i/3));
-        const start=Math.min(row,Math.max(0,rows-shown));
-        assert.ok(i>=start*3 && i<(start+shown)*3);
-      }
+      const row=reveal.get('pvModify'+mode+slot)(state);
+      assert.equal(row,Math.floor(i/3));
+      const start=Math.min(row,Math.max(0,rows-shown));
+      assert.ok(i>=start*3 && i<(start+shown)*3);
     });
   }
 }
@@ -74,7 +90,7 @@ assert.equal(changing.scope.pvOverflow,true);
 changing.act({stageHeight:864});
 assert.equal(changing.scope.pvRowsShown,3);
 assert.equal(changing.scope.pvOverflow,false);
-changing.act({apHas7:false,apHas6:false,apHas5:false,apHas4:false});
+changing.act({apHas9:false,apHas8:false,apHas7:false,apHas6:false,apHas5:false,apHas4:false});
 assert.equal(changing.scope.pvRowsShown,1);
 assert.deepEqual([changing.scope.pvTotal,changing.scope.pvFocus,changing.scope.pvEdit],[3,1,2]);
 const {act,scope:s}=modal(prefs);
@@ -124,9 +140,9 @@ assert(!Object.hasOwn(prefs,'gtxap_run'));
 reload.act('pvRemoveMode1','apSave');
 assert.equal(modal(prefs).scope.pvTotal,0);
 assert.equal(prefs.gtxap_login,0);
-for (const ship of [0,1,2,3,4,5,6]){
+for (const ship of [0,1,2,3,4,5,6,7]){
   const before={gtxap_ship:ship,gtxap_count:7,gtxap_guard:1,gtxap_exit:1};
-  const mig=modal(before,[true,true,true,true,true,true]);
+  const mig=modal(before,[true,true,true,true,true,true,true,true]);
   assert.deepEqual([mig.scope.apPlan,mig.scope.apCanStart,mig.scope.apDCount,mig.scope.apDShip],[true,true,7,ship]);
   mig.act('apOptionsPage','apTglExit','apSave');
   assert.deepEqual([before.gtxap_count,before.gtxap_ship,before.gtxap_exit],[7,ship,0]);

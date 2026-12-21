@@ -21,12 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Profiles(unittest.TestCase):
-    def test_research_cannot_enroll_in_live_tasks(self):
+    def test_only_two_promoted_knife_hulls_are_duty_eligible(self):
         self.assertIs(audited()['offline_only'], True)
         roles = json.loads((ROOT / 'assets/fleet/roles.json').read_bytes())['roles']
-        self.assertEqual({e['solver'] for e in roles.values()}, {'secondary_surface'})
-        self.assertFalse({n for item in roles.values() for n in item['ships']} &
-                         {KLEBER, MARCEAU, HARUGUMO})
+        self.assertEqual({e['solver'] for e in roles.values()}, {'secondary_surface','knife_destroyer'})
+        self.assertEqual(set(roles['knife_destroyer']['ships']),{KLEBER,MARCEAU})
+        self.assertFalse({n for item in roles.values() for n in item['ships']} & {HARUGUMO})
 
     def test_roles_not_named_tactical_branches(self):
         self.assertEqual(profile(KLEBER).role, profile(MARCEAU).role)

@@ -218,7 +218,11 @@ class BoosterBindingTests(TestCase):
                 self.assertIsNotNone(bundle['after_boost'])
                 total+=1
         self.assertEqual(total,371)
-        self.assertEqual(len(PORT_SHIPS),6)
+        from wows_autopilot.ship_identity import MARCEAU,KLEBER
+        self.assertEqual(len(PORT_SHIPS),8)
+        for parameter in (MARCEAU,KLEBER):
+            self.assertIn('PCY015_SpeedBoosterPremium@FR_DD_8_10_PREM',
+                          catalogue_by_id[str(parameter)]['boosts'])
 
     def test_missing_wrong_or_duplicate_status_does_not_invent_a_timer(self):
         from wows_autopilot.fleet_motion import active_boost_selection

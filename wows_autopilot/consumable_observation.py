@@ -7,7 +7,7 @@ from copy import deepcopy
 from functools import lru_cache
 import json
 from math import hypot
-from .ship_identity import supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF, LATOUCHE_TREVILLE
+from .ship_identity import supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF, LATOUCHE_TREVILLE, KNIFE_SHIPS
 from .ship_identity import unlimited_damage_control
 from .consumable_keys import observed_control, command_peers, INSTRUCTION_COMMAND
 from .combat_instruction import INSTRUCTION, spec, observe_meter, secondary_window
@@ -274,7 +274,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
             current_state=meter['state'],charges=-1,is_locked=not meter['ready'],work_time_left=None,
             effect_verified=False,input_sent=False)
     if name in ('engine_boost','auxiliary_boost'):
-        if parameter!=LATOUCHE_TREVILLE:
+        if parameter!=LATOUCHE_TREVILLE and not (name=='engine_boost' and parameter in KNIFE_SHIPS):
             return unavailable('consumable_not_equipped')
         if info[0].get('isReplayPlaying') is not False or getattr(typed[0],'parameter_id',None)!=parameter:
             return unavailable('live_booster_owner_unavailable')

@@ -136,7 +136,7 @@ class TrainingExecutionGate:
             # Live battle 13 (11361.6 s): the lease was current when the step began and expired a few ms later at
             # commit_main; the plain ValueError ended the whole battle. A time-expired lease is recoverable for
             # every input kind: the runtime waits for the next order instead of exiting.
-            if (action in ('camera','navigation','fire','secondary_lock','consumable','main_he','weapon_selection') and self.lease is not None
+            if (action in ('camera','navigation','fire','secondary_lock','consumable','main_he','weapon_selection','torpedo_trial') and self.lease is not None
                     and (decision is None or decision is self.decision)):
                 stamp=self.times()
                 if (stamp['now_game']>self.lease.effective_expires_at or
@@ -627,6 +627,26 @@ class ScopedTrainingInput:
         receipt['input_confirmed']=True
         gate.recorded_input('main_he_key',key='1',press=index,selected_before='AP',
                             command='CMD_AMMO_SLOT_1',effect_verified=False)
+
+    def knife_select(self, target, *, check):
+        """A knife pass enters slot 2 once. A repeated '3' changes spread."""
+        from .ship_identity import KNIFE_SHIPS
+        from .fleet_weapons import own_id
+        gate=self.gate
+        frame=gate.frame
+        def verify():
+            gate.require('weapon_selection',io=self)
+            proposal=gate.decision['foundation']['proposal']
+            body=(proposal.get('strategy') or {}).get('knife') or {}
+            if (gate.frame is not frame or own_id(frame) not in KNIFE_SHIPS
+                    or 'torpedo_trial' not in gate.scope.allowed_actions
+                    or observed_weapon_mode(frame)!=0 or body.get('phase')!='pass'
+                    or gate.accepted_focus!=target or body.get('side')!=gate.lease.side
+                    or str(target)!=gate.lease.target_id or not check(gate.times()['now_game'])):
+                raise InputPreconditionRejected('knife slot evidence changed')
+        verify()
+        self.raw.key_pulse('3',.06,before_press=verify)
+        gate.recorded_input('weapon_slot_key',key='3',target=target)
 
     def training_torpedo_click(self, target, launchers, *, check):
         """One left click for one launcher. ``check(frame, proposal, now, world)`` re-validates the

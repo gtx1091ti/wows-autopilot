@@ -14,7 +14,7 @@ from wows_autopilot.fleet_weapons import battery
 from wows_autopilot.ship_roles import role_for,combat_profile
 from wows_autopilot.ship_identity import (
     SCHLIEFFEN,VON_ZUCKERHOFF,LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
-    SHIP_CHOICES,PORT_SHIPS)
+    SHIP_CHOICES,PORT_SHIPS, MARCEAU,KLEBER,KNIFE_SHIPS)
 from wows_autopilot.asymmetric_battle_plan import validate_bound_plan
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -28,12 +28,13 @@ class ShipRoleTests(TestCase):
             LIBERTAD:('secondary_battleship',0,'atba_range_damage'),
             NAPOLI:('secondary_cruiser',2,None),
             NAPOLI_B:('secondary_cruiser',2,None),
-            LATOUCHE_TREVILLE:('secondary_cruiser',2,'he_atba_penetration_boost')}
+            LATOUCHE_TREVILLE:('secondary_cruiser',2,'he_atba_penetration_boost'),
+            KLEBER:('knife_destroyer',4,None),MARCEAU:('knife_destroyer',4,None)}
         self.assertEqual(set(expected),set(PORT_SHIPS))
         for pid,(role,tubes,instruction) in expected.items():
             p=combat_profile(pid)
             self.assertEqual(p['role'],role)
-            self.assertEqual(p['solver'],'secondary_surface')
+            self.assertEqual(p['solver'],'knife_destroyer' if pid in KNIFE_SHIPS else 'secondary_surface')
             self.assertEqual(p['ship_class'],catalogue()['ships'][str(pid)]['kind'])
             self.assertEqual(p['torpedo_launchers'],tubes)
             self.assertEqual(p['instruction'],instruction)
@@ -52,7 +53,11 @@ class ShipRoleTests(TestCase):
                 h,f=duty.BindingTests().fixture(duty.COOP,choice)
                 p=h.bind(f)
                 self.assertEqual(p['combat_profile'],combat_profile(pid))
-                self.assertEqual(combat_stack(p,True),stack)
+                if pid in KNIFE_SHIPS:
+                    from wows_autopilot.knife_runtime import KnifeRuntime
+                    self.assertIs(combat_stack(p,True)[-1],KnifeRuntime)
+                else:
+                    self.assertEqual(combat_stack(p,True),stack)
                 for k in ['solver','ship_parameter_id','role','instruction','torpedo_launchers']:
                     changed=deepcopy(p)
                     changed['combat_profile'][k]='tampered'

@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .ship_identity import PORT_SHIPS, desired_ship
+from .ship_identity import PORT_SHIPS, desired_ship, supported_ship, KLEBER
 
 ASYM = 1
 COOP = 2
@@ -12,7 +12,13 @@ MODE_LABELS = {ASYM: '非对称战斗', COOP: '联合作战'}
 MODE_TYPES = {ASYM: 'EventBattle', COOP: 'CooperativeBattle'}
 MODE_IDS = {ASYM: 4266503088, COOP: 0}
 COOP_SOURCE = 'observed_cooperative_battle_and_local_terrain'
-MAX_CARDS = len(MODE_LABELS) * (len(PORT_SHIPS) + 1)
+def allowed_ship(ship, mode):
+    """Duty eligibility is checked even when a card says 'any ship'."""
+    return (type(mode) is int and mode in MODE_LABELS and supported_ship(ship)
+            and (ship != KLEBER or mode == COOP))
+
+
+MAX_CARDS = sum(1 + sum(allowed_ship(s,m) for s in PORT_SHIPS) for m in MODE_LABELS)
 
 
 def check_mode(mode):
@@ -30,7 +36,9 @@ def check_card(row):
     if not isinstance(row, dict) or set(row) != {'mode', 'ship_choice', 'count'}:
         raise ValueError('invalid duty card')
     check_mode(row['mode'])
-    desired_ship(row['ship_choice'])
+    wanted = desired_ship(row['ship_choice'])
+    if wanted is not None and not allowed_ship(wanted, row['mode']):
+        raise ValueError('ship unavailable in this mode / 克莱贝尔仅限联合作战')
     if type(row['count']) is not int or not 1 <= row['count'] <= 999:
         raise ValueError('invalid duty count')
     return dict(row)
@@ -125,6 +133,9 @@ def expected_mode(plan):
 
 def validate_requested_identity(plan, ship_id, binding):
     """Bind the requested card to both a queue admission and a later direct takeover."""
+    mode = expected_mode(plan)
+    if not allowed_ship(ship_id, mode):
+        raise ValueError('ship is not eligible for this duty mode')
     if 'duty_step' not in plan:
         return
     step = validate_step(plan['duty_step'])

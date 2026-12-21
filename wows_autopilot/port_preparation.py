@@ -1,12 +1,13 @@
 """Resolve native dock actions. Legacy card helpers are for offline recognition tests."""
 from .port_observation import _one, chooser_hidden
-from .duty_plan import ASYM, MODE_IDS, check_mode, dock_matches
-from .ship_identity import PORT_SHIPS, supported_ship, SHIP_CHOICES, desired_ship
+from .duty_plan import ASYM, MODE_IDS, check_mode, dock_matches, allowed_ship
+from .ship_identity import PORT_SHIPS, SHIP_CHOICES, desired_ship
 
 
 def visible_ship_card(rows, width, height):
     """Bind the exact supported name to the point, even if a carousel reorders."""
     for ship,preferred in PORT_SHIPS.items():
+        if not allowed_ship(ship,ASYM):continue
         points=[]
         for name,point in rows:
             label=name.replace('・','·')
@@ -42,7 +43,7 @@ def preparation_step(snapshot, row, opened):
     if not chooser_hidden(flags):return None
     if mode_id!=4266503088:
         return 'open_modes'
-    if mode.get('type')=='EventBattle' and not supported_ship(ship):
+    if mode.get('type')=='EventBattle' and not allowed_ship(ship,ASYM):
         return 'choose_ship'
     return None
 
@@ -109,9 +110,11 @@ def native_selection(snapshot, row, preference, duty_mode=ASYM):
     if len(event)!=1 or type(event[0].get('status')) is not int or event[0]['status']!=0:
         return ('wait_for_mode',None)
     wanted=desired_ship(preference)
+    if wanted is not None and not allowed_ship(wanted,duty_mode):
+        raise ValueError('selected ship unavailable in requested mode')
     selected=_one(fields,'battleType',selected=True)
     correct=dock_matches(selected.get('type'),row.get('mode_id'),duty_mode)
-    if correct and row['phase']=='port_candidate' and (not wanted or wanted==current):
+    if correct and allowed_ship(current,duty_mode) and row['phase']=='port_candidate' and (not wanted or wanted==current):
         return None
     if not ready_for_selection(fields,retained_result=row.get('previous_result_retained') is True,
             closed_survey=row.get('closed_survey_retained') is True) or not chooser_hidden(fields['port_routes']['flags']):
@@ -121,13 +124,13 @@ def native_selection(snapshot, row, preference, duty_mode=ASYM):
         return ('wait_for_ship',None)
     if not correct:
         return ('native_mode',MODE_IDS[duty_mode])
-    if row['reason']=='availability_differs' and (wanted==current or not wanted and supported_ship(current)):
+    if row['reason']=='availability_differs' and (wanted==current or not wanted and allowed_ship(current,duty_mode)):
         return ('wait_for_ship',None)
-    if not preference and supported_ship(current):
+    if not preference and allowed_ship(current,duty_mode):
         return None
     if wanted==current:
         return None
     for ship in PORT_SHIPS:
-        if (not wanted or wanted==ship) and available.count(ship)==1:
+        if allowed_ship(ship,duty_mode) and (not wanted or wanted==ship) and available.count(ship)==1:
             return ('native_ship',ship)
     return ('wait_for_ship',None)

@@ -15,6 +15,13 @@
       "main_ammunition": "HE",
       "solver": "secondary_surface",
       "ships": [3760109296, 3676223216, 3539908432]
+    },
+    "knife_destroyer": {
+      "label": "刺刀驱逐舰",
+      "ship_class": "Destroyer",
+      "main_ammunition": "torpedo_only",
+      "solver": "knife_destroyer",
+      "ships": [4074649424, 4179507024]
     }
   }
 }

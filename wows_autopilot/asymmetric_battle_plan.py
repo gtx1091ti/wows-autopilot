@@ -11,7 +11,7 @@ from .world_state import component_rows
 from .consumable_observation import bounded_charges, VALID_STATE, consumable_identity
 from .director_training_bridge import checked_public_map
 from .secondary_state import decode_secondary_state
-from .ship_identity import SCHLIEFFEN, supported_ship
+from .ship_identity import SCHLIEFFEN, supported_ship, KNIFE_SHIPS
 from .ship_roles import combat_profile, validate_combat_profile
 from .duty_plan import expected_mode, validate_requested_identity
 from .own_weapon_ranges import decode_own_weapon_ranges
@@ -139,13 +139,16 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
     if (len(living)!=1 or living[0].entity_id!=identity['own_entity_id'] or own.get('alive') not in (True,1)
             or living[0].parameter_id!=identity['own_parameter_id']):
         raise ValueError('living bound own ship required')
-    secondary=staged.get('secondary_lock_authorized') is True
+    knife=identity['own_parameter_id'] in KNIFE_SHIPS
+    if knife and not hud.get('secondary_not_applicable'):
+        raise ValueError('missing destroyer readiness proof')
+    secondary=not knife and staged.get('secondary_lock_authorized') is True
     pending=secondary and hud.get('secondary_restore_pending') is True
     expected=secondary and not pending
-    if hud.get('secondary_on_observed' if expected else 'secondary_off_observed') is not True:
+    if not knife and hud.get('secondary_on_observed' if expected else 'secondary_off_observed') is not True:
         raise ValueError('observed initial formal secondary state required')
-    state=decode_secondary_state(frame)
-    if state.get('state')!='decoded_secondary_state' or state.get('enabled') is not expected:
+    state={} if knife else decode_secondary_state(frame)
+    if not knife and (state.get('state')!='decoded_secondary_state' or state.get('enabled') is not expected):
         raise ValueError('structured initial formal secondary state differs')
     if not isinstance(map_envelope,dict) or map_envelope.get('usable_for_local_navigation') is not True:
         raise ValueError('source-bound public navigation map unavailable')
@@ -156,6 +159,12 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
         (world.source_session,world.battle_serial,world.sequence)):
         raise ValueError('public map proof does not belong to binding frame')
     result=deepcopy(staged)
+    if knife:
+        # Narrow the shared pre-battle allowance once the actual hull is known.
+        result.update(secondary_lock_authorized=False,max_secondary_locks=0,
+                      secondary_disabled_confirmed=False,secondary_not_applicable=True,
+                      max_main_fire_clicks=0,max_main_fire_events=0,firing_allowed=False,
+                      structured_fire_validation_authorized=False,minimum_ready_guns=1)
     result.update(stage='battle_bound',battle_binding=binding,battle_identity=identity,
         public_map=public,public_map_report=deepcopy(report),public_map_sha256=digest(public),
         initial_hud=deepcopy(hud),director_asymmetric_authorized=authorize_execution is True,
@@ -208,10 +217,16 @@ def validate_bound_plan(plan,args):
         plan['capture_limits']['id']!=capture or plan['capture_limits']['wall_seconds']<args.seconds+5):
         raise ValueError('safe original formal capture identity and sufficient wall budget required')
     secondary=bool(args.secondary);consumables=bool(args.consumables)
-    if (plan.get('secondary_lock_authorized') is not secondary or plan.get('max_secondary_locks') not in ((12,60) if secondary else (0,)) or
-        plan.get('secondary_disabled_confirmed') is not (not secondary) or plan.get('consumables_authorized') is not consumables):
-        raise ValueError('formal secondary/consumable action scope differs')
     parameter=(plan.get('battle_identity') or {}).get('own_parameter_id')
+    knife=parameter in KNIFE_SHIPS
+    if knife and (secondary or args.shots or not plan.get('combat_profile') or
+                  plan.get('secondary_not_applicable') is not True or plan.get('firing_allowed') is not False or
+                  plan.get('max_main_fire_events')!=0 or plan.get('max_main_fire_clicks')!=0 or
+                  plan.get('structured_fire_validation_authorized') is not False):
+        raise ValueError('knife duty cannot acquire artillery permissions')
+    if (plan.get('secondary_lock_authorized') is not secondary or plan.get('max_secondary_locks') not in ((12,60) if secondary else (0,)) or
+        plan.get('secondary_disabled_confirmed') is not (not secondary and not knife) or plan.get('consumables_authorized') is not consumables):
+        raise ValueError('formal secondary/consumable action scope differs')
     if 'combat_profile' in plan:
         validate_combat_profile(parameter,plan['combat_profile'])
     if not shell_type(parameter,plan.get('initial_main_ammo_id')):

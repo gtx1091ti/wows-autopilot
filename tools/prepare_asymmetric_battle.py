@@ -127,7 +127,10 @@ def staged_hud(plan,frame,window,now_utc):
     # The proposed identity comes from this observation. bind_staged_plan
     # still establishes the original match and budgets exactly once.
     candidate=dict(plan,battle_binding=observed_battle_binding(frame,plan),battle_identity=observed_battle_identity(frame,window))
-    validate_requested_identity(plan,candidate['battle_identity']['own_parameter_id'],candidate['battle_binding'])
+    # Allow a transient, unknown hull in an unbound HUD to be classified as
+    # unready. Named cards and known hulls must honour the mode immediately.
+    if 'duty_step' in plan or supported_ship(candidate['battle_identity']['own_parameter_id']):
+        validate_requested_identity(plan,candidate['battle_identity']['own_parameter_id'],candidate['battle_binding'])
     return classify_hud_readiness(candidate,frame,WindowBinding(**window),now_utc)
 
 

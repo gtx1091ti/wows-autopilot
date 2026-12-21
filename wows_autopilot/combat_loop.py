@@ -656,6 +656,10 @@ class CombatLoop:
                          .get('torpedoEvasion'))
                 if program and program.get('phases') and program.get('state')!='finished':
                     kwargs['torpedo_program']=program
+                ram_check=getattr(self.decision_provider,'ram_target',None)
+                if callable(ram_check):
+                    target=ram_check(decision,metric_world)
+                    if target is not None:kwargs['ram_target']=target
                 return self.navigation_validator(metric_world,current_frame,motion,ordered,self.execution_torpedo_tracks,
                                                  world.game_clock+effective_age,**kwargs)
             navigation_validation=check_navigation(keys)

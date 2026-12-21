@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from wows_autopilot.ship_identity import (PORT_SHIPS,SCHLIEFFEN,VON_ZUCKERHOFF,
-                                         LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE)
+                                         LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,KNIFE_SHIPS)
 from wows_autopilot.firing_arcs import available
 from wows_autopilot.gameparams import decode_parameters,plain
 from tools.build_fleet_catalog import save,take,BUILD
@@ -84,6 +84,47 @@ def secondary(profile,refs,gp):
         totalPhysicalNominalAlphaPerSecond=sum(m['nominalAlphaPerSecond']for m in physical),mounts=physical)
 
 
+def knife_battery(parameter, gp, reference_hash, source_hash):
+    # Use the dual-checked hardpoints, including the four independent HUD
+    # positions. No invented secondary coverage, ballistic table or reload ACK.
+    data=json.loads((ROOT/'experiments/destroyers/catalog.json').read_bytes())
+    if (data['build']!=BUILD or data['source_sha256']!=source_hash or
+            data['sector_reference']['sha256']!=reference_hash):
+        raise ValueError('unbound destroyer data')
+    item=data['ships'][str(parameter)]
+    if item['role']!='knife_destroyer' or gp[item['name']].id!=parameter:
+        raise ValueError('invalid knife hull')
+    kit,=item['torpedoes'].values()
+    main=[dict(m,position=m['hud_xy']) for m in item['main']['mounts']]
+    shells={gp[key].ammoType:take(gp[key],SHELL) for key in main[0]['ammo']}
+    tubes=[]
+    for m in kit['mounts']:
+        code,=m['ammo']
+        torp=gp[code]
+        if torp.id!=kit['ammo_id'] or torp.speed!=kit['speed_kn']:
+            raise ValueError('unbound torpedo')
+        side=1 if m['reference_xy'][0]>0 else -1
+        active=[a for a in range(180) if available(side*(a+.5),
+              dict(horizSector=m['sector'],deadZone=m['dead']),m['base'])]
+        if not active or len(active)!=max(active)-min(active)+1:
+            raise ValueError('non-contiguous DD arc')
+        tubes.append(dict(m,position=m['hud_xy'],side=side,arc=[min(active),max(active)+1],
+            angles=m['fan_values_deg'],projectile=take(torp,('name','id','alphaDamage','damage','speed','maxDist','armingTime','uwCritical'))))
+    if [sum(m['side']==s for m in tubes) for s in (-1,1)]!=[2,2]:
+        raise ValueError('two triple racks per side required')
+    return dict(parameter_id=parameter,name=item['name'],main=main,shells=shells,
+        secondary=dict(schema=1,parameterId=parameter,build=BUILD,mounts=[],fullSideReference=0),
+        torpedo=tubes,torpedo_range_km=kit['range_km'],instruction=None,shell_table=None)
+
+
+def knife_evidence(reference_hash, source_hash):
+    source=json.loads((ROOT/'experiments/destroyers/catalog.json').read_bytes())
+    if (source['build']!=BUILD or source['schema']!=1 or source['source_sha256']!=source_hash
+            or source['sector_reference']['sha256']!=reference_hash):
+        raise ValueError('knife configuration does not belong to this catalogue')
+    return {k:source[k] for k in ('build','schema','source_sha256','effects','waterlines')}
+
+
 def compile_weapons(path):
     resources=ROOT/'assets/parameters'/BUILD
     raw=(resources/'GameParams.pickle').read_bytes()
@@ -92,6 +133,10 @@ def compile_weapons(path):
     if not ref['VERSION'].endswith('15.11'):raise ValueError('client versions differ')
     ships={};curves={}
     for parameter in PORT_SHIPS:
+        if parameter in KNIFE_SHIPS:
+            ships[str(parameter)]=knife_battery(parameter,gp,hashlib.sha256(reference).hexdigest(),
+                                                hashlib.sha256(raw).hexdigest())
+            continue
         rs,=[s for s in ref['Ship'] if s['id']==parameter]
         ship=plain(gp[rs['name']])
         if ship['id']!=parameter:raise ValueError('reference hull mismatch')
@@ -133,6 +178,7 @@ def compile_weapons(path):
     result=dict(build=BUILD,schema=1,source_sha256=hashlib.sha256(raw).hexdigest(),
                 sector_reference=dict(url='https://shiptool.st/api/data',version=ref['VERSION'],
                                       sha256=hashlib.sha256(reference).hexdigest()),ships=ships)
+    save(ROOT/'assets/fleet/knife.json',knife_evidence(result['sector_reference']['sha256'],result['source_sha256']))
     save(ROOT/'assets/fleet/weapons.json',result)
     for k,b in ships.items():
         print(k,b['name'],len(b['main']),len(b['secondary']['mounts']),len(b['torpedo']),b['shell_table'])

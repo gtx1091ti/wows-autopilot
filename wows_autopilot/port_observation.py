@@ -1,7 +1,7 @@
 """Read-only interpretation of the PortObserver snapshot. Never authorizes input."""
 from math import isfinite
 from .ship_identity import supported_ship
-from .duty_plan import ASYM, MODE_LABELS, dock_matches
+from .duty_plan import ASYM, MODE_LABELS, dock_matches, allowed_ship
 
 
 def _number(value):
@@ -315,7 +315,7 @@ def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
             return outcome('review','unconfirmed_window')
         return outcome('daily_rewards','rewards_cover_port')
     allowed = MODE_LABELS if duty_mode is None else (duty_mode,)
-    if not supported_ship(info['ship_id']) or not any(dock_matches(info['mode_type'],info['mode_id'],m) for m in allowed):
+    if not any(allowed_ship(info['ship_id'],m) and dock_matches(info['mode_type'],info['mode_id'],m) for m in allowed):
         return outcome('other_selection', 'unmatched_observed_pair')
     if type(reasons) is not int or reasons < 0 or type(mode.get('status')) is not int:
         return outcome('unknown', 'availability_unreadable')

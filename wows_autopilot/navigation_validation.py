@@ -5,7 +5,7 @@ It checks both a latched next pulse and the existing ACK-paced control sequence.
 Clearance envelopes and propagated motion are assumptions, not proven safety.
 """
 from dataclasses import asdict, replace
-from math import cos, hypot, isfinite, pi, radians, sin
+from math import cos, degrees, hypot, isfinite, pi, radians, sin
 
 from .control_rollout import Controls, MotionParameters, MotionState, rollout, step
 from .control_feedback import FORECAST_ACK_INTERVAL, available_controls
@@ -183,7 +183,7 @@ def steering_context(world,frame,motion,params,public_map,torpedoes,now_game):
     return context or None
 
 
-def validate_navigation(world, frame, motion, desired, params, public_map, torpedoes, now_game,*,dynamics=None,confirmed_contact=False,platform_context=None,context_only=False,terrain_binding=None,parallel_helm=None,torpedo_program=None):
+def validate_navigation(world, frame, motion, desired, params, public_map, torpedoes, now_game,*,dynamics=None,confirmed_contact=False,platform_context=None,context_only=False,terrain_binding=None,parallel_helm=None,torpedo_program=None,ram_target=None):
     """Return a passive 16-second validation, anchored to the latest world.
 
     ``motion`` supplies only inferred propulsion and yaw state. Observed pose,
@@ -246,8 +246,17 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 not finite(world.rudder_radians) or not finite(motion.engine_power) or
                 not finite(motion.yaw_rate_deg_s)):
             raise ValueError('latest own pose/control or inferred propulsion unavailable')
+        from .ship_identity import KNIFE_SHIPS
+        knife=getattr(own,'parameter_id',None) in KNIFE_SHIPS
+        if ram_target is not None and (not knife or type(ram_target) is not int or
+                not any(s.entity_id==ram_target and s.team_id!=own.team_id and s.alive and s.map_xy
+                        and s.kind in ('Battleship','AirCarrier','Cruiser') for s in world.ships)):
+            raise ValueError('invalid deliberate contact target')
+        # The measured 55 kt full-helm DD trace reached 10.27 deg/s.
+        yaw_limit=max(10.,degrees(params.propulsion.max_forward*params.km_per_second_per_knot/
+                                  params.turning_radius_km)*1.25) if knife and params.propulsion else 10.
         if not (-1 <= world.speed_knots/70 <= 1 and abs(world.rudder_radians) <= pi/6+.02 and
-                abs(motion.yaw_rate_deg_s) <= 10):
+                abs(motion.yaw_rate_deg_s) <= yaw_limit):
             raise ValueError('own motion outside declared navigation envelope')
         # Do not clamp a measured location into the playable rectangle. An
         # outside/boundary observation must remain visible to the validator.
@@ -306,6 +315,9 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 continue
             if ship.map_xy is None or len(ship.map_xy) != 2 or not all(finite(v) for v in ship.map_xy):
                 result['hazards'].append({'kind': 'visible_ship_position_unresolved', 'entity_id': ship.entity_id})
+                continue
+            if ram_target is not None and ship.entity_id==ram_target:
+                result['intentional_enemy_contact']=ram_target
                 continue
             velocity = ship.map_velocity_xy
             known = velocity is not None and len(velocity) == 2 and all(finite(v) for v in velocity)

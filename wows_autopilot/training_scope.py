@@ -152,6 +152,11 @@ class BoundedTrainingScope:
             self._training_scenario = island_training_scenario
         if caps.name == ASYMMETRIC:
             bound_battle = validate_asymmetric_battle_binding(battle_binding, build=build, map_name=map_name)
+            from .duty_plan import COOP, dock_matches
+            from .ship_identity import KLEBER, KNIFE_SHIPS
+            if own_parameter_id == KLEBER and not dock_matches(
+                    bound_battle['battleType'], bound_battle['battleTypeGameParamsId'], COOP):
+                raise ValueError('Kleber requires a verified cooperative battle')
         elif battle_binding is not None:
             raise ValueError('explicit battle binding belongs only to asymmetric profile')
         else:
@@ -204,6 +209,8 @@ class BoundedTrainingScope:
         self._actions, self._modes = actions, modes
         self._limits = {'navigation_inputs': nav, 'fire_events': events, 'physical_clicks': clicks,
                         'secondary_locks': secondary}
+        if caps.name==ASYMMETRIC and own_parameter_id in KNIFE_SHIPS and actions & {'fire','main_he','secondary_lock'}:
+            raise ValueError('gun actions cannot be authorized for knife destroyer')
         if 'main_he' in actions:
             from .ship_roles import role_for
             if (caps.name!=ASYMMETRIC or 'fire' not in actions or

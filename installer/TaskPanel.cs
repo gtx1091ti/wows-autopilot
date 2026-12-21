@@ -9,6 +9,14 @@ using System.Windows.Forms;
 
 internal sealed class TaskPanel : Form {
     readonly string root, folder, config;
+    // Choice indices are persisted. The co-op-only hull is the final item.
+    static readonly string[] ShipNames={"自动选择","施里芬","冯·祖克霍夫","自由","那不勒斯","那不勒斯B","拉图什·特雷维尔","玛索","克莱贝尔"};
+    static int ShipCount(int mode){ return ShipNames.Length-(mode==2?0:1); }
+    void ShipOptions(int selectedMode) {
+        if(ship.Items.Count==ShipCount(selectedMode))return;
+        ship.Items.Clear();
+        for(int x=0;x<ShipCount(selectedMode);x++)ship.Items.Add(ShipNames[x]);
+    }
     readonly Label mode, status;
     readonly Button toggle, save, start, stop;
     readonly NumericUpDown count;
@@ -89,7 +97,7 @@ internal sealed class TaskPanel : Form {
         battle=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},22,299,144,32);
         battle.Items.AddRange(new object[]{"非对称战斗","联合作战"});
         ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},176,299,237,32);
-        ship.Items.AddRange(new object[]{"自动选择","施里芬","冯·祖克霍夫","自由","那不勒斯","那不勒斯B","拉图什·特雷维尔"});
+        ShipOptions(1);
         count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},423,299,105,32);
         Put(new Label{Text="基本设置",ForeColor=Color.FromArgb(15,36,56)},22,342,125,25);
         guard=Put(new CheckBox{Text="保持前台",Checked=true},22,370,123,30);
@@ -123,9 +131,9 @@ internal sealed class TaskPanel : Form {
             }
             if(s.ContainsKey("daily_plan")){
                 var cards=Json.Deserialize<Card[]>(Json.Serialize(s["daily_plan"]));
-                if(cards==null || cards.Length>14)throw new InvalidDataException("值守计划无效");
+                if(cards==null || cards.Length>ShipCount(1)+ShipCount(2))throw new InvalidDataException("值守计划无效");
                 foreach(var c in cards){
-                    if(c==null || c.mode<1 || c.mode>2 || c.ship_choice<0 || c.ship_choice>=ship.Items.Count ||
+                    if(c==null || c.mode<1 || c.mode>2 || c.ship_choice<0 || c.ship_choice>=ShipCount(c.mode) ||
                        c.count<1 || c.count>999)throw new InvalidDataException("值守船卡无效");
                     plan.Add(c);
                 }
@@ -133,7 +141,20 @@ internal sealed class TaskPanel : Form {
                                       count=Math.Max(1,Convert.ToInt32(s["count"]))});
         } else plan.Add(new Card{mode=1,ship_choice=0,count=1});
         queue.SelectedIndexChanged+=(s,e)=>LoadCard();
-        battle.SelectedIndexChanged+=(s,e)=>EditCard();
+        battle.SelectedIndexChanged+=(s,e)=>{
+            if(filling || battle.SelectedIndex<0)return;
+            int selected=ship.SelectedIndex;
+            // Do not silently turn a Kleber card into an arbitrary ship.
+            if(selected>=ShipCount(battle.SelectedIndex+1)){
+                filling=true;
+                try{battle.SelectedIndex=1;}finally{filling=false;}
+                status.Text="克莱贝尔仅限联合作战，请先更换舰船。";
+                return;
+            }
+            filling=true;
+            try{ShipOptions(battle.SelectedIndex+1);ship.SelectedIndex=selected;}finally{filling=false;}
+            EditCard();
+        };
         ship.SelectedIndexChanged+=(s,e)=>EditCard();
         count.ValueChanged+=(s,e)=>EditCard();
         up.Click+=(s,e)=>MoveCard(-1);
@@ -160,7 +181,7 @@ internal sealed class TaskPanel : Form {
     }
     string Describe(int i){
         var c=plan[i];
-        return String.Format("  {0:00}     {1}     ·     {2}    × {3}",i+1,battle.Items[c.mode-1],ship.Items[c.ship_choice],c.count);
+        return String.Format("  {0:00}     {1}     ·     {2}    × {3}",i+1,battle.Items[c.mode-1],ShipNames[c.ship_choice],c.count);
     }
     void ShowPlan(int i){
         filling=true;
@@ -178,6 +199,7 @@ internal sealed class TaskPanel : Form {
         filling=true;
         try{
             battle.SelectedIndex=i<0?-1:plan[i].mode-1;
+            ShipOptions(battle.SelectedIndex+1);
             ship.SelectedIndex=i<0?-1:plan[i].ship_choice;
             count.Value=i<0?1:plan[i].count;
         }finally{filling=false;}
@@ -185,7 +207,7 @@ internal sealed class TaskPanel : Form {
     }
     void EditState(){
         int i=queue.SelectedIndex;
-        add.Enabled=external && plan.Count<14;
+        add.Enabled=external && plan.Count<ShipCount(1)+ShipCount(2);
         remove.Enabled=battle.Enabled=ship.Enabled=count.Enabled=external && i>=0;
         up.Enabled=external && i>0;
         down.Enabled=external && i>=0 && i+1<plan.Count;
@@ -206,7 +228,7 @@ internal sealed class TaskPanel : Form {
         int current=Math.Max(0,battle.SelectedIndex);
         for(int offset=0;offset<2;offset++){
             int next=1+(current+offset)%2;
-            for(int i=0;i<ship.Items.Count;i++){
+            for(int i=0;i<ShipCount(next);i++){
                 if(plan.Exists(c=>c.mode==next && c.ship_choice==i))continue;
                 plan.Add(new Card{mode=next,ship_choice=i,count=1});ShowPlan(plan.Count-1);return;
             }

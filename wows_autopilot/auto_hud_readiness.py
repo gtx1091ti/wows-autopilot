@@ -4,7 +4,7 @@ from math import isfinite
 from pathlib import PureWindowsPath
 
 from .secondary_state import decode_secondary_state
-from .ship_identity import supported_ship
+from .ship_identity import supported_ship, KNIFE_SHIPS
 from .duty_plan import COOP, COOP_SOURCE, dock_matches, expected_mode, validate_requested_identity
 from .training_profile import SHORT, FULL, ASYMMETRIC, validate_profile_capture
 from .viewport_contract import validate_stage_client_mapping
@@ -132,10 +132,11 @@ def classify_hud_readiness(plan,frame,window_binding,now_utc):
             controls.append(rows[0])
         expected=plan.get('secondary_lock_authorized')
         if type(expected) is not bool:raise ValueError('declared_initial_secondary_state_required')
-        secondary=decode_secondary_state(frame)
+        knife=profile==ASYMMETRIC and parameter in KNIFE_SHIPS
+        secondary={} if knife else decode_secondary_state(frame)
         actual=secondary.get('enabled')
         recoverable=profile==ASYMMETRIC and expected and actual is False
-        if secondary.get('state')!='decoded_secondary_state' or (actual is not expected and not recoverable):
+        if not knife and (secondary.get('state')!='decoded_secondary_state' or (actual is not expected and not recoverable)):
             raise ValueError('observed_secondary_state_not_ready')
         marker={'observed_hud':True,'source':'structured_current_frame_hud_readiness',
             'independently_visually_observed':False,'capture_id':capture,'session':session,'battle_serial':serial,
@@ -145,7 +146,8 @@ def classify_hud_readiness(plan,frame,window_binding,now_utc):
             'map_name':info['mapName'],'scenario':info['scenario'],'viewport':viewport,
             'controls':{'telegraph':controls[0]['state'],'rudder':controls[1]['state'],
                 'speed_value':controls[0]['value'],'rudder_value':controls[1]['value']},
-            'secondary_on_observed':actual,'secondary_off_observed':not actual,
+            'secondary_on_observed':actual,'secondary_off_observed':actual is False,
+            'secondary_not_applicable':knife,
             'secondary_restore_pending':recoverable,
             'native_window_revalidation_required':True,'gameplay_inputs_authorized':False}
         return dict(result,ready=True,state='hud_ready',marker=marker)

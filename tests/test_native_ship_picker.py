@@ -29,12 +29,15 @@ class ShipPickerTests(TestCase):
             self.assertIn(f'apOwn{slot} != null',lock)
             self.assertIn(f'apOwn{slot}.ownShip.isLocked == false',lock)
             self.assertIn('evUpdateLock',lock)
-            self.assertIn(f"'pvHas{slot}'; apHas{slot}",self.bindings(self.panel,'watch'))
+            expected=f'(pvEdit == 2 ? apHas{slot} : false)' if ship==4179507024 else f'apHas{slot}'
+            self.assertIn(f"'pvHas{slot}'; {expected}",self.bindings(self.panel,'watch'))
             self.assertEqual(self.bindings(items[i],'visible'),[f'pvHas{slot}'])
             item, = self.bindings(items[i],'instance')
             self.assertIn(f'_param: {ship}.0',item)
             self.assertIn(f"_press: 'pvPick{slot}'",item)
-        self.assertIn("'pvHas3'; apHasFleet",self.bindings(self.panel,'watch'))
+        any_ship=next(q for q in self.bindings(self.panel,'watch') if q.startswith("'pvHas3';"))
+        self.assertIn("pvEdit == 2",any_ship)
+        self.assertEqual(any_ship.count("apHas9"),1)
         self.assertIn("_title: '任意舰船'",self.bindings(items[-1],'instance')[0])
 
     def test_picker_uses_native_art_and_does_not_select_reward_items(self):

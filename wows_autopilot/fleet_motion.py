@@ -369,6 +369,19 @@ class FleetModels:
                         source='url:../modernization_icons/icon_modernization_'+k+'.png') for k in self.base.equipment])
 
 
+class KnifeModels(FleetModels):
+    """Opt-in, motion-only DD family. Do not change the reference fleet or old replay recipes."""
+    def _create(self,mode):
+        from .knife_motion import HelmResponse
+        base,bundle=super()._create(mode)
+        model=HelmResponse(base)
+        model.rejected_channels=base.rejected_channels
+        model.active_booster_icon=getattr(base,'active_booster_icon',None)
+        model.replay_recipe=dict(base.replay_recipe,solver='knife_destroyer',
+                                 candidate_sha256=model.identity['candidate_sha256'])
+        return model,dict(bundle,identity=model.identity,knife_response=model.bundle()['response'])
+
+
 def replay_motion_model(recipe,root=ROOT):
     """Bind a replay to the original configuration; never guess gear on old records."""
     if not isinstance(recipe,dict) or recipe.get('build')!=BUILD:
@@ -380,6 +393,15 @@ def replay_motion_model(recipe,root=ROOT):
     if base.catalogue_digest!=recipe.get('source_sha256'):
         raise ValueError('motion catalogue changed')
     config=effective_config(base,recipe['mobility'],root)
+    if recipe.get('solver')=='knife_destroyer':
+        # Reconstruct the installed hull as well as the active booster state.
+        proof=dict(base.identity(),learned_skills=[],initial_mobility=recipe['mobility'])
+        model=KnifeModels(proof,root).for_world(None)[0]
+        if model.replay_recipe==recipe:
+            return model
+        raise ValueError('knife motion identity changed')
+    if 'solver' in recipe:
+        raise ValueError('unknown replay motion solver')
     # Old archives must use the exact model under which they were issued.
     # Neither a legacy flag nor a version string can waive a hash mismatch.
     for legacy in (False,True):

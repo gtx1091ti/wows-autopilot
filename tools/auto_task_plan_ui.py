@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from html import escape
 
+from wows_autopilot.duty_plan import allowed_ship
+
 from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF, PORT_SHIPS, SHIP_CHOICES
 
 MODES = {1:('非对称战斗', 'PCVE027'), 2:('联合作战', 'CooperativeBattle')}
@@ -351,6 +353,18 @@ def picker_fields():
     return out
 
 
+def available_for_mode(slot, mode):
+    """An any-ship option needs at least one available hull in this mode."""
+    def eligible(pid):
+        # Unregistered preview cards can be rendered in the layout simulator.
+        # Only real SHIP_CHOICES are allowed to start a task (plan_fields).
+        return pid not in PORT_SHIPS or allowed_ship(pid,mode)
+    if SLOTS[slot] is None:
+        return '(' + ' || '.join(f'apHas{s}' for s,p in SLOTS.items()
+                                   if p is not None and eligible(p)) + ')'
+    return f'apHas{slot}' if eligible(SLOTS[slot]) else 'false'
+
+
 def plan_fields():
     # Stored cell = rank * 1000 + 1..999 matches. Absent = 0. rank is normalized
     # from owned, available cells on read, so losing a ship never leaves a gap.
@@ -383,12 +397,13 @@ def plan_fields():
     out += watch('pvInputValid', 'Number(pvInput) >= 1 && Number(pvInput) <= 999 && Number(pvInput) % 1 == 0')
     out += watch('pvCount', 'pvInputValid ? Number(pvInput) : 1')
     for s in SLOTS:
-        out += watch(f'pvHas{s}', 'apHasFleet' if SLOTS[s] is None else f'apHas{s}')
+        a,b = (available_for_mode(s,m) for m in MODES)
+        out += watch(f'pvHas{s}', a if a == b else f'(pvEdit == 2 ? {b} : {a})')
     out += picker_fields()
     for m in MODES:
         for s in SLOTS:
             c = cell_id(m, s)
-            out += watch(f'pvRaw{c}', f'pvHas{s} && pvCode{c} >= 1001 && pvCode{c} < {(len(SLOTS)+1)*1000} && '
+            out += watch(f'pvRaw{c}', f'{available_for_mode(s,m)} && pvCode{c} >= 1001 && pvCode{c} < {(len(SLOTS)+1)*1000} && '
                          f'pvCode{c} % 1 == 0 && pvCode{c} % 1000 > 0 ? pvCode{c} - pvCode{c} % 1000 : 0')
         for s in SLOTS:
             c = cell_id(m, s)
@@ -427,7 +442,7 @@ def plan_fields():
     # Older readers only understand a single card. Mirror the first card,
     # never the grand total, which can exceed a single-card limit.
     selectable = {s:SHIP_CHOICES.index(p) for s,p in SLOTS.items() if p in SHIP_CHOICES}
-    heads = [(m,s,v) for m in MODES for s,v in selectable.items()]
+    heads = [(m,s,v) for m in MODES for s,v in selectable.items() if not v or allowed_ship(SLOTS[s],m)]
     def head(field):
         return ''.join(f'pvRow1 == {m} && pvRank{m}{s} == 1000 ? {field(m,s,v)} : '
                        for m,s,v in heads) + '0'
