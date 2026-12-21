@@ -180,6 +180,7 @@ class Sample:
     model: object
     ready: dict
     settled: bool
+    helm_forecast: object = None
 
 
 class TrainingSession:

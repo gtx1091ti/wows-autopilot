@@ -71,7 +71,7 @@ def split(rays, mounts):
     return [rays[k] for k in mapping], options[1][0] - best
 
 
-def load_pass(tag, archive):
+def extract_pass(tag, archive):
     trace = inputs(plan_id(tag))
     presses = [s for s, v in trace.items() if 'press' in v['actions']]
     if len(presses) != 2:
@@ -115,6 +115,15 @@ def load_pass(tag, archive):
         for torp in r['torps']:
             seen[torp['shot']].append((r['time'], point(torp['pos'])))
     observed = [moving_window(k, v) for k, v in sorted(seen.items())]
+    return rows, trace, samples, presses, reloads, observed
+
+
+def load_pass(tag, archive):
+    from .crossing import MEASURED
+    rows, trace, samples, presses, reloads, observed = extract_pass(tag,archive)
+    battery = samples[presses[0]].ship.tubes
+    if battery.ammo_id not in MEASURED or abs(battery.speed_kn - 60.) > .01:
+        raise ValueError('unmeasured timing: use stream_discovery on the unsplit recording')
     ordered, separation = split(observed, [(t, p) for t, _, _, p in reloads])
     return rows, trace, samples, presses, reloads, ordered, separation
 

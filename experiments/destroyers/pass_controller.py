@@ -4,7 +4,7 @@ from math import atan2, degrees
 from .coverage import Band
 from .intercept import solve
 from .pursuit import chase_helm
-from .motion import Course, KNOT, centre, difference, unit
+from .motion import Course, KNOT, centre, difference, unit, release_course
 from .strike import Budget, safe, starboard, wave
 from wows_autopilot.control_rollout import Controls
 
@@ -274,7 +274,7 @@ class StarboardPass:
         lead = min(2.4, max(0., (ahead - goal) / closing))
         nominal = self.budget.trigger
         horizon = max(nominal + 1.8, lead + .55)
-        course = Course(sample.model, own, Controls(4, helm), horizon, step=.1)
+        course = release_course(sample, helm, horizon)
         predicted = max(nominal, lead)
         angles = []
         for m in mounts:

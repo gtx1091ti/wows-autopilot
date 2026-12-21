@@ -1,10 +1,9 @@
 """Measured stream branch for a narrow target on a fast starboard pass."""
-from .motion import KNOT, Course, difference, unit
+from .motion import KNOT, release_course, difference, unit
 from .strike import safe, starboard
 from .coverage import Footprint, Band
 from .crossing import crossing_wave, MEASURED
 from .intercept import solve
-from wows_autopilot.control_rollout import Controls
 
 
 def measured_case(sample, budget):
@@ -40,7 +39,7 @@ def cue(sample, axis, helm, right, ahead, elapsed, budget, scene, used, pending,
     lead = min(1.25, max(.095, until - .5)) if not (used or pending) else .095
     if pursuit and ahead < .35:
         lead = .095
-    trajectory = Course(sample.model, own, Controls(4, helm), 2.1, step=.1)
+    trajectory = release_course(sample, helm, 2.1)
     forecasts = []
     # Shot delay is separate from motion of the pivot. The downstream solver
     # advances the target only, so there is no second shift of the firing point.

@@ -82,15 +82,22 @@ def crossing_wave(ship, mounts, course, target, scene, issue, budget, offsets=No
     affine in this shift. Opposite sides with positive margin at the corners
     suffice throughout. Use a disk for range, contact-time and turn bounds.
     """
+    if not ship.tubes or not mounts:
+        return None
+    timing = MEASURED.get(ship.tubes.ammo_id)
+    if not timing or abs(ship.tubes.speed_kn - 60.) > .01:
+        return None
+    return _geometry(ship, mounts, course, target, issue, budget, timing, offsets)
+
+
+def _geometry(ship, mounts, course, target, issue, budget, timing, offsets=None, *, time_vertices=False):
+    """Geometry alone; neither launcher readiness nor evidence of calibration."""
     from .strike import starboard
     from .intercept import straight_time
     offsets = offsets or {}
     if not mounts or not set(mounts).issubset(starboard(ship)):
         return None
     battery = ship.tubes
-    timing = MEASURED.get(battery.ammo_id)
-    if not timing or abs(battery.speed_kn - 60.) > .01:
-        return None
     lag = max(timing.lag_radius_s, budget.time_error)
     epoch = issue + timing.pivot_s
     if (not isfinite(issue) or issue < 0 or lag >= timing.pivot_s or
@@ -128,7 +135,7 @@ def crossing_wave(ship, mounts, course, target, scene, issue, budget, offsets=No
         # the measured lateral position residual for each timing slot.
         bow = ((tubes[0] + tubes[2]) * .5 - tube).norm()
         fixed_error = (budget.position_error + timing.lateral_error_km + 2*bow
-                       + velocity.norm() * timing.residual_s)
+                       + (0. if time_vertices else velocity.norm() * timing.residual_s))
         for delay, shift in zip(timing.effective_delays, timing.transverse_offsets_km):
             t = issue + delay
             offset = target.inner_at(0.) + velocity * t - tube
@@ -150,6 +157,12 @@ def crossing_wave(ship, mounts, course, target, scene, issue, budget, offsets=No
             offset = offset - lateral
             relative = tuple(velocity * dt - (q - tube)
                              for dt, q in ((-lag, tubes[0]), (lag, tubes[-1])))
+            if time_vertices:
+                # Independent timing variation lies along the target velocity.
+                # Its Cartesian product with the pivot chord is a parallelogram.
+                # Signed distances to the ray are affine over these four corners.
+                shift_v = velocity*timing.residual_s
+                relative = tuple(edge + side for edge in relative for side in (shift_v, shift_v * -1.))
             radius = outer + max(delta.norm() for delta in relative)
             # A single range guard for all possible intermediate lags.
             arm = battery.arming_s
