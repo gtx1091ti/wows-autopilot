@@ -216,6 +216,31 @@ const CLOSE_MANOEUVRE_KM=5;
 // before a safer end position can be credited. The existing first 16 s
 // check gets 4 s of look-through for a crossing that begins near its edge.
 const TURN_WINDOW=20, EXPOSED_RUN=4, BRIEF_RUN=2;
+
+// A trained battery is worth keeping, but it cannot justify starting a
+// retreat on its own. Compare only courses which survived the same hull,
+// crossfire, weapon and terrain checks. The next real shot must survive.
+function forwardExchange(obs,subject,held,other,margin){
+  if(!held||!other||!subject||obs.combatProfile?.solver!=='secondary_surface'||
+     !obs.engagementLine||!obs.secondaryRangeKnown||!Number.isFinite(margin)||
+     held.combo.target!==subject.id||other.combo.target!==subject.id||
+     other.combo.side===held.combo.side||other.combo.gear<2)return false;
+  const at=bearing(obs.own,subject);
+  const angle=c=>c.mode==='track'?c.angle:c.mode==='heading'?Math.abs(signed(at-c.heading)):NaN;
+  if(!(Math.abs(signed(at-obs.own.h))<90&&angle(held.combo)>90&&angle(other.combo)<90))return false;
+  const range=Math.min(obs.secondaryRangeKm,obs.sustainedSecondaryRangeKm||obs.secondaryRangeKm);
+  return other.score>held.score+margin&&other.risk<held.risk&&
+    held.firstUseful!=null&&other.firstUseful!=null&&other.firstUseful<=held.firstUseful&&
+    other.terminalTargetDistance<held.terminalTargetDistance&&other.terminalTargetDistance<=range&&
+    other.targetSecondarySeconds>0&&other.firstDanger===null&&other.firstIntervention===null&&
+    !other.collision&&!other.torpedoHits&&!other.marginConflict&&!other.pinned&&!other.deadEnd&&
+    !other.shoreStall&&!other.earlyBeamSeconds&&!other.maxDualBeamRun&&
+    (other.minimumTorpedoDistance??Infinity)>=Math.min(7,held.minimumTorpedoDistance??Infinity)&&
+    other.closeTorpedoExposureSeconds<=held.closeTorpedoExposureSeconds&&
+    other.geometryCost<=held.geometryCost&&other.flightExposure<=held.flightExposure&&
+    other.broadsideExposureSeconds<=held.broadsideExposureSeconds;
+}
+
 function turnPassageChoice(pool,prior) {
   if(!prior?.combo?.target||!prior.passage||prior.passage.run<EXPOSED_RUN||prior.collision)return null;
   const v=prior;
@@ -887,6 +912,7 @@ function recoverSecondaryStance(obs,chosen,pool,window){
      !obs.combatProfile||obs.engagementLine.homeDefense?.returning||window?.reserved||
      window?.converging||window?.control||obs.lineSearch?.urgent||obs.crossfireCourse||
      obs.torpedoViewTarget||obs.openingDeparture?.active||interruptsManeuver(obs))return null;
+  if(chosen.turnReserve?.reason==='duel_with_exit')return null;
   const picks=pool.filter(v=>v!==chosen&&v.combo.target===c.target&&v.combo.side===c.side&&
     v.combo.gear===c.gear&&!v.deadEnd&&!v.pinned&&!v.marginConflict&&
     v.armedBeamSeconds<=chosen.armedBeamSeconds&&v.earlyBeamSeconds<=chosen.earlyBeamSeconds&&
@@ -945,6 +971,34 @@ function protectedCruiserCourses(pool,obs,strategy){
   strategy.cruiserProtection={minimumMeanExcess:best,before:pool.length,after:result.length,
     limitKm:CRUISER_REVIEW_KM,angleDeg:30};
   return result;
+}
+
+// A single closing cruiser can make an indefinite bow track unsafe while
+// leaving room for the next helm response. Forecast the approach together
+// with a same-side exit, starting from the actual gear and rudder. Only the
+// first order is issued; recheck both legs on the next observation.
+function canPlanDuelExit(obs,strategy,active,assessments,rate,window,urgent){
+  if(urgent||strategy.mode!=='sustain_duel'||obs.combatProfile?.solver!=='secondary_surface'||
+     !obs.engagementLine||!obs.secondaryRangeKnown||active.length!==1||!(rate>0)||
+     obs.crossfireCourse||interruptsManeuver(obs)||window?.reserved||window?.control||
+     obs.grounded||obs.own.obstructed||obs.torpedoViewTarget||obs.engagementLine.homeDefense?.returning)return false;
+  const e=active[0],a=assessments.find(x=>x.id===strategy.focus);
+  return e.visible!==false&&a!=null&&e.id===a.id&&a.kind==='Cruiser'&&a.rangeKm>7&&
+    a.rangeKm<=obs.secondaryRangeKm&&a.enemyApproachKmPerSecond>0&&
+    a.ownApproachKmPerSecond>0&&Math.abs(a.ownRelativeBearingDeg)<75;
+}
+
+function forwardPass(chosen,pool,range){
+  if(!chosen.combo.target||chosen.combo.mode!=='track'||chosen.combo.angle<=90)return null;
+  // Both pressure terms are integrated on the same trajectory. Compare
+  // them together, only within the existing side-change score margin.
+  return pool.find(v=>v.turnReserve?.reason==='duel_with_exit'&&
+    v.combo.target===chosen.combo.target&&v.terminalTargetDistance<=range&&
+    v.firstDanger===null&&v.firstIntervention===null&&v.firstUseful!=null&&
+    (chosen.firstUseful==null||v.firstUseful<=chosen.firstUseful)&&
+    v.broadsideExposureSeconds<=chosen.broadsideExposureSeconds&&
+    v.effectiveOutput>=chosen.effectiveOutput&&v.targetSecondarySeconds>=chosen.targetSecondarySeconds&&
+    v.terminalThreatRisk+v.risk<=chosen.terminalThreatRisk+chosen.risk&&v.score+.3>=chosen.score)||null;
 }
 
 // Look ahead one centre-to-stop rudder travel, then check an actual way
@@ -2604,6 +2658,27 @@ class SustainedPlanner{
         allResults.push(staged);
       }
     }
+    const helmRate=this.model.motion.rudder_rate_per_second;
+    const duel=canPlanDuelExit(obs,strategy,active,assessments,helmRate,window,urgent);
+    if(duel){
+      // At most one half-speed approach on each side. Use the same motion
+      // hypotheses, terrain checks and terminal admission as a simple leg.
+      const entries=allResults.filter(v=>v.combo.target===strategy.focus&&v.combo.mode==='track'&&
+        v.combo.angle===this.salvoPostures.bow&&v.combo.gear===2&&!v.combo.reloadHull&&
+        v.firstUseful!=null&&v.firstDanger===null&&v.firstIntervention===null&&
+        !v.torpedoHits&&v.geometryCost<.12);
+      for(const entry of entries){
+        const c=entry.combo,after=Math.min(entry.firstUseful,1/helmRate);
+        if(after<=this.dt||after>=tacticalHorizon)continue;
+        const turn={after,follow:{...c,angle:this.salvoPostures.stern},reason:'duel_with_exit'};
+        const v=scoreCourse(c,turn);
+        delete v.trajectory;
+        if(v.firstUseful!=null&&v.firstUseful<=entry.firstUseful&&!v.collision&&!v.torpedoHits&&
+           !v.deadEnd&&!v.pinned&&!v.marginConflict&&!v.shoreStall&&!v.flightExposure&&
+           !v.earlyBeamSeconds&&!v.maxDualBeamRun&&v.minimumTorpedoDistance>=7&&
+           v.closeTorpedoExposureSeconds<=.5&&v.targetSecondarySeconds>0)allResults.push(v);
+      }
+    }
     if(turnReserve){
       const approach=legalCandidates.find(c=>c.target===turnReserve.threat&&c.mode==='track'&&
         c.angle===this.salvoPostures.bow&&c.side===turnReserve.side&&c.gear===4&&!c.reloadHull);
@@ -3054,13 +3129,16 @@ class SustainedPlanner{
         const exposureRelief=sameSide&&sameSide.broadsideExposureSeconds-chosen.broadsideExposureSeconds>=4;
         const switchMargin=otherThreat&&exposureRelief?.05:
           obs.engagementLine?(otherThreat?.15:.3):(productiveSide||obs.now<this.sideHoldUntil?Infinity:.65);
-        strategy.sideSwitchBasis={otherThreat,exposureRelief:!!exposureRelief,switchMargin,
+        const forward=!!maintain&&strategy.mode==='sustain_duel'&&
+          forwardExchange(obs,subject,maintain,chosen,switchMargin);
+        strategy.sideSwitchBasis={otherThreat,exposureRelief:!!exposureRelief,switchMargin,forwardExchange:forward,
           maintain:!!maintain,trained:obs.trainedTarget===subject?.id,recentShot:!!productiveSide,
           kept:sameSide?{side:sameSide.combo.side,gear:sameSide.combo.gear,useful:sameSide.firstUseful,
             output:sameSide.effectiveOutput,risk:sameSide.risk,score:sameSide.score}:null,
           alternate:{side:chosen.combo.side,gear:chosen.combo.gear,useful:chosen.firstUseful,
             output:chosen.effectiveOutput,risk:chosen.risk,score:chosen.score}};
-        if(sameSide&&!meaningfulRiskReduction(sameSide,chosen)&&(maintain||chosen.score-sameSide.score<switchMargin)){
+        if(forward)reason='keep_advancing_across_bow';
+        else if(sameSide&&!meaningfulRiskReduction(sameSide,chosen)&&(maintain||chosen.score-sameSide.score<switchMargin)){
           chosen=sameSide;reason='retain_sector_until_material_risk_or_yield_change';
         }
       }
@@ -3106,6 +3184,8 @@ class SustainedPlanner{
         thresholdsArePolicyAssumptions:true};
       if(!materialRisk&&!materialFire&&alternative.score-remaining.score<.35){chosen=current;reason='retain_validated_reload_program_for_marginal_gain';}
     }
+    const pass=duel&&!clockSelected?forwardPass(chosen,results,obs.secondaryRangeKm):null;
+    if(pass){chosen=pass;reason='preserve_forward_pass';}
     const speedDecision=selectStableSpeed(current,chosen,{enabled:this.speedStability&&!avoidExit&&!clockSelected,strategyMode:strategy.mode,urgent:!!urgent});
     chosen=speedDecision.chosen;
     if(speedDecision.audit.retained)reason='retain_telegraph_for_marginal_gain';
@@ -3248,4 +3328,4 @@ class SustainedPlanner{
       predictionUsesFutureScenarioSchedule:false,execute:false};
   }
 }
-module.exports={steeringAngle,recoverSecondaryStance,stanceRequest,recoverFiringStance,crossingWindow,crossingBearing,destroyerPriority,coverAngle,opensFiringLine,approachReserve,guardedForecast,salvoPostures,turnPassageChoice,beamWeight,trackConfidence,sternContact,coverCourses,compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};
+module.exports={canPlanDuelExit,forwardPass,forwardExchange,steeringAngle,recoverSecondaryStance,stanceRequest,recoverFiringStance,crossingWindow,crossingBearing,destroyerPriority,coverAngle,opensFiringLine,approachReserve,guardedForecast,salvoPostures,turnPassageChoice,beamWeight,trackConfidence,sternContact,coverCourses,compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};

@@ -297,7 +297,7 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
   const bank=director.model.mounts.filter((m,i)=>obs.bank?.[i]?.available!==false);
   const poses=[[start.x,start.n,start.h]];
   let own=start,gun=0,sec=0,risk=0,excess=0,overlap=0,near=0,beam=0,stack=0;
-  let lateGun=0,lateSide=0,lateN=0,lateSpan=0,openRun=0;
+  let lateGun=0,lateSide=0,lateN=0,lateSpan=0,openRun=0,lateRange=null;
   let minShip=Infinity,dead=false,count=0,first=null,firstGun=null,dist=intent.subject.d,unknown=false;
   const foe=intent.subject.enemy;
   const steer=combo.mode==='track'?obs.enemies.find(x=>x.id===combo.target&&visible(x)):null;
@@ -339,6 +339,7 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
         available=Math.max(available,bank.filter(m=>canBear(m,angle)).length/Math.max(1,bank.length));
     }
     if(t>=horizon*.65){
+      if(lateRange===null)lateRange=dist;
       lateGun+=available;lateSide+=side;lateN++;
       openRun=available||side?openRun+1:0;
       lateSpan=Math.max(lateSpan,openRun);
@@ -358,7 +359,8 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
   const score=.66*gun/count+1.25*sec/count+.29*clamp(gain,-3,3)+
     tail*(.52*late-.75*away)+.15*steering-cost;
   return {combo,gap,margin,dead,unknown,minShip,poses:intent.inspectGuns?poses:null,gun:gun/count,sec:sec/count,first,firstGun,gain,dist,away,
-    lateGun:lateGun/lateN,lateSide:lateSide/lateN,lateSpan,
+    lateGun:lateGun/lateN,lateSide:lateSide/lateN,lateSpan,closing:lateRange>dist,
+    finalRangeGain:lateRange-dist,
     stack:stack/count,overlap:overlap/count,risk:risk/count,peak:excess,beam,near,score,cost,
     end:{x:own.x,n:own.n,h:own.h,speed:own.speed}};
 }
@@ -392,21 +394,31 @@ function permitted(candidate,ref,mode){
   return (candidate.gain>ref.gain+.22||candidate.away+.35<ref.away||candidate.sec>ref.sec+.12)&&
     candidate.sec>=ref.sec-.10;
 }
-function physical(path,baseline,mode,returning=false){
+function physicalHold(path,baseline,mode,returning=false){
   const brief=returning&&mode==='return_to_battery_range'&&path?.closestArmedPass>12&&
     path.armedOverlap===0&&path.maxDualRun===0&&path.terminalSpeed>0;
-  if(!path||path.collision||path.torpedoRisk||path.newTerrainCollision||path.shipCollision||
-    path.freedom==='pinned'||path.freedom==='dead_end'||path.marginConflict||
-    path.maxDualRun>baseline.maxDualRun||path.maxDualRun>=2||
-    (!brief&&path.bbExposure>baseline.bbExposure+.04)||path.peakCloseAngle>Math.max(43,baseline.peakCloseAngle+1)||
-    path.flightExposure>baseline.flightExposure+.001)return false;
+  if(!path||!baseline)return 'missing_path';
+  if(path.newTerrainCollision)return 'terrain';
+  if(path.shipCollision)return 'ship';
+  if(path.torpedoRisk)return 'torpedo';
+  if(path.collision)return 'collision';
+  if(path.freedom==='pinned'||path.freedom==='dead_end')return path.freedom;
+  if(path.marginConflict)return 'clearance';
+  if(path.maxDualRun>baseline.maxDualRun||path.maxDualRun>=2)return 'crossfire';
+  if(!brief&&path.bbExposure>baseline.bbExposure+.04)return 'broadside';
+  if(path.peakCloseAngle>Math.max(43,baseline.peakCloseAngle+1))return 'close_angle';
+  if(path.flightExposure>baseline.flightExposure+.001)return 'incoming';
   // Greece 458: maintaining a stationary bearing won on excess over
   // 30 degrees from distant batteries, even though the forward route
   // never exposed a broadside and kept the close BB below 22 degrees.
   if(mode==='regain_sea_room'&&path.peakCloseAngle<=40&&path.bbExposure<=baseline.bbExposure+.04&&
      !path.maxDualRun&&path.rangedExposure<=baseline.rangedExposure+.02&&
-     path.terminalSpeed>Math.max(0,baseline.terminalSpeed))return true;
-  return brief||path.exposedSeconds<=baseline.exposedSeconds+(mode==='return_to_battery_range'?4:1);
+     path.terminalSpeed>Math.max(0,baseline.terminalSpeed))return null;
+  const budget=mode==='return_to_battery_range'?4:1;
+  return (brief||path.exposedSeconds<=baseline.exposedSeconds+budget)?null:'exposure_time';
+}
+function physical(path,baseline,mode,returning=false){
+  return physicalHold(path,baseline,mode,returning)===null;
 }
 function summary(row){
   return {heading:row.combo.heading,gear:row.combo.gear,score:row.score,endRange:row.dist,rangeGained:row.gain,
@@ -766,6 +778,27 @@ function roundHeadland(obs,decision,director,router,waypoint){
   return null;
 }
 
+// A fresh turn through the stern needs a path back. Allow a temporary
+// loss of range if the final part of the trajectory is closing fast enough
+// to recover it over one more interval of the same length.
+function futileReversal(v,ref,range,advance){
+  return advance>90&&!v.continuation&&v.dist>range&&v.sec<=ref.sec&&
+    v.gain+Math.max(0,v.finalRangeGain)<=0;
+}
+
+// The three top final headings can all demand the same full helm
+// throughout the execution window. If none is safe, spend one more
+// review on the other quarter. Do not start a second withdrawal.
+function returnOptions(ranked,turn,range){
+  const checks=ranked.slice(0,3);
+  if(!turn||!checks.length)return checks;
+  const opposite=ranked.find(v=>v.direction&&!checks.some(c=>c.direction===v.direction)&&
+     (v.gain>0 || v.dist<=range&&v.lateSide>.15 || v.closing&&v.away<.16&&
+      v.gain+v.finalRangeGain>=0));
+  if(opposite)checks.push(opposite);
+  return checks;
+}
+
 function reviewCourse(obs,decision,director,router,waypoint){
   const last=director.attackLeg;
   director.attackLeg=null;
@@ -848,6 +881,7 @@ function reviewCourse(obs,decision,director,router,waypoint){
   const course=bearing(own,path.points[0]),line=bearing(own,path.aim);
   if(turn)forecast.turn=turn;
   const forward=director.planner.salvoPostures?.bow||35;
+  const returning=reason==='return_to_battery_range'&&obs.combatProfile?.solver==='secondary_surface';
   const wishes=[],options=[];
   const waterToward=exitPoint&&path.points[0];
   const progress=v=>waterToward?distance(own,waterToward)-distance(v.end,waterToward):0;
@@ -896,6 +930,10 @@ function reviewCourse(obs,decision,director,router,waypoint){
     if(!permitted(v,ref,reason))continue;
     v.continuation=w.continueLeg;
     const advance=Math.abs(signed(w.h-own.h));
+    if(returning&&futileReversal(v,ref,sustained,advance)){
+      forecast.skippedReversals=(forecast.skippedReversals||0)+1;
+      continue;
+    }
     const steering=prior?Math.abs(signed(w.h-prior.heading)):advance;
     const direction=Math.sign(signed(w.h-own.h));
     const reversal=!!turn?.established&&direction!==turn.direction&&advance>20;
@@ -913,11 +951,20 @@ function reviewCourse(obs,decision,director,router,waypoint){
   if(!options.length){forecast.reason='no_better_route';return null}
   options.sort((a,b)=>b.rank-a.rank);
   const base=director.navigationRollout(obs,combo,waypoint,null,true);
-  for(const best of options.slice(0,3)){
+  const candidates=returnOptions(options,returning&&turn,sustained);
+  forecast.checked=[];
+  for(const best of candidates){
     const n=director.navigationRollout(obs,best.combo,waypoint,null,true);
     const crossing=best.beam===0&&best.near<=45&&best.stack===0&&best.overlap<.15&&best.away<.16&&
       best.gain>ref.gain+.6&&best.end.speed>=.58*top&&n.terminalSpeed>=.50*top;
-    if(!physical(n,base,reason,crossing))continue;
+    const hold=physicalHold(n,base,reason,crossing),allowed=hold===null;
+    forecast.checked.push({heading:best.combo.heading,gear:best.combo.gear,direction:best.direction,
+      rangeGained:best.gain,finalRangeGain:best.finalRangeGain,allowed,hold,
+      armedOverlap:n.armedOverlap,closestArmedPass:n.closestArmedPass,
+      angleExposure:n.exposedSeconds,referenceExposure:base.exposedSeconds,
+      beam:n.bbExposure,dual:n.maxDualRun,near:n.peakCloseAngle,
+      collision:!!n.collision,torpedo:!!n.torpedoRisk,flight:n.flightExposure});
+    if(!allowed)continue;
     const goal={x:best.end.x,n:best.end.n};
     const record={battle:obs.battleId,now:obs.now,id,heading:best.combo.heading,gear:best.combo.gear,
       sector:{x:subject.enemy.x,n:subject.enemy.n},point:goal,direction:best.direction,
@@ -931,4 +978,4 @@ function reviewCourse(obs,decision,director,router,waypoint){
   }
   forecast.reason='short_term_safety';return null;
 }
-module.exports={chaseCorridor,pursuitTracks,productiveIntercept,outerPass,returnHorizon,roundHeadland,approachInnerLane,returnTurn,checkedRoute,pocketExit,reviewCourse,needCourse,flankExposure,permitted,physical};
+module.exports={physicalHold,futileReversal,returnOptions,chaseCorridor,pursuitTracks,productiveIntercept,outerPass,returnHorizon,roundHeadland,approachInnerLane,returnTurn,checkedRoute,pocketExit,reviewCourse,needCourse,flankExposure,permitted,physical};
