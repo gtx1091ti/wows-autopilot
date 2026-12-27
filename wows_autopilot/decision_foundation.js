@@ -150,7 +150,7 @@ class DecisionFoundation{
       secondary:(this.model.nominalScale?.secondary??1)*(instruction.modifiers.GSAlphaFactor??1)/instruction.modifiers.GSShotDelay}
       :this.model.nominalScale;
     const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,carrierSearch:packet.carrierSearch,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
-      combatProfile:this.model.combatProfile,salvoObservation:packet.salvoObservation,
+      battleId:packet.battleId,combatProfile:this.model.combatProfile,salvoObservation:packet.salvoObservation,
       torpedoViewTarget:packet.torpedoViewTarget??null,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
@@ -177,19 +177,25 @@ class DecisionFoundation{
       sustain_kiting_engagement:'sustain_advantageous_kiting_fire',reorganize_engagement:'reestablish_viable_engagement_relationship',
       preserve_engagement_while_reorganizing:'preserve_joint_engagement_while_addressing_external_threat'};
     decision.strategy.goal=goals[decision.strategy.mode]||decision.strategy.mode;
-    decision.strategy.target=decision.combo.target;
+    // The next movement commitment must keep its own steering reference.
+    const line=decision.strategy.engagementLine;
+    const firing=line?.fireOnCourse;
+    if(firing&&(firing.steeringReference!==decision.combo.target||firing.side!==decision.combo.side||
+       firing.target!==line.principalTargetId||firing.target!==line.targetPriority?.selected||
+       !line.allowedTargetIds?.includes(firing.target)))throw Error('invalid firing reference on admitted course');
+    const shotTarget=firing?.target??decision.combo.target;
+    decision.strategy.target=shotTarget;
     decision.strategy.destination=packet.navigationObjective||null;
     decision.strategy.goalOwner='strategy';decision.strategy.tacticalFeasibilityConsidered=true;
     this.normalSecondaryRange=knownRange&&!active?secondaryRange:priorRange;
     this.context=packet.battleId;this.ownParameterId=packet.ownParameterId;this.sequence=packet.sequence;this.lastClock=clock;this.memory=memory;this.planner=planner;this.mapSignature=mapSignature;
-    const selected=enemies.find(e=>e.id===decision.combo.target&&e.visible&&e.active);
+    const selected=enemies.find(e=>e.id===shotTarget&&e.visible&&e.active);
     const observedSectorFits=selected?inCommittedSector(signed(bearing(own,selected)-own.h),decision.combo.side):null;
     const trainedOnPrincipal=!!selected&&selected.id===decision.strategy.engagementLine?.principalTargetId&&
       trainedTarget===selected.id;
     const emergencySectorException=decision.strategy.mainResponseFeasible===true&&decision.strategy.forcedTarget===selected?.id;
     const selectedDistance=selected?Math.hypot(selected.x-own.x,selected.n-own.n):null;
     const outsideMainRange=selectedDistance!==null&&selectedDistance>mainRange;
-    const line=decision.strategy.engagementLine;
     const strategicPrincipal=!!selected&&line?.principalTargetId===selected.id&&line.allowedTargetIds.includes(selected.id);
     // An approved target must remain available to the camera while the hull
     // turns. Actual mounted-gun alignment is checked by the fire executor.

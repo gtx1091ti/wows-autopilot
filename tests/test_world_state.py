@@ -4,7 +4,61 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from wows_autopilot.world_state import WorldBuilder
+from collections import deque
+from wows_autopilot.world_state import WorldBuilder,allied_course
+
+
+class AlliedNavigationTests(unittest.TestCase):
+    def test_repeated_minimap_fix_does_not_alternate_parked_and_sprinting(self):
+        points=deque(maxlen=32)
+        data=[]
+        for i in range(24):
+            t=i/2
+            # HUD positions step by 60 m about every 0.75 s
+            east=1+(i*2//3)*.06
+            course=allied_course(points,t,east,3,90.)
+            if i>=8:data.append(course)
+        self.assertTrue(all(abs(vx-.08)<.009 and abs(vn)<1e-9 for vx,vn in data))
+        self.assertLessEqual(points[-1][0]-points[0][0],4)
+
+    def test_no_forward_bias_for_reverse_or_slip_and_no_estimate_across_gap(self):
+        samples=deque()
+        for i in range(10):speed=allied_course(samples,i*.5,1,4-i*.025,0.)
+        self.assertAlmostEqual(speed[1],-.05)
+        self.assertIsNone(allied_course(samples,7.,1.,3.5,0.))
+        self.assertEqual(len(samples),1)
+        for i in range(10):speed=allied_course(samples,7.+i*.5,1-i*.025,3.5,0.)
+        self.assertAlmostEqual(speed[0],-.05)
+        self.assertAlmostEqual(speed[1],0.)
+        self.assertIsNone(allied_course(samples,12.,float('nan'),4.,90.))
+        self.assertFalse(samples)
+
+    def test_same_observer_resets_when_the_ally_is_changed_or_missing(self):
+        root=Path(__file__).resolve().parents[1]
+        frame=json.loads((root/'evidence/telemetry/north-stopped-endpoint.json').read_bytes())
+        now=datetime.fromisoformat(frame['utc']).replace(tzinfo=timezone.utc)
+        builder=WorldBuilder(map_dimensions=WorldStateTests().declaration(frame))
+        ship=copy.deepcopy(frame['own_ship'])
+        uid=ship['uiId']
+        ally=copy.deepcopy(ship);ally['uiId']=90023;ally['alive']=True
+        frame['visible_ships']=[ship,ally]
+        entities=frame['components']['visible_entities']
+        entities['90023']=copy.deepcopy(entities[str(uid)])
+        entities['90023']['vehicle']={'id':12345}
+        for i in range(9):
+            frame['game_clock']=5+i*.5;frame['sequence']=i+1
+            entities['90023']['mapPosition']['position']={'x':.4+i*.001,'y':.4}
+            state=builder.build(frame,now)
+        a=next(x for x in state.ships if x.entity_id==90023)
+        self.assertAlmostEqual(a.allied_course_km_s[0],.072)
+        self.assertIsNone(next(x for x in state.ships if x.own).allied_course_km_s)
+        self.assertAlmostEqual(a.map_velocity_xy[0],.002)
+        entities['90023']['vehicle']['id']=12346
+        frame['game_clock']+=.5;frame['sequence']+=1
+        fresh=builder.build(frame,now)
+        self.assertIsNone(next(s for s in fresh.ships if s.entity_id==90023).allied_course_km_s)
+        frame['visible_ships']=[ship];frame['sequence']+=1;frame['game_clock']+=.5
+        builder.build(frame,now);self.assertFalse(builder.ally_samples)
 
 
 class WorldStateTests(unittest.TestCase):

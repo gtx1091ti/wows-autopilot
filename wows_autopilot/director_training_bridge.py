@@ -26,9 +26,14 @@ def fresh_salvo_evidence(previous,current):
     """Invalidate cached orders on an actual firing or loss of evidence."""
     if current.get('shells') or (previous or {}).get('shells'):
         return True
+    def aim(r):
+        return [(a['id'],a['parameterId'],a['bearing'],a['distance']) for a in (r or {}).get('aimHints',())]
+    if aim(previous)!=aim(current) or current.get('turretHints') or (previous or {}).get('turretHints'):
+        return True
     def guns(r):
-        return {(s['id'],s['parameterId'],g['index']):g['age']
-                for s in (r or {}).get('sources',()) for g in s['fired']}
+        return {(scope,s['id'],s['parameterId'],g['index']):g['age']
+                for scope in ('sources','unseenBatteries')
+                for s in (r or {}).get(scope,()) for g in s['fired']}
     earlier=guns(previous)
     newer=guns(current)
     return earlier.keys()!=newer.keys() or any(age+.1<earlier[key] for key,age in newer.items())
@@ -144,7 +149,22 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         """Attach the optional plain stream only on a formal battle host."""
         from .salvo_observation import SalvoObserver
         self.salvo_observer=SalvoObserver(path,self.catalog)
+        if getattr(self,'fire_watch',None) is not None:
+            self.fire_watch.close()
+        self.fire_watch=self.fire_watch_error=None
+        try:
+            from .fire_watch import FireWatch
+            self.fire_watch=FireWatch(self.root,self.catalog)
+        except (ImportError,RuntimeError,OSError) as exc:
+            self.fire_watch_error=type(exc).__name__
         self.cached=None
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            if getattr(self,'fire_watch',None) is not None:
+                self.fire_watch.close()
 
     def __init__(self, root, public_map, interval=1.5, *, use_live_weapon_ranges=False,motion_bundle=None,offline_terrain_report=None):
         public_map = checked_public_map(public_map)
@@ -291,6 +311,15 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         self.worker.unresolved_positions = unresolved_positions
         if getattr(self,'salvo_observer',None) is not None:
             evidence=self.salvo_observer.observe(world,frame)
+            watch=getattr(self,'fire_watch',None)
+            if watch is not None:
+                try:
+                    watch.submit(world,evidence,self.salvo_observer.delivery)
+                    self.fire_watch_error=None
+                except Exception as exc:
+                    # An optional downstream recorder has no ownership of
+                    # either cached decisions or the execution lease.
+                    self.fire_watch_error=type(exc).__name__
             if fresh_salvo_evidence(getattr(self.worker,'salvo_observation',None),evidence):
                 self.cached=None
             self.worker.salvo_observation=evidence

@@ -1,0 +1,139 @@
+{
+  "case": "Counterfactual replay 6, 427s fork, frame 951, 250 ms. Active boost outlasts the navigation window.",
+  "map": "IDS_SPACES/22_TIERRA_DEL_FUEGO",
+  "sourceProfile": "35ff644493e02749c0299a30257c037f322a44e3b3ec5ee40986c42e3282d6df",
+  "bundle": {
+    "schema": 1,
+    "parameters": {
+      "equilibrium_knots": [
+        -18.058031159420292,
+        0,
+        11.51575,
+        23.0315,
+        34.547250000000005,
+        46.063
+      ],
+      "acceleration_tau": 3,
+      "braking_tau": 9,
+      "km_per_second_per_knot": 0.0026854,
+      "rudder_rate_per_second": 0.2308917197452229,
+      "yaw_tau": 0.17465064401908711,
+      "turning_radius_km": 0.87,
+      "steering_calibrated": false,
+      "acceleration_limit_knots_s": null,
+      "braking_constant_knots_s": null,
+      "braking_linear_per_second": 0,
+      "full_rudder_speed_loss": 0.204,
+      "rudder_exponent": 1,
+      "course_lag_seconds": 0,
+      "propulsion": {
+        "max_forward": 46.063,
+        "max_reverse": 18.058031159420292,
+        "power_forward": 3.250843684796846,
+        "power_reverse": 1.0836145615989488,
+        "spool_forward": 7.662835249042146,
+        "spool_reverse": 3.831417624521073,
+        "boost_forward": 2.5,
+        "boost_reverse": 4,
+        "boost_limit_forward": 10,
+        "boost_limit_reverse": 12
+      },
+      "max_rudder_angle_deg": 30
+    },
+    "kinematics": {
+      "turning_radius_km": 0.87,
+      "yaw_tau_s": 0.17465064401908711,
+      "normalization_speed_knots": 46.063,
+      "km_per_second_per_knot": 0.0026854,
+      "rudder_exponent_at_full_speed": 1,
+      "turn_drag_loss": 0.204,
+      "full_ahead_turn_drag_loss": 0.23927391304347823,
+      "turn_drag_exponent": 0.29,
+      "turn_drag_tau_s": 0.4,
+      "cruise_turn_compensation": 1,
+      "braking_turn_drag_fraction": 0.68,
+      "require_balanced_cruise_snap": true,
+      "preserve_power_reversal": true,
+      "downshift_from_speed": true,
+      "regularized_turn_drag": 0.1,
+      "brake_release_fraction": 0.1,
+      "course_slip_tau_s": 0.98,
+      "fleet_response": {
+        "reference_speed": 34.5,
+        "transient": 0,
+        "feedback": 0,
+        "partial_gain": 0.08255028913740091,
+        "low_power": 0.33890580300054035,
+        "peak": 1.1333605570292427,
+        "drop": 0.2431858410990537,
+        "drift_deg": 15.42542676669167,
+        "drift_slope": 13.30705133066348,
+        "drift_center": 0.7720865610765307
+      }
+    }
+  },
+  "ctx": {
+    "age": 0.25327,
+    "width": 48,
+    "height": 48,
+    "initial": {
+      "x": 32.15383809240367,
+      "north": 29.357345166131854,
+      "heading_deg": 236.45786882917332,
+      "speed_knots": 30.014109380007177,
+      "rudder_fraction": 1,
+      "yaw_rate_deg_s": 4.943521120124797,
+      "engine_power": -0.07418517155998972,
+      "engine_previous_gear": 2,
+      "engine_downshift": true,
+      "course_slip_deg": 14.305308307272579,
+      "turn_drag_fraction": 0.9999992395269092,
+      "engine_cruising": false,
+      "speed_source": "five_point",
+      "n_points": 5,
+      "obstructed": false,
+      "contact_velocity": [
+        30.014109380007177,
+        0
+      ],
+      "boost_remaining_s": 88.797280155512,
+      "engine_rebuilding": false
+    },
+    "current": {
+      "telegraph": 2,
+      "rudder": 2
+    },
+    "tracks": [
+      {
+        "x": 37.249428251659054,
+        "n": 14.538495723605774,
+        "vx": 0.0829726750204048,
+        "vn": -0.044145545645008936,
+        "uncertainty": 0.05,
+        "id": [
+          1,
+          1
+        ]
+      },
+      {
+        "x": 37.00251877344138,
+        "n": 14.147272954537799,
+        "vx": 0.07568148600293431,
+        "vn": -0.05574233136625952,
+        "uncertainty": 0.05,
+        "id": [
+          2,
+          1
+        ]
+      }
+    ],
+    "ownHull": {
+      "axis": 0.22398,
+      "beam": 0.03052
+    }
+  },
+  "order": {
+    "telegraph": 3,
+    "rudder": 2
+  }
+}

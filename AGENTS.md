@@ -1,5 +1,11 @@
 # 战斗求解器的长期维护规则
 
+## 发布完成与回收
+
+- 正式版本通过 `build_portable.py` 在 `output/release-<版本号>/WoWS-Autopilot-Win64` 构建。保留同层的完整 ZIP、安装器、更新器、各版增量、签名清单、版本信息和验收记录。所有历史增量基线必须继续可用。
+- 双通道发布时先核对 GitHub 正式版及附件，完成 OneDrive 签名清单发布后，使用 `installer/Confirm-Release.ps1` 完成旧客户端实下载验收。传入 `-Package`、`-PreviousUpdater`、从前版发布记录取得的 `-PreviousUpdaterSha256` 和 `-BaseVersion`。此步骤取代一次性 client-readback 脚本，成功后自动调用回收程序。单通道使用 `installer/Publish.ps1`，在线回读通过后自动回收。
+- 回收仅限本次构建中有可验证来源的解包、增量还原、回读和验收副本。检查 `cleanup-*.jsonl`。验收失败、版本不符、存在独有文件或目录链接时保留现场。不要按通配符清空 output。
+
 ## 每次修改或优化前，先定位根因和影响范围
 
 用户要求所有求解器改动遵循以下流程，包含调参、性能优化和实战问题修复。

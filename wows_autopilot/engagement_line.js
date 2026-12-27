@@ -10,6 +10,88 @@ const valid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.n);
 function unit(x,n){const length=Math.hypot(x,n);return length>1e-6?{x:x/length,n:n/length}:null;}
 function nearest(point,items){return items.reduce((a,b)=>km(point,a)<=km(point,b)?a:b);}
 
+// An estimate can move the next firing station, never a weapon lock or
+// the observed roster. Even the outgoing ship keeps its full threat model.
+function planNextEngagement(obs,available,subject,yields,tracks,previous,removed){
+  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.secondaryRangeKnown||
+     !(obs.secondaryRangeKm>0)||!obs.lineOfFire?.secondaryClear||!Number.isFinite(obs.now)||
+     obs.terminalDestination||obs.terminalThreat||obs.own.obstructed||obs.grounded)return null;
+  const now=obs.now,r=obs.secondaryRangeKm;
+  const current=available.filter(e=>e.active&&e.visible!==false&&e.hpAbsolute>0&&
+    km(obs.own,e)<=obs.mainRangeKm&&!obs.lineReview?.get(e.id)?.blocked);
+  const old=previous&&previous.battle===obs.battleId&&previous.at<=now&&now-previous.at<=2&&
+    now<=previous.until?previous:null;
+  const cards=new Map(yields.map(q=>[q.id,q]));
+  const reload=Math.max(1,...(obs.bank||[]).map(b=>b.reloadSeconds||27));
+  const horizon=Math.min(24,Math.max(10,reload*.8));
+  const project=(e,s)=>{
+    const m=e.motionEstimate;
+    if(m?.speedIsMeasured&&Number.isFinite(m.eastKmPerSecond)&&Number.isFinite(m.northKmPerSecond))
+      return {x:e.x+s*m.eastKmPerSecond,n:e.n+s*m.northKmPerSecond};
+    const step=K*(e.speed||0)*s,h=((e.h||0)-(e.courseSlip||0))*Math.PI/180;
+    return {x:e.x+step*Math.sin(h),n:e.n+step*Math.cos(h)};
+  };
+  const along=project(obs.own,horizon);
+  const driver=current.find(e=>e.id===subject?.id);
+  const finish=e=>{
+    const card=cards.get(e.id),history=tracks.get(e.id);
+    if(!card||card.terrainBlocked||!history?.length||km(obs.own,e)>r*1.15)return null;
+    const last=history.at(-1);
+    if(last.at!==now||history.some((p,i)=>i>0&&p.at-history[i-1].at>2))return null;
+    let lastLoss=-Infinity;
+    for(let i=1;i<history.length;i++){
+      if(history[i].hp<history[i-1].hp)lastLoss=history[i].at;
+      if(history[i].hp>history[i-1].hp+1)lastLoss=-Infinity;
+    }
+    if(now-lastLoss>Math.min(6,horizon*.4))return null;
+    const when=card.observedHealthFinishSeconds;
+    if(!(when>0&&when<=horizon))return null;
+    const sustained=card.sustainedLossSeconds;
+    const supporting=Number.isFinite(sustained)&&sustained<=horizon*1.5;
+    const own=card.removal||e.hpAbsolute<=card.ownWindowDamage;
+    const burst=when<=horizon*.4&&e.hpAbsolute<=1.5*card.ownWindowDamage;
+    if(!supporting&&!own&&!burst)return null;
+    return {seconds:Math.max(1,Math.min(horizon,supporting?sustained:when)),supporting,own:!!own};
+  };
+  const eta=driver&&finish(driver);
+  if(!eta&&old&&(removed.has(old.from)||old.phase==='handoff')&&
+     !obs.enemies.some(e=>e.id===old.from&&e.active&&e.visible!==false)){
+    // A confirmed handoff is bounded from the first confirmation, not
+    // renewed by every tick. A closer productive contact supersedes it.
+    const next=current.find(e=>e.id===old.to);
+    if(next&&!obs.lineReview?.get(next.id)?.courseUncertain&&
+       !current.some(e=>e.id!==next.id&&km(obs.own,e)<r*.8&&obs.lineOfFire.secondaryClear(obs.own,e))){
+      const until=old.phase==='handoff'?old.until:now+horizon;
+      const end=project(next,horizon),afterKm=km(along,end);
+      return {...old,phase:'handoff',at:now,until,seconds:0,horizon,afterKm,
+        direct:obs.lineOfFire.secondaryClear(obs.own,next),
+        open:afterKm<=r&&obs.lineOfFire.secondaryClear(along,end),toKm:km(obs.own,next)};
+    }
+  }
+  if(!eta||current.length<2)return null;
+  const others=[];
+  for(const e of current){
+    if(e===driver||removed.has(e.id)||cards.get(e.id)?.terrainBlocked||obs.lineReview?.get(e.id)?.courseUncertain)continue;
+    const small=finish(e);
+    if(small&&small.seconds<=eta.seconds+2)continue;
+    const d=km(obs.own,e),dest=project(e,horizon),end=km(along,dest);
+    const direct=obs.lineOfFire.secondaryClear(obs.own,e);
+    const open=end<=r&&obs.lineOfFire.secondaryClear(along,dest);
+    const targetBearing=Math.atan2(e.x-obs.own.x,e.n-obs.own.n)*180/Math.PI;
+    const same=obs.commitment?.side*Math.sin((targetBearing-obs.own.h)*Math.PI/180)>0;
+    // Prefer a sustainable second contact over an isolated, marginal
+    // opening. The chosen steering leg will still need a water route.
+    const score=Math.min(d,end)*.4+end*.6+(open?0:direct?r*.12:r*.32)-
+      (same?r*.08:0)-(old?.to===e.id&&old.from===driver.id?r*.14:0);
+    others.push({e,d,end,score,open,direct});
+  }
+  const next=others.sort((a,b)=>a.score-b.score||String(a.e.id).localeCompare(String(b.e.id)))[0];
+  if(!next)return null;
+  return {battle:obs.battleId,at:now,until:now+horizon,phase:'prepare',from:driver.id,to:next.e.id,
+    seconds:eta.seconds,toKm:next.d,afterKm:next.end,horizon,open:next.open,direct:next.direct,
+    observedLoss:true,ownWindow:eta.own,killGuaranteed:false,weaponReleaseAuthorized:false};
+}
+
 const DISTANT_PROBES=[-.2,-.1,-.05,-.025,.025,.05,.1,.2].map(cross=>[0,cross]);
 for(const along of [-.2,-.1,.1,.2]){
   DISTANT_PROBES.push([along,0]);
@@ -125,19 +207,51 @@ class EngagementLine{
     if(!this.approaches.has(this.current))this.approaches.set(this.current,resolve(own,anchor,this.current));
     return this.approaches.get(this.current);
   }
-  reviewProgress(obs,subject,destination,transfer,account,alternative){
+  // While turning out of a bay the remaining water distance can grow.
+  // Credit a shorter checked continuation only after a real displacement
+  // on the same search. Replacing a plan never advances a stopped ship.
+  observeSearchTurn(own,goal,review,now){
+    const p=this.progress;
+    if(p?.searchId==null||review?.reason!=='search_turn_exit'||!Number.isFinite(review.remainingKm))return;
+    const q=p.exit;
+    if(!q||km(goal,q.goal)>.01||review.lookaheadSeconds!==q.span){
+      p.exit={goal:{x:goal.x,n:goal.n},origin:{x:own.x,n:own.n},span:review.lookaheadSeconds,best:review.remainingKm};
+      return;
+    }
+    if(q.best-review.remainingKm>=.3&&km(q.origin,own)>=.3){
+      q.best=review.remainingKm;q.origin={x:own.x,n:own.n};
+      p.since=now;p.changes=0;p.evidence='confirmed_search_turn_progress';
+    }
+  }
+  reviewProgress(obs,subject,destination,transfer,account,alternative,searching=false){
     const phase=subject?'battle':'transit';
-    const waypoint=phase==='transit'&&obs.previousWaypoint&&!transfer?obs.previousWaypoint:destination;
+    const searchId=searching&&this.waterKm?(destination.id??null):null;
+    const waypoint=phase==='transit'&&searchId==null&&obs.previousWaypoint&&!transfer?obs.previousWaypoint:destination;
     const window=Math.max(15,...(obs.bank||[]).map(b=>b.reloadSeconds||0))+(subject?km(obs.own,subject)*.75:0);
     // Live battle 7: creeping into an island closed the straight-line distance and reset the stall clock
     // forever. Progress toward the committed point is measured along water (terrain-field geodesic) when known.
-    const water=(a,b)=>{const v=this.waterKm?.(a,b);return Number.isFinite(v)?v:km(a,b);};
+    const water=(a,b)=>{
+      const v=this.waterKm?.(a,b);
+      // An unavailable water cost during a search is not evidence of
+      // closing range. Comparing it with a straight line would fake progress.
+      return Number.isFinite(v)?v:(searchId==null?km(a,b):NaN);
+    };
     if(!this.progress||transfer){
       this.recovery=null;this.progress={enteredAt:obs.now,since:obs.now,point:{x:waypoint.x,n:waypoint.n},best:water(obs.own,waypoint),
         commitment:null,changes:0,evidence:'entered_line',localSubjects:new Set(),lastReview:-Infinity,lastShot:-Infinity,lastSecondary:-Infinity,
         targetHealth:new Map()};
     }
     const p=this.progress,combo=obs.commitment;
+    // Tierra del Fuego: the old firing station was on the other side of the
+    // bow. Once contact is lost, measure the approach to a fixed search fix.
+    // A new objective is not, by itself, progress or a fresh time allowance.
+    if((p.searchId??null)!==searchId){
+      this.recovery=null;
+      p.searchId=searchId;p.exit=null;
+      p.point={x:waypoint.x,n:waypoint.n};
+      p.best=water(obs.own,p.point);
+    }
+    if(!Number.isFinite(p.best))p.best=water(obs.own,p.point);
     const removedLocal=[...p.localSubjects].filter(id=>this.sunk.has(id));
     for(const id of removedLocal)p.localSubjects.delete(id);
     for(const e of obs.enemies)if(e.active&&e.visible!==false&&this.belongs(e))p.localSubjects.add(e.id);
@@ -182,7 +296,7 @@ class EngagementLine{
     const idle=obs.now-p.since,stalled=idle>=window;
     if(stalled&&alternative&&obs.now-p.lastReview>=window){
       p.lastReview=obs.now;
-      const point=alternative(obs.own,destination,this.current,this.recovery?.point);
+      const point=alternative(obs.own,destination,this.current,this.recovery?.point,searchId!=null);
       if(point){this.recovery={point,at:obs.now,reason:p.changes>=2?'repeated_choices_without_progress':'no_observed_progress',
         priorChanges:p.changes,priorIdleSeconds:idle};p.point=point;p.best=water(obs.own,point);}
       else if(!this.recovery)p.evidence='no_reachable_alternative_in_current_line';
@@ -440,7 +554,10 @@ class EngagementLine{
     // Rank potential threats first, then compare current access and near-term progress.
     const defenders=defense?reachable.filter(e=>defense.contacts.includes(e.id)):[];
     const ranked=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked,...rankingBattery(obs)});
-    const available=obs.lineReview&&!defenders.length?windowChoice(ranked,obs.lineReview,previous?.id):ranked;
+    const localBattery=obs.combatProfile?.solver==='secondary_surface'&&obs.secondaryRangeKnown?
+      {rangeKm:obs.secondaryRangeKm,yields,fullAtReload:obs.fullAtReload}:null;
+    const available=obs.lineReview&&!defenders.length?
+      windowChoice(ranked,obs.lineReview,previous?.id,localBattery):ranked;
     const ranking=defenders.length?available:contestFinish(available,previous?.id,yields,obs.secondaryRangeKm);
     // Live battle 9 (381 s): the subject dropped out of view for one frame and the lock jumped to another ship
     // without any hysteresis. A subject unseen for under SUBJECT_LOSS_GRACE_SECONDS (and not removed) is kept.
@@ -499,6 +616,8 @@ class EngagementLine{
     const courseContacts=reachable.filter(affectsCourse);
     const courseSubject=subject&&affectsCourse(subject)?subject:
       courseContacts.length?nearest(obs.own,courseContacts):null;
+    this.nextEngagement=planNextEngagement(obs,reachable,subject,yields,this.healthTracks,
+      this.nextEngagement,new Set(obs.confirmedRemovedIds||[]));
     const seekCoverExit=obscured.filter(affectsCourse);
     const blockedApproach=!courseSubject&&seekCoverExit.length?nearest(obs.own,seekCoverExit):null;
     const returning=defense?.returning;
@@ -513,12 +632,14 @@ class EngagementLine{
       this.progress=null;this.recovery=null;this.flightSearch=nextSearch;
     }
     const destination=returning?defense.home:courseSubject||blockedApproach||hint||search||advanceTarget||approach;
-    const objective=this.reviewProgress(hint||this.searchContact?{...obs,previousWaypoint:null}:obs,courseSubject,destination,transfer,account,alternative);
+    const objective=this.reviewProgress(hint||this.searchContact?{...obs,previousWaypoint:null}:obs,courseSubject,destination,transfer,account,alternative,
+      !!search&&destination===search);
     const goal=returning?'return_to_home_base':objective.recovery?(courseSubject?'establish_firing_position':'change_approach_waypoint'):courseSubject?'engage_current_line':hint?'search_carrier_flights':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
     return {phase:objective.phase,task:goal,account,progress:objective.progress,goal,label:anchor.label,source:this.source,anchor:{...anchor},approach:{x:approach.x,n:approach.n},transfer,
       searchContact:this.searchContact,carrierSearch:hint,courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
       localIds:local.map(e=>e.id),neighborContacts:neighbors.map(e=>e.id),engagementSubject:subject?.id??null,targetPriority:this.priorityReview,
       yieldWindowSeconds:window,estimatedTargetYields:yields,
+      ...(this.nextEngagement?{nextEngagement:{...this.nextEngagement}}:{}),
       finishingTarget:finishing?{id:this.finishing.id,reason:arcGap&&!supported?'temporary_arc_gap':'remaining_health_within_output_window',
         ownWindowCapacity:this.finishing.capacity,
         killGuaranteed:false,ownDamageAttribution:false,
@@ -530,4 +651,4 @@ class EngagementLine{
       destination:{point:!returning&&objective.recovery?.point||{x:destination.x,n:destination.n},goal,sourceTarget:destination.id??null}};
   }
 }
-module.exports={EngagementLine,stableDistantView,closingSalvo,SUBJECT_LOSS_GRACE_SECONDS};
+module.exports={EngagementLine,stableDistantView,closingSalvo,planNextEngagement,SUBJECT_LOSS_GRACE_SECONDS};

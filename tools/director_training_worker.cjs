@@ -237,11 +237,22 @@ function secondaryRangeTime(points,packet,targetId){
     targetMotion:'constant_observed_velocity'};
 }
 
-function headingForecast(planner,packet,proposal){
+function headingForecast(planner,packet,proposal,salvoPreview=null){
   const combo=proposal.tactical,feedback=proposal.execution.intentFeedback;
-  if(!['heading','track'].includes(combo?.mode)||combo.releaseRudder!=null||combo.reloadHull||packet.own.obstructed||
+  if(!combo||combo.releaseRudder!=null||packet.own.obstructed||
      !feedback?.feasible||!planner.independentHelm||
      (proposal.strategy?.torpedoCourse?.uncertain??(packet.unresolvedTorpedoCount>0)))return null;
+  const subject=proposal.execution.fireTarget??combo.target;
+  if(proposal.strategy?.shortManeuver?.selected){
+    // The strategic combo is deliberately unchanged. Display the actual
+    // deflection and rejoin, never a nominal trajectory on a different helm.
+    if(!salvoPreview||salvoPreview.length<31)return null;
+    const points=salvoPreview.slice(0,31).map((p,i)=>({seconds:i*.5,x:p.x,n:p.n,
+      heading:p.h,gear:p.gear,rudder:p.rudder}));
+    return {sourceSequence:proposal.sourceSequence,issuedAt:proposal.issuedAt,mode:combo.mode,
+      target:combo.target,points,terrainBreakAt:null,secondaryRange:secondaryRangeTime(points,packet,subject)};
+  }
+  if(!['heading','track'].includes(combo.mode)||combo.reloadHull)return null;
   const contact=packet.visibleEnemies?.find(e=>e.id===combo.target);
   const velocity=contact?.motionEstimate;
   if(combo.mode==='track'&&(!velocity?.speedIsMeasured||
@@ -265,7 +276,7 @@ function headingForecast(planner,packet,proposal){
     }
   }
   return {sourceSequence:proposal.sourceSequence,issuedAt:proposal.issuedAt,mode:combo.mode,target:combo.target,points,
-    terrainBreakAt:hasBreak?terrain.plannedAt:null,secondaryRange:secondaryRangeTime(points,packet,combo.target)};
+    terrainBreakAt:hasBreak?terrain.plannedAt:null,secondaryRange:secondaryRangeTime(points,packet,subject)};
 }
 
 class DirectorFoundation extends DecisionFoundation {
@@ -288,12 +299,17 @@ class DirectorFoundation extends DecisionFoundation {
     if(safety.source_sequence!==packet.sequence)throw Error('steering safety context mismatch');
     this.platformDynamics??=createDynamics(this.model.sharedMotion);
     const model=this.platformDynamics,ctx={...safety,tracks:safety.tracks||[]};
+    // Never take a callback from the input packet or another observation.
+    ctx.fireReview=this.context===packet.battleId&&this.sequence===packet.sequence?
+      this.director?.evasionFireReview:null;
+    ctx.waveComparison=this.context===packet.battleId&&this.sequence===packet.sequence?
+      this.director?.waveComparison:null;
     // An overriding programme must clear the full navigation horizon. A
     // deteriorating hold is not evidence of a safe path (Greece, frame 1025).
     const quiet={...ctx,tracks:[]},start=advanceAge(model,ctx);
-    const terrainCheck=(points,phases)=>{
+    const terrainCheck=(points,phases,age=quiet.age)=>{
       const path=(points.length-1)*evasionDt>=16?points:projectProgram(model,start,ctx.current,phases,16,null,ctx);
-      return checkPath(path,quiet,null).hazards.length===0;
+      return checkPath(path,age===quiet.age?quiet:{...quiet,age},null).hazards.length===0;
     };
     const result=this.torpedoEvasion.update(model,ctx,{telegraph:steering.gear,rudder:steering.rudder},now,{terrainCheck});
     return result;
@@ -496,7 +512,7 @@ class DirectorFoundation extends DecisionFoundation {
     };
     if (packet.unresolvedTorpedoCount) proposal.integrationVetoes.push('observed_torpedo_motion_unresolved');
     proposal.execute = false;
-    const predicted=headingForecast(this.director.planner,packet,proposal);
+    const predicted=headingForecast(this.director.planner,packet,proposal,this.lastDirectorDecision?.salvoPreview);
     if(predicted)proposal.diagnostics.headingForecast=predicted;
     proposal.weaponReleaseAuthorized = false;
     return proposal;

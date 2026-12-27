@@ -155,14 +155,17 @@ test('a clearer path to an island exit cannot waive collision and exposure check
     assert.ok(!physical({...safe,[k]:1},safe,'return_to_battery_range'));
   assert.equal(physical({...safe,peakCloseAngle:65},safe,'return_to_battery_range'),false);
 });
-test('adding a close threat to an island exit must not force an early slowdown',()=>{
+test('a bank alongside the ship does not choose the throttle before steering is simulated',()=>{
   const {obs,model,enemy}=point(),p=new SustainedPlanner(model);
   enemy.n=-5;obs.lineSearch={urgent:true,chosen:'A'};obs.manoeuvreKm=.35;
   obs.terrainGap=s=>.63-s.n*.5;
-  assert.equal(p.openWaterGearFloor(obs),4);
-  assert.equal(p.openWaterGearFloor({...obs,terrainGap:()=>.7}),4);
-  assert.equal(p.openWaterGearFloor({...obs,torpedoCourse:{blocking:true}}),4);
-  assert.equal(p.openWaterGearFloor({...obs,lineSearch:null}),4);
+  const sea=p.openWaterGearFloor({...obs,terrainGap:()=>8});
+  assert.equal(sea,2);
+  for(const extra of [{},{terrainGap:()=>.7},{torpedoCourse:{blocking:true}},{lineSearch:null}]){
+    assert.equal(p.openWaterGearFloor({...obs,...extra}),sea);
+  }
+  assert.equal(p.openWaterGearFloor({...obs,destroyerScreen:[enemy]}),3);
+  assert.equal(p.openWaterGearFloor({...obs,grounded:true}),-1);
 });
 test('Greece: a nearby group behind a headland keeps a distant gun solution from owning movement',()=>{
   const {obs,model,decision}=point();

@@ -16,13 +16,122 @@ def packet(t,method=None,body=b'',vehicle=93):
     return struct.pack('<IIf',len(payload),8,t)+payload
 
 
-def salvo(t,gun=0,ammo=4238328784,shooter=47):
+def salvo(t,gun=0,ammo=4238328784,shooter=47,*,sid=9,speed=836.):
     b=struct.pack('<BIIiB',1,ammo,shooter,20,1)
-    b+=SHELL.pack(100.,.6,210.,.1,836.,10.,.5,20.,9,gun,12.,0.,215.)
+    b+=SHELL.pack(100.,.6,210.,.1,speed,10.,.5,20.,sid,gun,12.,0.,215.)
     return packet(t,127,b)
 
 
 class ObservationTests(unittest.TestCase):
+    def test_lost_shooter_needs_every_verified_muzzle_and_never_becomes_a_target(self):
+        self.tick(1);self.tick(2)
+        self.world.ships=(self.own,)
+        a=self.tick(3,salvo(3,0,sid=1)+salvo(3,32,sid=2)+salvo(3,1,sid=3))
+        self.assertEqual(a['unseenBatteries'],[])
+        b=self.tick(4,salvo(4,2,sid=4,speed=670.)+salvo(4,32767,sid=5)+salvo(4,98,sid=6))
+        self.assertEqual(b['unseenBatteries'],[])
+        q=self.tick(5,salvo(5,2,sid=7))
+        self.assertFalse(q['sources'] or q['aimHints'] or q['turretHints'])
+        source,=q['unseenBatteries']
+        self.assertEqual((source['id'],source['sourceVehicle']),('512',47))
+        self.assertEqual([r['index']for r in source['fired']],[0,1,2])
+        self.assertEqual([r['age']for r in source['fired']],[2.75,2.75,.75])
+        self.assertTrue(all(not r['sourceVisible'] for r in q['shells']))
+        self.world.ships=(self.own,self.enemy)
+        self.assertFalse(self.tick(6)['unseenBatteries'])
+        self.world.ships=(self.own,)
+        self.assertFalse(self.tick(7)['unseenBatteries'])
+
+    def test_missing_shooter_cannot_mix_periods_or_owners(self):
+        self.tick(1);self.tick(2)
+        self.world.ships=(self.own,)
+        self.tick(3,salvo(3,0,sid=1))
+        for i in range(4,12):
+            self.tick(i)
+        v=self.tick(12,salvo(12,1,sid=2)+salvo(12,2,sid=3)+salvo(12,0,shooter=41,sid=4))
+        self.assertFalse(v['unseenBatteries'])
+        self.assertTrue(self.tick(13,salvo(13,0,sid=5))['unseenBatteries'])
+        self.enemy.team_id=self.own.team_id
+        self.world.ships=(self.own,self.enemy)
+        self.assertFalse(self.tick(14)['unseenBatteries'])
+        self.assertFalse(self.observer.unseen_mounts)
+
+    def test_nearby_round_before_vehicle_can_only_be_used_after_confirmation(self):
+        self.tick(1);self.world.ships=(self.own,)
+        self.assertFalse(self.tick(2,salvo(2))['shells'])
+        self.assertFalse(self.tick(3)['sources'])
+        self.world.ships=(self.own,self.enemy)
+        accepted=self.tick(4)
+        shot,=accepted['shells']
+        self.assertTrue(shot['confirmedLate'])
+        self.assertEqual(shot['sourceVehicle'],47)
+        self.assertEqual(shot['shotId'],9)
+        self.assertAlmostEqual(shot['eta'],12/2.7754324584-2,places=3)
+        self.assertGreaterEqual(accepted['sources'][0]['fired'][0]['age'],2)
+        self.assertEqual(len(shot['terminal']['knots']),9)
+
+    def test_terminated_late_and_friendly_sources_cannot_reappear(self):
+        self.tick(1);self.world.ships=(self.own,)
+        self.tick(2,salvo(2))
+        end=struct.pack('<BIBB3fHB',1,47,100,1,10.,.5,20.,9,0)
+        self.tick(3,packet(3,131,end))
+        self.world.ships=(self.own,self.enemy)
+        self.assertFalse(self.tick(4)['shells'])
+        self.enemy.team_id=self.own.team_id
+        self.tick(5,salvo(5))
+        self.enemy.team_id=1
+        self.assertFalse(self.tick(6)['shells'])
+
+    def test_cruiser_main_shell_does_not_claim_a_battleship_clock_or_include_secondaries(self):
+        self.enemy.parameter_id=3539908432
+        self.enemy.kind='Cruiser'
+        self.observer.catalog['3539908432']={'kind':'Cruiser'}
+        self.tick(1)
+        self.assertFalse(self.tick(2,salvo(2,ammo=4147102544))['shells'])
+        q=self.tick(3,salvo(3,ammo=4149199696))
+        self.assertTrue(q['shells'][0]['light'])
+        self.assertFalse(q['sources'])
+        self.assertFalse(q['aimHints'])
+
+    def test_aim_word_expires_and_cannot_prove_discharge(self):
+        self.tick(1)
+        b=struct.pack('<IIIH',47,20,2,0x337f)
+        q=self.tick(2,struct.pack('<IIf',len(b),7,2.)+b)
+        self.assertEqual(q['aimHints'][0]['id'],'512')
+        self.assertFalse(q['sources'])
+        self.tick(3);self.tick(4)
+        self.assertFalse(self.tick(5)['aimHints'])
+
+    def test_bound_shell_remains_actionable_after_source_disappears_without_creating_a_target(self):
+        self.tick(1)
+        self.tick(2)
+        self.world.ships=(self.own,)
+        result=self.tick(3,salvo(3)+salvo(3,shooter=49))
+        self.assertEqual(result['sources'],[])
+        self.assertEqual(len(result['shells']),1)
+        self.assertFalse(result['shells'][0]['sourceVisible'])
+        self.assertNotIn('ownBurning',result)
+        self.world.ships=(self.own,self.enemy)
+        self.assertEqual(self.tick(4)['sources'],[])
+        self.world.ships=(self.own,)
+        self.tick(10)
+        self.assertEqual(self.tick(11,salvo(11))['shells'],[])
+
+    def test_vehicle_reuse_and_unknown_own_fire_state(self):
+        self.tick(1)
+        self.tick(2)
+        self.enemy.team_id=self.own.team_id
+        self.assertFalse(self.tick(3,salvo(3))['shells'])
+        self.world.ships=(self.own,)
+        for clock,value in [(4,False),(5,2),(6,None)]:
+            with self.path.open('ab') as stream:
+                stream.write(packet(clock)+salvo(clock))
+            self.world.sequence+=1
+            self.world.game_clock=clock+30
+            view=self.observer.observe(self.world,{'own_ship':{'status':{'burning':value}}})
+            self.assertFalse(view['shells'])
+            self.assertIs(view.get('ownBurning'),None if value is None else bool(value))
+
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

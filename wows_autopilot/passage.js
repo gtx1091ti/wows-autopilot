@@ -1,4 +1,7 @@
 'use strict';
+const {torpedoCrossings,wrap}=require('./sustained_tactics.js');
+const {hullPairGap}=require('./platform_safety.js');
+const {courseSegmentBlocked}=require('./torpedo_course.js');
 // Terrain-only guidance for a free transit. All coordinates are map km.
 // Control suggestions pass through the normal full-hull and input checks.
 const rad=Math.PI/180;
@@ -217,4 +220,103 @@ function choosePassage(planner,router,obs,paths,current,guide){
     headingAtExitDeg:choice.approach,offsetKm:guide.offsetMax,firstRestrictionKm:guide.limited,
     remainingKm:choice.km}};
 }
-module.exports={crossingRoute,constriction,passageGuide,choosePassage,closest,onLine,continuation};
+
+// Large turns during a search need space beyond the first control horizon.
+// Only reuse already-admitted first legs. Evaluate both turn directions
+// before the short-horizon leaders so a narrow opening cannot hide the exit.
+function searchTurn(planner,router,obs,paths,current,goal,model){
+  const {own}=obs,r=model.motion.turning_radius_km,v=model.motion.propulsion.max_forward*KNOT;
+  if(!goal||!(r>0&&v>0&&router.trackingKm>0&&router.manoeuvreKm>0&&model.motion.rudder_rate_per_second>0)||!current||distance(own,goal)<r+v*16||
+     obs.enemies.some(e=>e.active&&e.visible!==false&&distance(own,e)<=(obs.mainRangeKm||20)+r)||
+     current.torpedoRisk||current.shipCollision||current.newTerrainCollision||current.flightExposure||
+     current.maxDualRun||obs.torpedoGuard?.blocking)return null;
+  // Do not replace the existing firing posture with a long search turn
+  // during a brief loss of the opponent we are still reloading against.
+  const fired=obs.executionFeedback?.mainShot;
+  const cycle=Math.max(0,...(obs.bank||[]).map(b=>b.reloadSeconds||0));
+  if(fired&&obs.now>=fired.at&&obs.now-fired.at<cycle&&
+     obs.enemies.some(e=>e.active&&e.visible===false&&e.id===fired.target&&
+       e.lastSeenAge<=cycle&&distance(own,e)<=obs.mainRangeKm))return null;
+  const guide=router.transitGuide(own,goal);
+  if(!guide||Math.abs(signed(heading(own,guide.toward)-own.h))<55)return null;
+  const helm=1/model.motion.rudder_rate_per_second,halfCircle=Math.PI*r/v;
+  // At low speed a short advance cannot establish an exit heading.
+  // Blend over half to one turning radius in the first 16 s. Only the
+  // ranking changes, never the swept-hull or manoeuvre margins.
+  const underway=clamp(2*Math.abs(own.speed)*KNOT*16/r-1,0,1);
+  const roomTime=helm+(halfCircle-helm)*underway;
+  // Two rudder responses, a full reversal at turning speed and an exit leg.
+  const horizon=clamp(Math.ceil(2*helm+halfCircle/.72+9),42,68);
+  const options=[],seen=new Set();
+  const add=p=>{
+    if(!p||p.combo.mode!=='heading'||p.combo.gear<=0||p.collision||p.newTerrainCollision||p.torpedoRisk||
+       p.nearTorpedo||p.maxDualRun||p.flightExposure||p.freedom==='pinned'||p.minClear<router.trackingKm||
+       p.bbExposure>current.bbExposure+1e-8||p.rangedExposure>current.rangedExposure+.005||
+       p.peakCloseAngle>current.peakCloseAngle+1)return;
+    const key=p.combo.gear+'/'+Math.round(p.terminalHeading)+'/'+p.terminalControls.rudder;
+    if(!seen.has(key)){seen.add(key);options.push(p);}
+  };
+  add(current);
+  for(const d of [-1,1])for(const g of [4,2,3]){
+    add(paths.find(p=>p.combo.gear===g&&signed(p.combo.heading-own.h)*d>=95));
+  }
+  for(const p of paths){if(options.length>=8)break;add(p);}
+  // At most 8 first legs × 2 speeds × (follow the route or round its bank).
+  // The latter is a heading probe, never permission to cut through land.
+  const tested=[];
+  for(const path of options)for(const gear of [4,2])for(const roundBank of [false,true]){
+    const applied={...path.terminalControls},start=path.terminalShip;
+    const dir=Math.sign(signed(start.h-own.h));
+    let s=start,steer;
+    const pts=[[s.x,s.n,s.h]],hits=new Set();
+    let viable=true,t=16;
+    for(;t<horizon;t+=.5){
+      if(distance(s,goal)<.38)break;
+      if(t===16||(!roundBank&&(t-16)%6===0)){
+        const g=router.transitGuide(s,goal);
+        if(!g){viable=false;break;}
+        let h=roundBank?wrap(heading(s,goal)-dir*22):heading(s,g.toward);
+        if(!roundBank&&dir&&Math.abs(signed(h-s.h))>=135)h=wrap(s.h+dir*120);
+        steer={mode:'heading',gear,heading:h};
+      }
+      const q=planner.advance(s,applied,[],steer,.5,planner.motion,obs.now+t);
+      if((obs.torpedoes?.length&&torpedoCrossings(s,q,obs.torpedoes,t,.5,hits,planner.torpedoHull))||
+         (obs.torpedoGuard&&courseSegmentBlocked(obs.torpedoGuard,s,q,t,.5))||
+         (obs.allies||[]).some(a=>hullPairGap(q.x,q.n,q.h,a.x+a.vx*(t+.5),a.n+a.vn*(t+.5),a.h)<router.trackingKm+.01*(t+.5))){
+        viable=false;break;
+      }
+      pts.push([q.x,q.n,q.h]);s=q;
+    }
+    if(!viable)continue;
+    const gaps=router.field.capsule(pts),low=Math.min(path.minClear,...gaps);
+    if(low<router.trackingKm)continue;
+    const end=router.transitGuide(s,goal);if(!end)continue;
+    const angle=Math.abs(signed(heading(s,end.toward)-s.h));
+    const delta=angle*rad;
+    const settled=(delta-Math.sin(delta))*r/v;
+    const entry=delta*r/(v*.72)+helm*Math.sin(Math.min(Math.PI/2,delta));
+    const penalty=underway*settled+(1-underway)*entry;
+    const near=gaps.reduce((a,g)=>a+Math.max(0,1-g/router.manoeuvreKm)**2,0);
+    const reverse=(signed(path.combo.heading-own.h)*(own.rudder||0)<0)?2*Math.abs(own.rudder)*helm:0;
+    // Use the same acceleration-loss estimate as the director's transit
+    // ranking. Penalize a loss of helm authority before the next leg.
+    const spool=Math.max(0,.75*model.motion.propulsion.max_forward-start.speed)/(2*30/29.8);
+    const cost=reverse+spool+roomTime*Math.max(0,1-low/router.manoeuvreKm)+
+      t+end.km/v+penalty+Math.max(0,1-s.speed*KNOT/v)*8+near*.6+(path.bufferSoft||0)*2;
+    tested.push({cost,low,path,angle,km:end.km});
+  }
+  if(!tested.length)return null;
+  tested.sort((a,b)=>a.cost-b.cost);
+  const prior=tested.find(a=>a.path===current);
+  const best=tested[0],carry=tested.find(a=>a.low>=router.manoeuvreKm&&
+    Math.sign(signed(a.path.combo.heading-own.h))*own.rudder>0&&Math.abs(signed(a.path.combo.heading-own.h))>30);
+  // Prefer a mobile exit only within the same response budget. A slower
+  // turn with more room for the following leg remains eligible.
+  const mobile=tested.find(a=>a.path.combo.gear>=3&&a.low>=router.manoeuvreKm&&a.cost-best.cost<roomTime&&
+    (signed(a.path.combo.heading-own.h)*(own.rudder||0)>=0||!carry));
+  const pick=mobile||((carry&&carry.cost-best.cost<Math.abs(own.rudder)*helm)?carry:
+    prior&&prior.cost-best.cost<1.5?prior:best);
+  return {choice:pick.path,review:{reason:'search_turn_exit',trialCount:4*options.length,feasible:tested.length,changed:pick.path!==current,
+    lookaheadSeconds:horizon,nextClearanceKm:pick.low,priorCost:prior?.cost??null,cost:pick.cost,headingAtExitDeg:pick.angle,remainingKm:pick.km}};
+}
+module.exports={crossingRoute,constriction,passageGuide,choosePassage,closest,onLine,continuation,searchTurn};

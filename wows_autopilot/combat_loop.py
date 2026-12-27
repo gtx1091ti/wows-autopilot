@@ -11,6 +11,7 @@ from dataclasses import replace,asdict
 from collections import deque
 from math import hypot
 from .world_state import WorldBuilder,component_rows
+from .weapon_ui import weapon_subject
 from .control_rollout import MotionParameters,MotionState,Controls,ControlRolloutPlanner
 from .motion_observer import MotionObserver
 from .control_feedback import ControlFeedback, available_controls, navigation_interval, next_axis, ParallelHelmFeedback, helm_axis
@@ -327,7 +328,7 @@ class CombatLoop:
             mark_limit=None
             strategic_mark_target=None
             if foundation is not None:
-                selected=foundation['proposal']['tactical'].get('target')
+                selected=weapon_subject(foundation['proposal'])
                 line=foundation['proposal']['strategy'].get('engagementLine')
                 if line is not None:
                     permitted=set(line['allowedTargetIds'])
@@ -584,6 +585,9 @@ class CombatLoop:
         if effective_age>.15:view_action=None
         identity=(world.source_session,world.battle_serial,world.sequence)
         if resource and self.resource_frames.get(resource)==identity:return dict(action=None,state='already_consumed',identity=identity)
+        if (resource=='navigation' and self.independent_controls and
+                all(self.resource_frames.get(('navigation',axis))==identity for axis in ('telegraph','rudder'))):
+            return dict(action=None,state='already_consumed',identity=identity)
         if not self.independent_controls and self.executed_frame==identity:raise ValueError('input already consumed this frame')
         if resource:
             if resource!='camera':view_action=None
@@ -615,9 +619,12 @@ class CombatLoop:
                        (self.feedback.axes[helm_axis(key)].missed_frame or -1)]
             # Filter before applying the shared remaining budget and validating
             # the path, so the reviewed steps match the actual available axes.
-            keys=[key for key in requested if helm_axis(key) not in held_helm_axes][:max(0,remaining)]
+            used_axes={axis for axis in ('telegraph','rudder')
+                       if self.resource_frames.get(('navigation',axis))==identity}
+            keys=[key for key in requested if helm_axis(key) not in held_helm_axes
+                  and helm_axis(key) not in used_axes][:max(0,remaining)]
             if special:
-                keys=[] if pending_keys else [k for k in keys if helm_axis(k)==next_axis(current,desired)]
+                keys=[] if pending_keys or used_axes else [k for k in keys if helm_axis(k)==next_axis(current,desired)]
             navigation_key=keys[0] if keys else None
             navigation_due=bool(keys)
         navigation_validation=None
@@ -741,8 +748,12 @@ class CombatLoop:
         if now<plan['prepared_at'] or now>plan['valid_until_execution_clock']:raise ObservationExpired('input proposal expired')
         slot=(action.get('name') if action['kind']=='consumable' else 'mouse'
               if action['kind'] in ('secondary_lock','camera_track') else action['kind'])
+        axis_slots=[]
         if self.independent_controls:
             if self.resource_frames.get(slot)==plan['identity']:return None
+            if slot=='navigation' and plan['navigation_validation'].get('authorized_axis_keys'):
+                axis_slots=[('navigation',helm_axis(k)) for k in action['keys']]
+                if any(self.resource_frames.get(s)==plan['identity'] for s in axis_slots):return None
         elif self.executed_frame==plan['identity']:raise ValueError('input already consumed this frame')
         world=plan['world'];current=plan['current'];desired=plan['desired']
         if action['kind']=='navigation' and not self.independent_controls and self.feedback.preview_key(current,desired,world.sequence,now)!=action['key']:
@@ -750,7 +761,11 @@ class CombatLoop:
         io.check()
         # Reserve before insertion. A possibly partial backend failure must not
         # make the same frame eligible for another input attempt.
-        self.resource_frames[slot]=self.executed_frame=plan['identity']
+        self.executed_frame=plan['identity']
+        # The other axis can become eligible later in the same frame.
+        # It must still pass a new check including this pending step.
+        for resource in axis_slots or (slot,):
+            self.resource_frames[resource]=plan['identity']
         self.last_execution_outcome={'state':'reserved','identity':plan['identity'],'action':action}
         try:
             if self.main_executor is not None and action['kind']=='camera_track':

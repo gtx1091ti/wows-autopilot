@@ -318,8 +318,8 @@ class FoundationReplayBridge:
                 'observedAt':clock,'policy':policy,
                 'baseSpeedKnots':self.catalog[str(s.parameter_id)]['base_speed_knots']})
         self.history={k:v for k,v in self.history.items() if clock-v.samples[-1][0]<5}
-        # WP14: allies enter the director's envelope rollouts (exact hull gap); velocity by the same
-        # 1.5-3 s position difference as enemies, zero while warming.
+        # Use the same continuous ally estimate as the final navigation
+        # guard. Preserve the chord for legacy worlds without that signal.
         allies=[];ally_history=self.ally_history
         for s in world.ships:
             if s.own or s.team_id!=own.team_id or not s.alive or s.map_xy is None or s.heading_degrees is None:continue
@@ -333,6 +333,9 @@ class FoundationReplayBridge:
             elapsed=clock-history[0][0]
             vx,vn=((x-history[0][1])/elapsed,(n-history[0][2])/elapsed) if elapsed>=1.5 else (0.,0.)
             if math.hypot(vx,vn)>.0026854*45:vx=vn=0.   # outside any hull envelope: keep position only
+            course=getattr(s,'allied_course_km_s',None)
+            if course is not None and len(course)==2 and all(math.isfinite(v) for v in course):
+                vx,vn=course
             allies.append({'id':str(s.entity_id),'x':x,'n':n,'h':s.heading_degrees%360,'vx':vx,'vn':vn,'observedAt':clock})
         self.ally_history={k:v for k,v in ally_history.items() if clock-v[-1][0]<5}
         self.previous_map_clock=clock

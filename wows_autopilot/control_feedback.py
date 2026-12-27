@@ -140,6 +140,7 @@ class ParallelHelmFeedback:
         self._neutral_samples=0
         self._neutral_seq=-1
         self._interval_wakeup=None
+        self._companion_wakeup=None
 
     @staticmethod
     def axis_goal(current,desired,axis):
@@ -202,6 +203,7 @@ class ParallelHelmFeedback:
         keys=[]
         deadlines=[]
         self._interval_wakeup=None
+        self._companion_wakeup=None
         for axis,f in self.axes.items():
             key=f.preview_key(current,self.axis_goal(current,desired,axis),frame_id,now)
             if not key:continue
@@ -210,6 +212,10 @@ class ParallelHelmFeedback:
         # Schedule a single re-evaluation, never a stored key or path permit.
         if deadlines and not keys:
             self._interval_wakeup=(frame_id,min(deadlines))
+        elif deadlines:
+            # A ready axis must not discard the other one's upcoming
+            # observation check. Only arm it on successful reservation.
+            self._companion_wakeup=(frame_id,min(deadlines),tuple(keys))
         return keys
 
     def take_interval_wakeup(self,frame_id,now):
@@ -228,6 +234,10 @@ class ParallelHelmFeedback:
         axis=helm_axis(key)
         self._interval_wakeup=None
         self.axes[axis].submitted(key,current,self.axis_goal(current,desired,axis),frame_id,now)
+        companion=self._companion_wakeup
+        if companion and companion[0]==frame_id and key in companion[2]:
+            self._interval_wakeup=companion[:2]
+        self._companion_wakeup=None
         self.sent_from[axis]=getattr(current,axis)
         self.last_sent[axis]=now
         if axis=='telegraph':

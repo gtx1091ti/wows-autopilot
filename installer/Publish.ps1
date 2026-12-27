@@ -65,6 +65,18 @@ try {
     Invoke-Cloud @('copyto',$catalog,"$Remote/latest.json") | Out-Null
     $link=Get-Share "$Remote/latest.json"
     if ($pin.url -and $pin.url -cne $link) {throw 'Channel share changed'}
+    $live = (Invoke-Cloud @('cat',"$Remote/latest.json")) | ConvertFrom-Json
+    if ($live.payload -cne $envelope.payload -or $live.signature -cne $envelope.signature) {
+        throw 'OneDrive catalog readback mismatch'
+    }
+    $marker=Join-Path (Split-Path -Parent $Package) 'release-work.json'
+    if (Test-Path -LiteralPath $marker) {
+        # Multi-channel releases finish only after the consumer verifies the upgrade.
+        if (!(Test-Path -LiteralPath (Join-Path (Split-Path -Parent $Package) 'build-info.json'))) {
+            & python -B -X utf8 (Join-Path $PSScriptRoot 'release_cleanup.py') $Package $hash
+            if ($LASTEXITCODE) { throw 'Post-publication checks failed. Inspect release work files.' }
+        }
+    }
     $link
 } finally {
     $rsa.Dispose()

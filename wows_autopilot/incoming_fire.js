@@ -127,6 +127,12 @@ function reviewIncoming(obs,ballistic,planner){
     cache.set(e.id,{x:p.x,n:p.n,clear});
     return clear;
   }:null;
-  return {...obs,enemies,incomingForecast,incomingReview:{radiusKm,checks}};
+  // A time-indexed trajectory has already supplied the impact pose.
+  // Leading it by another flight displaced the receiver across islands.
+  const incomingAtImpact=ballistic?.incoming?(e,ship,origin=e)=>{
+    if(e.visible===false||!e.parameterId)return true;
+    return ballistic.incoming({parameterId:e.parameterId,x:origin.x,n:origin.n},ship,null,true)?.clear!==false;
+  }:null;
+  return {...obs,enemies,incomingForecast,incomingAtImpact,incomingReview:{radiusKm,checks}};
 }
 module.exports={incomingArcs,reviewIncoming,cruiser,incomingLine,threatWeight,CRUISER_REVIEW_KM};

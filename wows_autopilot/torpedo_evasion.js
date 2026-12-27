@@ -9,8 +9,8 @@
 //      Python execution guard; candidates are manoeuvre programs (rudder side, telegraph, when the telegraph
 //      changes, when the rudder is released), ranked by the smallest hull-capsule gap to any torpedo;
 //   2. once chosen, the program is executed to the end: the strategy layer cannot change rudder or telegraph
-//      until every torpedo of the wave is past the hull. Only a new threatening torpedo, or the committed program
-//      now predicting contact or an invalid terrain path, replans;
+//      until every torpedo of the wave is past the hull. The wave planner
+//      may revise its own exit on equivalent clearance and improved fire cover;
 //   3. when no program is clean the least-bad one is chosen; holding the last order is never a default.
 // Use the hull from the bound steering context and the observed torpedo
 // velocity. Subtract track uncertainty and 10 m/s growth as in the Python guard.
@@ -18,7 +18,7 @@ const HALF_BEAM=.0336,AXIS=.28205-HALF_BEAM,DEFAULT_HULL={axis:AXIS,beam:HALF_BE
 const ACK_SECONDS=.5,DT=.25;
 const {helmStepper}=require('./helm_schedule.js');
 const TRIGGER_KM=.10;          // robust gap below which the strategic order is replaced by an evasion program
-const SATURATION_KM=.15;       // robust gaps above this are equally safe; ties go to the strategic order
+const SATURATION_KM=.15;       // tied above this gap, with a checked earlier helm release where possible
 const WAVE_KM=.30;             // raw gap under hold/strategy that makes a torpedo part of the wave
 const CONTACT_KM=.02;          // raw gap: the committed program now predicts contact -> replan
 const REPLAN_GAIN_KM=.03;      // a replan replaces the committed program only when this much better
@@ -111,12 +111,13 @@ function passed(state,t,age,hull=DEFAULT_HULL){
   const along=((t.x+t.vx*age-state.x)*t.vx+(t.n+t.vn*age-state.north)*t.vn)/v;
   return along>hull.axis+hull.beam+PASS_MARGIN_KM;
 }
-function programs(current,{reverseAllowed,jammed=[]}){
+function programs(current,{reverseAllowed,jammed=[],exit=null}){
   const out=[],seen=new Set(),fixedRudder=jammed.includes('rudder');
-  const gears=jammed.includes('telegraph')?[current.telegraph]:
+  const gears=jammed.includes('telegraph')?[current.telegraph]:exit?[exit.telegraph]:
     [reverseAllowed?-1:0,0,1,2,3,4].filter((g,i,a)=>a.indexOf(g)===i);
-  for(const rudder of fixedRudder?[current.rudder]:[-2,-1,0,1,2])for(const release of rudder&&!fixedRudder?[null,4,8]:[null])
-    for(const gear of gears)for(const delay of gear===current.telegraph?[0]:[0,2,4]){
+  const helm=fixedRudder?[current.rudder]:exit?[exit.rudder]:[-2,-1,0,1,2];
+  for(const rudder of helm)for(const release of rudder&&!fixedRudder?(exit?[null,4]:[null,4,8]):[null])
+    for(const gear of gears)for(const delay of gear===current.telegraph?[0]:exit?[0,2]:[0,2,4]){
       const marks=new Set([0,delay,release].filter(v=>v!==null)),phases=[];
       for(const at of [...marks].sort((a,b)=>a-b))
         phases.push({at,telegraph:at>=delay?gear:current.telegraph,rudder:release!==null&&at>=release?0:rudder});
@@ -132,6 +133,107 @@ function rank(c,wish,current){
     Math.abs(c.gear-current.telegraph)+Math.abs(c.rudder-current.rudder),-c.gear];
 }
 function precedes(a,b){for(let i=0;i<a.length;i++)if(Math.abs(a[i]-b[i])>1e-9)return a[i]<b[i];return false;}
+
+// A held hard turn can avoid the wave and expose the entire side to
+// another battery. Only refine the original winner before committing.
+// The first order, wave horizon and both minimum clearances are binding.
+function protectedRelease(base,scored,ctx,terrainCheck){
+  if(!base?.rudder||base.release!=null||base.robust<SATURATION_KM||
+     typeof ctx.fireReview!=='function'||!terrainCheck||base.points.length<1+16/DT)return null;
+  const old=ctx.fireReview(base.points,DT,ctx.age);
+  if(!(old?.beam>=1&&old.radius>0))return null;
+  let choice=null;
+  for(const c of scored){
+    if(c.release==null||c.rudder!==base.rudder||c.phases[0].telegraph!==base.phases[0].telegraph||
+       c.robust<base.robust||c.raw<base.raw||c.points.length!==base.points.length||
+       c.gear<Math.min(2,base.gear)||!terrainCheck(c.points,c.phases))continue;
+    const next=ctx.fireReview(c.points,DT,ctx.age);
+    if(!next||next.beam||next.peak>45||next.nearest<Math.max(1.5+3*old.radius,old.nearest-old.radius))continue;
+    if(!choice||next.peak<choice.review.peak)choice={best:c,review:next};
+  }
+  if(!choice)return null;
+  return {best:choice.best,receipt:{reason:'avoid_exposed_helm_hold',peakBefore:old.peak,
+    peakAfter:choice.review.peak,rawBefore:base.raw,robustBefore:base.robust}};
+}
+// A rudder brought to centre after the first cut can still leave the
+// ship rotating across the next battery. Test a counter-rudder leg only
+// inside this planner, before committing. Keep the initial order, throttle
+// sequence, all tracks and the full original passage horizon.
+function counterRudder(base,model,start,ctx,passage,tracks,scan,terrainCheck){
+  if(!base?.rudder||!base.release||base.raw<CONTACT_KM||!terrainCheck||
+     typeof ctx.fireReview!=='function'||ctx.jammed_axes?.includes('rudder')||
+     base.points.length<1+16/DT)return null;
+  const old=ctx.fireReview(base.points,DT,ctx.age);
+  if(!(old?.beam>0&&old.peak>=60&&old.radius>0&&Number.isFinite(old.helmSeconds)&&old.helmSeconds>0))return null;
+  const response=Math.ceil(old.helmSeconds/ACK_SECONDS)*ACK_SECONDS;
+  let pick=null;
+  for(const at of [base.release/2,base.release]){
+    if(at<base.delay)continue;
+    for(const hold of [response,response*2])for(const level of [1,2]){
+      if(at+hold>=(base.points.length-1)*DT)continue;
+      const phases=[...base.phases.filter(p=>p.at<at),
+        {at,telegraph:base.gear,rudder:-Math.sign(base.rudder)*level},
+        {at:at+hold,telegraph:base.gear,rudder:0}];
+      const points=project(model,start,ctx.current,phases,scan,passage,ctx);
+      if(points.length!==base.points.length)continue;
+      const g=pathGaps(points,tracks,ctx.age,ctx.ownHull);
+      if(g.raw<base.raw||g.robust<base.robust||Object.entries(base.byId).some(([id,p])=>
+         g.byId[id].raw<Math.min(WAVE_KM,p.raw)||g.byId[id].robust<Math.min(TRIGGER_KM,p.robust)))continue;
+      if(!terrainCheck(points,phases))continue;
+      const risk=ctx.fireReview(points,DT,ctx.age);
+      if(!risk||risk.peak>=old.peak||risk.beam>=old.beam||
+         risk.nearest<Math.max(1.5+3*old.radius,old.nearest-old.radius))continue;
+      if(!pick||risk.beam<pick.risk.beam||risk.beam===pick.risk.beam&&risk.peak<pick.risk.peak)
+        pick={best:{...base,...g,phases,points,release:at},risk};
+    }
+  }
+  if(!pick)return null;
+  return {best:pick.best,receipt:{reason:'checked_counter_rudder',peakBefore:old.peak,
+    peakAfter:pick.risk.peak,beamBefore:old.beam,beamAfter:pick.risk.beam,
+    rawBefore:base.raw,robustBefore:base.robust}};
+}
+// When every legal path crosses the same torpedo, worst-clearance
+// saturates at minus the beam. Do not use a permanent hard rudder as
+// an arbitrary tie-breaker. Recheck every individual track as well as
+// the post-wave turn and water exit on equal or better torpedo margins.
+function equalContactExit(base,scored,model,start,ctx,tracks,terrainCheck){
+  if(!base?.rudder||base.raw>=0||typeof ctx.fireReview!=='function'||!terrainCheck||
+     scored.some(c=>c.raw>0)||ctx.jammed_axes?.length)return null;
+  const length=base.points.length,horizon=(length-1)*DT;
+  const evaluate=c=>{
+    const phases=[...c.phases.filter(p=>p.at<horizon),
+      {at:horizon,telegraph:c.gear,rudder:0}];
+    const future=project(model,start,ctx.current,phases,Math.max(16,horizon),null,ctx);
+    const risk=ctx.fireReview(future,DT,ctx.age);
+    if(!Number.isFinite(risk?.pressure))return null;
+    return {future,phases,risk,pass:pathGaps(future,tracks,ctx.age,ctx.ownHull)};
+  };
+  const ref=evaluate(base);
+  if(!ref||ref.risk.peak<35)return null;
+  function protects(a,b){
+    if(b.raw+1e-8<a.raw||b.robust+1e-8<a.robust)return false;
+    return Object.entries(a.byId).every(([id,z])=>{
+      const q=b.byId[id];
+      return q&&q.raw+1e-8>=Math.min(WAVE_KM,z.raw)&&q.robust+1e-8>=Math.min(TRIGGER_KM,z.robust);
+    });
+  }
+  let best=null,review=ref.risk,checked=0;
+  for(const c of scored){
+    if(c===base||c.points.length!==length||c.gear<Math.min(2,base.gear)||
+        !protects(base,c))continue;
+    const next=evaluate(c);
+    checked++;
+    if(!next||!protects(ref.pass,next.pass)||next.risk.peak>=ref.risk.peak-1||
+       next.risk.beam>ref.risk.beam||next.risk.pressure>=review.pressure||
+       next.risk.nearest<Math.min(ref.risk.nearest,1.5+3*ref.risk.radius))continue;
+    if(!terrainCheck(c.points,c.phases)||!terrainCheck(next.future,next.phases))continue;
+    best=c;review=next.risk;
+  }
+  return best?{best,receipt:{reason:'equal_torpedo_margin_protect_exit',checked,
+    peakBefore:ref.risk.peak,peakAfter:review.peak,pressureBefore:ref.risk.pressure,pressureAfter:review.pressure,
+    rawBefore:base.raw,robustBefore:base.robust,rawAfter:best.raw,robustAfter:best.robust}}:null;
+}
+
 // terrainCheck(points) -> true when the path has no terrain/ship hazard the caller would veto.
 // Scored against every usable track (never evade into another torpedo); the horizon covers the wave only.
 function planEvasion(model,ctx,wish,{terrainCheck=null,tracks=null,wave=null}={}){
@@ -152,13 +254,73 @@ function planEvasion(model,ctx,wish,{terrainCheck=null,tracks=null,wave=null}={}
     if(terrainCheck&&!terrainCheck(c.points,c.phases)){rejected++;continue;}
     best=c;break;
   }
+  const release=equalContactExit(best,scored,model,start,ctx,all,terrainCheck)||
+    protectedRelease(best,scored,ctx,terrainCheck)||
+    counterRudder(best,model,start,ctx,passage,all,scan,terrainCheck);
+  if(release)best=release.best;
   // No navigable programme: defer to the normal navigation guard.
   const horizon=best?(best.points.length-1)*DT:scan;
-  return {best,evaluated,rejected,horizon,start,scan};
+  return {best,evaluated,rejected,horizon,start,scan,...(release?{release:release.receipt}:{})};
 }
 function summary(c){
   return {phases:c.phases,rawGapKm:c.raw,robustGapKm:c.robust,
     gapsKm:Object.fromEntries(Object.entries(c.byId).map(([k,v])=>[k,{raw:v.raw,robust:v.robust,atSeconds:v.at}]))};
+}
+// A commitment owns the entire wave, including its exit. A new course
+// request alone cannot take it over. Recheck the remaining tracks on
+// both paths, including the extra time taken by a delayed command.
+function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed,terrainCheck){
+  const fixed=phases[0],limit=MAX_PASSAGE_S-elapsed;
+  if(typeof ctx.waveComparison!=='function'||!terrainCheck||a.exitReviewed||
+     !(Number.isInteger(wish.telegraph)&&wish.telegraph>0&&wish.telegraph<=4)||
+     !Number.isInteger(wish.rudder)||Math.abs(wish.rudder)>2||!observed.length||remaining.length!==observed.length||
+     ctx.jammed_axes?.length||limit<16+ACK_SECONDS||
+     (wish.telegraph===fixed.telegraph&&wish.rudder===fixed.rudder))return null;
+  // Rejoining a moving target need not mean holding the requested
+  // rudder for the rest of the wave. Use the same power and release
+  // stages as discovery. Never schedule an order past wave ownership.
+  const choices=programs(ctx.current,{reverseAllowed:false,exit:wish}).filter(p=>
+    p.delay<a.horizon-elapsed&&
+    (p.phases[0].telegraph!==fixed.telegraph||p.phases[0].rudder!==fixed.rudder));
+  function verify(proposed){
+    let review;
+    for(const delay of [0,ACK_SECONDS]){
+      const age=ctx.age+delay;
+      const start=advanceAge(model,{...ctx,age});
+      const span=Math.max(16,a.horizon-elapsed-delay);
+      const passage={tracks:observed,age,hull:ctx.ownHull,limit:limit-delay};
+      const rest=delay?[{...phaseAt(phases,delay),at:0},...phases.filter(q=>q.at>delay).map(q=>({...q,at:q.at-delay}))]:phases;
+      const before=project(model,start,ctx.current,rest,span,passage,ctx);
+      const after=project(model,start,ctx.current,proposed,span,passage,ctx);
+      if(observed.some(t=>!passed(after.at(-1),t,age+(after.length-1)*DT,ctx.ownHull)))return null;
+      const old=pathGaps(before,tracks,age,ctx.ownHull);
+      const next=pathGaps(after,tracks,age,ctx.ownHull);
+      if(old.robust<0||next.robust<0||next.raw<CONTACT_KM)return null;
+      for(const [id,g] of Object.entries(old.byId)){
+        const other=next.byId[id];
+        if(!other||other.raw<Math.min(g.raw,SATURATION_KM)||
+           other.robust<Math.min(g.robust,SATURATION_KM))return null;
+      }
+      if(!terrainCheck(after,proposed,age))return null;
+      const fire=ctx.waveComparison(before,after,DT,age);
+      if(!fire)return null;
+      if(!delay)review={...fire,reason:'recover_while_covering_wave',rawBefore:old.raw,
+        rawAfter:next.raw,robustBefore:old.robust,robustAfter:next.robust,
+        atSeconds:elapsed,from:{telegraph:fixed.telegraph,rudder:fixed.rudder},
+        requested:{telegraph:wish.telegraph,rudder:wish.rudder},exitPhases:proposed.map(p=>({...p}))};
+      else review.delayedGapKm=next.robust;
+    }
+    return review;
+  }
+  let best=null;
+  for(const candidate of choices){
+    const review=verify(candidate.phases);
+    if(!review)continue;
+    if(!best||review.unrecoverableAfter<best.review.unrecoverableAfter||
+       review.unrecoverableAfter===best.review.unrecoverableAfter&&review.loadAfter<best.review.loadAfter)
+      best={review,phases:candidate.phases};
+  }
+  return best;
 }
 class TorpedoEvasion {
   constructor(){this.reset();}
@@ -221,6 +383,14 @@ class TorpedoEvasion {
       else if(g.raw<CONTACT_KM)replan='committed_program_predicts_contact';
       if(!replan){
         a.checks++;a.latest={rawGapKm:g.raw,robustGapKm:g.robust};
+        const exit=g.robust>=0&&revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed,terrainCheck);
+        if(exit){
+          a.exitReviewed=true;
+          a.phases=a.phases.filter(q=>q.at<elapsed).concat(exit.phases.map(q=>({...q,at:elapsed+q.at})));
+          a.planned={...a.planned,protectedRelease:exit.review};
+          a.latest={rawGapKm:exit.review.rawAfter,robustGapKm:exit.review.robustAfter};
+          return this.order(exit.phases[0],'committed',clock);
+        }
         return this.order(now0,'committed',clock);
       }
       for(const t of fresh)a.wave.add(JSON.stringify(t.id));
@@ -250,7 +420,8 @@ class TorpedoEvasion {
   commit(plan,clock,reason,wave,lastTracks,now,extra={}){
     const b=plan.best;
     this.active={phases:b.phases,startedAt:clock,horizon:plan.horizon,wave,lastTracks,checks:0,reason,
-      planned:{...summary(b),evaluated:plan.evaluated,terrainRejected:plan.rejected,scanSeconds:plan.scan,passageSeconds:plan.horizon,...extra},latest:null};
+      planned:{...summary(b),evaluated:plan.evaluated,terrainRejected:plan.rejected,scanSeconds:plan.scan,passageSeconds:plan.horizon,
+        ...(plan.release?{protectedRelease:plan.release}:{}),...extra},latest:null};
     return this.order(b.phases[0],reason==='strategic_order_within_torpedo_margin'?'planned':'replanned',clock);
   }
   order(phase,state,clock){
@@ -266,5 +437,5 @@ class TorpedoEvasion {
       wave:[...a.wave].map(s=>JSON.parse(s)),planned:a.planned,latest:a.latest}};
   }
 }
-module.exports={TorpedoEvasion,planEvasion,project,pathGaps,trackGap,stepGap,axisSegmentDistance,programs,waveHorizon,
+module.exports={TorpedoEvasion,planEvasion,equalContactExit,protectedRelease,counterRudder,revisePassage,project,pathGaps,trackGap,stepGap,axisSegmentDistance,programs,waveHorizon,
   advanceAge,TRIGGER_KM,SATURATION_KM,WAVE_KM,CONTACT_KM,HALF_BEAM,AXIS,ACK_SECONDS,DT,MAX_HORIZON_S,MAX_PASSAGE_S};

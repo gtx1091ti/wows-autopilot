@@ -3,7 +3,8 @@ const {interruptsManeuver}=require('./torpedo_course.js');
 // Times are local game seconds. A received shot proves that one tube group
 // discharged, not that the rest of a ship or flank is unable to fire.
 const finite=Number.isFinite,rad=Math.PI/180,K=.0026854;
-const {flight,sectorGap}=require('./gunnery.js');
+const {flight,sectorGap,batteryProfile,projectileProfile,referenceRate}=require('./gunnery.js');
+const {setupBattery,protectedThrough}=require('./exchange_clock.js');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const signed=x=>(x%360+540)%360-180;
 const range=(p,q)=>Math.hypot(p.x-q.x,p.n-q.n);
@@ -17,12 +18,45 @@ const timeFactor=(r,t=0)=>{
   // Never reduce torpedo, contact, terrain or non-firing turret risk.
   return 1-.75*charge/r.mounts;
 };
+// Align a numerical arc once, before distributing it into time buckets.
+// Keep the original reported reference separately for lossless replay.
+function interceptRay(p){
+  const q=p.terminal;
+  if(!q)return p;
+  if(![q.ux,q.un,q.dt,q.dk,q.slope,q.horizontalKmS].every(finite)||
+     Math.abs(Math.hypot(q.ux,q.un)-1)>.001||!(q.slope>0&&q.horizontalKmS>0)||
+     !Array.isArray(q.knots)||![5,9].includes(q.knots.length)||
+     !q.knots.every((a,i)=>Array.isArray(a)&&a.length===3&&a.every(finite)&&
+       a[0]<=0&&a[1]<=0&&(!i||a[0]>q.knots[i-1][0]&&a[1]>q.knots[i-1][1]))||
+     q.knots.at(-1)[0]!==0||q.knots.at(-1)[1]!==0)return p;
+  return {...p,eta:p.eta+q.dt,x:p.x+q.dk*q.ux,n:p.n+q.dk*q.un,ux:q.ux,un:q.un,
+    heightM:0,slope:q.slope,horizontalKmS:q.horizontalKmS,descending:q.knots};
+}
 function bindSalvos(obs){
   const log=obs.salvoObservation;
   if(!log||log.state!=='observed'||!finite(log.clock)||Math.abs(log.clock-obs.now)>.001||
      !(log.lag>=0&&log.lag<=1.5)||!Array.isArray(log.sources)||log.sources.length>64||
      !Array.isArray(log.shells)||log.shells.length>256)return obs;
   const clocks=new Map(),byId=new Map();
+  // A full volley seen from a previously bound but now missing ship is
+  // useful for a brief defensive manoeuvre only. Keep it out of the
+  // visible gun clocks, target selection and long crossing permissions.
+  const shadow=[];
+  const absent=Array.isArray(log.unseenBatteries)&&log.unseenBatteries.length<=32?log.unseenBatteries:[];
+  for(const row of absent){
+    const e=obs.enemies.find(q=>q.active&&q.visible===false&&q.id===row?.id&&
+      q.parameterId===row.parameterId&&(q.kind||q.profile?.binding?.kind)==='Battleship');
+    if(!e||!(e.lastSeenAge>=0&&e.lastSeenAge<=60)||!Number.isInteger(row.sourceVehicle)||row.sourceVehicle<=0||
+       absent.some(q=>q!==row&&(q?.id===row.id||q?.sourceVehicle===row.sourceVehicle)))continue;
+    const gun=batteryProfile(e.parameterId);
+    if(!gun||gun.mounts!==row.mounts||!Array.isArray(row.fired)||row.fired.length!==gun.mounts||
+       !row.fired.every((p,i)=>p?.index===i&&finite(p.age)&&p.age>=.75&&p.age<=e.lastSeenAge+log.lag+1.5&&
+         finite(p.interval)&&p.interval>2&&p.interval<=gun.reload))continue;
+    const ages=row.fired.map(p=>p.age);
+    if(Math.max(...ages)-Math.min(...ages)>Math.min(gun.reload/2,8))continue;
+    const until=Math.min(...row.fired.map(p=>.82*p.interval-p.age-.6-log.lag));
+    if(until>0)shadow.push({...row,until});
+  }
   for(const row of log.sources){
     const e=obs.enemies.find(e=>e.id===row?.id&&bb(e)&&e.parameterId===row.parameterId);
     if(!e||clocks.has(e.id)||!Number.isInteger(row.mounts)||row.mounts<1||row.mounts>16||
@@ -55,6 +89,7 @@ function bindSalvos(obs){
       }
     }
     const clock={mounts:row.mounts,until,ramp:Math.max(2,.18*row.baseReload),
+      allFired:fired===row.mounts,
       // A currently masked turret can unmask earlier than one we saw
       // discharge. Never turn that geometric limit into a reload timer.
       batteryIn:Math.min(...until.slice(0,fired)),
@@ -66,19 +101,72 @@ function bindSalvos(obs){
   const anchor=log.nativeOwnKm;
   if(anchor!=null&&(!Array.isArray(anchor)||anchor.length!==2||!anchor.every(finite)))return obs;
   const dx=anchor?obs.own.x-anchor[0]:0,dn=anchor?obs.own.n-anchor[1]:0;
-  const shells=log.shells.filter(p=>p&&[p.eta,p.x,p.n,p.ux,p.un].every(finite)&&p.eta>0&&p.eta<=18&&
-    Math.abs(Math.hypot(p.ux,p.un)-1)<.001).map(p=>({...p,x:p.x+dx,n:p.n+dn}))
-    .filter(p=>range(p,obs.own)<=.9+.16*p.eta);
-  const impacts=new Map();
+  const shells=log.shells.filter(p=>p&&[p.eta,p.x,p.n,p.ux,p.un].every(finite)&&
+    Math.abs(Math.hypot(p.ux,p.un)-1)<.001).map(p=>({...p,x:p.x+dx,n:p.n+dn}));
+  const impacts=new Map(),otherGunfire=new Map();
+  const nearby=[];
   for(const s of shells){
-    const i=Math.max(1,Math.round(s.eta*2));
-    if(!impacts.has(i))impacts.set(i,[]);
+    const ray=interceptRay(s);
+    const along=ray.descending?clamp((obs.own.x-ray.x)*ray.ux+(obs.own.n-ray.n)*ray.un,
+      ray.descending[0][1],0):0;
+    if(!(ray.eta>0&&ray.eta<=18)||
+       Math.hypot(ray.x+ray.ux*along-obs.own.x,ray.n+ray.un*along-obs.own.n)>.9+.16*ray.eta)continue;
+    nearby.push(s);
+    const i=Math.max(1,Math.round(ray.eta*2));
+    // Preserve the gun and station clocks while small-calibre salvos
+    // are in flight. They enter the same short-term comparison without
+    // suspending the entire approach or creating a BB threat.
+    const pool=s.light?otherGunfire:impacts;
+    if(!pool.has(i))pool.set(i,[]);
     const curve=flight(s.ammo,s.travelKm);
-    impacts.get(i).push(curve&&finite(s.heightM)?{...s,slope:Math.tan(curve.fall*rad)}:s);
+    const profile=projectileProfile(s.ammo);
+    pool.get(i).push({...ray,profile,...(!ray.descending&&curve&&finite(s.heightM)?{slope:Math.tan(curve.fall*rad),
+      horizontalKmS:curve.velocity*.00275*Math.cos(curve.fall*rad)}:{})});
   }
-  return {...obs,enemies:obs.enemies.map(e=>clocks.has(e.id)?{...e,fireCycle:clocks.get(e.id),
-    fireWeight:timeFactor(clocks.get(e.id))}:e),impacts,
-    salvoReview:{lag:log.lag,sources:[...byId.values()],shells,serverTimersKnown:false}};
+  const batteries=[];
+  const hints=Array.isArray(log.aimHints)&&log.aimHints.length<=64?log.aimHints:[];
+  const sync=Array.isArray(log.turretHints)&&log.turretHints.length<=256?log.turretHints:[];
+  const enemies=obs.enemies.map(e=>{
+    if(!bb(e))return e;
+    const cycle=clocks.get(e.id),capacity=batteryProfile(e.parameterId);
+    const exchangeClock=setupBattery(obs,e,cycle,capacity);
+    if(exchangeClock?.slew&&finite(e.h)){
+      const seen=new Set();
+      const sample=sync.filter(s=>s?.id===e.id&&s.parameterId===e.parameterId&&
+        Number.isInteger(s.index)&&s.index>=0&&s.index<capacity.mounts&&
+        finite(s.yaw)&&Math.abs(s.yaw)<=360&&finite(s.age)&&s.age>=0&&s.age<=1.5&&
+        finite(exchangeClock.base[s.index]));
+      if(sample.length&&sample.every(s=>!seen.has(s.index)&&seen.add(s.index))){
+        exchangeClock.sync=sample.map(s=>({index:s.index,age:s.age,
+          bearing:(e.h+exchangeClock.base[s.index]+s.yaw+720)%360}));
+      }
+    }
+    const hint=hints.find(h=>h?.id===e.id&&h.parameterId===e.parameterId&&finite(h.age)&&
+      h.age>=0&&h.age<=2.5&&finite(h.bearing)&&h.bearing>=0&&h.bearing<=360&&
+      finite(h.distance)&&h.distance>0&&h.distance<=45);
+    if(hint&&exchangeClock){
+      const a=(obs.own.h-(obs.own.courseSlip||0))*rad;
+      const lead=K*obs.own.speed*exchangeClock.flight;
+      const x=obs.own.x+lead*Math.sin(a)-e.x,n=obs.own.n+lead*Math.cos(a)-e.n;
+      const error=Math.abs(signed(hint.bearing-Math.atan2(x,n)/rad));
+      const difference=Math.abs(Math.hypot(x,n)-hint.distance);
+      exchangeClock.aim={...hint,error,rangeError:difference,
+        plausible:error<=5&&difference<=.65+hint.age*.16};
+    }
+    batteries.push({id:e.id,nominalAlpha:capacity?.alpha??null,reload:capacity?.reload??null,
+      observed:byId.get(e.id)?.observed??0,mounts:capacity?.mounts??null,
+      allFired:cycle?.allFired??false,flightS:exchangeClock?.flight??null,
+      aimHint:exchangeClock?.aim,
+      turretHints:exchangeClock?.sync,
+      earliestNewArrivalS:exchangeClock?protectedThrough(exchangeClock,exchangeClock.d):null,
+      guardIn:cycle?.guardIn??0,unobstructedRange:incoming(e)&&range(e,obs.own)<=e.profile?.range,
+      readinessWeight:timeFactor(cycle)});
+    return cycle||exchangeClock?{...e,...(cycle?{fireCycle:cycle,fireWeight:timeFactor(cycle)}:{}),
+      ...(exchangeClock?{exchangeClock}:{})}:e;
+  });
+  return {...obs,enemies,impacts,otherGunfire,salvoReview:{lag:log.lag,sources:[...byId.values()],shells:nearby,batteries,
+    ...(shadow.length?{unseenBatteries:shadow}:{}),
+    ownBurning:typeof log.ownBurning==='boolean'?log.ownBurning:null,serverTimersKnown:false}};
 }
 
 // Compare a shell's actual dispersed ray with the swept projected hull,
@@ -150,6 +238,84 @@ function projectedRoom(own,foes,radius,seconds){
   }
   return worst;
 }
+
+// A head-on group has little angular spread until very late. Evaluate
+// how many weapons can still bear when we have used up a turn's worth
+// of sea room. This is a loss of options, not a fixed distance limit.
+// The caller supplies the same terrain-screened batteries for every
+// firing target on this pose. No estimated kill removes a source.
+function approachExposure(ship,rows,smallCraftRisk,window){
+  if(!rows.length||!(window.radius>0&&window.cruise>0))return 0;
+  const turn=window.radius,scale=window.cruise*K;
+  const response=clamp(window.helm+turn/scale,9,28);
+  let sum=0,driving=0,closest=Infinity,spread=0;
+  for(const r of rows){
+    const towards=Math.max(0,r.closingKmS||0);
+    const atResponse=r.distance-towards*response;
+    const load=clamp((13-atResponse)/5,0,1)*clamp(r.fireWeight??1,.15,1);
+    sum+=load;
+    if(!load||towards<.01)continue;
+    const gap=atResponse-(.65+2*turn);
+    if(gap<closest){driving=load;closest=gap;}
+    for(const other of rows)if(other!==r&&other.distance<14){
+      const delta=Math.abs(signed(other.bearing-r.bearing));
+      spread=Math.max(spread,clamp((Math.min(delta,180-delta)-30)/40,0,1));
+    }
+  }
+  const crowd=clamp(sum-driving+.6*clamp(smallCraftRisk||0,0,1),0,1.7);
+  if(!crowd||!driving)return 0;
+  const limited=clamp((3*turn-closest)/(3*turn),0,1.5);
+  const stalled=clamp(1-Math.max(0,ship.speed)/(window.cruise*.5),0,1);
+  return limited*driving*crowd*(1+.5*spread+.6*stalled);
+}
+
+// The reference is physical, never the opponent we want to shoot. A gun
+// with no reliable discharge time remains potentially available. Keep the
+// current terrain mask separate: a projected pose can leave the shadow.
+function batterySchedule(obs,window,hull){
+  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.secondaryRangeKnown||
+     !obs.incomingForecast||!window||!(hull?.beam>0))return null;
+  const sources=new Map();
+  for(const e of obs.enemies){
+    if(!bb(e)||!e.incomingReviewed||e.profile?.binding?.mainBatteryAvailable===false)continue;
+    const profile=batteryProfile(e.parameterId);
+    if(!profile)continue;
+    const d=range(obs.own,e),flightTime=flight(profile.ammo,d)?.seconds;
+    if(!flightTime)continue;
+    const until=e.fireCycle?.guardIn||0;
+    sources.set(e.id,{id:e.id,until,flightTime,distance:d,rate:profile.rate,alpha:profile.alpha,
+      masked:e.incomingBlocked===true,observed:!!e.fireCycle,
+      usable:!e.incomingBlocked&&d<=Math.min(e.profile.range,obs.combatProfile.role==='secondary_cruiser'?18:16)});
+  }
+  if(sources.size<2)return null;
+  // The estimate is a relative cost over one response horizon. Direct
+  // in-flight events use their own ray, direction and remaining time.
+  const horizon=clamp(window.helm+2*window.radius/(K*window.cruise),12,32);
+  return {sources,referenceRate:referenceRate(),horizon,helm:window.helm,radius:window.radius,
+    reach:obs.sustainedSecondaryRangeKm||obs.secondaryRangeKm,beam:hull.beam};
+}
+
+function overlappingFire(schedule,ship,rows,t){
+  if(!schedule||rows.length<2||t>schedule.horizon)return 0;
+  let total=0,largest=0;
+  for(const row of rows){
+    const s=schedule.sources.get(row.id);
+    if(!s||s.until>t||!(row.fireWeight>0))continue;
+    // Use the projected speed, including power-up and turn drag. At short
+    // ranges a moving hull has little lateral travel before impact. A long
+    // flight only helps if there is steerage to exploit it.
+    const dt=Math.max(0,(s.flightTime*row.distance/s.distance)-.5);
+    const arc=K*Math.abs(ship.speed)*dt/schedule.radius;
+    const lateral=schedule.radius*(1-Math.cos(Math.min(Math.PI/2,arc)))*
+      Math.min(1,dt/(2*schedule.helm));
+    const unavailable=schedule.beam/(schedule.beam+lateral);
+    const prox=2/(1+(row.distance/schedule.reach)**2);
+    const mass=s.rate/schedule.referenceRate*row.fireWeight*prox*unavailable;
+    largest=Math.max(largest,mass);total+=mass;
+  }
+  return Math.max(0,total-largest);
+}
+
 
 // A narrowing safe cone is a different constraint from a distant
 // observer on the other side. Project the whole enemy flow through one
@@ -451,4 +617,4 @@ function opportunity(obs,model,physics,postures){
   }
   return data;
 }
-module.exports={firingPasses,closingFork,splitApproach,powerSchedule,timeFactor,bindSalvos,impactExposure,movementReserve,opportunity,projectedRoom,controlFrontier,rejoinGain};
+module.exports={interceptRay,batterySchedule,overlappingFire,firingPasses,closingFork,splitApproach,powerSchedule,timeFactor,bindSalvos,impactExposure,movementReserve,approachExposure,opportunity,projectedRoom,controlFrontier,rejoinGain};

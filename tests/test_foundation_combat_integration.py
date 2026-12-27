@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from tests import test_combat_loop
 from tests.test_combat_loop import FakeInput
 from wows_autopilot.weapon_orders import Target,Opportunity,plan_weapon_orders
+from wows_autopilot.weapon_ui import weapon_subject
 from wows_autopilot.tactics import combat_profile
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -23,6 +24,18 @@ class Provider:
 
 
 class FoundationCombatIntegrationTests(unittest.TestCase):
+    def test_combined_batteries_keep_their_real_target_during_a_different_protected_course(self):
+        t={'target':'2','side':1,'mode':'track','angle':135,'gear':2}
+        p={'tactical':t,'execution':{'fireTarget':'1'}}
+        targets=[Target(1,'Battleship',3.1,.45),Target(2,'Battleship',8.2,.72)]
+        orders=plan_weapon_orders(targets,[],'battle',1,10,main_target_override=1,
+            strategic_mark_target=int(weapon_subject(p)),mark_limit_km=12,unified_priority=True)
+        self.assertEqual({o.target_id for o in orders if o.weapon in ('main','secondary')},{1})
+        self.assertEqual(t['target'],'2')
+        p['execution']['fireTarget']=None
+        self.assertEqual(weapon_subject(p),'2')
+        self.assertIsNone(weapon_subject({}))
+
     def fixture(self):
         base=test_combat_loop.CombatLoopTests();base.setUp();controller=base.c
         controller.decision_provider=Provider()

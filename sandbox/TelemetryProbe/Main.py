@@ -7,6 +7,7 @@ MOD_NAME = 'TelemetryProbe'
 ROOT = utils.getModDir().replace('\\', '/').rstrip('/')
 ALIVE = [True]
 LAST_TICK = [-1.0]
+HELM_SAMPLING = [None]
 SEQUENCE = [0]
 PHASE = ['loaded']
 ERRORS = []
@@ -221,6 +222,7 @@ def refresh_field_config():
     MOTION_PROBE_ENABLED[0] = config.get('inspect_ship_motion') is True
     PROJECTION_ENABLED[0] = config.get('enable_projection_queries') is True
     FAST_PROJECTION_ENABLED[0] = config.get('enable_fast_projection') is True and PROJECTION_ENABLED[0]
+    configure_helm_samples(config)
     if (config.get('enable_marker_feedback') is True and FAST_PROJECTION_ENABLED[0]
             and (CAPTURE_LIMITS[0] or {}).get('purpose') == 'asymmetric_battle'):
         MARKER_FEEDBACK[0] = dict(run=CAPTURE_LIMITS[0]['id'], seq=0, start=None, next=0., errors=0)
@@ -1449,7 +1451,56 @@ def fast_projection_tick(now):
     journal_published('projection', encoded, next_tick)
 
 
-def snapshot():
+def configure_helm_samples(config):
+    # Extra samples count against the original full-frame allowance. A
+    # configuration refresh must never reset the used count mid-battle.
+    limits = CAPTURE_LIMITS[0] or {}
+    budget = config.get('cruise_transition_samples')
+    prior = HELM_SAMPLING[0]
+    if (limits.get('purpose') != 'asymmetric_battle' or not FAST_PROJECTION_ENABLED[0] or
+            type(budget) not in (int, long) or not 0 < budget <= 480):
+        if prior is not None:
+            prior['limit'] = 0
+        return
+    if prior is not None and prior['id'] == limits.get('id'):
+        prior['limit'] = min(prior['limit'], budget)
+    else:
+        HELM_SAMPLING[0] = dict(id=limits['id'], limit=budget, used=0, prior=None, next=0.)
+
+
+def cruise_pair(rows):
+    values = {}
+    for row in rows:
+        kind, state = row.get('type'), row.get('state')
+        if type(kind) not in (int, long) or kind not in (0, 1):
+            continue
+        if (kind in values or type(state) not in (int, long) or
+                (kind == 0 and not -1 <= state <= 4) or (kind == 1 and not -2 <= state <= 2)):
+            return None
+        values[kind] = state
+    return (values[0], values[1]) if len(values) == 2 else None
+
+
+def changed_cruise(now):
+    # This uncached read only wakes the sampler. The authoritative,
+    # journalled full frame still supplies all controls and safety data.
+    state = HELM_SAMPLING[0]
+    if (not state or state['used'] >= state['limit'] or state['prior'] is None or
+            CAPTURE_STARTED[0] is None or state['id'] != (CAPTURE_LIMITS[0] or {}).get('id') or
+            now < state['next'] or now - LAST_TICK[0] < .25 or now - LAST_TICK[0] > .42):
+        return False
+    state['next'] = now + .05
+    try:
+        entities = dataHub.getEntityCollections('cruise') or []
+        if not 2 <= len(entities) <= 8:
+            return False
+        value = cruise_pair(fields(e[constants.UiComponents.cruise], ('type','state')) for e in entities)
+        return value is not None and value != state['prior']
+    except Exception:
+        return False
+
+
+def snapshot(helm_transition=False):
     if not ALIVE[0]:
         return
     if TERMINAL_STARTED[0] is not None:
@@ -1554,6 +1605,16 @@ def snapshot():
     if instruction is not None:
         result['own_ship']['combat_instruction'] = instruction
     result['components'] = structured_components(visible_ids, instruction)
+    helm = HELM_SAMPLING[0]
+    if helm is not None:
+        result['probe_sampling']['cruise_transition_enabled'] = helm['used'] < helm['limit'] or helm_transition
+        rows = result['components']['global'].get('cruise', [])
+        captured = cruise_pair(r['data'] for r in rows if isinstance(r, dict) and isinstance(r.get('data'), dict))
+        if helm_transition:
+            helm['used'] += 1
+            result['probe_sampling']['cruise_transition'] = dict(
+                previous=helm['prior'], current=captured, number=helm['used'])
+        helm['prior'] = captured
     if PROJECTION_ENABLED[0] and result['battle_started']:
         result['point_projection'] = (LAST_PROJECTION_RESULT[0] or {'state': 'fast_projection_pending'}) if FAST_PROJECTION_ENABLED[0] else projection_snapshot()
     try:
@@ -1826,7 +1887,8 @@ def tick(*args):
         if not ALIVE[0]:return
         if terminal_tick():return
         if MARKER_FEEDBACK[0] is not None:marker_tick(now)
-        if now >= LAST_TICK[0] and now - LAST_TICK[0] < .5:
+        transition = now >= LAST_TICK[0] and now - LAST_TICK[0] < .5
+        if transition and not changed_cruise(now):
             return
         LAST_TICK[0] = now
         if utils.isFile(ROOT + '/pause.json'):
@@ -1850,7 +1912,7 @@ def tick(*args):
                 # Official ModsAPI maintenance of this probe only; no arbitrary code/paths.
                 flash.reloadMod(MOD_NAME, True)
                 return
-        snapshot()
+        snapshot(transition)
     except Exception as error:
         note('tick', error)
         utils.logInfo('[TelemetryProbe] ' + str(error))
@@ -2159,6 +2221,7 @@ def idle_fields():
 
 def reset_capture_state():
     MARKER_FEEDBACK[0] = None
+    HELM_SAMPLING[0] = None
     OWN_MOTION_ENABLED[0]=False
     take_motion_batch()
     OWN_MOTION.update(last=None,next=None)

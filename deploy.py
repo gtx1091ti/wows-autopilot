@@ -28,7 +28,7 @@ def stage(destination):
             if p.is_file() and '__pycache__' not in p.parts and p.suffix in ('.py','.js','.cjs','.json','.xml','.swf'):
                 put(p.relative_to(ROOT).as_posix(),p.read_bytes())
     for name in ('assets/battle-status.html','assets/sustained_lessons.json','requirements-runtime-vm.txt',
-                 'requirements-vision-lock.txt','requirements-vision.txt','README.md','FLEET_MOTION.md','THIRD_PARTY_NOTICES.md',
+                 'requirements-vision-lock.txt','requirements-vision.txt','README.md','FLEET_MOTION.md','FIRE_TRACKING.md','THIRD_PARTY_NOTICES.md',
                  'Start.cmd','Setup.cmd','solver.py'):
         put(name,(ROOT/name).read_bytes())
     packs=ROOT/'runtime-data'

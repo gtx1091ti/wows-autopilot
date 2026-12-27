@@ -5,7 +5,8 @@ speed in UI knots is never silently substituted for game-world coordinate speed.
 """
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from math import degrees, hypot, isfinite
+from math import cos, degrees, hypot, isfinite, radians, sin
+from collections import deque
 from .map_scale import MapScaleEstimator
 from .sampled_speed import trace_rows
 
@@ -18,6 +19,44 @@ def vector(value, axes):
     if not isinstance(value,dict) or not all(number(value.get(axis)) for axis in axes):
         return None
     return tuple(float(value[axis]) for axis in axes)
+
+
+def allied_course(samples, clock, east, north, heading):
+    """Causal velocity in map km/s for both navigation consumers.
+
+    Several distinct HUD frames may contain a single minimap fix. Keep
+    their timestamps: differentiating only the last pair turns a steady
+    ally into alternating stationary and 50+ knot obstacles.
+    """
+    if not all(number(v) for v in (clock,east,north)):
+        samples.clear()
+        return None
+    if samples and not 0 < clock-samples[-1][0] <= 1.5:
+        samples.clear()
+    samples.append((clock,east,north))
+    # Four seconds stabilises the minimap publication cadence; a 1.5 s
+    # uninterrupted prefix is sufficient to start using the estimate.
+    while samples and clock-samples[0][0]>4:
+        samples.popleft()
+    if len(samples)<4 or clock-samples[0][0]<1.5:
+        return None
+    middle=sum(t for t,_,_ in samples)/len(samples)
+    scale=sum((t-middle)**2 for t,_,_ in samples)
+    vx=sum((t-middle)*(x-east) for t,x,_ in samples)/scale
+    vn=sum((t-middle)*(n-north) for t,_,n in samples)/scale
+    speed=hypot(vx,vn)
+    if speed>65*.0026854:
+        samples.clear()
+        return None
+    if number(heading) and speed>.0026854:
+        sx,sn=sin(radians(heading)),cos(radians(heading))
+        forward=sx*vx+sn*vn
+        if abs(forward)>.94*speed:
+            # Reduce lag through modest turns. Retain a cross-track
+            # component, and preserve astern motion and large slips.
+            vx+=.7*(forward*sx-vx)
+            vn+=.7*(forward*sn-vn)
+    return vx,vn
 
 
 def component_rows(frame,name):
@@ -46,6 +85,7 @@ class ShipState:
     metric_velocity_xz_km_s: tuple[float,float] | None = None
     parameter_id: int | None = None
     replicated_entity_id: int | None = None
+    allied_course_km_s: tuple[float,float] | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +219,7 @@ class WorldBuilder:
         self.last_sequence=-1
         self.history={}
         self.map_history={}
+        self.ally_samples={}
         self.map_scale=MapScaleEstimator()
         self.native_unit=None
         self.map_motion_anchor=None
@@ -206,6 +247,7 @@ class WorldBuilder:
         if not 0<=age<=self.max_age:
             self.history.clear()
             self.map_history.clear()
+            self.ally_samples.clear()
             raise ValueError('stale or future telemetry')
         battle_info=component_rows(frame,'battleInfo')
         info=battle_info[0] if len(battle_info)==1 else {}
@@ -218,6 +260,7 @@ class WorldBuilder:
             self._projection_map=None
             self.history.clear()
             self.map_history.clear()
+            self.ally_samples.clear()
             self.last_sequence=-1
             self.native_unit=None
             self.map_motion_anchor=None
@@ -231,6 +274,7 @@ class WorldBuilder:
         if not frame.get('battle_started'):
             self.history.clear()
             self.map_history.clear()
+            self.ally_samples.clear()
             raise ValueError('not in active battle')
         own=frame.get('own_ship') or {}
         own_id=own.get('uiId')
@@ -361,6 +405,7 @@ class WorldBuilder:
             issues.append('map width/height calibration incomplete')
         from dataclasses import replace
         rebuilt=[]
+        allied={}
         for ship in ships:
             metric=None;velocity=None
             if ship.native_xz and unit:
@@ -372,7 +417,16 @@ class WorldBuilder:
                 velocity=tuple(v*unit for v in ship.native_velocity_xz)
             elif ship.map_velocity_xy and map_width:
                 velocity=(ship.map_velocity_xy[0]*map_width,-ship.map_velocity_xy[1]*map_height)
-            rebuilt.append(replace(ship,metric_xz_km=metric,metric_velocity_xz_km_s=velocity))
+            course=None
+            if (not ship.own and ship.alive and ship.team_id==own.get('teamId') and
+                    ship.map_xy and map_width and map_height):
+                key=ship.entity_id,ship.replicated_entity_id,ship.parameter_id,map_width,map_height
+                samples=allied[key]=self.ally_samples.get(key,deque(maxlen=32))
+                course=allied_course(samples,clock,ship.map_xy[0]*map_width,
+                                     (1-ship.map_xy[1])*map_height,ship.heading_degrees)
+            rebuilt.append(replace(ship,metric_xz_km=metric,metric_velocity_xz_km_s=velocity,
+                                   allied_course_km_s=course))
+        self.ally_samples=allied
         ships=rebuilt
         speed=telegraph=rudder_command=rudder=None
         for row in component_rows(frame,'cruise'):

@@ -75,7 +75,12 @@ def stage(args):
         paused=host.read(host.SOURCE/'paused-status.json') or {}
     if getattr(args,'take_over',False):fields.update(host.current_battle_fields(paused,capture))
     else:fields.update(host.next_battle_fields(paused,capture))
+    # Preserve capacity for the ordinary half-second stream plus the
+    # final event window. The probe enforces both the sub-budget and
+    # the original capture cap, including during long battles.
+    spare=plan['capture_limits']['samples']-2*(plan['training_seconds']+60)
     fields.update(revision=capture,include_diagnostics=False,include_port_progress=False,inspect_ship_motion=False,
+        cruise_transition_samples=max(0,min(480,spare)) if plan['navigation_allowed'] else 0,
         enable_projection_queries=True,enable_fast_projection=True,include_projection_map_positions=True,
         sample_own_positions_60hz=True,enable_marker_feedback=not args.no_secondary,
         trace_limit=0,record_battle_journal=True,capture_feedback_events=True,capture_limits=plan['capture_limits'])

@@ -14,7 +14,7 @@ from .capture_projection import body_projection,scope_alignment
 from .training_execution import ScopedTrainingInput, ObservationLeaseExpired
 from .observation_expiry import ObservationExpired
 from .windows_input import InputFocusUnavailable,OperatorTakeover
-from .weapon_ui import decode_main_ui
+from .weapon_ui import decode_main_ui,weapon_subject
 from .main_reload_observation import decode_main_reload
 from .map_projection_calibration import MapProjectionCalibrator
 from .static_map_dimensions import load_default_static_maps
@@ -404,6 +404,9 @@ class CombatRuntime:
                 self.world,self.frame,self.identity=world,frame,identity
                 self._stage='observation'
                 self.frame_timing=dict(source_frame=world.sequence,received_ms=round(world.age_seconds*1000,2))
+                cruise=(frame.get('probe_sampling') or {}).get('cruise_transition')
+                if cruise:
+                    self.frame_timing['cruise_transition']=cruise
                 self.anchor_mono=self.clock();self.anchor_game=world.game_clock+world.age_seconds
                 own=next((s for s in world.ships if s.own and s.entity_id==world.own_id),None)
                 if self.input_handoff is None and own is not None and (own.alive is False or own.hp==0):
@@ -608,11 +611,15 @@ class CombatRuntime:
                 cycle.camera.halt()
         now_game=self.anchor_game+self.clock()-self.anchor_mono
         yielding=False if slot_busy else self._secondary_priority_step(io,now_game,new_frame)
-        if result is None and not yielding and self.worker.future is None and not self._waiting_for_new_lease:
+        # A marker click can own the camera, not the latched helm. A new
+        # full sample still has to pass the same leases and route review.
+        independent=getattr(self.controller,'independent_controls',False)
+        if result is None and (not yielding or independent) and self.worker.future is None and not self._waiting_for_new_lease:
             if new_frame or (getattr(self.controller,'independent_controls',False)
                     and self.controller.feedback.take_interval_wakeup(self.world.sequence,self.clock())):
                 self._continue_navigation_after_ack(io,self.anchor_game+self.clock()-self.anchor_mono)
-        if self.worker.future is None and self.submitted_identity!=self.identity:
+        if (self.worker.future is None and self.submitted_identity!=self.identity
+                and not self._receipt_only_until_regular_plan(now_game)):
             if not self._current_sample('submission'):return
             self.frame_timing['submission_age_ms']=round(1000*self._source_age(),2)
             feedback=next(({'target':str(shot['target_id']),'at':shot['input_game_clock']}
@@ -648,13 +655,13 @@ class CombatRuntime:
         order=next((o for o in report.get('orders',[]) if o['weapon']=='main'),None)
         # A sector hold withholds main fire, but the same visible strategic
         # target still needs to be acquired in wide view for its priority mark.
-        selected=((decision.get('foundation') or {}).get('proposal') or {}).get('tactical',{}).get('target')
+        proposal=(decision.get('foundation') or {}).get('proposal') or {}
+        selected=weapon_subject(proposal)
         mark=next((o for o in report.get('orders',[]) if o['weapon']=='secondary'
             and o.get('action') in ('priority_lock','keep_priority') and o.get('target_id') is not None
             and str(o['target_id'])==str(selected) and now_game<=o['expires_at']),None)
         observe_mark=bool(mark and order and order.get('action')=='hold' and order['target_id'] is None
             and not view and decision.get('focus_id') is None)
-        proposal=(decision.get('foundation') or {}).get('proposal') or {}
         hold_reason=(proposal.get('diagnostics') or {}).get('mainHoldReason')
         range_hold=hold_reason in ('outside_main_range','persistent_target_obstruction')
         if order and order['target_id'] is not None and getattr(self.controller,'use_live_weapon_ranges',False):
@@ -971,6 +978,34 @@ class CombatRuntime:
         if proof is not None:
             self.events.append(dict(kind='navigation_check_expired',stage=stage,
                 source_frame=proof['source_frame'],timing=proof,reason='no_axis_authorized'))
+
+    def _receipt_only_until_regular_plan(self,now_game):
+        """Use an extra transit receipt for input without reopening lane ranking.
+
+        The next ordinary tick or earlier scene change always wins. This
+        never waits for an expired plan or delays a combat observation.
+        """
+        if not ((self.frame.get('probe_sampling') or {}).get('cruise_transition')
+                and self.decision and self.training_gate and self.training_gate.current(self.decision)
+                and getattr(self.controller,'independent_controls',False)):
+            return False
+        previous=self.decision['world']
+        # Do not schedule the very same intermediate snapshot once it
+        # has grown old enough to cross .5 s. Only a later observation
+        # makes a new transit plan useful; the live lease is still checked.
+        if (not 0<self.world.game_clock-previous.game_clock<.5
+                or now_game<self.world.game_clock or self.world.jammed_axes or self.frame.get('visible_torpedoes')):
+            return False
+        strategy=(((self.decision.get('foundation') or {}).get('proposal') or {}).get('strategy') or {})
+        line=strategy.get('engagementLine') or {}
+        account=line.get('account') or {}
+        if (line.get('task')!='advance_current_line' or account.get('currentlyVisible')!=0
+                or account.get('lastSeen')!=0 or self.world.collision_warning_level!=previous.collision_warning_level
+                or self.decision['navigation'].get('execution_hold')):
+            return False
+        def picture(world):
+            return {(v.entity_id,v.alive,v.hp if v.own else None)for v in world.ships}
+        return picture(previous)==picture(self.world)
 
     def _continue_navigation_after_ack(self,io,now_game):
         """Use a fresh ACK to advance the still-current order before starting the next planning task."""

@@ -14,19 +14,14 @@ from pathlib import Path
 import numpy as np
 
 
-class GameVisibility:
-    def __init__(self, root, build, ammo_id=4171219760):
-        from .fleet_weapons import arc_file
+class TerrainColumns:
+    """The map binding is independent of the vessel and its ammunition."""
+    def __init__(self, root, build):
         assets = Path(root)/'assets'
         self.build = str(build)
         self.maps = assets/'maps'/self.build
         self.spaces = {p.name.lower():p for p in self.maps.iterdir() if p.is_dir()}
-        table = json.loads((assets/'ballistics'/self.build/arc_file(ammo_id)).read_bytes())
-        if table['build'] != self.build or table['ammo_id'] != ammo_id or not table.get('near_display'):
-            raise ValueError('incompatible game curve profile')
         self.coasts = assets/'ballistics'/self.build/'coasts'
-        self.ranges = table['rangesKm']
-        self.heights = table['heightsM']
         self.key = self.grid = None
         self.reason = 'unbound_map'
 
@@ -75,6 +70,17 @@ class GameVisibility:
         self.grid = grid
         self.lower, self.cell = m['lowerKm'],m['cellKm']
         self.reason = None
+
+
+class GameVisibility(TerrainColumns):
+    def __init__(self, root, build, ammo_id=4171219760):
+        from .fleet_weapons import arc_file
+        super().__init__(root, build)
+        table = json.loads((self.coasts.parent/arc_file(ammo_id)).read_bytes())
+        if table['build'] != self.build or table['ammo_id'] != ammo_id or not table.get('near_display'):
+            raise ValueError('incompatible game curve profile')
+        self.ranges = table['rangesKm']
+        self.heights = table['heightsM']
 
     def review_solution(self, world, origin, endpoint, hoop, aim_native):
         """The fired ray has a measured start and a hull endpoint above water.

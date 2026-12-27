@@ -33,6 +33,25 @@ def fixture(name='15_NE_north', width=48., height=36., ratio=1., margin=(0.,0.))
 
 
 class StaticNavigationMapTests(unittest.TestCase):
+    def test_water_start_hidden_by_projection_uses_the_original_budget_and_full_coverage(self):
+        # 13699633, asymmetric battle 19, source frame 372. Validate the
+        # measured origin against the real map, with an offline frame binding.
+        world,frame=fixture('57_RioDeJaneiro',42.,42.)
+        world.ships[0].map_xy=(.5+9.169187622070313/42,.5-8.320023193359376/42)
+        result=Adapter(ROOT).build_map(world,frame)
+        report=result['report']
+        self.assertTrue(result['usable_for_local_navigation'], report.get('reason'))
+        self.assertAlmostEqual(report['origin_refinement']['initial_overlap_km'],.05762,places=4)
+        self.assertLessEqual(report['obstacle_count'],64)
+        self.assertEqual(report['coverage']['pixels_checked'],133232)
+        self.assertTrue(report['coverage']['all_land_pixel_rectangles_covered'])
+        self.assertEqual(result['public_map']['obstacles'],report['conservative_obstacles'])
+        self.assertTrue(result['public_map']['searchWaypoints'])
+        for pt in result['public_map']['searchWaypoints']:
+            self.assertGreater(min(hypot(pt['x']-c['x'],pt['n']-c['n'])-c['radiusKm']
+                                   for c in report['conservative_obstacles']),1.2)
+        self.assertFalse(Adapter(ROOT,max_circles=1).build_map(world,frame)['usable_for_local_navigation'])
+
     def test_observed_water_spawn_inside_route_margin_connects_outward_without_erasing_land(self):
         mask=np.zeros((64,64),dtype=bool);mask[30:34,30:34]=True
         rect={'x':0.,'y':0.,'width':1.,'height':1.}

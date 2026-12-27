@@ -2,6 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
+const {hullGap,sweptPixelGap}=require('./alpha_capsule.js');
 const halfBeam=.0336,axis=.28205-halfBeam,step=2*axis/16;
 class TerrainField{
   constructor(directory,descriptor,hull){
@@ -25,6 +26,13 @@ class TerrainField{
       if(!g.every(Number.isFinite)||g[2]<=0||g[3]<=0)throw Error('invalid alpha geometry');
       const mask=new Uint8Array(rows*cols),bits=edgeEnd+40;
       for(let k=0;k<rows*cols;k++)mask[k]=(raw[bits+(k>>3)]>>(7-(k&7)))&1;
+      // For a centre in water, the closest occupied square is on the
+      // shoreline. If the axis crosses an island it must also cross that
+      // outline. Keep the full mask for centres in land and for swept
+      // subdivision. This does not simplify or dilate a single edge.
+      this.outline=mask.slice();
+      for(let j=1;j<rows-1;j++)for(let k=j*cols+1;k<(j+1)*cols-1;k++)
+        if(mask[k]&&mask[k-1]&&mask[k+1]&&mask[k-cols]&&mask[k+cols])this.outline[k]=0;
       this.alpha={hull:this.hull,mask,grid:{x0:g[0],n0:g[1],dx:g[2],dn:g[3],width:cols,height:rows}};
     }
     this.edgeRadius=raw.readDoubleLE(96);this.bins=new Map();this.edges=[];
@@ -59,19 +67,23 @@ class TerrainField{
     const d=this.data,pos=i*this.cols+j,next=pos+this.cols;
     return (1-v)*((1-u)*d[pos]+u*d[pos+1])+v*((1-u)*d[next]+u*d[next+1]);
   }
+  poseGap(x,n,h){
+    if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(h))throw Error('invalid hull pose');
+    const {axis,beam}=this.hull,step=2*axis/16,a=h*Math.PI/180,u=Math.sin(a),v=Math.cos(a);
+    const interpolation=Math.hypot(this.dx,this.dn)/2;
+    let gap=Infinity;
+    for(let j=0;j<17;j++){
+      const d=-axis+step*j,xx=x+d*u,nn=n+d*v;
+      gap=Math.min(gap,this.at(xx,nn)-interpolation,this.width/2-Math.abs(xx),this.height/2-Math.abs(nn));
+    }
+    return gap-beam-step/2;
+  }
   capsule(poses){
-    const {axis,beam:halfBeam}=this.hull,step=2*axis/16;
     if(!poses.length)throw Error('empty swept path');
-    const g=[],interpolation=Math.hypot(this.dx,this.dn)/2;
+    const g=[],axis=this.hull.axis;
     let previous=null;
     for(const [x,n,h] of poses){
-      if(![x,n,h].every(Number.isFinite))throw Error('invalid hull pose');
-      const a=h*Math.PI/180;let gap=Infinity;
-      for(let j=0;j<17;j++){
-        const d=-axis+step*j,xx=x+d*Math.sin(a),nn=n+d*Math.cos(a);
-        gap=Math.min(gap,this.at(xx,nn)-interpolation,this.width/2-Math.abs(xx),this.height/2-Math.abs(nn));
-      }
-      const poseGap=gap-halfBeam-step/2;
+      const poseGap=this.poseGap(x,n,h);
       if(previous){
         const delta=Math.abs(((h-previous.h)%360+540)%360-180)*Math.PI/180;
         const reserve=(Math.hypot(x-previous.x,n-previous.n)+axis*delta)/2;
@@ -81,6 +93,30 @@ class TerrainField{
       previous={x,n,h,poseGap};
     }
     return g;
+  }
+  // Refine just an ambiguous segment against the authenticated occupied
+  // squares. Both endpoints and the sweep use the installed ship's hull.
+  // Does not change the tracking margin or the platform's input certificate.
+  pixelSweep(from,to){
+    if(!this.alpha)return null;
+    const {grid,mask}=this.alpha;
+    const native=p=>({x:p.x,north:p.n,heading_deg:p.h});
+    const a=native(from),b=native(to);
+    if(![a.x,a.north,a.heading_deg,b.x,b.north,b.heading_deg].every(Number.isFinite))return null;
+    const gap=p=>{
+      const i=Math.floor((p.x-grid.x0)/grid.dx),j=Math.floor((grid.n0-p.north)/grid.dn);
+      const water=i>=0&&i<grid.width&&j>=0&&j<grid.height&&!mask[i+grid.width*j];
+      return hullGap(p,grid,water&&this.outline?this.outline:mask,this.hull);
+    };
+    // Consecutive segments share the same exact endpoint. Scope this
+    // single sample to the current immutable field, hull and position.
+    const last=this.endGap;
+    const ga=last?.field===this.alpha&&last.hull===this.hull&&last.x===a.x&&
+      last.north===a.north&&last.heading_deg===a.heading_deg?last.gap:gap(a);
+    const gb=gap(b);
+    this.endGap={field:this.alpha,hull:this.hull,...b,gap:gb};
+    const r=sweptPixelGap(a,b,ga,gb,grid,mask,0,Infinity,this.hull);
+    return r.contact?Math.min(0,r.lower):r.lower;
   }
   nearby(x,n,heading,margin){
     const {axis,beam:halfBeam}=this.hull;

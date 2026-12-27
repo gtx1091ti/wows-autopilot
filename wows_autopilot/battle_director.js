@@ -1,18 +1,21 @@
 const {bindTorpedoCourse,interruptsManeuver,unresolvedNearby,courseSegmentBlocked}=require('./torpedo_course.js');
 const {ContactHealthHistory}=require('./contact_health_history.js');
-const {bindSalvos,timeFactor,impactExposure}=require('./salvo_cycle.js');
+const {fireOnCourse}=require('./engagement_maneuver.js');
+const {exchangeProgram,guardedPass,waveComparison}=require('./exchange_program.js');
+const {broadside,protectedThrough}=require('./exchange_clock.js');
+const {bindSalvos,timeFactor,impactExposure,batterySchedule,overlappingFire}=require('./salvo_cycle.js');
 const {reviewIncoming,incomingLine,cruiser,threatWeight,CRUISER_REVIEW_KM}=require('./incoming_fire.js');
 const {FiringLineReview,firingPosition,fireForecast}=require('./firing_position.js');
 const {evaluateEntry}=require('./route_entry.js');
-const {crossingRoute,passageGuide,choosePassage}=require('./passage.js');
-const {reviewCourse,approachInnerLane,outerPass}=require('./engagement_course.js');
+const {crossingRoute,passageGuide,choosePassage,searchTurn}=require('./passage.js');
+const {reviewCourse,approachInnerLane,outerPass,pacedApproach,arrivalArc,batteryWindow,retainsWindow,coveredContinuation}=require('./engagement_course.js');
 /* Public-map navigation and sustained engagement lifecycle. No game IO and no
    access to hidden environment positions, command schedules or damage truth. */
 const {coverAngle,opensFiringLine,beamWeight,trackConfidence,SustainedPlanner,torpedoCrossings,CLOSE_MANOEUVRE_KM,escapeFrom,bearing,distance,signed,wrap,clone,axis,K,inCommittedSector,canBear}=require('./sustained_tactics.js');
 const {EngagementLine, SUBJECT_LOSS_GRACE_SECONDS}=require('./engagement_line.js');
 const {createLineOfFire,torpedoWaterPath,torpedoSpreadTerrain}=require('./line_of_fire.js');
 const {loadBallisticLine}=require('./ballistic_line.js');
-const {waterTracks,possibleBeam}=require('./last_seen_battleships.js');
+const {waterTracks,possibleBeam,searchBatteryThreat}=require('./last_seen_battleships.js');
 const {hullPairGap,hullBoundaryGap}=require('./platform_safety.js');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fieldRoutes=new WeakMap();
@@ -113,9 +116,12 @@ const CLOSE_BLOCKED_KM=10;
 // is better by more than one grid cell of travel and no worse on contact or torpedo risk.
 const GUARD_GRID_KM=.10,GUARD_KEEP_SECONDS=3;
 const APPROACH_DELTAS=[0,15,-15,30,-30,45,-45],APPROACH_PROGRESS_WEIGHT=1,APPROACH_SWITCH_MARGIN=.5,APPROACH_WATCH_MARGIN_KM=2;
+function hullClearance(field,p){
+  return field.poseGap?.(p.x,p.n,p.h)??field.capsule([[p.x,p.n,p.h]])[0];
+}
 function clearance(point,map){
   const router=fieldRoutes.get(map);
-  if(router)return Number.isFinite(point.h)?router.field.capsule([[point.x,point.n,point.h]])[0]:router.clearance(point);
+  if(router)return Number.isFinite(point.h)?hullClearance(router.field,point):router.clearance(point);
   let value=Math.min(map.widthKm/2-Math.abs(point.x),map.heightKm/2-Math.abs(point.n));
   for(const c of map.obstacles||[])value=Math.min(value,distance(point,c)-c.radiusKm);
   return value;
@@ -193,9 +199,109 @@ function destroyerScreen(obs){
     if(!(age>=0&&age<=45))continue;
     const km=distance(obs.own,e),limit=e.profile.torpedoRangeKm||7;
     if(km>limit)continue;
-    nearby.push({id:e.id,rangeKm:km,limitKm:limit,assumed:!e.profile.torpedoRangeKm,ageSeconds:age});
+    const b=bearing(obs.own,e),a=Math.abs(signed(b-obs.own.h));
+    const opening=-(obs.own.speed||0)*Math.cos((obs.own.h-(obs.own.courseSlip||0)-b)*Math.PI/180);
+    const track=e.motionEstimate;
+    const measured=e.visible!==false&&track?.speedIsMeasured===true&&
+      Number.isFinite(track.eastKmPerSecond)&&Number.isFinite(track.northKmPerSecond);
+    const radial=measured?(track.eastKmPerSecond*Math.sin(b*Math.PI/180)+
+      track.northKmPerSecond*Math.cos(b*Math.PI/180))/K:null;
+    // A contact remains in the screen through loss of sight. Only a
+    // measured departure can release the preventive speed request; the
+    // observed wave and collision checks are independent of this flag.
+    const openingStern=obs.combatProfile?.solver==='secondary_surface'&&
+      a>110&&opening>0&&km>CLOSE_MANOEUVRE_KM;
+    const departing=openingStern&&measured&&radial>=0;
+    nearby.push({id:e.id,rangeKm:km,limitKm:limit,assumed:!e.profile.torpedoRangeKm,ageSeconds:age,
+      openingStern,departing});
   }
   return nearby;
+}
+
+// The bow can be driving through a screen into a second engagement.
+// This only admits a powered, slower course to comparison. An actual
+// torpedo track or a missing close contact retains its normal authority.
+function followingBattery(obs,model){
+  const screen=obs.destroyerScreen;
+  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.secondaryRangeKnown||
+     screen?.length!==1||screen[0].ageSeconds>0||interruptsManeuver(obs)||unresolvedNearby(obs)||
+     obs.terminalDestination||obs.terminalThreat||obs.grounded||obs.own.obstructed)return null;
+  const own=obs.own,r=model.motion.turning_radius_km,top=model.motion.propulsion.max_forward;
+  if(!(r>0&&top>0&&own.speed>=top*.42&&obs.applied.gear>=2))return null;
+  const travel=1/model.motion.rudder_rate_per_second+r/(K*top);
+  const reload=Math.max(0,...(obs.bank||[]).map(g=>g.reloadSeconds||0));
+  const horizon=Math.min(45,Math.max(2*travel,travel+reload));
+  const vx=K*own.speed*Math.sin((own.h-(own.courseSlip||0))*Math.PI/180);
+  const vn=K*own.speed*Math.cos((own.h-(own.courseSlip||0))*Math.PI/180);
+  const screened=obs.enemies.find(e=>e.active&&e.visible!==false&&e.id===screen[0].id);
+  const velocity=screened?.motionEstimate;
+  if(screen[0].departing||screen[0].rangeKm<=2*r+.65||!velocity?.speedIsMeasured||
+     Math.abs(signed(bearing(own,screened)-own.h))>=55)return null;
+  const sx=screened.x-own.x,sn=screened.n-own.n;
+  // Range can still collapse as the destroyer turns across our bow.
+  // A sustained departure that we happen to overtake is a chase.
+  const radial=v=>sx*v.eastKmPerSecond+sn*v.northKmPerSecond;
+  const crossing=v=>Math.abs(sx*v.northKmPerSecond-sn*v.eastKmPerSecond);
+  if(!(radial(velocity)<sx*vx+sn*vn))return null;
+  if(radial(velocity)>crossing(velocity)){
+    const history=velocity.course;
+    if(!history||!(Math.abs(velocity.turnRateDegS)*velocity.turnRateSpanSeconds>15&&
+        Math.abs(radial(history))<crossing(history)))return null;
+  }
+  for(const b of obs.enemies){
+    if(!b.active||b.visible===false||(b.kind||b.profile?.binding?.kind)!=='Battleship'||
+       !b.motionEstimate?.speedIsMeasured||!(b.speed>0)||!incomingLine(obs,b,own)||
+       distance(own,b)>Math.min(b.profile?.range||0,obs.secondaryRangeKm+2*r))continue;
+    const h=bearing(own,b);
+    if(screen[0].rangeKm>=distance(own,b)||Math.abs(signed(h-bearing(own,screened)))>=40||
+       Math.abs(signed(h-own.h))>=50)continue;
+    const dx=b.motionEstimate.eastKmPerSecond-vx,dn=b.motionEstimate.northKmPerSecond-vn;
+    const x=b.x-own.x,n=b.n-own.n;
+    if(!(x*b.motionEstimate.eastKmPerSecond+n*b.motionEstimate.northKmPerSecond<0))continue;
+    const at=clamp(-(x*dx+n*dn)/(dx*dx+dn*dn),0,horizon);
+    const separation=Math.hypot(x+dx*at,n+dn*at);
+    if(separation<.65+3*r+travel*Math.hypot(dx,dn))
+      return {screen:screened.id,battery:b.id,seconds:at,projectedKm:separation};
+  }
+  return null;
+}
+// Evaluate only the helm programmes already cleared by the wave planner.
+// Its positions use a corner origin, whereas observed ships and the
+// incoming shell tables use the centre of the battlefield.
+function evasionFireReview(obs,map,model){
+  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.torpedoes?.length||
+     !obs.incomingForecast||obs.impacts?.size||obs.unresolvedTorpedoCount||
+     !(map.widthKm>0&&map.heightKm>0))return null;
+  const batteries=obs.enemies.filter(e=>e.active&&e.visible!==false&&
+    (e.kind||e.profile?.binding?.kind)==='Battleship'&&e.profile?.binding?.mainBatteryAvailable!==false);
+  if(!batteries.length)return null;
+  const radius=model.motion.turning_radius_km;
+  return (points,dt,age)=>{
+    let peak=0,beam=0,nearest=Infinity,pressure=0;
+    for(let i=1;i<points.length;i+=2){
+      const p=points[i],t=age+i*dt;
+      const own={x:p.x-map.widthKm/2,n:p.north-map.heightKm/2,h:p.heading_deg,
+        courseSlip:p.course_slip_deg||0,speed:p.speed_knots};
+      if(!Number.isFinite(own.x+own.n+own.h+own.speed))return null;
+      for(const e of batteries){
+        const v=e.motionEstimate;
+        const measured=v?.speedIsMeasured&&Number.isFinite(v.eastKmPerSecond+v.northKmPerSecond);
+        if(!measured&&distance(e,own)<12+K*50*t)return null;
+        if(!measured)continue;
+        const source={x:e.x+v.eastKmPerSecond*t,n:e.n+v.northKmPerSecond*t};
+        const d=distance(source,own);
+        nearest=Math.min(nearest,d);
+        if(d>Math.min(12,e.profile?.range??12)||(e.fireCycle?.guardIn??0)>t+.5||
+           !incomingLine(obs,e,own,source))continue;
+        const angle=axis(bearing(own,source)-own.h);
+        if(protectedThrough(e.exchangeClock,d)<=t+.5)
+          pressure+=broadside(angle)*(e.exchangeClock?.power??1)*Math.min(2,10/d)*2*dt;
+        peak=Math.max(peak,angle);
+        if(angle>=60)beam+=2*dt;
+      }
+    }
+    return {peak,beam,nearest,radius,pressure,helmSeconds:1/model.motion.rudder_rate_per_second};
+  };
 }
 // Base game card for G7 T1 Ausf.C (Ship:Torpedo_Data). Record a nominal
 // all-hit ceiling only. Loadout modifiers, protection, aim and flooding are separate.
@@ -494,6 +600,7 @@ class BattleDirector{
     this.contactHealth=new ContactHealthHistory();
     this.openingFlank=null;
     this.attackLeg=null;
+    this.exchangeMemory=null;
     this.around=null;
     this.intentMemory=new intentApi.IntentFeedbackMemory();
   }
@@ -568,19 +675,24 @@ class BattleDirector{
     }
     return t;
   }
-  navigationRollout(obs,combo,waypoint,passPoint=null,measureCover=false,resume=null){
+  navigationRollout(obs,combo,waypoint,passPoint=null,measureCover=false,resume=null,arrival=null,trial=null){
     let own=clone(obs.own),applied=clone(obs.applied),minClear=clearance(own,this.map),collision=0,torpedoRisk=0,bbExposure=0,rangedExposure=0,dualRun=0,maxDualRun=0;
+    if(trial?.delay>0)applied.navigationWait=Math.max(applied.navigationWait||0,trial.delay);
     let newTerrainCollision=0,shipCollision=0,clearanceRestoredAt=null,bufferSoft=0,legacyBufferSeconds=0,freedom=null;
     const inherited=new Set((this.map.obstacles||[]).map((c,i)=>distance(own,c)-c.radiusKm<.5?i:null).filter(i=>i!==null));
     const field=fieldRoutes.get(this.map)?.field,poses=[];
     const hits=new Set();let nearTorpedo=0,peakCloseAngle=0,exposedSeconds=0;
     let marginConflict=false;
     let closestArmedPass=Infinity,armedOverlap=0;
-    let previous=own,flightExposure=0;
-    const track=combo.mode==='track'&&obs.enemies.find(e=>e.active&&e.id===combo.target);
+    let previous=own,flightExposure=0,overlapLoad=0;
+    const follow=combo.mode==='track'?combo:resume?.combo;
+    const track=follow?.mode==='track'&&obs.enemies.find(e=>e.active&&e.id===follow.target);
     const steerContacts=track?[{...track}]:obs.enemies;
     let passedAt=null;
     for(let t=0;t<=16;t+=.5){
+      if(trial?.states)trial.states.push(own);
+      if(trial)trial.points.push({x:own.x,n:own.n,h:own.h,speed:own.speed,courseSlip:own.courseSlip||0,
+        gear:applied.gear,rudder:applied.rudder});
       if(passPoint&&passedAt===null&&distance(own,passPoint)<=.25)passedAt=t;
       const clear=field?Infinity:clearance(own,this.map);
       if(field)poses.push([own.x,own.n,own.h]);
@@ -606,8 +718,9 @@ class BattleDirector{
         nearTorpedo+=Math.max(0,.3-Math.hypot(tp.x+Math.sin(a)*tp.speed*K*t-own.x,tp.n+Math.cos(a)*tp.speed*K*t-own.n))*.5;
       }
       previous=own;
-      if(obs.impacts?.size)flightExposure+=impactExposure(obs.impacts.get(t*2),own,this.planner.torpedoHull);
+      if(!trial?.plateReview&&obs.impacts?.size)flightExposure+=impactExposure(obs.impacts.get(t*2),own,this.planner.torpedoHull);
       let closeBeamShips=0,exposure=0,armedPasses=0;
+      const volley=trial?.schedule&&t>0&&t%2===0?[]:null;
       for(const enemy of obs.enemies.filter(e=>e.active)){
         const a=enemy.h*Math.PI/180,p={x:enemy.x+Math.sin(a)*(enemy.speed||0)*K*t,n:enemy.n+Math.cos(a)*(enemy.speed||0)*K*t};
         const range=distance(own,p);
@@ -615,8 +728,17 @@ class BattleDirector{
         if((enemy.kind||enemy.profile?.binding?.kind)!=='Battleship')continue;
         if(cruiser(obs)&&range>Math.min(CRUISER_REVIEW_KM,enemy.profile.range))continue;
         const aspect=axis(bearing(own,p)-own.h);
-        if((enemy.incomingBlocked||aspect>30)&&enemy.incomingReviewed&&!incomingLine(obs,enemy,own,p))continue;
+        // Only a visible close beam can add to maxDualRun below. For
+        // plate trials all other pressure is evaluated by source and time
+        // on the completed path. Hull, shore and torpedo checks still run.
+        if(trial?.plateReview&&(range>12||aspect<=60||enemy.visible===false))continue;
+        if(enemy.visible===false&&this.line?.progress?.searchId!=null&&field&&aspect>=60&&
+           !searchBatteryThreat(enemy,own,range,obs.lastSeenBattleships,t,this.ballistic))continue;
+        if((volley||enemy.incomingBlocked||aspect>30)&&enemy.incomingReviewed&&!incomingLine(obs,enemy,own,p))continue;
         if(enemy.incomingBlocked&&!enemy.incomingReviewed)continue;
+
+        if(volley&&range<=Math.min(enemy.profile.range,cruiser(obs)?CRUISER_REVIEW_KM:16))
+          volley.push({id:enemy.id,distance:range,fireWeight:timeFactor(enemy.fireCycle,t)});
         const weight=cruiser(obs)?threatWeight(range):beamWeight(range);
         if(range<=10&&enemy.visible!==false)peakCloseAngle=Math.max(peakCloseAngle,aspect);
         // Compare exposure over the whole manoeuvre. The initial angle is
@@ -639,13 +761,17 @@ class BattleDirector{
       }
       if(closeBeamShips===1&&obs.lastSeenBattleships?.length&&possibleBeam(own,obs.lastSeenBattleships,t,obs.lineOfFire))closeBeamShips++;
       exposedSeconds+=.5*exposure;
+      if(volley)overlapLoad+=overlappingFire(trial.schedule,own,volley,t)*2;
       if(armedPasses>1)armedOverlap+=.5;
       dualRun=closeBeamShips>=2?dualRun+.5:0;maxDualRun=Math.max(maxDualRun,dualRun);
       if(track){
         const a=track.h*Math.PI/180,run=(track.speed||0)*K*t;
         steerContacts[0].x=track.x+run*Math.sin(a);steerContacts[0].n=track.n+run*Math.cos(a);
       }
-      const order=resume&&t>=resume.after?resume.combo:combo;
+      // The short turn and the power change need not end together.
+      // A forecasted power transition is rechecked before each order.
+      const order=resume&&(t>=resume.after||t<resume.begin)?resume.combo:
+        resume?.shift&&t>=resume.shift.at?resume.shift.combo:combo;
       if(t<16)own=this.planner.advance(own,applied,steerContacts,order,.5,this.planner.motion,obs.now+t);
     }
     if(field){
@@ -667,12 +793,13 @@ class BattleDirector{
       if(!globalThis.__WP14_NO_FIELD_TACTICS&&!globalThis.__WP14_NO_ESCAPE){  // switch: SIM A/B only
         const router=fieldRoutes.get(this.map);
         if(this.freedomContext?.now!==obs.now)this.freedomContext={now:obs.now,manoeuvreKm:router.manoeuvreKm||.34,
-          terrainGap:p=>router.field.capsule([[p.x,p.n,p.h]])[0]};
+          trackingKm:router.trackingKm,pixelSweep:router.field.pixelSweep?.bind(router.field),
+          terrainGap:p=>hullClearance(router.field,p)};
         const goal=this.escapeGoal||waypoint;
         const route=goal&&Number.isFinite(goal.x)?{key:'g'+goal.x.toFixed(2)+','+goal.n.toFixed(2),heading:p=>{
           const k=Math.round(p.x*10)+','+Math.round(p.n*10),m=this.freedomContext.routeMemo||(this.freedomContext.routeMemo=new Map());
           if(!m.has(k)){const r=router.costToGo(p,goal);m.set(k,r?.toward?bearing(p,r.toward):null);}return m.get(k);}}:null;
-        const escape=escapeFrom(own,this.freedomContext,this.planner.motion,route);
+        const escape=escapeFrom(own,this.freedomContext,this.planner.motion,route,this.planner.exitControls(applied));
         const penalty=!escape.viable?6:escape.pinned?3:0;
         collision+=penalty;newTerrainCollision+=penalty;freedom=!escape.viable?'dead_end':escape.pinned?'pinned':'free';
       }
@@ -680,6 +807,8 @@ class BattleDirector{
     // A safe reference course is not a clearance for this steering choice.
     // Keep a near pass distinct from a predicted physical hit.
     return {combo,minClear,clearanceRestoredAt,collision,freedom,flightExposure,bufferSoft,legacyBufferSeconds,newTerrainCollision,shipCollision,
+      ...(trial?{points:trial.points,states:trial.states,overlapLoad}:{}),
+      arrival:arrival?.(poses)??0,arrivalPath:arrival?poses:null,
       torpedoRisk:torpedoRisk||(marginConflict ? .5 : 0),marginConflict,nearTorpedo,bbExposure,rangedExposure,maxDualRun,terminalClear:clearance(own,this.map),
       peakCloseAngle,exposedSeconds,closestArmedPass,armedOverlap,passedAt,terminalShip:own,terminalControls:applied,remaining:distance(own,waypoint),terminalSpeed:own.speed,terminalHeading:own.h,terminalPosition:{x:own.x,n:own.n}};
   }
@@ -751,10 +880,25 @@ class BattleDirector{
       strategy.mobileFireReview=null;
     }
   }
+  // Compare a moving alternative against the field and a delayed command.
+  // The platform check still owns the actual input and independent axes.
+  checkedCoastalLeg(obs,path,waypoint,passPoint=null,clock=null){
+    const router=fieldRoutes.get(this.map);
+    const clear=p=>p.freedom==='free'&&p.minClear>=router.trackingKm&&
+      !p.collision&&!p.newTerrainCollision&&!p.shipCollision&&!p.marginConflict&&
+      !p.torpedoRisk&&!p.nearTorpedo&&p.maxDualRun<2;
+    if(!router||!(router.trackingKm>0)||path.combo.gear<=0||!clear(path)||
+       this.clearanceRecovery||interruptsManeuver(obs))return null;
+    const delayed=this.navigationRollout({...obs,applied:{...obs.applied,
+      navigationWait:Math.max(.5,obs.applied.navigationWait||0)}},path.combo,waypoint,passPoint,!!clock,null,clock);
+    if(!clear(delayed)||delayed.flightExposure>path.flightExposure+.001)return null;
+    return delayed;
+  }
   balanceForwardCourse(obs,decision,waypoint){
     const {combo,strategy}=decision;
+    const inFlight=!!obs.impacts?.size,cycle=strategy.engagementWindow;
     if(!combo.target||!strategy.engagementLine||strategy.urgentContact||strategy.terrainBreak?.due||
-       strategy.engagementWindow?.control||strategy.engagementWindow?.reserved||
+       (cycle?.control&&!inFlight)||cycle?.reserved||
        obs.grounded||obs.own.obstructed||this.clearanceRecovery||this.shoreRelease.active.length||
        Number.isInteger(combo.releaseRudder)||unresolvedNearby(obs)||obs.own.speed<10)return;
     const target=obs.enemies.find(e=>e.active&&e.visible!==false&&e.id===combo.target);
@@ -765,23 +909,43 @@ class BattleDirector{
     // A single pursued target has already been compared at its actual
     // salvo angle. A +/-12 degree heading nudge aimed at shaving two
     // degrees off the 30-degree guard used to mask the entire rear group.
-    if(threats.length===1&&threats[0].id===combo.target&&combo.mode==='track'&&
-       combo.angle<=this.planner.salvoPostures?.bow&&combo.gear>=2)return;
-    if(!threats.some(e=>(obs.combatProfile?.role==='secondary_cruiser'||e.id!==target.id)&&
-      axis(bearing(obs.own,e)-obs.own.h)>=coverAngle(obs,distance(obs.own,e),35)))return;
-    const base=this.navigationRollout(obs,combo,waypoint,null,true);
-    if(!base.exposedSeconds||base.collision||base.torpedoRisk||combo.gear<=0)return;
+    const pursuing=threats.length===1&&threats[0].id===combo.target&&combo.mode==='track'&&
+      combo.angle<=this.planner.salvoPostures?.bow&&combo.gear>=2;
+    if(pursuing&&!inFlight)return;
+    const clock=arrivalArc(obs,threats,this.ballistic,this.planner.torpedoHull,cycle?.restore);
+    const present=threats.some(e=>(obs.combatProfile?.role==='secondary_cruiser'||e.id!==target.id)&&
+      axis(bearing(obs.own,e)-obs.own.h)>=coverAngle(obs,distance(obs.own,e),35));
+    if(!clock&&!present)return;
+    const base=this.navigationRollout(obs,combo,waypoint,null,true,null,clock);
+    // Reserve the last few degrees before a broadside. A confirmed incoming
+    // pattern warrants earlier action than a hypothetical future launch.
+    const crossing=clock&&base.arrival>=(inFlight?45:55);
+    if(!crossing&&(pursuing||!present||cycle?.control||!base.exposedSeconds))return;
+    if(base.collision||base.torpedoRisk||combo.gear<=0)return;
+    const firing=crossing&&inFlight?batteryWindow(obs,this.model,target,base.arrivalPath):null;
     const candidates=[];
-    for(const offset of [0,-6,6,-12,12]){
+    const neutral=crossing&&this.planner.releaseSwing?.(obs.own,combo.gear,obs.applied.rudder,0,0,new Map(),obs.applied.gear);
+    const offsets=crossing?[neutral?.turned,0,-3,3,-6,6,-9,9,-12,12]:[0,-6,6,-12,12];
+    for(const offset of new Set(offsets.filter(Number.isFinite))){
       const heading=wrap(obs.own.h+offset);
       const side=Math.sign(signed(bearing(obs.own,target)-heading))||combo.side;
       const course={target:combo.target,side,mode:'heading',heading,gear:combo.gear};
       if(this.intentMemory.blocked(intentApi.comboKey(course),obs.now))continue;
-      const path=this.navigationRollout(obs,course,waypoint,null,true);
+      const path=this.navigationRollout(obs,course,waypoint,null,true,null,clock);
       if(path.collision||path.newTerrainCollision||path.torpedoRisk||path.nearTorpedo>base.nearTorpedo||
-         path.minClear<.6||path.maxDualRun>base.maxDualRun||path.bbExposure>base.bbExposure||
-         path.peakCloseAngle>base.peakCloseAngle||path.exposedSeconds>base.exposedSeconds-.5||
+         path.maxDualRun>base.maxDualRun||path.bbExposure>base.bbExposure||
          path.rangedExposure>base.rangedExposure||path.remaining>base.remaining+.35)continue;
+      if(crossing){
+        if(path.arrival>Math.min(45,base.arrival-2)||path.peakCloseAngle>45)continue;
+        if(firing&&!retainsWindow(firing,batteryWindow(obs,this.model,target,path.arrivalPath)))continue;
+      }else if(path.peakCloseAngle>base.peakCloseAngle||path.exposedSeconds>base.exposedSeconds-.5)continue;
+      if(path.minClear<.6){
+        if(!crossing||!inFlight)continue;
+        const late=this.checkedCoastalLeg(obs,path,waypoint,null,clock);
+        if(!late||late.arrival>Math.min(45,base.arrival-2)||late.peakCloseAngle>45||
+           late.bbExposure>base.bbExposure||late.maxDualRun>base.maxDualRun||
+           !retainsWindow(firing,batteryWindow(obs,this.model,target,late.arrivalPath)))continue;
+      }
       const projectedTarget={x:target.x+(target.speed||0)*K*16*Math.sin(target.h*Math.PI/180),
         n:target.n+(target.speed||0)*K*16*Math.cos(target.h*Math.PI/180)};
       const end=signed(bearing(path.terminalPosition,projectedTarget)-path.terminalHeading);
@@ -790,18 +954,21 @@ class BattleDirector{
       const nominal=signed(bearing(base.terminalPosition,projectedTarget)-base.terminalHeading);
       const retained=live.filter(m=>canBear(m,end)).length;
       if(retained<Math.min(2,live.length)||path.flightExposure>base.flightExposure+.1)continue;
-      if(retained<live.filter(m=>canBear(m,nominal)).length&&base.peakCloseAngle<50&&
+      if(!crossing&&retained<live.filter(m=>canBear(m,nominal)).length&&base.peakCloseAngle<50&&
          !base.maxDualRun&&base.exposedSeconds-path.exposedSeconds<3)continue;
       candidates.push(path);
     }
-    candidates.sort((a,b)=>a.exposedSeconds-b.exposedSeconds||a.peakCloseAngle-b.peakCloseAngle||b.terminalSpeed-a.terminalSpeed);
+    const peak=p=>crossing?Math.max(p.arrival,p.peakCloseAngle):0;
+    candidates.sort((a,b)=>peak(a)-peak(b)||a.exposedSeconds-b.exposedSeconds||
+      a.peakCloseAngle-b.peakCloseAngle||b.terminalSpeed-a.terminalSpeed);
     const best=candidates[0];
     strategy.forwardCourseReview={priorExposure:base.exposedSeconds,selectedExposure:best?.exposedSeconds??base.exposedSeconds,
+      ...(clock?{arrivalRisk:base.arrival,selectedArrivalRisk:best?.arrival??base.arrival,inFlight,firing}:{}),
       priorPeak:base.peakCloseAngle,selectedPeak:best?.peakCloseAngle??base.peakCloseAngle,
       alternatives:candidates.length,threats:threats.map(e=>e.id)};
     if(best){
       decision.combo=best.combo;
-      decision.reason='balance_forward_course';
+      decision.reason=crossing?'cover_arriving_salvo':'balance_forward_course';
       strategy.mobileFireReview=null;
     }
   }
@@ -875,6 +1042,8 @@ class BattleDirector{
     }))return;
     const review=cruiser(obs)&&strategy.incomingReview?.checks.some(b=>b.reachable&&!b.blocked);
     const base=this.navigationRollout(obs,c,waypoint,null,!!review);
+    const pace=press&&!low&&!pressureEasing&&pacedApproach(obs,tempo,target,base);
+    if(pace){strategy.mobileFireReview=pace;return;}
     // The joint planner may deliberately move the same target to the other
     // side. This mobility adjustment must not undo that decision by restoring
     // whichever side the target happens to occupy before the turn completes.
@@ -1015,7 +1184,23 @@ class BattleDirector{
        !original.shipCollision&&!original.maxDualRun&&!original.torpedoRisk&&!original.nearTorpedo&&
        original.minClear>=routes.trackingKm&&original.combo.gear>0&&
        original.combo.heading===exit.selected.heading&&original.combo.gear===exit.selected.gear)return;
-    if(!force&&!this.clearanceRecovery&&!originalBlocked&&original.maxDualRun<2&&original.minClear>=(field?fieldRoutes.get(this.map).manoeuvreKm:.45)&&original.collision===0&&original.torpedoRisk===0&&!original.nearTorpedo)return;
+    if(!force&&!this.clearanceRecovery&&!originalBlocked&&original.maxDualRun<2&&original.collision===0&&
+       original.torpedoRisk===0&&!original.nearTorpedo){
+      if(original.minClear>=(field?routes.manoeuvreKm:.45))return;
+      // The extra width for a 45 degree turn is not a grounding line.
+      // A valid combat course through a narrow opening need not compete
+      // with stopping nearer a waypoint behind the ship. Check both the
+      // normal order and one late helm sample, including a forward exit.
+      const delayed=this.checkedCoastalLeg(obs,original,waypoint,passPoint);
+      if(delayed){
+        // This is evidence for the unchanged order. A navigation override
+        // would incorrectly suppress an eligible weapon or cover review.
+        decision.strategy.coastalReview={reason:'verified_coastal_course',forecastSeconds:16,
+          projectedClearanceKm:original.minClear,delayedClearanceKm:delayed.minClear,
+          trackingKm:routes.trackingKm,gear:original.combo.gear,physicalExecutionRequired:true};
+        return;
+      }
+    }
     // WP14: in transit on the exact field the long-term objective is the geodesic cost-to-go to the
     // strategic destination, evaluated at each envelope trajectory's terminal state. The ideal route
     // is only its estimate (display); its first waypoint no longer dictates the heading.
@@ -1136,20 +1321,70 @@ class BattleDirector{
     // WP7: skip candidates whose intent the local layer declared infeasible within the memory window,
     // unless nothing else remains.
     const usable=candidates.filter(v=>!this.intentMemory.blocked(intentApi.comboKey(v.combo),obs.now));
-    let chosen=(usable.length?usable:candidates)[0];
+    const ranked=usable.length?usable:candidates;
+    let chosen=ranked[0];
     if(kept&&chosen){
       const margin=GUARD_GRID_KM/Math.max(.005,this.model.motion.propulsion.max_forward*K)*.1;
-      const same=(usable.length?usable:candidates).find(v=>v.combo.gear===kept.gear&&v.combo.heading===kept.heading);
+      const same=ranked.find(v=>v.combo.gear===kept.gear&&v.combo.heading===kept.heading);
       if(same&&same!==chosen&&same.collision<=chosen.collision&&same.torpedoRisk<=chosen.torpedoRisk&&score(same)<=score(chosen)+margin)
         chosen=same;
     }
-    const continuation=guide&&choosePassage(this.planner,router,obs,usable,chosen,guide);
+    if(!force&&routes&&!this.clearanceRecovery&&chosen?.combo.gear===0&&
+       !originalBlocked&&obs.impacts?.size&&obs.combatProfile?.solver==='secondary_surface'&&
+       !decision.strategy.torpedoPostureHull&&!decision.strategy.withholdMainForEmergency){
+      const course=guardedPass(this.planner,obs,original,chosen,usable,routes.trackingKm,
+        (combo,delay)=>this.navigationRollout(obs,combo,waypoint,passPoint,true,null,null,{points:[],delay}));
+      if(course){
+        chosen=course.candidate;
+        decision.strategy.guardedPass=course.note;
+      }
+    }
+    // When a helm was vetoed, try to restore its forward leg. A stopped
+    // hull can win a distance-to-waypoint tie simply by not moving away
+    // from an opponent which we are deliberately keeping astern.
+    if(!force&&routes&&!this.clearanceRecovery&&chosen?.combo.gear===0&&
+       original.combo.gear>0&&!original.collision&&!original.torpedoRisk&&
+       !interruptsManeuver(obs)&&!decision.strategy.crossfireCourse?.controlled){
+      const forward=ranked.filter(p=>p.combo.gear>0&&!p.collision&&!p.shipCollision&&
+        !p.newTerrainCollision&&p.freedom==='free'&&p.minClear>=routes.trackingKm&&
+        !p.torpedoRisk&&!p.marginConflict&&!p.nearTorpedo&&
+        p.maxDualRun<=chosen.maxDualRun&&p.bbExposure<=chosen.bbExposure&&
+        p.flightExposure<=chosen.flightExposure+.001&&p.rangedExposure<=chosen.rangedExposure+.01&&
+        p.peakCloseAngle<=Math.max(40,chosen.peakCloseAngle));
+      const response=1/this.model.motion.rudder_rate_per_second;
+      const drift=p=>{
+        const a=(p.terminalHeading-(p.terminalShip?.courseSlip||0))*Math.PI/180,d=p.terminalSpeed*K*response;
+        return {x:p.terminalPosition.x+d*Math.sin(a),n:p.terminalPosition.n+d*Math.cos(a)};
+      };
+      const reference=drift(original);
+      const delta=p=>distance(p.terminalPosition,original.terminalPosition)+distance(drift(p),reference);
+      forward.sort((a,b)=>delta(a)-delta(b)||score(a)-score(b));
+      for(const option of forward){
+        const late=this.checkedCoastalLeg(obs,option,waypoint,passPoint);
+        if(!late||late.bbExposure>chosen.bbExposure||late.maxDualRun>chosen.maxDualRun||
+           late.peakCloseAngle>Math.max(40,chosen.peakCloseAngle))continue;
+        chosen=option;
+        decision.strategy.coastalReview={reason:'restore_powered_exit',forecastSeconds:16,
+          projectedClearanceKm:option.minClear,delayedClearanceKm:late.minClear,
+          trackingKm:routes.trackingKm,gear:option.combo.gear,physicalExecutionRequired:true};
+        break;
+      }
+    }
+    const search=freeTransit&&!passPoint&&this.line?.progress?.searchId!=null&&!decision.combo.target&&
+      searchTurn(this.planner,router,obs,usable,chosen,destination,this.model);
+    if(search)this.line.observeSearchTurn(obs.own,destination,search.review,obs.now);
+    const continuation=search||guide&&choosePassage(this.planner,router,obs,usable,chosen,guide);
     if(continuation)chosen=continuation.choice;
     this.guardChoice={heading:chosen.combo.heading,gear:chosen.combo.gear,at:obs.now};
     decision.combo=clone(chosen.combo);
     const intentAvoided=usable.length&&usable[0]!==candidates[0]?{skipped:candidates.indexOf(usable[0]),key:intentApi.comboKey(candidates[0].combo)}:null;
     decision.strategy.navigationGuard={reason:this.clearanceRecovery?'restore_maneuvering_clearance':original.torpedoRisk>0?'observed_torpedo_path':'follow_clear_public_route',
-      forwardTransit,...(continuation?{passage:continuation.review}:{}),
+      admission:{forwardTransit:force,blockedIntent:originalBlocked,dualSeconds:original.maxDualRun,
+        collision:original.collision,terrain:original.newTerrainCollision,ship:original.shipCollision,
+        torpedo:original.torpedoRisk,nearTorpedo:original.nearTorpedo,clearanceKm:original.minClear,
+        requestedGear:original.combo.gear,selectedGear:chosen.combo.gear},
+      forwardTransit,...(decision.strategy.guardedPass?{guardedPass:decision.strategy.guardedPass}:{}),
+      ...(continuation?{passage:continuation.review}:{}),
       ...(alternate?{waterRoute:{points:alternate.points,short:alternate.short,alternative:alternate.alternative}}:{}),
       candidateCount:candidates.length,...(intentAvoided?{intentAvoided}:{}),...(this.traceTerrainRanking?{rankedFallback:candidates.slice(0,3).map(v=>({
         gear:v.combo.gear,heading:v.combo.heading,score:score(v),minClear:v.minClear,terminalClear:v.terminalClear,remainingKm:v.remaining,terminalSpeedKn:v.terminalSpeed,terminalHeading:v.terminalHeading})),
@@ -1218,6 +1453,20 @@ class BattleDirector{
     }
     const base=this.navigationRollout(obs,c,waypoint);
     const turning=Math.abs(signed(base.terminalHeading-obs.own.h))>=7;
+    if(obs.followingBattery&&c.gear>=2&&!base.collision&&!base.torpedoRisk&&!base.nearTorpedo&&
+       !base.maxDualRun&&!base.marginConflict&&base.terminalSpeed>=this.model.motion.propulsion.max_forward*.4){
+      report.reason='powered_approach_to_following_battery';
+      report.following=obs.followingBattery;
+      return;
+    }
+    // Keep way rather than accelerate blindly out of a productive stern
+    // chase. An unseen destroyer still requires the normal mobile gear.
+    if(c.gear>=2&&!base.collision&&!base.torpedoRisk&&!base.nearTorpedo&&
+       base.terminalSpeed>=this.model.motion.propulsion.max_forward*.43&&
+       contacts.every(r=>r.openingStern&&(r.departing||r.ageSeconds>0&&c.gear>=3)&&
+         obs.enemies.some(e=>e.id===r.id&&distance(base.terminalPosition,e)>=r.rangeKm))){
+      report.reason='opening_on_a_powered_stern_course';return;
+    }
     // Do not replace an effective turn, or a multi-leg route with an arbitrary straight course.
     if(c.gear>=3&&(turning||c.mode==='route'||c.mode==='escape')){
       report.reason='already_manoeuvring';return;
@@ -1325,6 +1574,8 @@ class BattleDirector{
     if(this.ballistic===undefined)this.ballistic=loadBallisticLine(this.map?.mapName,undefined,this.map,this.model.mainAmmoId,this.model.ownParameterId);
     obs=bindTorpedoCourse(obs,this.planner);
     obs=bindSalvos(reviewIncoming(obs,this.ballistic,this.planner));
+    this.evasionFireReview=evasionFireReview(obs,this.map,this.model);
+    this.waveComparison=null;
     const trends=this.reviewBattleshipTrend(obs);
     const byId=new Map(trends.map(t=>[t.id,t]));
     obs={...obs,enemies:obs.enemies.map(e=>byId.has(e.id)?{...e,battleshipTrend:byId.get(e.id)}:e)};
@@ -1364,9 +1615,11 @@ class BattleDirector{
       plan:{mode:'heading',heading:obs.own.h,gear:obs.applied?.gear??0};
     const projected=this.firingLineReview.motionInputs(obs.now,obs.enemies);
     const predict=e=>fireForecast(projected.get(e.id)||e);
+    const fullAtReload=new Set();
     const readiness=e=>{
       if(!lineOfFire||!this.planner.mainAccess||!obs.bank?.length)return null;
-      const eta=this.planner.mainAccess(obs,e).mainFirstReadySeconds;
+      const access=this.planner.mainAccess(obs,e),eta=access.mainFirstReadySeconds;
+      if(access.mainBarrelFraction===1)fullAtReload.add(e.id);
       if(!Number.isFinite(eta)||eta>60)return null;
       const wait=Math.max(eta,obs.trainedTarget===e.id?0:2);
       const ticks=Math.ceil(wait*2);
@@ -1421,11 +1674,23 @@ class BattleDirector{
       }
     }
     const blockedFireIds=new Set([...lineReview.values()].filter(row=>row.blocked).map(row=>row.target));
-    obs={...obs,lineOfFire,lineReview,blockedFireIds,destroyerScreen:destroyerScreen(obs),lastSeenBattleships:waterTracks(obs,fieldRoutes.get(this.map)?.field)};
+    obs={...obs,lineOfFire,lineReview,blockedFireIds,fullAtReload,destroyerScreen:destroyerScreen(obs),lastSeenBattleships:waterTracks(obs,fieldRoutes.get(this.map)?.field)};
+    if(obs.evasionCommitted)this.waveComparison=waveComparison(obs,this.map,this.model,this.planner.torpedoHull);
+    obs.followingBattery=followingBattery(obs,this.model);
     if(this.line)obs={...obs,contactAssessments:this.planner.assessContacts({...obs,obstacles:this.map.obstacles||[]})};
     if(this.openingFlank&&!this.openingFlank.completed&&distance(obs.own,this.openingFlank.point)<1.5){
-      this.openingFlank.completed=true;
-      this.line.approaches.delete(this.openingFlank.lane);
+      const stage=this.openingFlank;
+      const next=coveredContinuation(obs,this,fieldRoutes.get(this.map),stage)||
+        (stage.kind==='covered_passage'&&!this.line.seen.size&&!obs.enemies.some(e=>e.active)&&
+         !interruptsManeuver(obs)&&!obs.terminalDestination&&!obs.terminalThreat?
+          {...stage,point:stage.end,kind:'covered_exit'}:null);
+      if(next){
+        this.openingFlank=next;
+        this.line.approaches.set(next.lane,next.point);
+      }else{
+        stage.completed=true;
+        this.line.approaches.delete(stage.lane);
+      }
     }
     const line=parking?null:this.line?.review({...obs,previousStrategyMode:this.lastStrategyMode,previousWaypoint:this.lastWaypoint},this.searchedContacts,(own,anchor,index)=>{
       const firingPosition=this.flankApproach(own,anchor,index,obs);
@@ -1438,9 +1703,13 @@ class BattleDirector{
         if(route.reachable&&!route.clearanceRecovery)return route.points.at(-1)||point;
       }
       return anchor;
-    },(own,goal,index,previous)=>{
+    },(own,goal,index,previous,searching)=>{
       const options=(this.map.searchWaypoints||[]).filter(p=>this.line.index(p)===index&&distance(own,p)>1.5&&
         distance(goal,p)>1.&&(!previous||distance(previous,p)>1.));
+      if(searching){
+        const router=fieldRoutes.get(this.map);
+        return router.searchDetour(own,goal,options,this.model.motion.turning_radius_km);
+      }
       options.sort((a,b)=>distance(a,goal)+distance(a,own)-distance(b,goal)-distance(b,own));
       return options.find(p=>segmentClear(own,p,this.map,1.2))||options.find(p=>routeTo(own,p,this.map).reachable)||null;
     });
@@ -1464,6 +1733,7 @@ class BattleDirector{
     const waypoint=route.points[0]||destination.point;
     // One calibrated line-of-fire model for this observation, shared with the tactical rollouts (§36).
     // Without a bound field the circle proxy stays exactly as it was (no calibrated evidence to add).
+    const water=fieldRoutes.get(this.map);
     const enriched={...obs,engagementLine:line,lineOfFire,navigationObjective:waypoint,navigationHeading:route.reachable?bearing(obs.own,waypoint):obs.own.h,
       mapBounds:{xmin:-this.map.widthKm/2,xmax:this.map.widthKm/2,nmin:-this.map.heightKm/2,nmax:this.map.heightKm/2},
       obstacles:this.map.obstacles||[],bounds:Math.min(this.map.widthKm,this.map.heightKm)/2,
@@ -1471,7 +1741,10 @@ class BattleDirector{
       // Same exact terrain field and manoeuvre clearance as protectNavigation (user rule 12-09: freedom of motion
       // first; the tactical choice must already satisfy the terrain so the guard no longer has to override it).
       waterGap:lineField?(e=>lineField.at(e.x,e.n)):null,
-      terrainGap:fieldRoutes.has(this.map)?(p=>fieldRoutes.get(this.map).field.capsule([[p.x,p.n,p.h]])[0]):null,
+      sweptExit:!!water,
+      trackingKm:water?.trackingKm,
+      pixelSweep:water?.field?.pixelSweep?.bind(water.field),
+      terrainGap:water?(p=>hullClearance(water.field,p)):null,
       manoeuvreKm:fieldRoutes.get(this.map)?.manoeuvreKm||.34,
       approachCostToGo:fieldRoutes.has(this.map)?(p,goal)=>fieldRoutes.get(this.map).costToGo(p,goal):null,
       openingDeparture:{active:!this.departureEstablished,steeringSpeedKnots:steeringSpeed,
@@ -1636,6 +1909,10 @@ class BattleDirector{
     if(course&&(decision.combo.mode!==course.mode||decision.combo.heading!==course.heading||
        decision.combo.gear!==course.gear)){
       decision.strategy.engagementCourse.superseded=decision.strategy.navigationGuard?.reason||'navigation';
+      if(decision.strategy.gearFloorReason==='measured_pursuer_with_checked_exit'){
+        decision.strategy.gearFloor=2;
+        decision.strategy.gearFloorReason=null;
+      }
       this.attackLeg=null;
     }
     const denied=blockedFireIds.has(decision.combo.target)||!opensFiringLine(lineReview,decision.combo)?decision.combo.target:null;
@@ -1729,9 +2006,32 @@ class BattleDirector{
         }
       }
     }
-    if(!evasive&&!transit&&!parking&&!returnNow&&!postureReview&&!obs.torpedoViewTarget&&
-       !guardReason&&!decision.strategy.openingDeparture?.active&&obs.impacts?.size)
-      this.reviewSalvoPass(obs,decision,waypoint);
+    if(obs.combatProfile?.solver==='secondary_surface'){
+      const s=decision.strategy;
+      // A protected route remains the strategic program. Compare a short
+      // deflection plus its rejoin, and re-evaluate on the next observation.
+      const canCompare=!evasive&&!parking&&!s.torpedoPostureHull&&!s.terrainBreak?.due&&
+        (!guardReason||guardReason==='follow_clear_public_route')&&!s.openingDeparture?.active;
+      const schedule=canCompare&&obs.impacts?.size?batterySchedule(enriched,s.engagementWindow,this.planner.torpedoHull):null;
+      const result=canCompare&&exchangeProgram(this.planner,enriched,decision,
+        (action,resume,delay,plateReview=false)=>this.navigationRollout(obs,action,waypoint,null,!plateReview,resume,null,
+          {points:[],states:plateReview||obs.impacts?.size?null:[],delay,schedule:plateReview?null:schedule,plateReview}),
+        water?.trackingKm,predict,c=>this.intentMemory.blocked(intentApi.comboKey(c),obs.now),this.exchangeMemory);
+      this.exchangeMemory=result?.memory||null;
+      s.tacticalProgram=result?.program||{phase:'navigation_priority',weaponReleaseAuthorized:false};
+      const response=result?.reply;
+      if(response?.note||obs.impacts?.size)s.shortManeuver=response?.note||{selected:false,reason:'other_navigation_constraint'};
+      if(response?.action){
+        decision.steeringCombo=response.action;
+        decision.salvoPreview=response.points;
+        if(s.engagementWindow&&obs.impacts?.size)s.engagementWindow.salvoPass=response.note;
+      }
+    }else{
+      this.exchangeMemory=null;
+      if(!evasive&&!transit&&!parking&&!returnNow&&!postureReview&&!obs.torpedoViewTarget&&
+         !guardReason&&!decision.strategy.openingDeparture?.active&&obs.impacts?.size)
+        this.reviewSalvoPass(obs,decision,waypoint);
+    }
     // Under the final order (evasive or not), does the hull keep the shared bearing inside the joint
     // arc for the next seconds? If not, execution leaves torpedo mode instead of chasing the bearing.
     for(const review of torpedoes.reviewed)
@@ -1744,7 +2044,7 @@ class BattleDirector{
       decision.strategy.stanceRecovery={...decision.strategy.stanceRecovery,superseded:'weapon_or_salvo_avoidance'};
     const movement=decision.steeringCombo||decision.combo;
     const liveTarget=visible.find(e=>e.id===decision.combo.target);
-    if(course&&decision.steeringCombo){
+    if(course&&decision.steeringCombo&&!decision.strategy.shortManeuver?.selected){
       decision.strategy.engagementCourse.superseded='weapon_or_salvo_avoidance';
       this.attackLeg=null;
     }
@@ -1764,13 +2064,38 @@ class BattleDirector{
         decision.strategy.engagementWindow?.reserved?'preserve_exit':
         movement.mode==='track'&&movement.angle>90?'fighting_withdrawal':movement.mode==='track'?'pressing':'maintain_bearing',
       routeGoal:destination.goal,waterKm,progressKm:previousCost==null?null:previousCost-waterKm,
+      ...(decision.strategy.coastalReview?{coastal:decision.strategy.coastalReview}:{}),
+      ...(decision.strategy.coastalEnvelope?{reserveTurnRoom:decision.strategy.coastalEnvelope.reserveTurnRoom}:{}),
+      ...(decision.strategy.continuity?{continuity:decision.strategy.continuity}:{}),
+      ...(decision.strategy.approachReview?{approach:decision.strategy.approachReview}:{}),
       firingPosition:this.openingFirePosition?.path??null,liveTarget:liveTarget?.id??null,
       principalRange:liveTarget?distance(obs.own,liveTarget):null,
       fullArcSeconds:decision.forecast?.fullSeconds??null,secondarySeconds:decision.forecast?.targetSecondarySeconds??null,
       projectedRange:decision.forecast?.terminalTargetDistance??null,
       nextPressure:decision.strategy.engagementWindow?.window??null};
+    // Only the pre-checked motion may drive helm and speed. In particular
+    // this does not put a rejected track back in the maneuver pool.
+    const firing=!evasive&&!parking&&!returnNow&&!transit&&
+      (!postureReview||postureReview.id===decision.strategy.engagementLine?.targetPriority?.selected)&&
+      fireOnCourse(this.planner,enriched,decision,predict);
+    if(firing){
+      const l=decision.strategy.engagementLine;
+      l.fireOnCourse=firing;
+      l.principalTargetId=l.engagementSubject=firing.target;
+      decision.strategy.focus=firing.target;
+      // An absolute heading would alter the next commitment even when
+      // the current helm command matches. Keep the original moving track.
+      decision.strategy.engagementBasis={...decision.strategy.engagementBasis,
+        firingTarget:firing.target,steeringReference:firing.steeringReference};
+      supersedeSecondaryForecast(decision.strategy,decision.combo,'fire_target_changed_on_same_course');
+      decision.strategy.courseReview.fullArcSeconds=null;
+      decision.strategy.courseReview.secondarySeconds=null;
+      decision.strategy.courseReview.projectedRange=null;
+      decision.strategy.courseReview.liveTarget=firing.target;
+      decision.strategy.courseReview.principalRange=distance(obs.own,visible.find(e=>e.id===firing.target));
+    }
     this.attachIntent(obs,decision);
-    this.firingLineReview.cameraPreview(obs.now,obs.own,visible.find(e=>e.id===decision.combo?.target),
+    this.firingLineReview.cameraPreview(obs.now,obs.own,visible.find(e=>e.id===(firing?.target??decision.combo?.target)),
       lineOfFire,obs.mainRangeKm,predict,obs);
     return decision;
   }
@@ -1931,4 +2256,4 @@ class BattleDirector{
     return this.planner.command(own,enemies,combo,now,applied);
   }
 }
-module.exports={secondaryOpportunity,BattleDirector,engagementTrim,oceanTrainingTorpedoField,schlieffenFanReview,torpedoContactForecast,targetPredictor,ownTorpedoMayHit,interceptFrom,torpedoPosture,baseTorpedoDamageReview,torpedoAttackCandidates,destroyerScreen,routeTo,segmentClear,clearance,supersedeSecondaryForecast};
+module.exports={secondaryOpportunity,BattleDirector,engagementTrim,oceanTrainingTorpedoField,schlieffenFanReview,torpedoContactForecast,targetPredictor,ownTorpedoMayHit,interceptFrom,torpedoPosture,baseTorpedoDamageReview,torpedoAttackCandidates,destroyerScreen,followingBattery,evasionFireReview,routeTo,segmentClear,clearance,supersedeSecondaryForecast};

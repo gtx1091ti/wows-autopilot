@@ -24,6 +24,21 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 class ReplayReceiptTests(unittest.TestCase):
+    def test_late_motion_seed_is_new_even_when_the_planner_did_not_finish(self):
+        # Sleeping Giant frame 745 showed proposal 744 before the step.
+        world=NS(sequence=745,game_clock=2552.4345063949004,source_session='s',battle_serial=2)
+        display=dict(source_frame=745,decision_source=dict(sourceSequence=744))
+        fields=dict(sequence=745,game_clock=world.game_clock,session='s',battle_serial=2)
+        sample=NS(**fields)
+        self.assertEqual(host.sandbox_motion_sample(None,world,display),(None,False))
+        for mismatch in [dict(sequence=744),dict(game_clock=2552.),dict(session='other'),dict(battle_serial=1)]:
+            r=NS(_motion_sample=NS(**{**fields,**mismatch}))
+            self.assertEqual(host.sandbox_motion_sample(r,world,display),(None,False))
+        r=NS(_motion_sample=sample)
+        self.assertEqual(host.sandbox_motion_sample(r,world,display),(sample,True))
+        display['motion_seed']=dict(sequence=745,clock=world.game_clock)
+        self.assertEqual(host.sandbox_motion_sample(r,world,display),(sample,False))
+
     def test_runtime_error_trace_has_bounded_repeats(self):
         with patch('wows_autopilot.error_log.record') as record:
             for n in range(1,1025):

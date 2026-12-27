@@ -8,6 +8,46 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 function gunFor(ship,ammo){
   return data.ships[ship]?.find(b=>b.ammo.includes(ammo));
 }
+function fastestMuzzle(ship){
+  const speeds=(data.ships[ship]||[]).flatMap(b=>b.ammo.map(id=>data.shells[id]?.bulletSpeed));
+  if(!speeds.length||speeds.some(v=>!(v>0&&Number.isFinite(v))))return null;
+  return Math.max(...speeds);
+}
+// A nominal salvo and its rate are different quantities. Use one mutually
+// exclusive gun/ammunition fit, never sum stock, upgraded, HE and AP loads.
+const capacities=new Map();
+function batteryProfile(ship){
+  if(capacities.has(ship))return capacities.get(ship);
+  let best=null;
+  for(const gun of data.ships[ship]||[])for(const id of gun.ammo){
+    const round=data.shells[id];
+    if(!(round?.alphaDamage>0&&gun.barrels>0&&gun.reload>0))continue;
+    const alpha=round.alphaDamage*gun.barrels;
+    if(!best||alpha/gun.reload>best.rate)best=Object.freeze({alpha,rate:alpha/gun.reload,
+      reload:gun.reload,mounts:gun.mounts,caliber:round.bulletDiametr,ammo:id});
+  }
+  if(best)capacities.set(ship,best);
+  return best;
+}
+function projectileProfile(ammo){
+  const s=data.shells[ammo];
+  if(s?.ammoType)return {type:s.ammoType,alpha:s.alphaDamage,caliber:s.bulletDiametr,
+    ricochet:s.bulletRicochetAt,guaranteed:s.bulletAlwaysRicochetAt};
+  if(!Number.isInteger(ammo)||ammo<=0)return null;
+  const extras=require('../assets/fleet/impact-index.json');
+  return extras.schema===1&&extras.build===data.build?extras.artillery?.[ammo]??null:null;
+}
+// Fixed for the entire build. Adding a masked or far-away contact must
+// never change the weight of an existing firing lane.
+let reference;
+function referenceRate(){
+  if(!reference){
+    const values=Object.keys(data.ships).map(k=>batteryProfile(Number(k))?.rate)
+      .filter(rate=>rate>0).sort((a,b)=>a-b);
+    reference=values[Math.floor(values.length/2)];
+  }
+  return reference;
+}
 function flight(ammo,km){
   const a=data.shells[ammo],c=a&&data.curves[a.curve];
   if(!c||!(km>0)||km>c.seconds.length*data.step_km)return null;
@@ -58,4 +98,4 @@ function sectorGap(parameter,index,mounts,relative){
   }
   return gap;
 }
-module.exports={gunFor,flight,dispersion,plate,sectorGap};
+module.exports={gunFor,fastestMuzzle,flight,dispersion,plate,sectorGap,batteryProfile,projectileProfile,referenceRate};

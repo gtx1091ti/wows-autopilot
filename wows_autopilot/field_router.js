@@ -225,6 +225,32 @@ class FieldRouter{
     }
     return {km,toward:route.points[0],direct:route.points.length===1};
   }
+  // A clear first leg can lead away from the entire search area. Compare
+  // both water legs, allowing a temporary turn away to clear a headland.
+  // Only used at the strategic stall review. Keep the two tree roots fixed.
+  searchDetour(own,goal,options,turnRadius=0){
+    if(this.clearance(own)<this.margin)return null;
+    const remaining=this.transitGuide(own,goal)?.km;
+    if(!Number.isFinite(remaining))return null;
+    let result=null,best=Infinity;
+    for(const point of options){
+      if(this.clearance(point)<this.margin)continue;
+      const tail=this.transitGuide(point,goal);
+      if(!tail||tail.km>=remaining||distance(own,point)+tail.km>=best)continue;
+      // The visibility graph is undirected. Reverse the approach for
+      // ranking only. The winning point still gets a fresh forward rollout.
+      const leg=this.route(point,own);
+      if(!leg.reachable||leg.clearanceRecovery||!leg.points.length)continue;
+      let cost=tail.km,from=point;
+      for(const q of leg.points){cost+=distance(from,q);from=q;}
+      const exit=leg.points.at(-2)||point;
+      const bearing=Math.atan2(exit.x-own.x,exit.n-own.n);
+      const turn=bearing-own.h*Math.PI/180;
+      cost+=turnRadius*Math.abs(Math.atan2(Math.sin(turn),Math.cos(turn)));
+      if(cost<best){result=point;best=cost;}
+    }
+    return result;
+  }
   route(own,goal){
     const margin=this.margin;
     const miss={points:[],reachable:false};
