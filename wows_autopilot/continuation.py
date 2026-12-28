@@ -65,7 +65,11 @@ def _review_exit(current,serial,now,build,opening,returning):
         return False
     fields=snapshot['changes'][-1]['fields']
     survey=fields.get('surveyData')
-    if not isinstance(survey,dict) or survey.get('state')!='empty' or survey.get('count')!=0:
+    if (returning and row.get('retained_while_sunk') and view.get('retained_while_sunk')):
+        # This permits the independently verified return action only.
+        # The automatic requeue path still requires a clear survey state.
+        pass
+    elif not isinstance(survey,dict) or survey.get('state')!='empty' or survey.get('count')!=0:
         return False
     for name,key in (('gamefaceGlobalState','gamefaceHasControl'),('webBrowserGlobalState','browserHasControl')):
         component=fields.get(name)

@@ -7,6 +7,34 @@ const {fireBlocked,windowChoice}=require('./firing_position.js');
 const FINISH_REENTRY_SECONDS=6;  // policy assumptions (battle 12)
 const SUBJECT_LOSS_GRACE_SECONDS=4;  // policy assumption: a frame or two of lost spotting, not a real disappearance
 const valid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.n);
+// A shot on another line is useful on the way to a local firing
+// position only if the battery can get there in time. No blocked
+// contact is promoted to a gun target by the opening forecast.
+function openingOpportunity(obs,line,opening){
+  if(obs?.combatProfile?.solver!=='secondary_surface'||!obs.secondaryRangeKnown||
+     !line?.fireWhileTransiting||line.courseSubject||line.homeDefense||
+     line.exception||line.finishingTarget||!line.fireCandidates?.length||
+     !line.blockedApproach||line.blockedApproach!==opening?.target||
+     !opening.projectedClear||!opening.secondary||opening.path!=='direct'||
+     !Number.isFinite(opening.openingBearing)||!(opening.arrivalSeconds>0)||
+     !obs.lineReview||interruptsManeuver(obs)||obs.torpedoViewTarget)return null;
+  const local=obs.enemies.find(e=>e.id===opening.target&&e.active&&e.visible!==false);
+  const near=local&&obs.lineReview.get(local.id);
+  if(!near?.blocked||!(near.range<=obs.secondaryRangeKm)||
+     !Number.isFinite(near.readySeconds))return null;
+  const localAt=Math.max(near.readySeconds,opening.arrivalSeconds);
+  let earliest=Infinity;
+  for(const id of line.fireCandidates){
+    const distant=obs.lineReview.get(id);
+    if(!distant||distant.blocked||distant.requiredCourse||obs.trainedTarget===id||
+       !(distant.range>obs.secondaryRangeKm&&distant.readySeconds>localAt)||
+       !Number.isFinite(distant.readySeconds))return null;
+    earliest=Math.min(earliest,distant.readySeconds);
+  }
+  return {reason:'opening_before_opportunistic_aim',contact:local.id,
+    next:localAt,other:earliest,heading:opening.openingBearing,
+    alternative:line.engagementSubject,weaponReleaseAuthorized:false};
+}
 function unit(x,n){const length=Math.hypot(x,n);return length>1e-6?{x:x/length,n:n/length}:null;}
 function nearest(point,items){return items.reduce((a,b)=>km(point,a)<=km(point,b)?a:b);}
 
@@ -651,4 +679,4 @@ class EngagementLine{
       destination:{point:!returning&&objective.recovery?.point||{x:destination.x,n:destination.n},goal,sourceTarget:destination.id??null}};
   }
 }
-module.exports={EngagementLine,stableDistantView,closingSalvo,planNextEngagement,SUBJECT_LOSS_GRACE_SECONDS};
+module.exports={EngagementLine,stableDistantView,closingSalvo,planNextEngagement,SUBJECT_LOSS_GRACE_SECONDS,openingOpportunity};

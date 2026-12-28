@@ -79,13 +79,14 @@ class ReloadViewCycle:
                      and g.get('aim_ready_from_ui') is True and not g.get('unreachable') and not g.get('invalid')]
             timers=[values.get(i,values.get(str(i))) for i in aligned]
             if timers and all(number(v) and 0<=v<=120 for v in timers):
-                return min(timers)
+                earliest = min(timers)
+                return earliest, frozenset(i for i, value in zip(aligned, timers) if value == earliest)
         relevant = [values.get(i, values.get(str(i))) for i in c['guns']]
         if any(not number(v) or not 0 <= v <= 120 for v in relevant):
             return None
         # This schedules a camera transition only. Actual ready/aligned guns
         # and the existing final-fire checks remain authoritative.
-        return max(relevant)
+        return max(relevant), c['guns']
 
     def observe(self, world, ui, now_game, *, reload_observation=None, ready_reopen_allowed=False):
         self.bind(world)
@@ -115,7 +116,8 @@ class ReloadViewCycle:
             raise ValueError('fresh world required for reload view')
         valid_ui = (isinstance(ui, dict) and ui.get('state') == 'decoded_ui_observation' and
             ui.get('source_frame') == world.sequence and ui.get('context') == world.source_session+'/'+str(world.battle_serial))
-        if valid_ui and c['last_frame'] != world.sequence and world.game_clock > c['shot_at']:
+        fresh_ui = valid_ui and c['last_frame'] != world.sequence and world.game_clock > c['shot_at']
+        if fresh_ui:
             c['last_frame'] = world.sequence
             states = {g['ui_gun_id']: g.get('state_name') for g in ui.get('guns', [])}
             c['seen_reload'].update(i for i in c['guns'] if states.get(i)=='RELOAD')
@@ -150,14 +152,34 @@ class ReloadViewCycle:
                     c['learned'] = True
                 c.update(phase='scope_preaim', reason='actual_shot_guns_ready', remaining_seconds=0.,
                          remaining_source='actual_READY_edges', real_countdown_used=False)
-        remaining = self._remaining(reload_observation, world, now_game, ui)
+        remaining, timer_guns = self._remaining(reload_observation, world, now_game, ui) or (None, c['guns'])
         if remaining is not None and (remaining > 0 or c['busy_at'] is not None):
             c.update(remaining_seconds=remaining, remaining_source='verified_live_reload_countdown', real_countdown_used=True)
         elif c['reason'] != 'actual_shot_guns_ready':
             c['remaining_seconds'] = max(0., c['shot_at']+c['estimate']-now_game) if c['estimate'] is not None else None
             c.update(remaining_source=c['estimate_source'], real_countdown_used=False)
             remaining = None
+        # A per-turret countdown may still belong to the previous round
+        # while a salvo propagates. Revoke a forecast only when its guns
+        # have cycled or are no longer usable, never on a missing sample
+        # or merely because a different mount became better aligned.
+        if (fresh_ui and remaining is not None and remaining > self.preaim_seconds
+                and c['reason'] in ('verified_countdown_preaim_window', 'estimated_preaim_window')
+                and c['busy_at'] is not None and c['guns'] <= c['seen_reload']
+                and all(states.get(i) == 'RELOAD' for i in c['guns'])):
+            values = reload_observation['remaining_seconds_by_gun']
+            def superseded(i):
+                timer = values.get(i, values.get(str(i)))
+                if states.get(i) == 'READY':
+                    return i not in aimed
+                return states.get(i) == 'RELOAD' and number(timer) and self.preaim_seconds < timer <= 120
+            if all(superseded(i) for i in c.get('preaim_guns', c['guns'])):
+                c.update(phase='wide_reload', reason='preaim_reload_replaced')
+                self.events.append({'kind':'reload_view_preaim_cancelled', 'game_clock':now_game,
+                    'source_frame':world.sequence, 'shot_number':c['shot'][-1], 'reason':c['reason'],
+                    'remaining_seconds':remaining, 'weapon_release_authorized':False})
         if c['phase'] == 'wide_reload' and c['remaining_seconds'] is not None and c['remaining_seconds'] <= self.preaim_seconds:
+            c['preaim_guns'] = timer_guns
             c.update(phase='scope_preaim', reason='verified_countdown_preaim_window' if remaining is not None else 'estimated_preaim_window')
         if phase_before == 'wide_reload' and c['phase'] == 'scope_preaim':
             self.events.append({'kind': 'reload_view_preaim_window', 'game_clock': now_game,

@@ -183,7 +183,9 @@ class DecisionFoundation{
     if(firing&&(firing.steeringReference!==decision.combo.target||firing.side!==decision.combo.side||
        firing.target!==line.principalTargetId||firing.target!==line.targetPriority?.selected||
        !line.allowedTargetIds?.includes(firing.target)))throw Error('invalid firing reference on admitted course');
-    const shotTarget=firing?.target??decision.combo.target;
+    const opening=decision.strategy.openingOpportunity;
+    const pretraining=!!opening&&!firing&&opening.alternative===decision.combo.target;
+    const shotTarget=pretraining?null:firing?.target??decision.combo.target;
     decision.strategy.target=shotTarget;
     decision.strategy.destination=packet.navigationObjective||null;
     decision.strategy.goalOwner='strategy';decision.strategy.tacticalFeasibilityConsidered=true;
@@ -219,7 +221,7 @@ class DecisionFoundation{
         decisionReason:decision.reason,commitmentChanged:decision.changed,observedTargetInCommittedSector:observedSectorFits,
         emergencySectorException,trainedOnPrincipal,sectorTransition,
         selectedDistanceKm:selectedDistance,mainRangeKm:mainRange,
-        mainHoldReason:obstructedShot?'persistent_target_obstruction':outsideMainRange?'outside_main_range':decision.strategy.withholdMainForEmergency?'main_cannot_respond_in_time':sectorHold?'target_outside_committed_sector':null,
+        mainHoldReason:pretraining?opening.reason:obstructedShot?'persistent_target_obstruction':outsideMainRange?'outside_main_range':decision.strategy.withholdMainForEmergency?'main_cannot_respond_in_time':sectorHold?'target_outside_committed_sector':null,
         forecast:decision.forecast?{firstDanger:decision.forecast.firstDanger,firstIntervention:decision.forecast.firstIntervention,
           firstUseful:decision.forecast.firstUseful,opportunity:decision.forecast.opportunity,risk:decision.forecast.risk,
           offSectorSeconds:decision.forecast.offSectorSeconds,processing:decision.forecast.processing}:null,

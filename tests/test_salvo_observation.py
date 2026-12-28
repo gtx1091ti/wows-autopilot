@@ -70,6 +70,55 @@ class ObservationTests(unittest.TestCase):
         self.assertGreaterEqual(accepted['sources'][0]['fired'][0]['age'],2)
         self.assertEqual(len(shot['terminal']['knots']),9)
 
+    def test_excluded_friends_allow_only_defensive_flight_until_shooter_is_observed(self):
+        # Match 39, Hawke had already delivered both front turrets before
+        # the ship appeared. Shift the recorded ray onto the fixture pose.
+        self.own.entity_id=101
+        self.own.parameter_id=3539908432
+        allies=tuple(Item(entity_id=102+j,team_id=2,replicated_entity_id=51+j,parameter_id=3539908432,
+                          own=False,alive=True) for j in range(4))
+        self.world.ships=(self.own,*allies)
+        roster=[dict(team_id=2 if j<5 else 1,ui_id=101+j,
+                     binding=dict(source='avatar.ship.ref.ship.id',ui_id=101+j,
+                                  parameter_id=3539908432 if j<5 else 4076812240)) for j in range(17)]
+        state={'roster_parameters':roster,'components':{'global':{'battleInfo':[
+            {'data':{'isReplayPlaying':False,'battleTypeGameParamsId':4266503088}}]}}}
+        def step(t,extra=b'',info=state):
+            self.world.game_clock=30.+t
+            self.world.sequence+=1
+            with self.path.open('ab') as stream:
+                stream.write(packet(t)+extra)
+            return self.observer.observe(self.world,info)
+        def shot(source=47,sid=9,gun=0,speed=747.):
+            body=struct.pack('<BIIiB',1,4159685584,source,0,1)
+            body+=SHELL.pack(10.-9269.735/30,.6537,20.+889.544/30,.0903547,
+                            speed,10.,.32572,20.,sid,gun,13.80279,0.,9344.176/30)
+            return packet(2,127,body)
+        self.assertEqual(step(1)['state'],'synchronizing')
+        result=step(2,shot()+shot(51,10)+shot(gun=32767,sid=11)+shot(speed=701.,sid=12))
+        one,=result['shells']
+        self.assertEqual(one['shotId'],9)
+        self.assertTrue(one['defenseOnly'])
+        self.assertFalse(one['sourceVisible'])
+        self.assertTrue(one['source'].startswith('incoming/'))
+        self.assertEqual(result['sources'],[])
+        self.assertFalse(result['unseenBatteries'] or result['aimHints'] or result['turretHints'])
+        self.assertFalse(self.observer.turrets or self.observer.identified)
+        self.assertEqual(step(2.5,info=dict(state,roster_parameters=roster[:-1]))['shells'],[])
+        self.world.ships=self.world.ships[:-1]
+        self.assertEqual(step(3)['shells'],[])
+        self.world.ships=(self.own,*allies)
+        one,=step(3.5)['shells']
+        self.assertAlmostEqual(one['eta'],13.80279/2.7754324584-1.5,places=3)
+        end=struct.pack('<BIBB3fHB',1,47,100,1,10.,.5,20.,9,0)
+        self.assertFalse(step(4,packet(4,131,end))['shells'])
+        self.assertNotIn((47,9),self.observer.defense_rays)
+        self.assertFalse(step(5)['shells'])
+        self.assertFalse(step(6)['shells'])
+        self.assertFalse(step(7)['shells'])
+        self.assertFalse(step(8)['shells'])
+        self.assertFalse(self.observer.defense_rays)
+
     def test_terminated_late_and_friendly_sources_cannot_reappear(self):
         self.tick(1);self.world.ships=(self.own,)
         self.tick(2,salvo(2))

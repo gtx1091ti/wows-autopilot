@@ -81,6 +81,46 @@ class CruiserHETests(unittest.TestCase):
                         if dist>=13:self.assertEqual(z,0.)
         self.assertIsNone(cruiser_he_region('Destroyer',pose(),hull))
 
+    def test_first_contact_requires_bound_shell_target_and_build(self):
+        # 22_Tierra_del_Fuego, frames 480–590. Repeated stern shots at
+        # Veneto: 21 shatters in three distinct groups of eight hits.
+        v=ShipDimensions(238.85,6.2,parameter_id=4181669616)
+        p=pose(7.35,2.34,'stern')
+        for own in (LATOUCHE_TREVILLE,NAPOLI,NAPOLI_B):
+            ammo=battery(own)['shells']['HE']['id']
+            def region(ship=v,kind='Battleship',aid=ammo,build='13699633',impact=p):
+                return cruiser_he_region(kind,impact,ship,ammo_id=aid,build=build)
+            z=region()
+            self.assertGreater(z['he_first_contact_weight'],.5)
+            self.assertGreater(z['anchor_m'][1],v.deck_height)
+            self.assertLess(abs(z['anchor_m'][2]),.13*v.length)
+            self.assertFalse(z['weapon_release_authorized'])
+            for q in (region(build='new'),region(aid=None),region(aid=battery(own)['shells']['AP']['id']),
+                      region(ShipDimensions(238.85,6.2,parameter_id=-1)),
+                      region(impact=pose(20,10,'stern')),region(kind='Cruiser'),region(kind='AirCarrier')):
+                self.assertEqual(q['he_first_contact_weight'],0.)
+            self.assertIsNone(region(kind='Destroyer'))
+        # A thin extremity at the same relative pose retains its old
+        # reference when no improvement is measured in either orientation.
+        other=ShipDimensions(247.,8.,parameter_id=4181669712)
+        ref=pose(6,2,'stern')
+        self.assertEqual(region(other,aid=battery(LATOUCHE_TREVILLE)['shells']['HE']['id'],impact=ref)['anchor_m'],
+                         cruiser_he_region('Battleship',ref,other)['anchor_m'])
+
+    def test_first_contact_interpolates_across_projection_cells(self):
+        d=ShipDimensions(238.85,6.2,parameter_id=4181669616)
+        def point(theta,r):
+            end='bow' if theta<=90 else 'stern'
+            p=pose(min(theta,180-theta),r,end)
+            q=cruiser_he_region('Battleship',p,d,build='13699633',
+                                ammo_id=battery(LATOUCHE_TREVILLE)['shells']['HE']['id'])
+            self.assertIn(q['selected_part'],q['candidate_groups'][0])
+            return q['anchor_m']
+        for theta in (5,10,20,40,60,90,140,170,175):
+            for r in (2,3,4,5,6,8,10):
+                self.assertLess(math.dist(point(theta-1.e-6,r),point(theta+1.e-6,r)),.001)
+                self.assertLess(math.dist(point(theta,r-1.e-6),point(theta,r+1.e-6)),.001)
+
     def test_anchor_rotates_at_impact_without_changing_lead(self):
         hull=ShipDimensions(210.,10.)
         state=poses.ImpactAimPolicyTests().state()

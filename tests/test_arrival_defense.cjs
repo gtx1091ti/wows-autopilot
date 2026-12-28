@@ -160,3 +160,29 @@ test('the wave keeps control when staging an earlier helm change and a later pow
   assert.deepEqual(next.order,wish);
   assert.equal(next.report.planned.protectedRelease.atSeconds,10);
 });
+
+test('a matching first order still permits a delayed counter-turn within an observed wave',()=>{
+  const held={telegraph:2,rudder:-2};
+  const track={id:[812,15],x:.8,n:-1.2,vx:0,vn:.21,uncertainty:.04};
+  const sim={advance:(p,c,dt)=>({...p,heading_deg:p.heading_deg+c.rudder*dt})};
+  const start={x:0,north:0,heading_deg:0,speed_knots:23};
+  const phases=[{at:0,...held},{at:2.35,telegraph:3,rudder:-2},{at:6.35,telegraph:3,rudder:0}];
+  const live=[track],late=[...live,{...track,id:[813,16],x:0,n:-.2}];
+  const changes=(extra={},clear=()=>true,all=live,time=20)=>{
+    const ctx={age:.1,ownHull:bow,initial:start,current:held,independent_helm:true,
+      fireReview:()=>({pressure:2,helmSeconds:4.331}),
+      waveComparison:(a,b)=>b[9].heading_deg===a[9].heading_deg&&b[54].heading_deg>a[54].heading_deg?
+        {loadAfter:0,unrecoverableAfter:0}:null,...extra};
+    return revisePassage(sim,ctx,{horizon:time},phases,held,all,live,['known'],2,clear);
+  };
+  const trigger=(points,p)=>p[1]?.at===3&&p[1].telegraph===3&&p[1].rudder===1;
+  const pick=changes({},trigger);
+  assert.ok(pick?.review.coveringExit);
+  assert.deepEqual(pick.phases,[{at:0,...held},{at:3,telegraph:3,rudder:1},{at:11,telegraph:3,rudder:0}]);
+  assert.equal(changes({fireReview:null}),null);
+  assert.equal(changes({fireReview:()=>({pressure:0,helmSeconds:4})}),null);
+  assert.equal(changes({waveComparison:null}),null);
+  assert.equal(changes({},(_,p,age)=>age<.5),null);
+  assert.equal(changes({},trigger,late),null);
+  assert.equal(changes({},trigger,live,4),null);
+});

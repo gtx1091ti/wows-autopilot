@@ -128,6 +128,85 @@ def known_survey(snapshot):
             and (verified_routes(snapshot,port=True) or verified_routes(snapshot,port=False)))
 
 
+def _carried_radio(snapshot, fields, history, incidents, retained):
+    """A closed satisfaction dialog can leave its entity across a battle.
+
+    Require a prior open/close pair or a full retained-entity ring, recent
+    battle transitions and unchanged data on a stable page. A newly
+    arriving survey can precede its window by several heartbeats.
+    """
+    last=snapshot['changes'][-1]
+    web=fields.get('webBrowserGlobalState')
+    if (retained.get('kind')!='survey_entity_only' or
+            _one(fields,'surveyData').get('satisfaction_prompt') is not True or
+            _one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is not False or
+            not isinstance(web,dict) or web.get('state')!='empty' or web.get('count')!=0):
+        return False
+    if (not isinstance(history,list) or len(history)>12 or not isinstance(incidents,list)
+            or len(incidents)>8 or any(not isinstance(e,dict) for e in incidents+history)):
+        return False
+    events=[e for e in incidents if e.get('kind') in ('survey_window','survey_entity_only','survey_clear')]
+    if (not events or events[-1]!=retained or
+            retained.get('serial')!=snapshot.get('battle_serial')):return False
+    k=next((i for i in range(len(events)-1,-1,-1) if events[i]['kind']=='survey_window'),None)
+    # The UI incident ring and battle transitions roll independently
+    # (8 and 12 entries). An aged-out popup is not the same as a single
+    # unverified entity after a new battle. Require the *entire* incident
+    # ring, one retained event per consecutive serial, in that case.
+    aged=k is None
+    if aged:
+        if (len(events)!=8 or len(history)!=12 or
+                any(e['kind']!='survey_entity_only' for e in events)):return False
+        chain=events
+    else:
+        if len(events)-k<3:return False
+        chain=events[k:]
+    if any(type(e.get('seq')) is not int or type(e.get('serial')) is not int or
+           type(e.get('in_battle')) is not bool or not _number(e.get('at')) for e in chain):return False
+    if (chain[0]['seq']<=0 or chain[0]['serial']<1 or
+            (not aged and (chain[0]['in_battle'] or chain[1]['in_battle'])) or
+            chain[0]['at']<snapshot['session'] or disconnect_since(snapshot,chain[0]['seq']-1)):
+        return False
+    # Each intervening battle must account for exactly one retained entity.
+    for i,(old,new) in enumerate(zip(chain,chain[1:])):
+        if (new['kind']!='survey_entity_only' or new['serial']!=old['serial']+int(aged or i>0) or
+                new['at']<=old['at'] or new['seq']<=old['seq']):return False
+        if not aged and not i:continue
+        if len(history)==12 and new['serial']<retained['serial']-2:continue
+        changes=[e for e in history if e.get('serial')==new['serial']]
+        ongoing=snapshot['in_battle'] and new is retained
+        shapes=(['shown'],['shown','end']) if ongoing else (['shown','quit'],['shown','end','quit'])
+        if ([e.get('kind') for e in changes] not in shapes or
+                not all(_number(e.get('at')) for e in changes) or
+                not old['at']<changes[0]['at'] or
+                any(a['at']>=b['at'] for a,b in zip(changes,changes[1:]))):
+            return False
+        if new['in_battle']:
+            if not changes[0]['at']<new['at']<=(snapshot['at'] if ongoing else changes[-1]['at']):
+                return False
+        elif ongoing or not changes[-1]['at']<=new['at']<=changes[-1]['at']+1:return False
+    if not (retained['seq']<=last['seq'] and retained['at']<=last['at']):return False
+    unchanged=False
+    for c in reversed(snapshot['changes']):
+        if not isinstance(c,dict) or type(c.get('seq')) is not int:return False
+        if c['seq']<retained['seq']:break
+        sample=c.get('fields')
+        if not isinstance(sample,dict) or sample.get('surveyData')!=fields.get('surveyData'):return False
+        windows=_one(sample,'windowManager').get('windows') or {}
+        if not isinstance(windows,dict) or windows.get('top')=='InGameSurveyWindow':return False
+        if c['seq']==retained['seq']:
+            if c.get('at')!=retained['at']:return False
+            if retained['in_battle']:
+                # The observer first samples post-combat widgets at ship
+                # death, sometimes minutes before the quit transition.
+                own=sample.get('own')
+                if (sample.get('battle') is not True or not isinstance(own,dict) or
+                        own.get('alive') is not False or not _number(own.get('respawn')) or
+                        own['respawn']!=0 or windows.get('top')!='Battle'):return False
+            unchanged=True
+    return unchanged
+
+
 def _closed_survey(snapshot,fields,top):
     """Radio survey data can outlive the dismissed window. A lone entity is not evidence."""
     if top=='ResultsScreen':
@@ -149,7 +228,12 @@ def _closed_survey(snapshot,fields,top):
     if not isinstance(incidents,list) or len(incidents)>8:return False
     pair=[e for e in incidents if isinstance(e,dict) and e.get('serial')==serial and
           e.get('in_battle') is False and e.get('kind') in ('survey_window','survey_entity_only','survey_clear')]
-    if len(pair)<2:return False
+    if len(pair)<2:
+        if not (incidents and isinstance(incidents[-1],dict) and
+                _carried_radio(snapshot,fields,history,incidents,incidents[-1])):
+            return False
+        last=snapshot['changes'][-1]
+        return True if snapshot['at']-last['at']>=3 and snapshot['seq']>last['seq'] else None
     opened,closed=pair[-2:]
     if (opened.get('kind')!='survey_window' or closed.get('kind')!='survey_entity_only' or
             not all(type(e.get('seq')) is int and _number(e.get('at')) for e in (opened,closed)) or
@@ -260,7 +344,12 @@ def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
         if _one(fields, name).get(key) is True:
             return outcome('overlay', name)
     survey = fields.get('surveyData')
-    if _closed_survey(snapshot,fields,top):
+    retained=_closed_survey(snapshot,fields,top)
+    if retained is None:
+        # Wait for a fresh foreground page, without starting the generic
+        # survey reader while its potential layer is still settling.
+        return outcome('transition','survey_settling')
+    if retained:
         info['closed_survey_retained']=True
     elif (top=='InGameSurveyWindow' or isinstance(survey,dict) and survey.get('state')=='observed'
             and type(survey.get('count')) is int and survey['count']>0):
@@ -372,7 +461,15 @@ def inspect_continuation(snapshot, *, session, now, build):
     else:
         view['phase']=row['phase']
     if (_one(fields,'surveyData') or {}).get('answered') is False and not row.get('closed_survey_retained'):
-        view['phase']='survey_present'
+        incidents=snapshot.get('ui_incidents')
+        if (snapshot['in_battle'] and view['phase']=='sunk' and
+                snapshot['at']-current['at']>=3 and snapshot['seq']>current['seq'] and
+                top in ('Battle','ConfirmExitBattleModalWindow') and
+                isinstance(incidents,list) and incidents and isinstance(incidents[-1],dict) and
+                _one(fields,'surveyData').get('type')=='radio' and
+                _carried_radio(snapshot,fields,snapshot.get('transitions'),incidents,incidents[-1])):
+            view['retained_while_sunk']=True
+        else:view['phase']='survey_present'
     # A result entity can outlive its window. Keep it as independent evidence.
     view['result_present']=bool(_one(fields,'battleResultsStructured'))
     return view

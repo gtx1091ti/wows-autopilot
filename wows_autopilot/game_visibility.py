@@ -13,6 +13,18 @@ from pathlib import Path
 
 import numpy as np
 
+from .shell_path import scene_height
+
+
+_COLUMN_OFFSET_M = 14.7
+
+
+def _terrain_height(h):
+    # Match ballistic_line.js. Median grid height minus the actual scene
+    # collision height at 442 terrain impacts in build 13699633. Limit the
+    # correction to the measured compression, preserving the near display.
+    return min(h, scene_height(h) + _COLUMN_OFFSET_M)
+
 
 class TerrainColumns:
     """The map binding is independent of the vessel and its ammunition."""
@@ -80,7 +92,15 @@ class GameVisibility(TerrainColumns):
         if table['build'] != self.build or table['ammo_id'] != ammo_id or not table.get('near_display'):
             raise ValueError('incompatible game curve profile')
         self.ranges = table['rangesKm']
-        self.heights = table['heightsM']
+        self.physical_heights = table['heightsM']
+        self.ammo_id = ammo_id
+        self.mounts = {}
+        file = Path(root)/'assets/fleet/muzzle-geometry.json'
+        if file.is_file():
+            data = json.loads(file.read_bytes())
+            if data.get('schema') == 1 and data.get('build') == self.build:
+                self.mounts = {k:v[str(ammo_id)] for k,v in data['ships'].items() if str(ammo_id) in v}
+        self.heights = [[_terrain_height(h) for h in row] for row in table['heightsM']]
 
     def review_solution(self, world, origin, endpoint, hoop, aim_native):
         """The fired ray has a measured start and a hull endpoint above water.
@@ -115,7 +135,65 @@ class GameVisibility(TerrainColumns):
                 result.update(clear=False, short_land_contact_km=distance,contact_height_m=ground_m)
         return result
 
-    def review(self, world, origin, endpoint, *, start_m=None, end_m=0.):
+    def review_mounts(self, world, origin, endpoint, ready, parameter, ammo, result):
+        """Check an imminent shot from the aligned guns, never grant a release.
+
+        The client aiming reference may clear a crest that masks a stern gun.
+        Take the most favourable tested line for each ready group. Only a
+        complete, calibrated set may veto the current sight line.
+        """
+        spec = self.mounts.get(str(parameter))
+        if (not spec or ammo != self.ammo_id or not ready or result.get('clear') is not True
+                or result.get('clearance_m') is None or result.get('below_table')
+                or result.get('start_m') is None):
+            return result
+        own = next((s for s in world.ships if s.own and s.alive), None)
+        if own is None or own.parameter_id != parameter:
+            return result
+        if any(type(k) is not int or str(k) not in spec['origins'] for k in ready):
+            return result
+        h, speed = own.heading_degrees, world.speed_knots
+        if not all(type(v) in (int,float) and math.isfinite(v) for v in (h,speed)):
+            return result
+        length = result['range_km']
+        h = math.radians(h)
+        forward = math.sin(h), math.cos(h)
+        x,n = endpoint
+        u,v = (x-origin[0])/length,(n-origin[1])/length
+        # This is an optimistic crest check. Use the measured lateral
+        # uncertainty and vertical dispersion as well as centreline shots.
+        a,b = spec['horizontal_m']
+        span = a+b*length
+        a,b = spec['vertical_m']
+        vertical = a+b*length
+        advance = speed*spec['travel_m_per_kn']
+        starboard = spec['starboard_m']
+        checked = []
+        for k in ready:
+            shift, height = spec['origins'][str(k)]
+            along = advance+shift
+            bore = (origin[0]+.001*(forward[0]*along+forward[1]*starboard+u*spec['barrel_m']),
+                    origin[1]+.001*(forward[1]*along-forward[0]*starboard+v*spec['barrel_m']))
+            best = -math.inf
+            # Sample the upper half of the dispersion ellipse. The
+            # launch-position error applies in addition to the spread.
+            for fraction in (0.,-.70710678,.70710678,-1.,1.):
+                offset = (.001*math.copysign(span*abs(fraction)+spec['position_p90_m'],fraction)
+                          if fraction else 0.)
+                high = result['end_m']+vertical*math.sqrt(1.-fraction*fraction)
+                ray = self.review(world,bore,(x+v*offset,n-u*offset),
+                                  start_m=height+spec['height_p95_m'],end_m=high,physical=True)
+                if ray.get('clear') is not False or ray.get('below_table') or ray.get('clearance_m') is None:
+                    return result
+                best = max(best,ray['clearance_m'])
+            checked.append((k,best))
+        if not checked:
+            return result
+        return dict(result,clear=False,reason='aligned_mounts_masked',
+                    reference_clearance_m=result['clearance_m'],clearance_m=max(g for k,g in checked),
+                    mount_upper_clearance_m=checked)
+
+    def review(self, world, origin, endpoint, *, start_m=None, end_m=0., physical=False):
         self.bind(world)
         if self.grid is None:
             return dict(clear=None, reason=self.reason)
@@ -126,7 +204,8 @@ class GameVisibility(TerrainColumns):
             return dict(clear=None, reason='outside_curve')
         i = max(1,bisect_left(self.ranges,d))
         w = max(0.,(d-self.ranges[i-1])/(self.ranges[i]-self.ranges[i-1]))
-        low,high = self.heights[i-1],self.heights[i]
+        table = self.physical_heights if physical else self.heights
+        low,high = table[i-1],table[i]
         # Shift the tabulated curve by the difference of its endpoint chord.
         # Preserve its curvature, including the independently calibrated near range.
         rise = 0. if start_m is None else start_m-((1-w)*low[0]+w*high[0])
@@ -134,8 +213,9 @@ class GameVisibility(TerrainColumns):
             k = t*(len(low)-1)
             j = min(int(k),len(low)-2)
             v = k-j
-            return ((low[j]+(low[j+1]-low[j])*v)*(1-w)
-                    +(high[j]+(high[j+1]-high[j])*v)*w + (1-t)*rise + t*end_m)
+            value = ((low[j]+(low[j+1]-low[j])*v)*(1-w)
+                     +(high[j]+(high[j+1]-high[j])*v)*w + (1-t)*rise + t*end_m)
+            return _terrain_height(value) if physical else value
         x0,y0,x1,y1 = ((v-self.lower)/self.cell for v in (a,b,x,y))
         size = self.grid.shape[0]
         if min(x0,y0,x1,y1)<0 or max(x0,y0,x1,y1)>=size:

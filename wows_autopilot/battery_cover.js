@@ -96,6 +96,25 @@ function exposure(plan,threat,path,armor){
   return {worst,poses,cost:.5*(worst.cost+poses.reduce((v,p)=>v+p.cost,0)/poses.length)};
 }
 
+// A gun that can discharge now is not obliged to wait for the worst
+// future aspect. Price the actual loss of steerage at EACH possible
+// reception, including the interval before a planned power recovery.
+function receptionReserve(reference,trial,windows,changed,w){
+  if(!(w.cruise>0&&w.helm>0)||!windows?.poses?.length)return 0;
+  let debit=0;
+  for(let i=0;i<windows.poses.length;i++){
+    const a=windows.poses[i],b=changed?.poses?.[i];
+    if(!a?.clear||!b?.clear||!(b.cost>0)||b.release!==a.release)continue;
+    const j=Math.round(2*a.arrival),k=Math.round(2*b.arrival);
+    const v=reference.points[j]?.speed,u=trial.points[k]?.speed;
+    if(!finite(v)||!finite(u))continue;
+    const fraction=clamp((v-u)/w.cruise,0,1);
+    const exposure=clamp(b.cost/Math.max(.001,windows.worst.cost),0,1);
+    const urgent=clamp((w.helm+.5)/(a.arrival-a.release),0,1);
+    debit=Math.max(debit,fraction*exposure*urgent);
+  }
+  return debit;
+}
 function offers(own,base,threat,w,prior,now){
   const steer=threat.off-Math.sign(threat.off)*threat.end;
   const orders=[],seen=new Set();
@@ -132,6 +151,24 @@ function offers(own,base,threat,w,prior,now){
       add(h,g,tick(change*.55),lower);
     }
     add(h,lower,tick(change),4);
+  }
+  // Starting the return helm early is different from reducing power
+  // while keeping the same angle. A short tuck can clear the dangerous
+  // window without opening the far side as the rudder winds back.
+  if(!threat.eta&&!fixed&&threat.source?.c.aim?.plausible&&
+      Math.abs(threat.off)>threat.end&&Math.abs(d)>2&&base.gear>0){
+    const until=Math.floor(2*Math.min(threat.remaining-.5,
+      .5*(threat.ready+threat.source.c.flight),w.helm))/2;
+    if(until>=1){
+      const times=threat.held&&prior?.pulse?[Math.min(until,prior.release-now)]:[until];
+      for(const after of times)for(const gear of new Set([base.gear,3,4])){
+        if(after<.5)continue;
+        for(const d0 of [d,d*.55]){
+          const action={mode:'heading',heading:wrap(own.h+d0),gear,target:base.target,side:base.side};
+          orders.push({action,until:after,shift:null,retained:false});
+        }
+      }
+    }
   }
   return orders;
 }
@@ -355,16 +392,17 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
     const u=station(planner,obs,trial,target,urgent,predict);
     if(!safeStation(v,u,range,radius,windowed))return 'battery_or_approach';
     const gain=(a.cost-b.cost)/a.cost;
-    return {gain,after:b.worst,comparison:b.poses[a.poses.indexOf(a.worst)],secondary:u.secondary,first:u.guns.first,
+    const reserve=eta?0:receptionReserve(basePath,trial,a,b,w);
+    return {gain,after:b.worst,comparison:b.poses[a.poses.indexOf(a.worst)],reserve,secondary:u.secondary,first:u.guns.first,
       range:u.end,pressure:trial.batteryCost?.value,crossing};
   };
   let best,committed;
   const choices=offers(obs.own,base,threat,w,prior,obs.now);
-  for(const {action,shift,retained:retain} of choices){
+  for(const {action,shift,retained:retain,until} of choices){
     if(denied(action)||shift&&denied(shift.combo)||
        s.crossfireCourse?.controlled&&Math.max(action.gear,shift?.combo.gear||0)>base.gear)continue;
     note.checked++;
-    const resume={after:remaining,combo:base,shift},path=project(action,resume,0);
+    const resume={after:until??remaining,combo:base,shift},path=project(action,resume,0);
     const a=measure(path,0);
     if(typeof a==='string'){refuse(a);continue;}
     const floor=retain?.01:.04;
@@ -376,7 +414,7 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
       Math.abs(signed(path.terminalHeading-first.terminalHeading))/45+
       Math.max(0,first.terminalSpeed-path.terminalSpeed)/w.cruise;
     const at=Math.round(a.after.arrival*2);
-    const lost=Math.max(0,first.points[at].speed-path.points[at].speed)/w.cruise;
+    const lost=Math.max(0,(first.points[at].speed-path.points[at].speed)/w.cruise,a.reserve,b.reserve);
     const effort=Math.abs(action.gear-obs.applied.gear)+(shift?.combo?
       Math.abs(action.gear-shift.combo.gear)*.5:0);
     // When most of the steering response still fits inside the
@@ -387,8 +425,13 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
       refuse('power_available_after_launch');continue;
     }
     const penalty=.05*manoeuvre+.015*effort+.35*lost;
-    const value=gain+.12*(first.batteryCost.value-a.pressure)-penalty+(retain?.12:0);
-    const option={action,value,path,gain,a,retain,shift,upper:value+Math.abs(a.gain-b.gain)};
+    const improvement=gain+.12*(first.batteryCost.value-a.pressure)-penalty;
+    // Continuity can break a tie. It cannot pay for steering power
+    // that has been spent before the observed battery's first shot.
+    if(!eta&&lost>0&&improvement<=0){refuse('launch_reserve');continue;}
+    const continuity=eta||!lost ? .12 : Math.min(.12,improvement);
+    const value=improvement+(retain?continuity:0);
+    const option={action,value,path,gain,a,retain,shift,until,upper:value+Math.abs(a.gain-b.gain)};
     if(retain)committed=option;
     if(value>0&&(!best||value>best.value))best=option;
   }
@@ -445,7 +488,8 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
   return {review:{...note,reason:trigger,after:a.after,sameLaunch:a.comparison,retained:retain,relativeGain:gain,
     ...(best.until?{crossing:a.crossing,remaining:duration}:{}),
     priorSecondary:stations[0].secondary,secondary:a.secondary,first:a.first,
-    powerChangeS:shift?.at,nextGear:shift?.combo.gear,returnQuarter:quarter?.heading},
+    powerChangeS:shift?.at,nextGear:shift?.combo.gear,returnQuarter:quarter?.heading,
+    receptionReserveDebit:a.reserve},
     action,points:path.points,
     note:{reason:trigger,selected:true,source:source.e.id,originalTarget:base.target,
       gear:action.gear,heading:action.heading,originalGear:base.gear,apBefore:angle,apAfter:a.comparison.angle,
@@ -549,4 +593,4 @@ function settleReturn(planner,obs,s,base,rollout,room,predict,denied,window){
   return best;
 }
 
-module.exports={returnWindow,settleReturn,prepareCover,prospective,forecast,exposure,offers,station,safeStation,coverPulses};
+module.exports={returnWindow,settleReturn,prepareCover,prospective,forecast,exposure,offers,station,safeStation,coverPulses,receptionReserve};

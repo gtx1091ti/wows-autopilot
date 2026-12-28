@@ -274,26 +274,57 @@ function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed
   if(typeof ctx.waveComparison!=='function'||!terrainCheck||a.exitReviewed||
      !(Number.isInteger(wish.telegraph)&&wish.telegraph>0&&wish.telegraph<=4)||
      !Number.isInteger(wish.rudder)||Math.abs(wish.rudder)>2||!observed.length||remaining.length!==observed.length||
-     ctx.jammed_axes?.length||limit<16+ACK_SECONDS||
-     (wish.telegraph===fixed.telegraph&&wish.rudder===fixed.rudder))return null;
+     ctx.jammed_axes?.length||limit<16+ACK_SECONDS)return null;
+  const matching=wish.telegraph===fixed.telegraph&&wish.rudder===fixed.rudder;
+  const turning=typeof ctx.fireReview==='function'&&fixed.rudder&&fixed.telegraph>0;
+  if(matching&&!turning)return null;
   // Rejoining a moving target need not mean holding the requested
   // rudder for the rest of the wave. Use the same power and release
   // stages as discovery. Never schedule an order past wave ownership.
-  const choices=programs(ctx.current,{reverseAllowed:false,exit:wish}).filter(p=>
+  const choices=matching?[]:programs(ctx.current,{reverseAllowed:false,exit:wish}).filter(p=>
     p.delay<a.horizon-elapsed&&
     (p.phases[0].telegraph!==fixed.telegraph||p.phases[0].rudder!==fixed.rudder));
+  const references=new Map();
+  function baseline(delay){
+    if(references.has(delay))return references.get(delay);
+    const age=ctx.age+delay;
+    const start=advanceAge(model,{...ctx,age});
+    const span=Math.max(16,a.horizon-elapsed-delay);
+    const passage={tracks:observed,age,hull:ctx.ownHull,limit:limit-delay};
+    const rest=delay?[{...phaseAt(phases,delay),at:0},...phases.filter(q=>q.at>delay).map(q=>({...q,at:q.at-delay}))]:phases;
+    const before=project(model,start,ctx.current,rest,span,passage,ctx);
+    const ref={age,start,span,passage,before,old:pathGaps(before,tracks,age,ctx.ownHull)};
+    references.set(delay,ref);
+    return ref;
+  }
+  // A tactical request for the same helm NOW says nothing about how
+  // long that turn should continue. The wave is still the sole owner.
+  // Test counter-steering while the remaining torpedoes are still known,
+  // only for a measured, open threat. Return authority scales with the
+  // actual rudder time, not a fixed duration for every ship.
+  if(turning){
+    const ref=baseline(0),risk=ctx.fireReview(ref.before,DT,ref.age);
+    if(risk?.pressure>0&&risk.helmSeconds>0&&Number.isFinite(risk.helmSeconds)){
+      const ramp=Math.max(1,Math.round(risk.helmSeconds));
+      const span=Math.min(16,a.horizon-elapsed-ACK_SECONDS);
+      const gears=new Set([fixed.telegraph,phaseAt(phases,ramp).telegraph,wish.telegraph]);
+      for(const power of gears)for(const delay of [0,1,2,3,4]){
+        if(delay>=span||power<1||power>4)continue;
+        for(const rudder of [0,-Math.sign(fixed.rudder)]){
+          const exit=delay?[{...fixed,at:0}]:[];
+          exit.push({at:delay,telegraph:power,rudder});
+          if(rudder&&delay+2*ramp<span)exit.push({at:delay+2*ramp,telegraph:power,rudder:0});
+          choices.push({phases:exit,returning:true});
+        }
+      }
+    }
+  }
   function verify(proposed){
     let review;
     for(const delay of [0,ACK_SECONDS]){
-      const age=ctx.age+delay;
-      const start=advanceAge(model,{...ctx,age});
-      const span=Math.max(16,a.horizon-elapsed-delay);
-      const passage={tracks:observed,age,hull:ctx.ownHull,limit:limit-delay};
-      const rest=delay?[{...phaseAt(phases,delay),at:0},...phases.filter(q=>q.at>delay).map(q=>({...q,at:q.at-delay}))]:phases;
-      const before=project(model,start,ctx.current,rest,span,passage,ctx);
+      const {age,start,span,passage,before,old}=baseline(delay);
       const after=project(model,start,ctx.current,proposed,span,passage,ctx);
       if(observed.some(t=>!passed(after.at(-1),t,age+(after.length-1)*DT,ctx.ownHull)))return null;
-      const old=pathGaps(before,tracks,age,ctx.ownHull);
       const next=pathGaps(after,tracks,age,ctx.ownHull);
       if(old.robust<0||next.robust<0||next.raw<CONTACT_KM)return null;
       for(const [id,g] of Object.entries(old.byId)){
@@ -314,8 +345,13 @@ function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed
   }
   let best=null;
   for(const candidate of choices){
+    // The original exit has already regained the intended course under
+    // the same per-track and impact checks. An auxiliary turn may fill
+    // a missing exit, never extend a valid one by taking over its slot.
+    if(best&&candidate.returning&&!best.review.coveringExit)break;
     const review=verify(candidate.phases);
     if(!review)continue;
+    if(candidate.returning)review.coveringExit=true;
     if(!best||review.unrecoverableAfter<best.review.unrecoverableAfter||
        review.unrecoverableAfter===best.review.unrecoverableAfter&&review.loadAfter<best.review.loadAfter)
       best={review,phases:candidate.phases};

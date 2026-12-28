@@ -9,6 +9,16 @@ const {decodeColumns,surfaceClearance}=require('./terrain_columns.js');
 const BUILD='13699633';
 const CALIBRATION={verticalMetresPerRaw:30,marginM:0,endExclusionKm:0};
 
+// Match shell_path.scene_height before comparing physical trajectories
+// with scene terrain. At 442 observed terrain contacts the median surface
+// of the bilinear grid was 14.7 m above the actual collision point. Only
+// offset the compression, never raise a knot above the original curve.
+// This preserves both endpoints and the calibrated close-range display.
+function terrainHeight(h){
+  const y=.98*h;
+  return Math.min(h,y/(1+Math.max(0,y)/740)+14.7);
+}
+
 // Interval of the segment a->b (parameter 0..1) inside an oriented box, or null.
 function boxInterval(a,b,box){
   const angle=box.angleDeg*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
@@ -133,6 +143,9 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
         h[i].some(y=>!Number.isFinite(y))))throw Error('invalid game visibility table');
   const coast=path.join(assets,'ballistics',BUILD,'coasts',space+'.json');
   const columns=decodeColumns(model,fs.existsSync(coast)?JSON.parse(fs.readFileSync(coast,'utf8')):null);
+  // Only the outgoing main-battery height table is in scope. Do this once
+  // at load, outside the candidate loop. Do not modify time of flight.
+  table.heightsM=h.map(row=>row.map(terrainHeight));
   return {space,arc:createBallisticLine(model,table,CALIBRATION,columns),flightSeconds:km=>flightSeconds(table,km),
     secondary:ownParameter==null?null:require('./secondary_arcs').bindSecondary(columns,CALIBRATION.verticalMetresPerRaw,ownParameter),
     incoming:require('./incoming_fire.js').incomingArcs(columns,CALIBRATION.verticalMetresPerRaw)};

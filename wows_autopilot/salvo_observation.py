@@ -15,6 +15,7 @@ from .live_replay_stream import LiveReplayTail
 from .artillery_packets import Round, UNKNOWN_BARREL, gun_event, aim_estimate
 from .enemy_battery import profiles
 from .shell_path import ShellPath, TIME_SCALE
+from .world_state import component_rows
 
 BUILD = '13699633'
 SHELL = struct.Struct('<8fHH3f')
@@ -156,6 +157,83 @@ def indexed_main(parameter, count):
     return tuple(banks[0]['mounts'])
 
 
+@lru_cache(maxsize=128)
+def anonymous_capabilities(parameters):
+    """Set of possible AP main projectiles, never a shell-to-ship mapping."""
+    paths={}
+    for parameter in parameters:
+        groups=profiles()['ships'].get(str(parameter),{}).get('groups',())
+        groups=[g for g in groups if g.get('role')=='main']
+        if len(groups)!=1:continue
+        for i,mount in enumerate(indexed_main(parameter,len(groups[0]['mounts']))):
+            for ammo in mount['ammo']:
+                shell=profiles()['shells'].get(str(ammo)) or {}
+                if shell.get('type')!='AP' or not shell.get('speed'):continue
+                paths[ammo,i]=(shell['speed'],max(paths.get((ammo,i),(0,0))[1],mount['barrels']))
+    return paths
+
+
+def complete_allied_screen(frame,world,own):
+    """Exclude every friendly owner before admitting any unattributed ray.
+
+    Only the verified asymmetric roster size is currently supported for
+    this extra evidence. A partial roster or reused id cannot establish
+    ownership. Normal observations remain independent of this check.
+    """
+    roster=frame.get('roster_parameters')
+    if not isinstance(roster,list) or len(roster)!=17:return None
+    info=component_rows(frame,'battleInfo')
+    if (len(info)!=1 or info[0].get('isReplayPlaying') is not False or
+            info[0].get('battleTypeGameParamsId')!=4266503088):return None
+    friendly={}
+    teams=set()
+    known=set()
+    candidates=set()
+    for row in roster:
+        if not isinstance(row,dict):return None
+        uid,team,binding=row.get('ui_id'),row.get('team_id'),row.get('binding')
+        if (type(uid) is not int or uid<=0 or uid in known or type(team) is not int or
+                not isinstance(binding,dict) or binding.get('ui_id')!=uid or
+                binding.get('source')!='avatar.ship.ref.ship.id' or
+                type(binding.get('parameter_id')) is not int):return None
+        known.add(uid)
+        teams.add(team)
+        if team==own.team_id:friendly[uid]=binding['parameter_id']
+        else:candidates.add(binding['parameter_id'])
+    if len(teams)!=2 or len(friendly)!=5 or getattr(own,'entity_id',None) not in friendly:return None
+    vehicles={}
+    for ship in world.ships:
+        uid=ship.entity_id
+        if uid not in friendly:
+            if ship.team_id==own.team_id:return None
+            continue
+        vid=ship.replicated_entity_id
+        if (ship.team_id!=own.team_id or ship.parameter_id!=friendly[uid] or uid in vehicles or
+                type(vid) is not int or vid<=0 or vid in vehicles.values()):return None
+        vehicles[uid]=vid
+    if set(vehicles)!=set(friendly):return None
+    return anonymous_capabilities(tuple(sorted(candidates)))
+
+
+def unassigned_ray(stamp,source,ammo,group,row,unit,capabilities):
+    """A measured projectile only. No firing ship, pose, turret or timer."""
+    sid,gun,x,n,tx,ty,tn,ttl,launch=row
+    if source<=0 or group<0 or gun==UNKNOWN_BARREL or not capabilities:return None
+    spec=capabilities.get((ammo,gun&31))
+    y,pitch,speed,left,base_height,dist=launch
+    if (not spec or gun>>5>=spec[1] or abs(speed-spec[0])>.1 or
+            not math.isfinite(dist) or not math.isfinite(base_height) or dist<=0):return None
+    length=math.hypot(tx-x,tn-n)
+    if length<=1:return None
+    arc=terminal_arc(Round(stamp,source,ammo,group,sid,gun,(x*30,y*30,n*30),
+                           (tx*30,ty*30,tn*30),pitch,speed,left,base_height*30,dist*30))
+    if not arc:return None
+    return dict(source='incoming/'+str(source),sourceVisible=False,sourceVehicle=source,
+                confirmedLate=False,defenseOnly=True,light=False,shotId=sid,group=group,
+                x=tx*unit,n=tn*unit,ux=(tx-x)/length,un=(tn-n)/length,heightM=ty*unit*1000,
+                ammo=ammo,travelKm=length*unit,terminal=arc)
+
+
 class SalvoObserver:
     def __init__(self,path,catalog):
         self.path=Path(path)
@@ -183,6 +261,7 @@ class SalvoObserver:
         self.aim={}
         self.orientations={}
         self.unbound={}
+        self.defense_rays={}
         self.unseen_mounts={}
         self.friendly=set()
         self.reassigned=set()
@@ -254,6 +333,11 @@ class SalvoObserver:
             review=self.review(result['packets'],world.game_clock,world.age_seconds,vehicle,
                                own.native_xz,enemies,unit)
             if review['state']=='observed':
+                if self.unbound and not self.reassigned:
+                    capabilities=complete_allied_screen(frame,world,own)
+                    if capabilities:
+                        self._append_rays(review['shells'],capabilities,
+                            world.game_clock+world.age_seconds-min(self.alignment),unit)
                 burning=((frame.get('own_ship') or {}).get('status') or {}).get('burning')
                 if type(burning) in (int,bool) and burning>=0:
                     review['ownBurning']=bool(burning)
@@ -273,6 +357,21 @@ class SalvoObserver:
         except (OSError,ValueError,TypeError,KeyError,IndexError,struct.error,OverflowError) as exc:
             self.reset()
             return {'state':'unavailable','reason':type(exc).__name__}
+
+    def _append_rays(self,shots,capabilities,clock,unit):
+        # A later binding moves the entry into airborne. Never emit it
+        # twice. Recompute time remaining from the original packet, not
+        # from the tick when the friend set became complete.
+        for key,(stamp,ammo,group,row) in self.unbound.items():
+            if len(shots)>=MAX_ROUNDS:break
+            src=key[0]
+            if (src in self.friendly or src in self.identified or src in self.reassigned or
+                    key in self.airborne or (ammo,row[1]&31) not in capabilities):continue
+            if key not in self.defense_rays:
+                self.defense_rays[key]=unassigned_ray(stamp,src,ammo,group,row,unit,capabilities)
+            ray=self.defense_rays[key]
+            left=stamp+row[7]-clock
+            if ray and 0<left<=18 and left+ray['terminal']['dt']>0:shots.append(dict(ray,eta=round(left,3)))
 
     def _round(self, stamp, source, ammo, group, row, position, enemies, unit, late=False):
         sid,gun,x,n,tx,ty,tn,ttl,launch=row
@@ -415,6 +514,8 @@ class SalvoObserver:
                         for row in rounds:self._round(item.clock,source,ammo,group,row,position,enemies,unit)
             except (ValueError,struct.error):
                 self.errors+=1
+        for key in tuple(self.defense_rays):
+            if key not in self.unbound:self.defense_rays.pop(key)
         shots=[]
         for key,(arrival,uid,group,x,n,ux,un,y,ammo,travel,arc,light,late) in list(self.airborne.items()):
             left=arrival-clock

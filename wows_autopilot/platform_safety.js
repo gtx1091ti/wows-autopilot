@@ -376,6 +376,11 @@ function selectPlatformControl(model,ctx,order) {
         // Escape movers must also pass the immediate-pulse projection that the Python
         // execution guard uses (it applies the next key at t=0, not after ACK).
         if(stopEscape&&gear){if(steeringSafety(model,ctx,candidate).allowed)movers.push(candidate);continue;}
+        // At rest opposite wheel inputs can give exactly the same track, notch
+        // count and gear (e.g. while a neighbouring ship has no velocity yet).
+        // Preserve the requested turn in that tie, independent of loop order.
+        // Only fully checked candidates participate; degraded ranking is unchanged.
+        rank.push(Math.abs(rudder-order.rudder));
         if(!best||precedes(rank,best.rank))best={selected:candidate,rank};
       }else if(!ctx.initial.obstructed&&!ctx.confirmed_contact&&!ctx.existingHazards.length&&
                proof.branches.every(b=>b.hazards.every(h=>h==='public_obstacle')&&

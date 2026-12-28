@@ -70,6 +70,45 @@ test('a loaded masked bow gun cannot trigger the rear salvo preparation clock',(
   assert.equal(usableReload(model,bank,50,145,135),0);
   assert.equal(usableReload(model,bank,50,-145,-135),15);
 });
+test('a distant gun outside its flight table cannot erase other clocks or enter an unverified crossing',()=>{
+  const a=obs(3),far={...a.enemies[0],id:'F',x:29,n:0,exchangeClock:null};
+  const both={...a,enemies:[...a.enemies,far]};
+  assert.equal(prepareExchange(both,hull,45),null);
+  const plan=prepareExchange(both,hull,45,false,true);
+  assert.equal(plan.sources.length,1);
+  assert.equal(plan.remote.length,1);
+  assert.equal(plan.sources[0].c.until,a.enemies[0].exchangeClock.until);
+  const states=Array.from({length:33},(_,j)=>({x:0,n:.04*j,h:j===19?90:0,speed:33}));
+  const v={states,steps:states.map(()=>[4,0]),poses:states.map(p=>[p.x,p.n,p.h]),gap:1,
+    minShip:7,end:states.at(-1),closing:true,away:0};
+  const m={motion:{turning_radius_km:.8,rudder_rate_per_second:.25,propulsion:{max_forward:33}}};
+  const check=()=>turnPass(plan,v,m,{step:p=>p},{trackingKm:.08});
+  assert.equal(check().reloadSamples,1);
+  far.x=19;
+  assert.equal(check(),null);
+  far.x=15;
+  assert.equal(prepareExchange(both,hull,45,false,true),null);
+  far.x=29;far.visible=false;
+  assert.equal(prepareExchange(both,hull,45,false,true),null);
+});
+
+test('a common natural turn can spoil two incoming leads, a separate reaction to each cannot',()=>{
+  const a=obs(0),e=a.enemies[0];
+  const p=prepareExchange({...a,enemies:[e,{...e,id:'other'}]},hull,16,false,true);
+  for(const q of p.sources)q.c={...q.c,flight:14};
+  const model={motion:{turning_radius_km:.8,rudder_rate_per_second:.25,propulsion:{max_forward:35}}};
+  const make=dist=>{
+    const states=Array.from({length:33},(_,i)=>({i,x:i===19?dist:0,n:.044*i,h:i===19?90:0,speed:33}));
+    return {states,steps:states.map(()=>[2,0]),poses:states.map(s=>[s.x,s.n,s.h]),gap:1,
+      minShip:7,end:states.at(-1),closing:true,away:0};
+  };
+  const one=make(0),two=make(.24),step=s=>({...two.states[s.i+1]});
+  const test=v=>turnPass(p,v,model,{step},{trackingKm:.08});
+  assert.equal(test(two)?.openSamples,2);
+  assert.equal(test(one),null);
+  p.sources.pop();
+  assert.equal(test(one)?.openSamples,1);
+});
 
 test('losing one flank preserves the other battery clock without granting the hidden ship a reload',()=>{
   for(const role of ['secondary_cruiser','secondary_battleship']){
@@ -186,6 +225,36 @@ test('power, cover and firing candidates are mirrored for a chase and a retreat 
     assert.ok(orders.some(o=>o.angle===w.guardAngle&&o.gear===4));
     assert.ok(orders.every(o=>o.target===a.target&&o.side===side));
   }
+});
+test('an observed cruiser SAP volley uses its own ricochet limits without relabelling HE or AP',()=>{
+  const shot={...near,light:true,ammo:4262445808,profile:projectileProfile(4262445808)};
+  assert.equal(shot.profile.type,'CS');
+  const hit=(p,h)=>salvoRisk([p],Array.from({length:33},()=>({x:0,n:0,h})),hull);
+  const from=hit(shot,27),to=hit(shot,8);
+  assert.deepEqual(from.contact,to.contact);
+  assert.ok(from.total>to.total);
+  assert.ok(contactChange([shot],from,to)?.drop>0);
+  const ap={...shot,ammo:4276076880,profile:projectileProfile(4276076880)};
+  const he={...shot,profile:{...shot.profile,type:'HE'}};
+  assert.equal(ap.profile.type,'AP');
+  assert.equal(contactChange([he],hit(he,27),hit(he,8)),null);
+  assert.ok(hit(ap,65).total>hit(ap,10).total);
+});
+
+test('a fresh distant torpedo fix has to miss the entire powered turn, including its middle',()=>{
+  const {clearForTurn}=require('../wows_autopilot/torpedo_course');
+  const obs={own:{x:0,n:0,speed:32},torpedoCourse:{blocking:false,uncertain:false},torpedoes:[],
+    unresolvedTorpedoCount:1,unresolvedTorpedoPositions:[{x:25.3,n:0}]};
+  assert.ok(clearForTurn(obs,hull,36));
+  assert.ok(!clearForTurn(obs,hull,45));
+  assert.ok(!clearForTurn({...obs,unresolvedTorpedoPositions:[]},hull,36));
+  const shot={x:7,n:0,h:270,speed:150};
+  const moving={...obs,unresolvedTorpedoCount:0,unresolvedTorpedoPositions:[],torpedoes:[shot]};
+  assert.ok(!clearForTurn(moving,hull,40));
+  assert.ok(clearForTurn({...moving,torpedoes:[{...shot,h:90}]},hull,40));
+  for(const patch of [{torpedoCourse:null},{torpedoCourse:{blocking:true}},
+    {evasionCommitted:true},{torpedoes:[{...shot,speed:NaN}]}])
+    assert.ok(!clearForTurn({...moving,...patch},hull,40));
 });
 test('an AP exposure can improve with identical contact count; a harmless passing ray creates no such credit',()=>{
   const shot={...near,eta:4},points=h=>Array.from({length:33},()=>({x:0,n:0,h}));

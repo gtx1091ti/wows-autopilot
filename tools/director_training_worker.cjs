@@ -184,6 +184,7 @@ function createSecondaryAllocation(bundle) {
   // For a single source packet, identical poses, contacts and priority
   // produce the same physical allocation. Counters measure actual calls.
   allocation.poseDeterministic=true;
+  allocation.visibleOnly=true;
   reset({});
   return {reset,allocation,diagnostics:()=>({...stats,rangeKm:range,declaredRangeKm:declaredRange,rangeSource:rangeRole,
     rangeKnown:range!==null,cacheScope:'one_source_packet_exact_inputs',cacheLimit:20000,

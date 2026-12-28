@@ -18,6 +18,41 @@ function unresolvedNearby(obs){
   return obs.torpedoCourse?.uncertain??!!obs.unresolvedTorpedoCount;
 }
 
+// Some manoeuvres (a complete turn plus its exit) extend beyond the
+// ordinary evasion horizon. A clear *reference* course is not enough to
+// spend a rudder or throttle change there. Prove disjointness even from
+// the expanding disc of every attainable hull position, at the same time
+// as the observed torpedo. No bearing samples, short cuts at the end of
+// the ordinary sweep or assumptions about when the torpedo disappears.
+function clearForTurn(obs,hull,span){
+  const missing=obs.unresolvedTorpedoCount||0,fixes=obs.unresolvedTorpedoPositions||[];
+  if(obs.evasionCommitted||!Array.isArray(fixes)||missing!==fixes.length||interruptsManeuver(obs))return false;
+  if(!obs.torpedoes?.length&&!missing)return true;
+  if(!obs.torpedoCourse||obs.torpedoCourse.uncertain||!(span>0&&finite(span))||
+     !(hull?.beam>0&&hull.axis>=0)||![obs.own?.x,obs.own?.n,obs.own?.speed].every(finite)||
+     Math.abs(obs.own.speed)*K>MAX_HULL_SPEED)return false;
+  const rate=MAX_HULL_SPEED+.01;
+  // A fresh fix without speed can move in *any* direction at up to the
+  // track bound. Include the complete uncertainty cone of both hulls.
+  for(const p of fixes){
+    const error=p?.uncertaintyKm??.05;
+    if(!p||![p.x,p.n,error].every(finite)||error<0||
+       !(Math.hypot(p.x-obs.own.x,p.n-obs.own.n)>
+         hull.axis+hull.beam+error+TRIGGER_KM+(MAX_TRACK_SPEED+rate)*span))return false;
+  }
+  return (obs.torpedoes||[]).every(p=>{
+    if(!p||![p.x,p.n,p.h,p.speed].every(finite)||p.speed<0||p.speed*K>MAX_TRACK_SPEED)return false;
+    const error=p.uncertaintyKm??.05;
+    if(!(finite(error)&&error>=0))return false;
+    const u=p.x-obs.own.x,v=p.n-obs.own.n;
+    const vx=p.speed*K*Math.sin(p.h*DEG),vn=p.speed*K*Math.cos(p.h*DEG);
+    const r=hull.axis+hull.beam+error+TRIGGER_KM;
+    const a=vx*vx+vn*vn-rate*rate,b=u*vx+v*vn-r*rate,c=u*u+v*v-r*r;
+    if(!(c>0&&c+span*(2*b+span*a)>0))return false;
+    return !(a>0&&b<0&&-b<span*a)||c>b*b/a;
+  });
+}
+
 // Compare simultaneous body-frame segments. Adjacent turns are subdivided
 // just as in the tactical collision test, including bow and stern end caps.
 // The evasion planner's margin includes observation error and its growth.
@@ -112,4 +147,4 @@ function bindTorpedoCourse(obs,planner){
   // For newly admitted manoeuvres compare their own sweep too.
   return {...obs,torpedoCourse:verdict,torpedoGuard:verdict.blocking||!tracks.length?null:{tracks,hull}};
 }
-module.exports={bindTorpedoCourse,interruptsManeuver,unresolvedNearby,courseSegmentBlocked,segmentConflict};
+module.exports={bindTorpedoCourse,interruptsManeuver,unresolvedNearby,courseSegmentBlocked,segmentConflict,clearForTurn};

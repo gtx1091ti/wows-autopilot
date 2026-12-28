@@ -162,6 +162,10 @@ function passingGap(p,points,hull){
 // Substitute the projected outer plate for the vertical-belt prior only
 // where the projected surface is supported. A thin end can be overmatched
 // despite the same heading that protects the middle of the side.
+function aspectSensitive(p){
+  return p.profile?.type==='AP'||p.profile?.type==='CS'&&
+    p.profile.ricochet>0&&p.profile.guaranteed>p.profile.ricochet;
+}
 function presentedSide(p,aspect,patch=null){
   const start=p.profile?.ricochet??45,end=p.profile?.guaranteed??60;
   const horizontal=Math.sin(aspect*Math.PI/180)/Math.hypot(1,p.slope||0);
@@ -195,7 +199,9 @@ function salvoRisk(rounds,points,hull){
       const aspect=axis(Math.atan2(p.ux,p.un)*180/Math.PI-ship.h);
       const surface=hull.armor&&crossing?.gap<=0?plateContact(hull.armor,p,ship):null;
       if(!dt)plates.push(surface);
-      const side=p.profile?.type==='AP'?.6+presentedSide(p,aspect,surface):1;
+      // CS is the client's semi-armour-piercing round. Its own angle
+      // limits apply. Do not pretend to know AP penetration for a CS hit.
+      const side=aspectSensitive(p)?.6+presentedSide(p,aspect,surface):1;
       if(crossing){
         const width=Math.min(hull.beam,.006+.002*p.eta);
         // Same nominal clock for the whole volley. The two surrounding
@@ -224,7 +230,7 @@ function contactChange(rounds,ref,v){
   if(corrected<0)return null;
   let before=0,after=0,mass=0,drop=0,shieldGain=0;
   for(let i=0;i<rounds.length;i++){
-    if(!ref.contact[i]||!v.contact[i]||rounds[i].profile?.type!=='AP')continue;
+    if(!ref.contact[i]||!v.contact[i]||!aspectSensitive(rounds[i]))continue;
     const w=ref.hits[i],a=ref.aspects[i],b=v.aspects[i];
     if(b>Math.max(35,a+2)&&w>.1)return null;
     before+=w*a;after+=w*b;
@@ -253,6 +259,16 @@ function betterPass(ref,next){
   for(const [id,cost]of next.bySource)
     if(cost>(ref.bySource.get(id)??0)+.02)return false;
   return true;
+}
+
+// On an inbound shore leg, spending the last turning radius to avoid a
+// light salvo can strand the attack after the 16 s pulse. Compare usable
+// clearance after the rudder response, both now and with command lag.
+function retainsShoreRoom(ref,v,radius,helm,room){
+  if(!(helm>0&&radius>0&&room>0)||!Number.isFinite(ref.terminalClear+v.terminalClear))return true;
+  const reserve=p=>Math.min(radius,p.minClear-room,
+    p.terminalClear-room-Math.abs(p.terminalSpeed)*.0026854*helm);
+  return reserve(v)>=reserve(ref)-1e-6;
 }
 
 // The route, timing and hull corridor are invariants shared by the strict
@@ -323,6 +339,29 @@ function passesShot(planner,obs,points,goal,predict,ref){
   if(!ref)return true;
   const next=firstShot(planner,obs,points,goal,predict);
   return !!next&&next.wait<=ref.wait+.5&&next.barrels>=ref.barrels;
+}
+
+// A discretionary response to secondary threats must earn its place
+// without consuming the firing station. Check the actual array of mounts
+// in the action and again while returning to the planned heading.
+function keepsBattery(planner,obs,base,trial,goal,predict){
+  if(!goal||!planner.secondaryAllocator||!obs.secondaryRangeKnown||!obs.lineOfFire?.secondaryClear)return true;
+  const track=predict(goal);
+  if(!track)return false;
+  let retained=0,original=0;
+  for(let i=4;i<base.length;i+=4){
+    const point=track.positionAt(i/2);
+    if(!point||!trial[i])return false;
+    const enemy={...goal,...point};
+    const yieldAt=own=>{
+      if(distance(own,enemy)>obs.secondaryRangeKm||!obs.lineOfFire.secondaryClear(own,enemy))return 0;
+      const result=planner.secondaryAllocator(own,[enemy],goal.id,[],obs.lineOfFire.secondaryClear);
+      return result?.allocations?.reduce((sum,p)=>sum+p.fraction,0)??0;
+    };
+    original+=yieldAt(base[i]);
+    retained+=yieldAt(trial[i]);
+  }
+  return retained+1.e-6>=original;
 }
 
 function waveKeys(rounds){
@@ -402,7 +441,9 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
     trigger:hidden.length&&obs.salvoReview?.ownBurning===false?'unseen_ap_while_not_burning':
       ap.length?'observed_ap':'observed_artillery',
     sources:new Set(rounds.map(r=>r.source)).size,checked:0,reason:'outside_horizon',selected:false};
-  const primary=rounds.some(p=>!p.light)?rounds.filter(p=>!p.light):rounds;
+  const lightOnly=rounds.every(p=>p.light);
+  const primary=lightOnly?rounds:rounds.filter(p=>!p.light);
+  note.sap=rounds.filter(p=>p.profile?.type==='CS').length;
   const waves=waveKeys(primary);
   const continuing=sameWave(previous,rounds,obs.now);
   note.sameWave=!!continuing;
@@ -429,6 +470,12 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
   let driver=-1;
   for(let k=0;k<rounds.length;k++)if(hazard.arrivals[k]>.5&&
     (driver<0||hazard.hits[k]>hazard.hits[driver]))driver=k;
+  // Never centre the impulse on an HE splash while a dangerous large
+  // AP salvo needs the same controls. All rays still enter both checks.
+  let priority=-1;
+  for(let k=0;k<rounds.length;k++)if(!rounds[k].light&&rounds[k].profile?.type==='AP'&&
+    hazard.arrivals[k]>.5&&hazard.hits[k]>=.08&&(priority<0||hazard.hits[k]>hazard.hits[priority]))priority=k;
+  if(priority>=0)driver=priority;
   const eta=hazard.arrivals[driver<0?hazard.hits.indexOf(hazard.peak):driver];
   note.eta=eta;
   note.reconstructed=rounds.filter(p=>p.descending).length;
@@ -523,7 +570,20 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
     // A pulse that cannot move a relevant part of the hull beyond
     // measurement noise should not consume a gear change or lose aim.
     if(!same&&rounds[driver].light&&
-       (saved<.15||shift+lever<.006+.002*eta)){reject('limited_authority');continue;}
+       ((!aspectSensitive(rounds[driver])&&saved<.15)||shift+lever<.006+.002*eta)){
+      reject('limited_authority');continue;
+    }
+    if(lightOnly&&clock?.sources?.length){
+      const helm=1/planner.model.motion.rudder_rate_per_second;
+      if(!retainsShoreRoom(ref,v,radius,helm,room)||
+         !retainsShoreRoom(delayedRef,later,radius,helm,room)){
+        reject('lost_turn_room');continue;
+      }
+    }
+    if(lightOnly&&(!keepsBattery(planner,obs,ref.points,v.points,goal,predict)||
+       !keepsBattery(planner,obs,delayedRef.points,later.points,goal,predict))){
+      reject('lost_secondary_arc');continue;
+    }
     const cost=distance(ref.terminalPosition,v.terminalPosition)/radius+
       Math.abs(signed(v.terminalHeading-ref.terminalHeading))/45;
     // Changing the telegraph has to buy more than the range of the two
@@ -561,4 +621,4 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
   return choice;
 }
 
-module.exports={fireOnCourse,firstShot,projectCourse,poseAt,sweepRay,passingGap,changedContact,contactChange,salvoRisk,betterPass,continuationSafe,measuredRelief,fitsCourse,physicalPass,passOrders,sameWave,incomingResponse};
+module.exports={retainsShoreRoom,fireOnCourse,firstShot,projectCourse,poseAt,sweepRay,passingGap,changedContact,contactChange,salvoRisk,betterPass,continuationSafe,measuredRelief,fitsCourse,physicalPass,passOrders,sameWave,incomingResponse};

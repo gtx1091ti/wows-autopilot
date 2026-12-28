@@ -2,7 +2,7 @@
 // All times here are seconds from the current observation. A battery
 // has a time to *fire* and a distinct time to intersect a moving hull.
 // Neither clock describes the projectile already in the air.
-const {batteryProfile,flight,gunFor,dispersion,referenceRate,projectileProfile}=require('./gunnery.js');
+const {batteryProfile,flight,gunFor,dispersion,referenceRate,projectileProfile,sectorGap}=require('./gunnery.js');
 const {incomingLine,cruiser}=require('./incoming_fire.js');
 const rad=Math.PI/180,K=.0026854;
 const clamp=(n,a=0,b=1)=>Math.max(a,Math.min(b,n));
@@ -77,16 +77,27 @@ function pauseFactor(clock,km,t){
   return through>t?clamp(1-(through-t)/2,.08,1):1;
 }
 
-function prepareExchange(obs,hull,span=16,withShadow=false){
+function prepareExchange(obs,hull,span=16,withShadow=false,wholeTurn=false){
   if(obs.combatProfile?.solver!=='secondary_surface'||!obs.incomingForecast||
      !obs.salvoReview||!(hull?.axis>0&&hull.beam>0))return null;
-  const sources=[],shadows=[];
+  const sources=[],shadows=[],remote=[];
   for(const e of obs.enemies){
     if(!e.active||(e.kind||e.profile?.binding?.kind)!=='Battleship'||
        e.profile?.binding?.mainBatteryAvailable===false)continue;
     const limit=Math.min(cruiser(obs)?18:16,e.profile.range);
     if(distance(obs.own,e)>limit+.28*span)continue;
     if(e.visible===false){
+      // An off-lane sighting is a disk of reachable positions, never
+      // a new clock. Keep it until the full candidate has been checked.
+      // A short response still requires the normal observed tracks.
+      const rate=e.profile?.maxSpeed,age=e.lastSeenAge;
+      if(wholeTurn&&!withShadow&&finite(age)&&age>=0&&finite(e.uncertainty)&&
+         finite(rate)&&rate>0&&e.uncertainty>=rate*K*age&&
+         finite(e.x+e.n+limit)&&limit>0&&distance(obs.own,e)>limit+e.uncertainty){
+        remote.push({e,limit,drift:Math.max(rate,Math.abs(e.lastSpeed||0))*K,
+          uncertainty:e.uncertainty});
+        continue;
+      }
       // A missing ship cannot loan a reload to the other flank. Only
       // compare a brief, reversible response to observed projectiles
       // when the same observation has retained its possible water tracks.
@@ -97,6 +108,12 @@ function prepareExchange(obs,hull,span=16,withShadow=false){
          !(track.poses?.[0]?.length>=2)||!finite(e.x+e.n+limit))return null;
       shadows.push({e,track,limit,power:clamp(gun.rate/referenceRate(),.35,2.5)});
       continue;
+    }
+    // A gun beyond its flight table might be visible on the other
+    // flank. Defer *only* that distance check to the swept course.
+    // No timer is inferred, and no short response can use this pass.
+    if(wholeTurn&&!e.exchangeClock&&finite(limit)&&limit>0&&distance(obs.own,e)>limit){
+      remote.push({e,limit});continue;
     }
     if(!e.exchangeClock||!finite(e.h))return null;
     const c=e.exchangeClock;
@@ -112,7 +129,7 @@ function prepareExchange(obs,hull,span=16,withShadow=false){
   // the assessment, even if the last observed fix is outside the radius.
   if(withShadow&&obs.lastSeenBattleships?.some(t=>t.operational!==false&&
       !shadows.some(s=>s.track===t)))return null;
-  return {obs,sources,hull,shadows};
+  return {obs,sources,hull,shadows,remote,wholeTurn};
 }
 
 function projected(e,vx,vn,t){
@@ -278,15 +295,60 @@ function insideSweep(p,nominal,hull,available){
   return Math.max(Math.hypot(dx+ex,dn+en),Math.hypot(dx-ex,dn-en))<available;
 }
 
-function evadeReserve(plan,origin,v,atFire,atImpact,motion,router){
-  const start=v.states[atFire],point=at(v.poses,atImpact/2);
-  const dt=(atImpact-atFire)/2;
-  if(!start||!point||!(start.speed>0&&dt>1.5))return 0;
-  const d=distance(origin,start);
+// If several trajectories arrive together, the ship gets ONE response,
+// starting after the last required observation. A change of power or
+// rudder is only useful while that same forecast hull can satisfy every
+// lead and remain inside the already checked passage. This is a forecast,
+// not permission to issue the response instead of the live helm.
+function jointReserve(plan,v,checks,atImpact,motion,router){
+  if(!router.field?.capsule||!checks.length)return 0;
+  const from=Math.max(...checks.map(q=>q.respond));
+  if(from+3>=atImpact)return 0;
+  const delay=Math.ceil(2*(.65+plan.obs.salvoReview.lag));
+  const start=from+delay;
+  if(start>=atImpact||!v.steps[start]||!v.states[start])return 0;
+  const buffer=Math.min(v.gap-router.trackingKm,v.minShip-1);
+  if(!(buffer>0))return 0;
+  for(const power of [4,1])for(const rudder of [null,-2,2,0]){
+    let ship=v.states[start],[gear,helm]=v.steps[start],ok=true;
+    const swept=[[ship.x,ship.n,ship.h]];
+    for(let i=start+1;i<=atImpact;i++){
+      gear+=Math.sign(power-gear);
+      helm+=Math.sign((rudder??v.steps[i][1])-helm);
+      const next=motion.step(ship,gear,helm,.5);
+      if(!insideSweep(next,v.states[i],plan.hull,buffer)||
+          !(distance(next,ship)<=.5*K*Math.max(Math.abs(ship.speed),Math.abs(next.speed))+.005)){
+        ok=false;break;
+      }
+      ship=next;
+      swept.push([ship.x,ship.n,ship.h]);
+    }
+    if(!ok||ship.speed<.5*v.states[from].speed)continue;
+    let current;
+    for(const q of checks){
+      const d=q.metric(ship);
+      if(!(d>=q.need)){ok=false;break;}
+      current=d;
+    }
+    if(ok){
+      const clearance=router.field.capsule(swept);
+      if(clearance?.length===swept.length&&clearance.every(d=>d>=router.trackingKm))return current;
+    }
+  }
+  return 0;
+}
+
+function evadeReserve(plan,origin,v,release,respond,atImpact,motion,router,need,simultaneous){
+  const start=v.states[respond],aim=v.states[release],point=at(v.poses,atImpact/2);
+  const dt=(atImpact-release)/2;
+  if(!start||!point||!aim||!(aim.speed>0&&start.speed>0&&atImpact-respond>3))return 0;
+  const d=distance(origin,aim);
   if(!d)return 0;
-  const b=(start.h-(start.courseSlip||0))*rad;
-  const x=start.x+Math.sin(b)*K*start.speed*dt,n=start.n+Math.cos(b)*K*start.speed*dt;
-  const u=(start.x-origin.x)/d,w=(start.n-origin.n)/d;
+  // The shooter led the hull as it moved at launch. Only new control
+  // changes must wait for observation, command and rudder response.
+  const b=(aim.h-(aim.courseSlip||0))*rad;
+  const x=aim.x+Math.sin(b)*K*aim.speed*dt,n=aim.n+Math.cos(b)*K*aim.speed*dt;
+  const u=(aim.x-origin.x)/d,w=(aim.n-origin.n)/d;
   const metric=q=>{
     const dx=q.x-x,dn=q.n-n,aspect=axis(Math.atan2(u,w)/rad-q.h)*rad;
     const {axis:length,beam}=plan.hull;
@@ -296,13 +358,26 @@ function evadeReserve(plan,origin,v,atFire,atImpact,motion,router){
     return Math.hypot(across/(beam+length*Math.sin(aspect)),along/(beam+length*Math.cos(aspect)+.08));
   };
   let best=metric(point);
-  if(best>=1)return best;
+  // Credit overlapping lines only when the same planned hull path
+  // spoils BOTH leads. Never sum mutually exclusive throttle pulses.
+  const previous=simultaneous.get(atImpact);
+  const natural=best>=need;
+  if(plan.wholeTurn&&router.field?.capsule&&plan.obs.battleId&&Number.isFinite(plan.obs.salvoReview?.lag)){
+    const checks=previous||[];
+    checks.push({metric,respond,need,natural});
+    simultaneous.set(atImpact,checks);
+    if(checks.every(q=>q.natural))return best;
+    return jointReserve(plan,v,checks,atImpact,motion,router);
+  }
+  simultaneous.set(atImpact,natural);
+  if(previous!==undefined)return previous&&natural?best:0;
+  if(natural)return best;
   for(const telegraph of [4,1]){
-    let ship=start,gear=v.steps[atFire][0],inside=true;
+    let ship=start,gear=v.steps[respond][0],inside=true;
     const delay=Math.ceil(2*(.65+(plan.obs.salvoReview.lag||0)));
-    for(let i=atFire+1;i<=atImpact;i++){
+    for(let i=respond+1;i<=atImpact;i++){
       const [requested,helm]=v.steps[i];
-      if(i-atFire<=delay){ship=v.states[i];gear=requested;continue;}
+      if(i-respond<=delay){ship=v.states[i];gear=requested;continue;}
       gear+=Math.sign(telegraph-gear);
       ship=motion.step(ship,gear,helm,.5);
       if(!insideSweep(ship,v.states[i],plan.hull,v.gap-router.trackingKm)){
@@ -317,14 +392,51 @@ function evadeReserve(plan,origin,v,atFire,atImpact,motion,router){
   return best;
 }
 
+// Recheck a partially discharged battery against this particular line.
+// Do not extend a reload to a gun we did not see discharge. It can veto
+// the turn as soon as a turn by either hull could unmask its sector.
+function maskedAtRelease(plan,e,c,p,t,d){
+  const cycle=e.fireCycle;
+  if(!cycle||cycle.allFired||!cycle.guardIn||!finite(e.h)||
+      !(e.profile?.maxTurn>0&&e.profile.maxSpeed>0&&cycle.mounts===c.mounts))return false;
+  const at=Math.max(0,t+.5-timeToLand(c,d));
+  if(!(cycle.batteryIn>at&&cycle.guardIn>at))return false;
+  const row=plan.obs.salvoReview?.sources?.find(q=>q.id===e.id);
+  if(!row?.masked?.length||row.total!==c.mounts||
+     row.masked.length+row.observed!==c.mounts||row.fired?.length!==row.observed)return false;
+  const km=distance(e,p),reach=(e.profile.maxSpeed*K)*at+plan.hull.axis+plan.hull.beam+.35;
+  if(!(reach<km))return false;
+  const heading=Math.atan2(p.x-e.x,p.n-e.n)/rad-e.h;
+  const spread=4+at*e.profile.maxTurn+Math.asin(reach/km)/rad;
+  return row.masked.every(i=>sectorGap(e.parameterId,i,c.mounts,heading)>spread);
+}
+
 // No enemy count or single range decides the turn. Require usable
 // steering during every open crossing and an angled, closing exit.
 function turnPass(plan,v,model,motion,router){
   if(!plan||plan.shadows?.length||!v.states?.length||!v.steps?.length||v.gap<router.trackingKm||
      v.dead||v.unknown||v.minShip<2*model.motion.turning_radius_km+.65||
      !v.closing||v.away>.25||v.end.speed<.46*model.motion.propulsion.max_forward)return null;
-  const span=(v.poses.length-1)/2,byTime=new Set();
-  let spent=0,free=0,minimum=Infinity,last=-1,oldest=Infinity;
+  const span=(v.poses.length-1)/2,byTime=new Map();
+  for(const {e,limit,drift,uncertainty} of plan.remote||[]){
+    // No turn may make the unmodelled gun relevant, even with the
+    // target closing at the full surface-track bound. Include both
+    // hulls and a half-step of clearance between samples.
+    const pace=drift??K*Math.max(70,Math.abs(e.speed||0));
+    for(let i=0;i<v.states.length;i++){
+      const ship=v.states[i],d=distance(e,ship),reach=.35+plan.hull.axis+plan.hull.beam+
+        (uncertainty??0)+pace*(i+1)/2;
+      if(d>limit+reach)continue;
+      // Only the final, already tucked-in part of a turn may approach
+      // a previously remote sector. Every bearing in the uncertainty
+      // cone must still see a protected end of the hull.
+      if(drift==null||!(d>reach)||i===0)return null;
+      const cone=Math.asin(reach/d)/rad;
+      const aspect=axis(Math.atan2(e.x-ship.x,e.n-ship.n)/rad-ship.h);
+      if(!(aspect+cone<=30))return null;
+    }
+  }
+  let spent=0,free=0,screened=0,minimum=Infinity,last=-1,oldest=Infinity;
   for(const {e,c,limit,vx,vn} of plan.sources){
     for(let i=1;i<v.poses.length;i+=2){
       const t=i/2,p=v.states[i],source=projected(e,vx,vn,t),d=distance(source,p);
@@ -336,23 +448,27 @@ function turnPass(plan,v,model,motion,router){
       const a=axis(Math.atan2(origin.x-p.x,origin.n-p.n)/rad-p.h);
       if(a<=45||!incomingAt(plan.obs,e,p,origin))continue;
       if(t+.5<protectedThrough(c,d)){free++;continue;}
+      if(maskedAtRelease(plan,e,c,p,t,d)){screened++;continue;}
       if(a<50)continue;
-      // Not all overlapping fires require mutually exclusive actions.
-      // Here only a *single* discretionary contingency can be credited.
-      if(byTime.has(i)||p.speed<.50*model.motion.propulsion.max_forward)return null;
-      byTime.add(i);
+      if(p.speed<.50*model.motion.propulsion.max_forward||
+         !plan.wholeTurn&&byTime.has(i))return null;
       const available=timeToLand(c,d);
       const j=Math.max(0,i-Math.floor(2*available));
       // The initial hull position is common to all proposed turns.
       if(!j&&t<available-.5&&plan.obs.salvoReview.lag<=.75&&!plan.obs.impacts?.size)continue;
-      const reserve=evadeReserve(plan,origin,v,j,i,motion,router);
       const need=.25+.30*clamp((a-50)/35)+.12*clamp((c.power-1)/1.5);
+      // When there is no full rudder response left, require a miss
+      // even against the later aim estimate. The extra motion at the
+      // start of the flight cannot be used to justify a close crossing.
+      const settled=plan.wholeTurn&&available*model.motion.rudder_rate_per_second>=1;
+      const lead=settled?Math.min(j,release):j;
+      const reserve=evadeReserve(plan,origin,v,lead,j,i,motion,router,need,byTime);
       if(reserve<need)return null;
       spent++;minimum=Math.min(minimum,reserve);oldest=Math.min(oldest,available);last=Math.max(t,last);
     }
   }
-  if(!spent&&!free||last>span-2)return null;
-  return {openSamples:spent,reloadSamples:free,minLeadShift:finite(minimum)?minimum:null,
+  if(!spent&&!free&&!screened||last>span-2)return null;
+  return {openSamples:spent,reloadSamples:free,maskedSamples:screened,minLeadShift:finite(minimum)?minimum:null,
     leastResponseS:finite(oldest)?oldest:null,lastOpenS:last,span};
 }
-module.exports={setupBattery,protectedThrough,pauseFactor,prepareExchange,pathPressure,coversPass,broadside,timeToLand,turnPass,directionalLoad,insideSweep};
+module.exports={setupBattery,protectedThrough,pauseFactor,prepareExchange,pathPressure,coversPass,broadside,timeToLand,turnPass,directionalLoad,insideSweep,maskedAtRelease,jointReserve};

@@ -28,18 +28,22 @@ function waterTracks(obs,field){
         poses[i].push({x:a.x+f*(b.x-a.x),n:a.n+f*(b.n-a.n)});
       }
     }
+    const reload=obs.salvoReview?.unseenBatteries?.find(q=>q.id===e.id&&q.parameterId===e.parameterId);
     if(poses[0].length>=2)tracks.push({id:e.id,age,poses,parameterId:e.parameterId,
+      until:reload?.until||0,
       operational:e.profile?.binding?.mainBatteryAvailable!==false});
   }
   return tracks;
 }
 
-function possibleBeam(own,tracks,elapsed,lineOfFire){
+function possibleBeam(own,tracks,elapsed,lineOfFire,required=1){
   if(!lineOfFire||elapsed>HORIZON)return false;
   const i=Math.round(elapsed/STEP);
+  let first=null;
   for(const track of tracks){
     const positions=track.poses[i];
-    if(!positions||positions.length<2||track.operational===false)continue;
+    if(!positions||positions.length<2||track.operational===false||track.until>elapsed+.5||
+       first&&first.id===track.id)continue;
     let count=0;
     for(const p of positions){
       const dx=p.x-own.x,dn=p.n-own.n;
@@ -56,7 +60,11 @@ function possibleBeam(own,tracks,elapsed,lineOfFire){
         if(q?.clear===false)continue;
       }else if(!lineOfFire.mainClear(p,own))continue;
       count++;
-      if(count>positions.length/2)return true;
+      if(count>positions.length/2){
+        if(required===1||first)return true;
+        first=track;
+        break;
+      }
     }
   }
   return false;

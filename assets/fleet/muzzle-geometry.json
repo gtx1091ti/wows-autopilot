@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "build": "13699633",
+  "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+  "source": "Bound launch origins relative to the measured aiming reference, metres in scene space",
+  "ships": {
+    "3539908432": {
+      "4149199696": {
+        "shots": 752,
+        "origins": {
+          "0": [
+            149.639,
+            22.443
+          ],
+          "256": [
+            119.665,
+            28.087
+          ],
+          "512": [
+            -149.446,
+            23.261
+          ]
+        },
+        "travel_m_per_kn": 0.7165,
+        "barrel_m": 29.534,
+        "starboard_m": -0.573,
+        "position_p90_m": 12.5,
+        "height_p95_m": 2.13,
+        "horizontal_m": [
+          6.6673,
+          2.42093
+        ],
+        "vertical_m": [
+          1.03876,
+          1.39172
+        ]
+      }
+    }
+  }
+}

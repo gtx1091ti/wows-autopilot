@@ -1,5 +1,9 @@
 """User-agreed class/range/impact-aspect policy; no expected-damage claim."""
+from bisect import bisect_right
+from functools import lru_cache
+import json
 from math import atan2,degrees,hypot,isfinite,sin,cos,radians
+from pathlib import Path
 from .structured_target_motion import forecast_offset
 from .coarse_aim_points import world_offset_to_ship
 
@@ -47,7 +51,60 @@ def candidate_groups(kind,pose,ammo_type='AP'):
     return [band('waterline_belt'),band('upper_belt'),('superstructure',)]
 
 
-def cruiser_he_region(kind,pose,dimensions):
+_HE_BEARINGS=(0,5,*range(10,171,10),175,180)
+
+
+@lru_cache(maxsize=1)
+def _he_tables():
+    # The lookup is optional on older installations. A missing or unbound
+    # profile must never displace the geometric anchor.
+    try:
+        path=Path(__file__).resolve().parents[1]/'assets/fleet/cruiser-he.json'
+        data=json.loads(path.read_bytes())
+        if (data['schema']==1 and data['kind']=='Battleship' and
+                data['build']=='13699633' and data['ranges']==[2,3,4,5,6,8,10] and
+                data['angles']==list(_HE_BEARINGS) and data['lift_m']==3 and
+                data['levels']==[0,.25,.5,.75,1] and isinstance(data['tables'],dict)):
+            return data
+    except (OSError,KeyError,TypeError,ValueError):
+        pass
+    return {}
+
+
+@lru_cache(maxsize=1024)
+def _he_grid(ammo_id,parameter_id):
+    data=_he_tables()
+    if not data:return None
+    profiles=data['tables'].get(str(ammo_id))
+    grid=profiles.get(str(parameter_id)) if isinstance(profiles,dict) else None
+    count=len(data['angles'])
+    if (not isinstance(grid,str) or len(grid)!=count*len(data['ranges']) or
+            set(grid)-set('01234') or grid[-count:]!='0'*count):
+        return None
+    # Temper a narrow optimum, without extending a correction into an
+    # adjacent pose with no gain. Then interpolate in both physical axes.
+    rows=[]
+    for i in range(0,len(grid),count):
+        v=[data['levels'][int(x)] for x in grid[i:i+count]]
+        rows.append(tuple(min(x,(2*x+v[max(0,j-1)]+v[min(count-1,j+1)])/4)
+                          for j,x in enumerate(v)))
+    return data['ranges'],rows
+
+
+def _he_adjustment(ammo_id,parameter_id,distance,angle):
+    if distance>=10 or type(ammo_id) is not int or type(parameter_id) is not int:return 0.
+    grid=_he_grid(ammo_id,parameter_id)
+    if grid is None:return 0.
+    distances,rows=grid
+    i=max(0,bisect_right(distances,distance)-1)
+    j=min(bisect_right(_HE_BEARINGS,angle)-1,len(rows[0])-2)
+    u=(angle-_HE_BEARINGS[j])/(_HE_BEARINGS[j+1]-_HE_BEARINGS[j])
+    a=rows[i][j]*(1-u)+rows[i][j+1]*u
+    b=rows[i+1][j]*(1-u)+rows[i+1][j+1]*u
+    return a+(b-a)*max(0.,(distance-distances[i])/(distances[i+1]-distances[i]))
+
+
+def cruiser_he_region(kind,pose,dimensions,*,ammo_id=None,build=None):
     """A continuous surface HE anchor. Range and aspect are at predicted impact.
 
     Side-on, put the centre of dispersion high in the freeboard. End-on, a
@@ -72,12 +129,20 @@ def cruiser_he_region(kind,pose,dimensions):
     # change smoothly even across 45 degrees and a bow/stern sign change.
     high=.82+.06*at_range+.20*end_on*at_range
     height=dimensions.waterline_height+freeboard*(high-.04*end_weight)
-    part=end if end_weight>=.5 else 'upper_belt' if end_on<.5 else 'mid_upper_hull'
+    correction=0.
+    if kind=='Battleship' and build=='13699633':
+        correction=_he_adjustment(ammo_id,dimensions.parameter_id,distance,
+                                  aspect if end=='bow' else 180.-aspect)
+        height+=correction*(dimensions.deck_height+3.-height)
+        longitudinal*=1.-correction
+    part=(end if end_weight*(1.-correction)>=.5 else
+          'upper_belt' if end_on<.5 and correction<.5 else 'mid_upper_hull')
     allowed=['upper_belt','mid_upper_hull']
     if end_weight>0:allowed.append(end)
     return dict(method='secondary_cruiser_he',target_kind=kind,impact_pose=pose,selected_part=part,
                 candidate_groups=[tuple(allowed)],anchor_m=(0.,height,longitudinal),
-                coarse_dimensions_only=True,armor_angle_checked=False,expected_damage_modelled=False,
+                he_first_contact_weight=correction,
+                coarse_dimensions_only=not correction,armor_angle_checked=False,expected_damage_modelled=False,
                 weapon_release_authorized=False)
 
 

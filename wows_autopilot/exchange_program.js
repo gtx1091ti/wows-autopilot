@@ -591,8 +591,12 @@ function exchangeProgram(planner,obs,decision,rollout,room,predict,denied,previo
   const program=schedule(obs,planner,decision,order,attention);
   if(!program)return null;
   const nearby=shortFire(obs,planner.torpedoHull);
-  const action=nearby?.size?incomingResponse(planner,{...obs,impacts:nearby},order,rollout,room,predict,denied,previous?.salvo):null;
-  const quiet=!nearby?.size||!obs.impacts?.size&&['clear_on_course','limited_light_fire'].includes(action?.note.reason);
+  // A stream of light-gun shells can occupy every observation for
+  // several reloads. Compare the normal attack cycle and prospective BB
+  // cover first in that case. Heavy rounds in flight still go first.
+  const respond=()=>incomingResponse(planner,{...obs,impacts:nearby},order,rollout,room,predict,denied,previous?.salvo);
+  const heavy=!!obs.impacts?.size;
+  let action=heavy&&nearby?.size?respond():null;
   // A revisited aim flag is not a new reload. Record only that we have
   // already spent time easing for this battery. Never replay an old
   // input when its path or firing opportunity can no longer be proven.
@@ -601,12 +605,13 @@ function exchangeProgram(planner,obs,decision,rollout,room,predict,denied,previo
     const gun=program.batteries?.find(x=>x.id===id);
     if(end>obs.now&&(!gun||gun.readyIn>0&&obs.now+gun.readyIn<=end+1.5))paced.set(id,end);
   }
-  const stance=quiet?
+  const stance=!heavy?
     cycleResponse(planner,obs,decision.strategy,order,program,rollout,room,predict,denied,previous?.cycle,paced.has(program.source)):null;
   const cover=!action?.action&&prepareCover(planner,obs,decision.strategy,order,program,rollout,room,
     predict,denied,previous?.cover,nearby,stance);
   if(cover?.review)program.cover=cover.review;
-  let reply=cover?.action?cover:stance||action;
+  if(!heavy&&nearby?.size&&!cover?.action&&!stance?.action)action=respond();
+  let reply=cover?.action?cover:stance?.action?stance:action||stance;
   const rejoin=returnWindow(obs,decision.strategy,order,previous?.rejoin,!!reply?.action,nearby);
   if(rejoin&&(reply?.action||nearby?.size))delete rejoin.trimUntil;
   if(rejoin&&!reply?.action&&!nearby?.size){
@@ -616,7 +621,7 @@ function exchangeProgram(planner,obs,decision,rollout,room,predict,denied,previo
       reply=trim;
     }else delete rejoin.trimUntil;
   }
-  if(reply?.action)program.phase=action?.action?'evade_and_resume':cover?.action?cover.note.reason:reply.note.phase;
+  if(reply?.action)program.phase=reply===action?'evade_and_resume':reply===cover?cover.note.reason:reply.note.phase;
   if(reply===stance&&stance?.shift&&program.readyIn>0&&!paced.has(program.source))
     paced.set(program.source,obs.now+program.readyIn);
   const memory={attention,rejoin,paced,salvo:action?.program,cycle:cover?.action?null:stance?.program,cover:cover?.program};

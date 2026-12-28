@@ -12,6 +12,55 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GameVisibilityTests(unittest.TestCase):
+    def test_latched_shot_checks_only_the_mounts_that_can_actually_fire(self):
+        # Guest 44, 15_NE_NORTH, frames 632, 924, 1014. Outcomes are not
+        # inputs to the review. The latter two salvos scored 3 and 6 hits.
+        subject,ammo=3539908432,4149199696
+        visibility=GameVisibility(ROOT,'13699633',ammo)
+        own=SimpleNamespace(parameter_id=subject,own=True,alive=True,heading_degrees=299.056797)
+        world=SimpleNamespace(map_name='15_NE_NORTH',map_width_km=48.,map_height_km=48.,
+                              speed_knots=21.25936,ships=[own])
+        def result(a,b,y,ready):
+            r=visibility.review(world,a,b,start_m=19.725,end_m=y)
+            self.assertIs(r['clear'],True)
+            return visibility.review_mounts(world,a,b,ready,subject,ammo,r)
+        a=(-13.129181213,8.078677368)
+        b=(-3.631809002,-5.703284282)
+        review=result(a,b,17.097845,[512])
+        self.assertFalse(review['clear'])
+        self.assertEqual(review['reason'],'aligned_mounts_masked')
+        self.assertGreater(review['reference_clearance_m'],10)
+        self.assertLess(review['clearance_m'],0)
+        for ids in ([0,512],[512,256],[512,999],[2],[]):
+            self.assertTrue(result(a,b,17.097845,ids)['clear'])
+        own.parameter_id=4282332976
+        self.assertTrue(result(a,b,17.097845,[512])['clear'])
+        own.parameter_id=subject
+        own.heading_degrees=None
+        self.assertTrue(result(a,b,17.097845,[512])['clear'])
+        for h,s,a,b,y in [
+            (81.967447,38.22128,(-7.271227569,4.612391052),(10.089590922,-2.836370430),10.857045),
+            (113.550652,23.00812,(-3.812680664,5.319228058),(4.528540043,-5.690167042),16.173528),
+        ]:
+            own.heading_degrees,world.speed_knots=h,s
+            self.assertTrue(result(a,b,y,[0,256])['clear'])
+
+    def test_mount_fits_must_bind_the_same_version_and_known_guns(self):
+        index=json.loads((ROOT/'assets/fleet/muzzle-geometry.json').read_bytes())
+        data=json.loads((ROOT/'assets/fleet/gunnery.json').read_bytes())
+        for key in ['build','source_sha256']:
+            self.assertEqual(index[key],data[key])
+        for ship,ammo in index['ships'].items():
+            for code,geometry in ammo.items():
+                battery,=[b for b in data['ships'][ship] if int(code) in b['ammo']]
+                self.assertEqual(set(geometry['origins']),{str(256*i) for i in range(battery['mounts'])})
+                self.assertGreater(geometry['shots'],0)
+                self.assertGreater(geometry['barrel_m'],0)
+                for distance,height in geometry['origins'].values():
+                    self.assertGreater(height,0)
+                    self.assertLess(abs(distance),500)
+        self.assertEqual(GameVisibility(ROOT,'13699633',4171219760).mounts,{})
+
     def test_final_projected_point_ignores_old_indicator(self):
         f, prep = observations.FastWeaponCoreTests().fixture()
         prep['lead'] = f.core.make_lead(prep, 5., final=True)
@@ -89,7 +138,43 @@ class GameVisibilityTests(unittest.TestCase):
         result = sight.review(world, (-6.469762161787848, -3.5387563070858086),
                               (-18.45982446343543, -12.983671858347744), end_m=1.44)
         self.assertTrue(result['clear'])
-        self.assertAlmostEqual(result['clearance_m'], 291.806824628, places=6)
+        self.assertAlmostEqual(result['clearance_m'], 221.533102059, places=6)
+        # Reproduce the old physical-height clearance on these same patches.
+        table = ROOT/'assets/ballistics/13699633/4172268336.json'
+        sight.heights = json.loads(table.read_bytes())['heightsM']
+        physical = sight.review(world, (-6.469762161787848, -3.5387563070858086),
+                                (-18.45982446343543, -12.983671858347744), end_m=1.44)
+        self.assertAlmostEqual(physical['clearance_m'], 291.806824628, places=6)
+
+    def test_faroe_main_battery_scene_contacts(self):
+        # Latouche HE, Faroe. Native terminal events: 4/8 hit the ridge
+        # on frame 571 and 12/12 on frame 685. Test central rays, not RNG.
+        world = SimpleNamespace(map_name='54_FAROE',map_width_km=48.,map_height_km=48.)
+        rays = [
+            ((5.28696579,-7.85092804),(-.22888338,-1.33165147),11.212875,8.05),
+            ((3.17249290,-6.01555847),(-7.47685604,10.12334835),11.493021,33.38),
+        ]
+        sight = GameVisibility(ROOT,'13699633',4149199696)
+        old = GameVisibility(ROOT,'13699633',4149199696)
+        old.heights = json.loads((ROOT/'assets/ballistics/13699633/4149199696.json').read_bytes())['heightsM']
+        for a,b,h,previous in rays:
+            self.assertAlmostEqual(old.review(world,a,b,start_m=19.725,end_m=h)['clearance_m'],previous,delta=.02)
+            self.assertFalse(sight.review(world,a,b,start_m=19.725,end_m=h)['clear'])
+        self.assertLess(sight.review(world,*rays[1][:2],end_m=rays[1][2])['clearance_m'],-500)
+        # Actual clearance can be recovered by a different valid height on
+        # the near ridge. No target-level or coordinate-based blacklist.
+        self.assertTrue(sight.review(world,*rays[0][:2],start_m=19.725,end_m=28.)['clear'])
+
+    def test_preserve_near_calibration_and_endpoints(self):
+        for name,ammo in [('main-ap-arcs',4171219760),('4149199696',4149199696)]:
+            sight = GameVisibility(ROOT,'13699633',ammo)
+            raw = json.loads((ROOT/'assets/ballistics/13699633'/f'{name}.json').read_bytes())
+            for d,row,r in zip(sight.ranges,sight.heights,raw['heightsM']):
+                self.assertEqual((row[0],row[-1]),(r[0],r[-1]))
+                if d<=6 and name=='main-ap-arcs':
+                    self.assertEqual(row,r)
+                if d>=16:
+                    self.assertLess(max(row),max(r))
 
 
     def test_two_runtime_readers_agree(self):

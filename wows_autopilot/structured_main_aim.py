@@ -358,7 +358,7 @@ class StructuredMainAim:
 
     def _region(self,kind,pose,previous):
         if self.cruiser_he and self.ammo_type=='HE':
-            selected=cruiser_he_region(kind,pose,self.model.dimensions)
+            selected=cruiser_he_region(kind,pose,self.model.dimensions,ammo_id=self.ammo_id,build=self.build)
             if selected is not None:return selected
         return select_impact_region(kind,pose,self.model.armor_selector,previous_part=previous,
             coarse_dimensions_only=self.model.coarse_dimensions_only,ammo_type=self.ammo_type)
@@ -466,11 +466,15 @@ class StructuredMainAim:
             unit = world.native_unit_km
             eye = view.get('gunPos') or {}
             origin = preparation['firing_origin_km']
-            if all(type(eye.get(axis)) in (float,int) and isfinite(eye[axis]) for axis in ('x','z')):
+            has_eye = all(type(eye.get(axis)) in (float,int) and isfinite(eye[axis]) for axis in ('x','z'))
+            if has_eye:
                 origin = (eye['x']*unit,eye['z']*unit)
             endpoint = tuple(preparation['position_native'][i]*unit for i in (0,2))
             if hasattr(self.visibility,'review_solution'):
                 visibility = self.visibility.review_solution(world,origin,endpoint,view,preparation['position_native'])
+                if has_eye and all(conditions.values()) and hasattr(self.visibility,'review_mounts'):
+                    visibility = self.visibility.review_mounts(world,origin,endpoint,ready_gun_ids,
+                                                               self.battery_parameter,self.ammo_id,visibility)
             else:
                 visibility = self.visibility.review(world,origin,endpoint)
             # Compact display provenance. A later camera sample can belong to
@@ -484,7 +488,8 @@ class StructuredMainAim:
                 conditions['game_curve_clear'] = visibility['clear']
         if lead.get('aim_selection_mode')=='auto':
             pose=self._impact_pose(preparation,flight_time,final=True)
-            region=cruiser_he_region(preparation['target_kind'],pose,self.model.dimensions) if (
+            region=cruiser_he_region(preparation['target_kind'],pose,self.model.dimensions,
+                                     ammo_id=self.ammo_id,build=self.build) if (
                 self.cruiser_he and self.ammo_type=='HE') else None
             groups=region['candidate_groups'] if region else candidate_groups(preparation['target_kind'],pose,self.ammo_type)
             allowed={p for group in groups for p in group}
