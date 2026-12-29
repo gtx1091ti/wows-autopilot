@@ -1017,11 +1017,11 @@
 <bind name="style" value="&#x27;hitTest&#x27;; pvSheet"/>
 <block>
 <style><width value="924px"/><marginTop value="7px"/><backgroundColor value="0xDC0C2434"/></style>
-<bind name="style" value="&#x27;height&#x27;; pvSheetHeight - 7"/>
+<bind name="style" value="&#x27;height&#x27;; (pvSheetHeight - 7) + &#x27;px&#x27;"/>
 <block>
 <bind name="visible" value="pvHas3"/>
 <styleClass value="$DefaultScrollBar"/><style><position value="absolute"/><left value="16px"/><top value="14px"/><width value="896px"/><backgroundColor value="0x01000000"/></style>
-<bind name="style" value="&#x27;height&#x27;; pvRowsShown * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvRowsShown * 68) + &#x27;px&#x27;"/>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSheet"/>
 <bind name="scrollController" value="&#x27;pvFleet&#x27;; 68; 1"/>
 <bind name="dispatch" value="&#x27;pvOpen1&#x27;; &#x27;pvFleetScrollToTop&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
@@ -1054,11 +1054,11 @@
 <bind name="dispatch" value="&#x27;pvModify23&#x27;; &#x27;pvFleetScrollToIndex&#x27;; pvGroupStart3 + (0 - 0 % 3) / 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
 <block>
 <style><width value="880px"/><flow value="vertical"/><align value="left"/></style>
-<bind name="style" value="&#x27;height&#x27;; pvPoolRows * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvPoolRows * 68) + &#x27;px&#x27;"/>
 <block>
 <style><width value="880px"/></style>
 <bind name="visible" value="pvGroupSize1 &gt; 0"/>
-<bind name="style" value="&#x27;height&#x27;; pvGroupRows1 * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvGroupRows1 * 68) + &#x27;px&#x27;"/>
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="126px"/><height value="60px"/><hitTest value="false"/></style>
 <block>
@@ -1077,7 +1077,7 @@
 </block>
 <block>
 <style><position value="absolute"/><left value="182px"/><top value="0px"/><width value="694px"/><flow value="htile"/><align value="left"/></style>
-<bind name="style" value="&#x27;height&#x27;; pvGroupRows1 * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvGroupRows1 * 68) + &#x27;px&#x27;"/>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas1"/>
@@ -1113,7 +1113,7 @@
 <block>
 <style><width value="880px"/></style>
 <bind name="visible" value="pvGroupSize2 &gt; 0"/>
-<bind name="style" value="&#x27;height&#x27;; pvGroupRows2 * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvGroupRows2 * 68) + &#x27;px&#x27;"/>
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="126px"/><height value="60px"/><hitTest value="false"/></style>
 <block>
@@ -1132,7 +1132,7 @@
 </block>
 <block>
 <style><position value="absolute"/><left value="182px"/><top value="0px"/><width value="694px"/><flow value="htile"/><align value="left"/></style>
-<bind name="style" value="&#x27;height&#x27;; pvGroupRows2 * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvGroupRows2 * 68) + &#x27;px&#x27;"/>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas5"/>
@@ -1180,7 +1180,7 @@
 <block>
 <style><width value="880px"/></style>
 <bind name="visible" value="pvGroupSize3 &gt; 0"/>
-<bind name="style" value="&#x27;height&#x27;; pvGroupRows3 * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvGroupRows3 * 68) + &#x27;px&#x27;"/>
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="126px"/><height value="60px"/><hitTest value="false"/></style>
 <block>
@@ -1199,7 +1199,7 @@
 </block>
 <block>
 <style><position value="absolute"/><left value="182px"/><top value="0px"/><width value="694px"/><flow value="htile"/><align value="left"/></style>
-<bind name="style" value="&#x27;height&#x27;; pvGroupRows3 * 68"/>
+<bind name="style" value="&#x27;height&#x27;; (pvGroupRows3 * 68) + &#x27;px&#x27;"/>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas3"/>

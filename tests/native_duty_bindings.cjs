@@ -5,13 +5,14 @@ const fs = require('node:fs');
 const binding = JSON.parse(fs.readFileSync(0,'utf8'));
 const compile = expr => Function('scope', 'with (scope) { return ('+expr+'); }');
 const handlers = new Map(), fields = [], watches = [], writes = [];
-const reveal = new Map();
+const reveal = new Map(), pickerExtents = [];
 for (const [verb,src] of binding) {
   if (verb === 'var') { fields.push(compile(src));continue; }
   const [rawName,body,action] = src.split(';');
   const name = rawName.trim().slice(1,-1);
   if (verb === 'catch') handlers.set(name,compile(body));
   if (verb === 'dispatch') reveal.set(name,compile(action));
+  if (verb === 'style' && name==='height') pickerExtents.push(compile(body));
   if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext)/.test(name)) watches.push([name,compile(body)]);
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
@@ -63,6 +64,14 @@ for(let mask=0;mask<(1<<fleet.length);++mask) {
     assert.equal(state.pvRowsShown,shown);
     assert.equal(state.pvOverflow,rows>shown);
     assert.equal(state.pvSheetHeight,145+(shown-1)*68);
+    // Check the values the actual scroll area sees, including its clipping
+    // viewport and the separate caption / tile strips, not only model rows.
+    const extents=groups.flatMap(g=>{
+      const height=Math.ceil(g.filter(s=>visible.includes(s)).length/3)*68;
+      return [height,height];
+    });
+    assert.deepEqual(pickerExtents.map(get=>get(state)),
+      [state.pvSheetHeight-7,shown*68,rows*68,...extents].map(h=>h+'px'));
     assert.ok(14+shown*68<=85+state.pvPickExtra);
     assert.ok(85+state.pvPickExtra+42<=state.pvSheetHeight-7);
     assert.ok((400+state.pvSheetHeight)*state.pvScale+64<=h);
@@ -75,6 +84,22 @@ for(let mask=0;mask<(1<<fleet.length);++mask) {
       }
     });
   }
+}
+// Port 13699633, 1920 x 1083 at 125% UI scale. All except the second
+// battleship were unlocked. Both sheets were blank despite a valid queue.
+for(const mode of [1,2]){
+  const sample=modal({gtxap_plan_first:1,gtxap_plan_c11:1001},fleet.map(s=>s!==2));
+  const page=sample.act({stageWidth:1536,stageHeight:867},'pvOpen'+mode);
+  assert.deepEqual([page.pvGroupSize1,page.pvGroupSize2,page.pvPoolRows,page.pvRowsShown],[4,7,6,3]);
+  assert.equal(page.pvOverflow,true);
+  assert.equal(page.pvHas3,true);
+  assert.deepEqual(pickerExtents.map(get=>get(page)),[
+    '274px','204px','408px','136px','136px','204px','204px','68px','68px'
+  ]);
+  assert.equal(reveal.get('pvModify'+mode+'10')(page),1);
+  assert.equal(reveal.get('pvModify'+mode+'12')(page),4);
+  assert.equal(reveal.get('pvModify'+mode+'3')(page),5);
+  assert.equal(page.pvQty11,1);
 }
 const changing=modal({},fleet.map(()=>true));
 changing.act({stageHeight:720},'pvOpen1','pvPick3','pvIncrease','pvApply','pvOpen2','pvPick1');

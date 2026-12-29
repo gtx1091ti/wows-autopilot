@@ -63,8 +63,8 @@ class ShipPickerTests(TestCase):
         fleet, = [b for b in self.panel.iter('block')
                   if b.find("styleClass[@value='$DefaultScrollBar']") is not None]
         self.assertEqual(self.bindings(fleet, 'scrollController'), ["'pvFleet'; 68; 1"])
-        self.assertIn("'height'; pvRowsShown * 68", self.bindings(fleet, 'style'))
-        self.assertIn("'height'; pvPoolRows * 68", self.bindings(fleet, 'style'))
+        self.assertIn("'height'; (pvRowsShown * 68) + 'px'", self.bindings(fleet, 'style'))
+        self.assertIn("'height'; (pvPoolRows * 68) + 'px'", self.bindings(fleet, 'style'))
         self.assertIn("'hitTest'; pvSheet", self.bindings(fleet, 'style'))
         grid, = fleet.findall('./block')
         self.assertEqual(grid.find('style/flow').get('value'), 'vertical')
@@ -77,7 +77,9 @@ class ShipPickerTests(TestCase):
             self.assertEqual(px(card, 'height') + px(card, 'marginBottom'), 68)
             self.assertEqual(px(tiles, 'width') // (px(card, 'width') + px(card, 'marginRight')), 3)
             self.assertLessEqual(px(tiles,'left')+px(tiles,'width'),px(grid,'width'))
-            self.assertIn(f"'height'; pvGroupRows{i} * 68",self.bindings(group,'style'))
+            height=f"'height'; (pvGroupRows{i} * 68) + 'px'"
+            self.assertIn(height,self.bindings(group,'style'))
+            self.assertIn(height,self.bindings(tiles,'style'))
         self.assertLess(px(grid, 'width'), px(fleet, 'width'))
         self.assertFalse(any('AutoTaskPool' in x for x in self.bindings(fleet, 'instance')))
 
@@ -112,7 +114,7 @@ class ShipPickerTests(TestCase):
     def test_picker_grows_with_editor_and_only_resets_on_open(self):
         styles = self.bindings(self.panel, 'style')
         self.assertIn("'top'; 85 + pvPickExtra", styles)
-        self.assertIn("'height'; pvSheetHeight - 7", styles)
+        self.assertIn("'height'; (pvSheetHeight - 7) + 'px'", styles)
         self.assertTrue(any('height: pvSheetHeight' in x for x in self.bindings(self.panel, 'transition')))
         events = self.bindings(self.panel, 'dispatch')
         self.assertEqual([x.split(';')[0] for x in events if 'pvFleetScrollToTop' in x],

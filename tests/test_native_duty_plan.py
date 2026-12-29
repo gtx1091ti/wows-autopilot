@@ -177,6 +177,8 @@ class PlanMarkupTests(TestCase):
                     if b.get('name') in ('var', 'watch', 'catch', 'action')]
         declared.extend(['dispatch', src] for src in bindings(self.modal, 'dispatch')
                         if "'pvFleetScrollToIndex'" in src)
+        declared.extend(['style', src] for src in bindings(self.modal, 'style')
+                        if src.startswith("'height';") and 'pv' in src)
         harness = ROOT / 'tests' / 'native_duty_bindings.cjs'
         result = subprocess.run(['node', str(harness)], input=json.dumps(declared).encode(),
                                 cwd=ROOT, timeout=15, capture_output=True)

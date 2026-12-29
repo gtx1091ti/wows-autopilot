@@ -755,6 +755,12 @@ def picker_buttons():
                  visible='pvSheet && pvOverflow')
 
 
+def picker_height(length):
+    # Like the port's stock reward lists, pass a CSS length to the scroll
+    # layout. Transitions and scrollController still take numeric row units.
+    return bind('style', f"'height'; ({length}) + 'px'")
+
+
 def picker_group(index,role,slots):
     cards=''
     for s in slots:
@@ -766,7 +772,7 @@ def picker_group(index,role,slots):
                        style(width=222, height=PICK_HEIGHT, marginRight=PICK_GAP,
                              marginBottom=PICK_GAP), visible=f'pvHas{s}')
     size=f'pvGroupSize{index}'
-    height=bind('style',f"'height'; pvGroupRows{index} * {PICK_STEP}")
+    height=picker_height(f'pvGroupRows{index} * {PICK_STEP}')
     color='0xFF72EAD8' if index==1 else '0xFF85CBED' if 3 not in slots else '0xFFEDC780'
     caption=rect(3,42,0,9,color)
     caption+=label(quoted(role),'TextDefaultBold17NM',position='absolute',left=11,top=9)
@@ -783,12 +789,12 @@ def editor(ui):
     # the space between cards inside the wheel hit area. Account for the last
     # gutter in both heights to avoid a spurious partial row at the bottom.
     sections=''.join(picker_group(i,title,slots) for i,(title,slots) in enumerate(picker_groups(),1))
-    grid = block(bind('style', f"'height'; pvPoolRows * {PICK_STEP}") + sections,
+    grid = block(picker_height(f'pvPoolRows * {PICK_STEP}') + sections,
                  style(width=880, flow='vertical', align='left'))
     fleet = block('<styleClass value="$DefaultScrollBar"/>'
                   + style(position='absolute', left=16, top=14, width=896,
                           backgroundColor='0x01000000')
-                  + bind('style', f"'height'; pvRowsShown * {PICK_STEP}")
+                  + picker_height(f'pvRowsShown * {PICK_STEP}')
                   + bind('style', "'hitTest'; pvSheet") + picker_navigation() + grid,
                   visible='pvHas3')
     none = label("'当前没有可用的受支持舰船'", 'TextDefault17NM', DIM,
@@ -815,7 +821,7 @@ def editor(ui):
                     style(position='absolute', left=16, width=896, height=42,
                           flow='horizontal', align='middle'))
     contents = fleet + picker_buttons() + block(none, visible='!pvHas3') + actions
-    inner = block(bind('style', "'height'; pvSheetHeight - 7") + contents,
+    inner = block(picker_height("pvSheetHeight - 7") + contents,
                   style(width=WIDTH, marginTop=7, backgroundColor='0xDC0C2434'))
     shell = (tween('pvSheet ? pvSheetHeight : 0', dict(height=0, alpha=0),
                    dict(height='pvSheetHeight', alpha=1), .22)
