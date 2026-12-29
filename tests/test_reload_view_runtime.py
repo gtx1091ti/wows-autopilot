@@ -214,6 +214,35 @@ class ReloadViewRuntimeTests(unittest.TestCase):
         self.assertEqual(f.acq.normal_calls,[])
         f.c.commit_main.assert_not_called()
 
+    def test_he_confirmation_blocks_shot_but_not_wide_target_acquisition(self):
+        from wows_autopilot.training_execution import ScopedTrainingInput
+        f=self.fixture()
+        gate=f.runtime.training_gate=f.c.training_gate=Mock()
+        gate.scope=NS(max_source_age=.75,budget=dict(limits=dict(main_he_keys=6),reserved=dict(main_he_keys=4)))
+        gate.current.return_value=True
+        f.io=Mock(spec=ScopedTrainingInput)
+        f.io.gate=gate
+        f.c.feedback=NS(last_helm_ack_frame=24)
+        f.c.main_executor.core.ammo_id=123
+        selector=f.runtime.main_shell=Mock(status='he_not_confirmed',he_id=234)
+        selector.update.return_value=False
+        self.step(f,1,binocular=False)
+        self.assertEqual(f.acq.wide_calls,[7])
+        self.assertFalse(f.acq.normal_calls)
+        self.assertEqual(selector.update.call_args.kwargs['helm_ack_frame'],24)
+        f.c.commit_main.assert_not_called()
+        selector.status='awaiting_battery'
+        self.step(f,2,binocular=False)
+        self.assertEqual(f.acq.wide_calls,[7])
+        self.assertFalse(f.acq.normal_calls)
+        selector.status='he_selected'
+        selector.update.return_value=True
+        self.step(f,3,binocular=False)
+        self.assertFalse(f.acq.normal_calls)  # trajectory still belongs to AP
+        f.c.main_executor.core.ammo_id=selector.he_id
+        self.step(f,4,binocular=False)
+        self.assertNotEqual(f.runtime.mode,'wide_reload')
+
     def test_uninserted_reservation_does_not_switch_view(self):
         f=self.fixture();self.step(f,1);self.shot(f,inserted=False)
         ticks=f.c.ticks;self.step(f,2)

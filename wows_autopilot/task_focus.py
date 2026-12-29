@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import time
 
-from .windows_input import ForegroundUnavailable, MenuInput
+from .windows_input import ForegroundUnavailable, MenuInput, ViewportChanged
 
 
 class MenuFocus:
@@ -71,7 +71,17 @@ class DutyMenuInput(MenuInput):
         self.click_origin = None
 
     def check(self):
-        super().check()
+        try:
+            super().check()
+        except ViewportChanged as change:
+            # Menus acquire their own geometry on every observation. A
+            # changed viewport invalidates the current button, even if the
+            # HWND never lost foreground. Do not rebind inside a click.
+            if (not self.lock.locked() and not self.held and self.focus.require_task()
+                    and self.confirm_viewport(change.candidate)):
+                print(json.dumps(dict(kind='menu_viewport_rebound',width=change.candidate.width,
+                                      height=change.candidate.height,dpi=change.candidate.dpi)),flush=True)
+            raise ForegroundUnavailable('menu viewport changed; discard button') from change
         if self.click_origin is not None and self.backend.menu_origin()!=self.click_origin:
             raise ForegroundUnavailable('game window moved during hover')
 
@@ -127,7 +137,10 @@ def menu_owner(backend, root, source):
     except ForegroundUnavailable as lost:
         focus.wait(backend.after_client_reload, lost)
         backend = backend.after_client_reload()
-    return backend, DutyMenuInput(backend, focus) if focus.owner else MenuInput(backend)
+    if focus.owner:
+        backend.watch_viewport=True
+        return backend,DutyMenuInput(backend,focus)
+    return backend,MenuInput(backend)
 
 
 def resume_menu(io, lost, *, remaining):

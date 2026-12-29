@@ -369,6 +369,8 @@ def guest_activation_guard():
     if os.environ.get('WOWS_AUTO_TASK')!='1' or AUTO_TASK_STOP.exists():return False
     status=read(SOURCE.parent/'AutoTask'/'auto-task.json') or {}
     stamp=status.get('at')
+    for key,variable in (('session','WOWS_FOCUS_SESSION'),('halt_token','WOWS_FOCUS_HALT'),('run_token','WOWS_FOCUS_RUN')):
+        if variable in os.environ and str(status.get(key))!=os.environ[variable]:return False
     return (status.get('guard') is True and status.get('in_battle') is True and
             type(stamp) in (float,int) and 0<=time.time()-stamp<=10)
 
@@ -829,6 +831,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             if event.get('kind')=='viewport_projection_review':
                 display_operations.append(dict(event))
             if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred','scope_alignment','main_shell_status',
+                                      'main_shell_recovery','departure_activation','helm_activation',
                                       'operator_navigation_restored','operator_view_restored') or
                     (event.get('kind')=='acquisition' and event.get('route') in
                      ('scope_outside','wide_reacquire_centered','zoom_in_after_wide_trajectory',

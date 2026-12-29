@@ -359,11 +359,13 @@ class FlowTests(unittest.TestCase):
         for x in (72,97,122,147):
             tile.paste('white',(x,19,x+6,41))
             tile.paste('white',(x,19,x+20,23))
-        for width,height,scale in ((1280,960,1),(1600,900,1),(1920,1080,1.25),(2880,1620,1.5),
-                                   (1366,768,1.25),(3840,2160,2),(7680,4320,4)):
-            with self.subTest(client=(width,height,scale)):
+        from tests.test_viewport_matrix import SIZES,SCALES,DPIS
+        layouts=[(w,h,k,dpi) for w,h in SIZES for k in SCALES for dpi in DPIS]
+        layouts.extend([(2880,1620,1.5,96),(7680,4320,4,96)])
+        for width,height,scale,dpi in layouts:
+            with self.subTest(client=(width,height,scale,dpi)):
                 s=self.solo_port(width=width,height=height,scale=scale)
-                b=SimpleNamespace(width=width,height=height,dpi=96,coordinate_space='physical_client_pixels')
+                b=SimpleNamespace(width=width,height=height,dpi=dpi,coordinate_space='physical_client_pixels')
                 rect=header_region(s,b,now=self.now,build='13699633')
                 measured=measure_header(tile.resize((rect.width,rect.height)),rect)
                 self.assertIsNotNone(measured)

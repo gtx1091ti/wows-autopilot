@@ -46,6 +46,7 @@ class GuestActivationTests(unittest.TestCase):
     def test_two_missed_departure_steps_only_once_and_old_decision_revoked(self):
         guard=Mock(return_value=True)
         io=Mock();io.raw.backend.refresh_game_activation.return_value=dict(attempted=True)
+        io.raw.operator_control=None
         c=NS(feedback=NS(departure_open=True,departure_misses=2))
         cam=dict(isAnimating=False,isTactical=False,observing=False,observedShipId=8)
         w=NS(sequence=15,speed_knots=0.,telegraph=0,jammed_axes=())

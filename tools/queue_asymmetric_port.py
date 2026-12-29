@@ -11,6 +11,7 @@ from wows_autopilot.probe_readiness import check_live_rearm
 from wows_autopilot.queue_return import queue_origin
 from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.task_focus import DutyMenuInput, ForegroundUnavailable, menu_owner, resume_menu
+from wows_autopilot.windows_input import MenuCursorNotPressed
 
 
 def port_letterbox(image):
@@ -379,6 +380,7 @@ def prepare_dock(source,io,backend,check,stage,*,capture=None,receipt=None,duty_
                             staged_return=True,header=header,timeout=90,preview=capture is None)
     except PortPreparationBlocked as exc:
         print(json.dumps(dict(completion='port_preparation_blocked',reason=str(exc),
+                              observation=flow.last_report,
                               queue_clicks=0,ocr_loaded='rapidocr_onnxruntime' in sys.modules)),flush=True)
         raise SystemExit(3) from None
 
@@ -446,6 +448,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
     if staged_return and ((not preview and (not capture or receipt is None)) or flow is None or return_only or close_results is not None):
         raise ValueError('staged return requires a bound queue owner')
     stable_since=None
+    cursor_misses=0
     previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
@@ -556,6 +559,24 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                         io.click(point,before_press=before_press)
                         returned=True;previous=None;time.sleep(.5);continue
                 previous=action;time.sleep(.15)
+            except MenuCursorNotPressed:
+                # This result is only issued *before* down, including after
+                # verified revocation of an unposted queue receipt. Do not
+                # restage the match, reuse the point or retry a transport.
+                if (not isinstance(io,DutyMenuInput) or io.cancel.is_set()
+                        or (receipt is not None and receipt.exists()) or not io.focus.require_task()):
+                    raise
+                if cursor_misses>=2:
+                    if flow is not None and flow.native:
+                        raise PortPreparationBlocked('menu_cursor_unconfirmed')
+                    raise
+                cursor_misses+=1
+                if flow is not None:flow.discard_screen(pending)
+                previous=stable_since=None
+                print(json.dumps(dict(kind='menu_cursor_not_pressed',action=kind,
+                                      attempt=cursor_misses)),flush=True)
+                time.sleep(.15)
+                continue
             except ForegroundUnavailable as lost:
                 # DutyMenuInput keeps completed down/up pairs committed.
                 # Here no down was issued. Discard all old screen points and

@@ -48,7 +48,7 @@ from wows_autopilot.operator_presence import OperatorInput, TaskStopKeys
 from wows_autopilot.windows_input import (GUITHREADINFO, POINT, RECT,
     configure_thread_dpi_api, physical_client_coordinates)
 from wows_autopilot.error_log import record, startup
-from wows_autopilot.continuation import Continuation, review_results
+from wows_autopilot.continuation import Continuation, review_results, unposted_continuation
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.daily_containers import DailyCollection, selected_type
 from wows_autopilot.duty_plan import freeze_plan, task_step, requires_switch, label as duty_label
@@ -68,6 +68,7 @@ VISION = ROOT / '.venv/Scripts/python.exe'
 REPLAY = REPLAY_NAMES[0]
 CAPTURE = re.compile(r'asymmetric-battle-\d{8}T\d{6,}Z')
 FRESH_SECONDS = 10.0
+WINDOW_REVIEW_SECONDS = 3.0
 GRACE_SECONDS = 20.0
 LOGIN_WINDOW_SECONDS = 600.0
 MAX_TAKEOVERS_PER_BATTLE = 3
@@ -322,6 +323,7 @@ class Daemon:
         self.last_play_state = None
         self.play_hwnd = None
         self.play_pid = None
+        self.window_review_until=None
         self.outside_since = None
         self.task_started_at = 0.0
         threading.Thread(target=self.watch_stop_keys, daemon=True).start()
@@ -366,9 +368,11 @@ class Daemon:
     def note(self, kind, **fields):
         if kind in ('start_rejected','task_start','task_end','invalid_duty_plan','launch','run_exit',
                     'duty_step','battle_entered','client_evidence_lost','operator_intervention',
-                    'continue_receipt','daemon_start','daemon_step_error','final_port_receipt','daily_containers'):
+                    'continue_receipt','daemon_start','daemon_step_error','final_port_receipt','daily_containers',
+                    'reentry_via_port','reentry_port_verified','window_review','window_restored'):
             safe={k:v for k,v in fields.items() if k in ('origin','completed','count','mode','ship_choice',
-                'result','reason','code','run','completion','battle_seq','verified','input','box_type')}
+                'result','reason','code','run','completion','battle_seq','verified','input','box_type',
+                'window_present','heartbeat_present','process_present')}
             self.trace(kind,**safe)
         event = dict(at=now_iso(), kind=kind, **fields)
         self.events = (self.events + [event])[-40:]
@@ -488,14 +492,14 @@ class Daemon:
             if self.task is None and not getattr(self,"pending_start",None):break
         return None
 
-    def state(self, window):
+    def state(self, window, *, observing_pid=None):
         # The mod shares files and preference tokens across Windows logons.
         # Never arm a later local window from an unowned login or button press.
-        if not window:
+        if not window and observing_pid is None:
             self.transition('client','no_matching_window')
             self.reject_start('找不到安装目录对应的游戏窗口')
             return None
-        pid = window[1]
+        pid = window[1] if window else observing_pid
         born = process_start_ns(pid)
         if born is None:
             self.transition('client','missing_process_time')
@@ -503,6 +507,7 @@ class Daemon:
             return None
         identity = (pid, born)
         if self.client != identity:
+            if not window:return None
             self.reject_start('游戏进程已更换')
             self.end_task('游戏进程已更换，任务结束')
             if not sole_client(pid):
@@ -537,6 +542,7 @@ class Daemon:
             self.transition('client','session_not_unique')
             self.reject_start('更换会话后无法确认唯一客户端')
             return None
+        if not window:return state
         self.transition('client','ready',game_pid=pid,entry=state.get('control_mode'))
         if not state.get('in_battle'):
             if state.get('panel_seq'):
@@ -610,6 +616,7 @@ class Daemon:
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
         self.__dict__.setdefault('start_status',{}).pop('binding',None)
         self.binding_since=None
+        self.window_review_until=None
         self.task_started_at, self.outside_since = time.monotonic(), None
         self.failures, self.next_launch, self.dead_exit, self.settle_until = 0, 0.0, None, 0.0
         self.takeovers, self.counted = 0, set()
@@ -733,7 +740,14 @@ class Daemon:
         if kind in ('take_over','next_battle') and step:
             environment['WOWS_DUTY_STEP']=json.dumps(step,separators=(',',':'))
             self.note('duty_step', **{k:v for k,v in step.items() if k!='token'})
-        if kind=='final_port':environment['WOWS_FINAL_SESSION']=self.battle_key[0]
+        environment.pop('WOWS_EXIT_SERIAL',None)
+        environment.pop('WOWS_WAIT_SUNK',None)
+        if kind=='final_port':
+            environment['WOWS_FINAL_SESSION']=self.battle_key[0]
+            if self.task.get('reentry_via_port'):
+                environment['WOWS_WAIT_SUNK']=str(int(CONTINUE_WAIT_SECONDS))
+        if kind in ('dead_exit','results_exit'):
+            environment['WOWS_EXIT_SERIAL']=str(self.battle_key[1])
         command[1:1] = ['-X','utf8','-X','faulthandler']
         with self.child_log.open('wb') as handle:
             self.child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=handle, stderr=subprocess.STDOUT,
@@ -800,7 +814,8 @@ class Daemon:
             self.schedule_replay(text)
         captures = sorted(set(CAPTURE.findall(text)))
         tail = text[-600:]
-        if code != 0 and completion!='port_preparation_blocked':
+        if code != 0 and (completion!='port_preparation_blocked' or summary.get('reason') in
+                          ('port_not_verified','port_return_unconfirmed','menu_cursor_unconfirmed')):
             record(ROOT,'run_exit',text,run=kind,code=code,graceful_stop=graceful,
                    pid=self.child.pid,attempt=self.failures+1)
         self.note('run_exit', run=kind, code=code, completion=completion, graceful_stop=graceful,
@@ -839,9 +854,11 @@ class Daemon:
             return
         if kind == 'next_battle' and completion == 'port_preparation_blocked':
             reason=summary.get('reason')
-            self.trace('port_blocked',reason=reason)
+            self.trace('port_blocked',reason=reason,observation=summary.get('observation'))
             message={'wait_for_ship':'指定舰船未拥有或当前不可用',
                      'port_not_verified':'无法确认港口或加入战斗按钮',
+                     'port_return_unconfirmed':'未收到回港确认，未重复请求',
+                     'menu_cursor_unconfirmed':'鼠标未到达已确认的按钮，未点击',
                      'wait_for_mode':'当前计划的战斗模式未开放',
                      'schedule_changed':'值守计划已更改，请重新开始',
                      'unconfirmed_native_mode':'客户端未确认模式切换',
@@ -851,6 +868,14 @@ class Daemon:
             return
         if kind == 'next_battle' and completion == 'matchmaking_returned':
             self.end_task('匹配后已回到港口，任务已停止，未重复排队')
+            return
+        if (kind=='next_battle' and code!=0 and completion not in BATTLE_DONE
+                and not (state and state.get('in_battle') is True)
+                and any((ROOT/'evidence/telemetry/trials'/capture/'port-queue-attempt.json').exists()
+                        for capture in captures)):
+            # The button may have reached the game even if the worker died
+            # before the HUD arrived. A new capture must not click it again.
+            self.end_task('排队请求已登记但未收到开局回执，未重复排队')
             return
         if kind=='final_port':
             verified=False
@@ -864,15 +889,22 @@ class Daemon:
                     verified=True
             ok=code==0 and verified
             self.note('final_port_receipt',verified=ok)
-            if ok and self.task.get('switch_port'):
+            if ok and (self.task.get('switch_port') or self.task.get('reentry_via_port')):
                 # Only the zero-queue return receipt releases the next card.
                 # This branch must never exit the game, even for exit_when_done.
-                for field in ('switch_port','final_port','return_started'):
+                via_port=self.task.get('reentry_via_port')
+                if (not state or self.exit_origin!=(state.get('session'),state.get('battle_seq'))
+                        or state.get('in_battle') is not False or self.task.get('stop_after_battle')
+                        or self.task['completed']>=self.task['count'] or self.battle_key!=self.exit_origin):
+                    self.end_task('回港时任务或对局已改变，未继续排队')
+                    return
+                for field in ('switch_port','final_port','return_started','reentry_via_port'):
                     self.task.pop(field,None)
                 self.dead_exit = self.continuation = self.continuation_flow = None
                 self.failures = 0
                 self.settle_until = self.next_launch = time.monotonic()+1.
-                self.note('card_changed', completed=self.task['completed'], next=duty_label(task_step(self.task)))
+                self.note('reentry_port_verified' if via_port else 'card_changed',
+                          completed=self.task['completed'], next=duty_label(task_step(self.task)))
                 return
             # A change of ship or mode uses the same return worker. Only
             # the last card, with the original running owner, can collect.
@@ -905,6 +937,19 @@ class Daemon:
             if self.continuation:
                 self.continuation_flow = PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
                 self.note('continue_requested', battle_seq=self.exit_origin[1], child_code=code)
+            else:
+                reason=unposted_continuation(text,code,self.exit_origin)
+                # Never infer a missed down from a process exit or a
+                # missing log. A negative receipt only authorizes return
+                # from the very same match, never a second direct requeue.
+                if (not reason or graceful or not state or self.task.get('stop_after_battle')
+                        or self.exit_origin!=self.battle_key or self.exit_origin[0]!=self.session
+                        or self.exit_origin!=(state.get('session'),state.get('battle_seq'))
+                        or self.task['completed']>=self.task['count']):
+                    self.end_task('再战回执或会话未确认，已停止重复排队')
+                    return
+                self.return_before_reentry(reason)
+                return
             self.settle_until = now + (DEAD_EXIT_SETTLE_SECONDS if code == 0 else 0)
             self.next_launch = now + (1 if code == 0 else 10)
             return
@@ -945,6 +990,12 @@ class Daemon:
             delay = FAILURE_BACKOFF[min(self.failures, len(FAILURE_BACKOFF) - 1)]
             self.failures += 1
             self.next_launch = time.monotonic() + delay
+
+    def return_before_reentry(self, reason):
+        self.dead_exit=None
+        self.task.update(final_port=True,reentry_via_port=reason)
+        self.final_port_deadline=time.monotonic()+95.+CONTINUE_WAIT_SECONDS
+        self.note('reentry_via_port',reason=reason,battle_seq=self.battle_key[1])
 
     def request_stop(self, reason, *, intervention=None):
         if self.child is None:
@@ -1003,6 +1054,7 @@ class Daemon:
     # ---- main step ---------------------------------------------------------------------------
     def step(self):
         window = game_window()
+        missing_pid=None
         if window is None and self.task is not None and self.play_hwnd is not None:
             time.sleep(.012)
             again=game_window()
@@ -1016,8 +1068,39 @@ class Daemon:
                 # Keep checking its live heartbeat. Never rebind via a
                 # different foreground application or a replacement process.
                 window=prior
+            elif (again is None and self.task.get('guard') and self.client
+                  and self.client[0]==prior[1]):
+                missing_pid=prior[1]
+        if self.window_review_until is not None and self.task:
+            if time.monotonic()>=self.window_review_until:
+                self.end_task('游戏窗口持续不可用，未重复排队')
+            elif window is None:
+                missing_pid=self.client[0]
+            elif window[1]!=self.client[0] or not bound_game_window(window):
+                self.end_task('游戏窗口身份已改变，未继续任务')
+            else:
+                self.note('window_restored',run=self.child_kind)
+                self.window_review_until=None
         self.play_hwnd = window[0] if window else None
         self.play_pid = window[1] if window else None
+        # A renderer may briefly destroy its HWND at a scene transition.
+        # Read only a fresh heartbeat from the very same live process.
+        # Never retain an old HWND for activation or launch during the gap.
+        if missing_pid is not None and self.task:
+            self.consume_stop_key()
+            state=self.state(None,observing_pid=missing_pid) if self.task else None
+            if (state and state.get('session')==self.session and state.get('guard') is True
+                    and state.get('run_token')==self.run_seen and state.get('halt_token')==self.halt_seen
+                    and not self.task.get('stop_after_battle') and not self.outside_intervention(state)):
+                if self.window_review_until is None:
+                    self.window_review_until=time.monotonic()+WINDOW_REVIEW_SECONDS
+                    self.note('window_review',run=self.child_kind)
+                return state,None
+            if self.task:
+                self.note('client_evidence_lost',window_present=False,heartbeat_present=state is not None,
+                          process_present=self.client==(missing_pid,process_start_ns(missing_pid)))
+                self.end_task('游戏窗口或值守状态已改变，未继续排队')
+            return state,None
         state = self.state(window)
         self.archiver.in_battle(bool(state.get('in_battle')) if state else self.child is not None)
         self.finish_closing()
@@ -1150,6 +1233,12 @@ class Daemon:
                 if flow and review_results(current,serial=self.battle_key[1],now=time.time(),build=flow.build):
                     self.launch('results_exit')
                     return state,window
+                if flow:
+                    # A late result or survey can be the first heartbeat
+                    # after quit. Clear it under the completed battle's
+                    # serial before arming the next battle's capture.
+                    self.return_before_reentry('post_battle_review')
+                    return state,window
             self.dead_exit = None
             self.launch('next_battle')
         return state, window
@@ -1164,6 +1253,8 @@ class Daemon:
             return '已完成 %s · %s' % (total, self.collection.status())
         if self.task.get('switch_port'):
             return '已完成 %s · 回港切换至%s' % (total,duty_label(task_step(self.task)))
+        if self.task.get('reentry_via_port'):
+            return '已完成 %s · 正在回港继续值守%s' % (total,guard)
         if self.task.get('final_port'):
             return '已完成 %s · 正在返回港口%s' % (total,guard)
         if self.task.get('stop_after_battle'):

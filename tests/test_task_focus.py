@@ -124,6 +124,80 @@ class GuardedMenuTests(TestCase):
         self.assertTrue(receipt.is_file())
         self.assertEqual(self.backend.events.count(('mouse_down','left')),1)
 
+    def run_dock(self,observe):
+        receipt=self.root/'port-queue-attempt.json'
+        with patch('tools.queue_asymmetric_port.time.monotonic',self.now), \
+             patch('tools.queue_asymmetric_port.time.sleep',self.clock.sleep):
+            process_port('case7',receipt,self.io,self.backend,self.io.check,observe)
+        return receipt
+
+    def test_displaced_cursor_discards_both_reads_but_not_the_capture(self):
+        # Tierra, 08:11:24 and 08:11:42 missed the pointer before down.
+        def moved():return sum(e[0]=='move_absolute' for e in self.backend.events)
+        self.backend.menu_cursor_matches=lambda point:moved()>2
+        observe=Mock(side_effect=lambda:('queue',(960+moved(),30)))
+        receipt=self.run_dock(observe)
+        self.assertEqual(observe.call_count,6)
+        self.assertEqual(self.backend.events,[('move_absolute',960,30),('move_absolute',961,30),
+                            ('move_absolute',962,30),('mouse_down','left'),('mouse_up','left')])
+        self.assertEqual(json.loads(receipt.read_bytes())['point'],[962,30])
+
+    def test_miss_after_reservation_requires_its_exact_revocation(self):
+        receipt=self.root/'port-queue-attempt.json'
+        misses=[]
+        def matches(point):
+            if receipt.exists() and not misses:
+                misses.append(receipt.read_bytes())
+                return False
+            return True
+        self.backend.menu_cursor_matches=matches
+        self.run_dock(lambda:('queue',(960+len(misses),30)))
+        self.assertEqual(json.loads(receipt.read_bytes())['point'],[961,30])
+        self.assertEqual(self.backend.events.count(('mouse_down','left')),1)
+
+    def test_changed_receipt_or_stop_never_retries_a_pointer_miss(self):
+        receipt=self.root/'port-queue-attempt.json'
+        def replaced(point):
+            if not receipt.exists():return True
+            receipt.write_text('other')
+            return False
+        self.backend.menu_cursor_matches=replaced
+        with self.assertRaisesRegex(RuntimeError,'reservation changed'):
+            self.run_dock(lambda:('queue',(960,30)))
+        self.assertEqual(receipt.read_text(),'other')
+        self.assertEqual(self.backend.events,[('move_absolute',960,30)])
+
+    def test_cursor_wait_bounded_and_uncertain_down_blocked(self):
+        self.backend.menu_cursor_matches=lambda point:False
+        with self.assertRaisesRegex(RuntimeError,'no press issued'):
+            self.run_dock(lambda:('queue',(960,30)))
+        self.assertEqual(self.backend.events,[('move_absolute',960,30)]*3)
+        self.assertFalse((self.root/'port-queue-attempt.json').exists())
+
+    def test_stop_token_changed_during_miss(self):
+        self.backend.menu_cursor_matches=lambda point:False
+        self.state['halt_token']=1
+        self.write()
+        with self.assertRaisesRegex(RuntimeError,'ownership'):
+            self.run_dock(lambda:('queue',(960,30)))
+        self.assertEqual(self.backend.events,[('move_absolute',960,30)])
+
+    def test_resize_during_hover_rebinds_metrics_and_remeasures_before_down(self):
+        from wows_autopilot.windows_input import WindowBinding,ViewportChanged
+        b=self.backend
+        b.watch_viewport=True
+        b.binding=WindowBinding(21,45,'bound',1920,1080,96,'physical_client_pixels')
+        current=WindowBinding(21,45,'bound',2400,1350,120,'physical_client_pixels')
+        def verify():
+            if b.events and b.binding!=current:raise ViewportChanged(current)
+        b.assert_target=verify
+        observe=Mock(side_effect=lambda:('queue',(b.binding.width//2,30)))
+        self.run_dock(observe)
+        self.assertEqual(b.binding,current)
+        self.assertEqual(observe.call_count,4)
+        self.assertEqual(b.events,[('move_absolute',960,30),('move_absolute',1200,30),
+                                   ('mouse_down','left'),('mouse_up','left')])
+
     def test_no_continuation_receipt_for_pre_press_focus_loss(self):
         reserve=Mock()
         def decline():

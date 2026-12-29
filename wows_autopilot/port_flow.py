@@ -157,6 +157,15 @@ class PortFlow:
                 self.previous=None
                 self.returned=False
             elif status != 'port_observed':
+                if self.native:
+                    # A dismiss action has already been posted. A generic
+                    # exception would restage another queue worker and press
+                    # Escape on this same screen for every backoff interval.
+                    if current:
+                        row=current[1]
+                        self.report_once('return %s %s %s %s'%(status,row.get('phase'),
+                                         row.get('reason'),row.get('top')))
+                    raise PortPreparationBlocked('port_return_unconfirmed')
                 raise RuntimeError('port return '+status)
             else:
                 self.pending = None

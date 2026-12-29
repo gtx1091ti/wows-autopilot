@@ -836,8 +836,9 @@ class MenuInput(BoundedInput):
             raise ValueError('integer menu position required')
         position=tuple(position)
 
-        # Only the unreserved path can report a known pre-transport miss.
-        # Never infer non-delivery from an exception raised by the backend.
+        # Only explicit cursor samples before transport prove non-delivery.
+        # If a queue receipt was written it must be revoked successfully
+        # before reporting this to a caller which can re-observe the screen.
         missed = None
         def perform():
             nonlocal missed
@@ -845,10 +846,8 @@ class MenuInput(BoundedInput):
             deadline=self.clock()+.25
             while not self.backend.menu_cursor_matches(position):
                 if self.clock()>=deadline:
-                    if reserve_press is None:
-                        missed='menu cursor did not arrive; no press issued'
-                        return
-                    raise RuntimeError('menu cursor did not arrive; no press issued')
+                    missed='menu cursor did not arrive; no press issued'
+                    return
                 self._wait(.01)
             # No second move. Allow a transient guest pointer resync to settle
             # within the same bounded hover, never follow a moving pointer.
@@ -863,7 +862,8 @@ class MenuInput(BoundedInput):
                             if self.backend.menu_cursor_matches(position):
                                 break
                     else:
-                        raise RuntimeError('menu cursor moved before press; no press issued')
+                        missed='menu cursor moved before press; no press issued'
+                        return
             if before_press is not None:before_press()
 
             if reserve_press is None:
@@ -873,21 +873,24 @@ class MenuInput(BoundedInput):
                     return
                 self._down('mouse','left')
             else:
-                def settled():
-                    if not self.backend.menu_cursor_matches(position):
-                        raise RuntimeError('menu cursor moved before press; no press issued')
                 self.check()
-                settled()
+                if not self.backend.menu_cursor_matches(position):
+                    missed='menu cursor moved before press; no press issued'
+                    return
                 revoke = reserve_press()
                 try:
                     # File I/O may have delayed us. Fail closed if the client,
                     # user, point or dock changed while writing the receipt.
                     if before_press is not None:before_press()
                     self.check()
-                    settled()
+                    settled=self.backend.menu_cursor_matches(position)
                 except BaseException:
                     revoke()
                     raise
+                if not settled:
+                    revoke()
+                    missed='menu cursor moved before press; no press issued'
+                    return
                 # From here on, an exception cannot establish non-delivery.
                 self._send_active('mouse_down','left')
             self._wait(.08)

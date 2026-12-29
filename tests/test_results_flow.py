@@ -147,6 +147,31 @@ class ResultsFlowTests(unittest.TestCase):
         self.assertEqual(clicks,[(1100,910)])
         self.assertTrue(receipt['verified_port'])
 
+    def test_sunk_reentry_can_follow_a_long_natural_quit_without_clicking(self):
+        # 23_SHARDS and 51_GREECE: the UI remained in the old match for
+        # minutes after the first unsuccessful attempt to continue.
+        for seconds in (291,357):
+            live=self.exit_view()
+            born=live['at']
+            clock=[born]
+            io=Mock()
+            flow=Mock(build='13699633')
+            flow.observe.return_value='port_verified',None
+            def tick(delay):
+                clock[0]+=delay
+                live.update(at=clock[0],seq=live['seq']+1)
+                if clock[0]-born>=seconds:live['in_battle']=False
+            def sample():
+                return self.state(deepcopy(live))
+            with patch('tools.queue_asymmetric_port.time.sleep',side_effect=tick), \
+                 patch('tools.queue_asymmetric_port.time.monotonic',side_effect=lambda:clock[0]):
+                result=finish_in_port(1,flow,io,Mock(),Mock(),sample,Mock(),Mock(),
+                    clock=lambda:clock[0],pause=tick,timeout=75,measure_exit=lambda _:None,passive_sunk_wait=600)
+            self.assertEqual(result,dict(verified_port=True,queue_clicks=0,battle_serial=1))
+            self.assertGreaterEqual(clock[0]-born,seconds)
+            io.key_pulse.assert_not_called()
+            io.click.assert_not_called()
+
     def test_final_spectator_requires_stable_independent_readings_and_never_requeues(self):
         for mode in ('sunk','moved','gone','stale','failed_before_down'):
             with self.subTest(mode=mode):
