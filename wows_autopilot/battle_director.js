@@ -389,8 +389,14 @@ for(const record of Object.values(require('../assets/fleet/weapons.json').ships)
     perHit:Math.floor(p.alphaDamage/3+p.damage),barrels:first.barrels,angle:first.angles[0],
     arcs:measured?null:racks.map(r=>r.arc)});
 }
-function baseTorpedoDamageReview(ammoId, health, targetParameterId){
-  const spec=torpedoSpecs.get(ammoId);
+function fittedTorpedoes(ammoId,fit){
+  const base=torpedoSpecs.get(ammoId);
+  if(!fit)return base;
+  if(!base||fit.id!==ammoId||![fit.speed,fit.rangeKm,fit.damage].every(v=>Number.isFinite(v)&&v>0))
+    return null;
+  return {...base,range:fit.rangeKm,speed:fit.speed*K,perHit:Math.floor(fit.damage+1e-6)};
+}
+function baseTorpedoDamageReview(ammoId, health, targetParameterId, spec=torpedoSpecs.get(ammoId)){
   if(!spec || !Number.isFinite(health) || health<=0)return null;
   const perHit=spec.perHit, tubesPerLauncher=spec.barrels, hitsNeeded=Math.ceil(health/perHit);
   const belt=torpedoBeltCards.get(targetParameterId);
@@ -467,9 +473,8 @@ function interceptFrom(origin,predictor,delay=0,rangeKm=13.5,speed=schlieffenTor
   }
   return null;
 }
-function torpedoContactForecast(own, enemy, field, ammoId, origin='own_centre'){
+function torpedoContactForecast(own, enemy, field, ammoId, origin='own_centre',spec=torpedoSpecs.get(ammoId)){
   const motion=enemy.motionEstimate;
-  const spec=torpedoSpecs.get(ammoId);
   if(!spec || !motion?.speedIsMeasured ||
      !Number.isFinite(motion.eastKmPerSecond) || !Number.isFinite(motion.northKmPerSecond))return null;
   const speed=spec.speed,rangeKm=spec.range;
@@ -524,8 +529,7 @@ function unstableTurn(enemy,track){
   const across=Math.abs((chord.x-track.point.x)*Math.cos(r)-(chord.n-track.point.n)*Math.sin(r));
   return across>Math.max(.12,track.rangeKm*Math.sin(fanSpanDeg*Math.PI/180));
 }
-function schlieffenFanReview(field, origin, track){
-  const spec=torpedoSpecs.get(track.ammoId??4251337520);
+function schlieffenFanReview(field, origin, track, spec=torpedoSpecs.get(track.ammoId??4251337520)){
   const fan=spec.measured?measuredGameFan:Array.from({length:spec.barrels},(_,i)=>{
     const rank=(spec.barrels-1)/2-i;
     return [rank*spec.angle/spec.barrels,0];
@@ -545,8 +549,8 @@ function schlieffenFanReview(field, origin, track){
 // direction the hull cannot come within half a hull length (+margin) of the torpedo before its run ends.
 // A torpedo whose velocity is not yet known counts as able to hit.
 const OWN_TORPEDO_REACH_KM=.2,OWN_TORPEDO_RUN_S=13.5/schlieffenTorpedoKmPerGameSecond;
-function ownTorpedoMayHit(torpedo,enemy,ammoId){
-  const type=torpedoSpecs.get(ammoId),runTime=type?type.range/type.speed:OWN_TORPEDO_RUN_S;
+function ownTorpedoMayHit(torpedo,enemy,ammoId,type=torpedoSpecs.get(ammoId)){
+  const runTime=type?type.range/type.speed:OWN_TORPEDO_RUN_S;
   if(!Number.isFinite(torpedo?.vx)||!Number.isFinite(torpedo?.vn))return true;
   const base=Number.isFinite(enemy.baseSpeedKnots)?enemy.baseSpeedKnots*1.2:enemy.policy?.speedUpperKnots;
   const vMax=(Number.isFinite(base)?base:45)*K;
@@ -556,11 +560,13 @@ function ownTorpedoMayHit(torpedo,enemy,ammoId){
   }
   return false;
 }
-function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId, moduleOrigins={}, ownTorpedoes=[]){
+function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId, moduleOrigins={}, ownTorpedoes=[],fit){
   const candidates=[], reviewed=[], salvoInFlight=[];
+  const spec=fittedTorpedoes(ammoId,fit);
+  if(fit&&!spec)return {candidates,reviewed,salvoInFlight};
   for(const enemy of enemies){
     if(!enemy.active || enemy.visible===false || (enemy.kind||enemy.profile?.binding?.kind)!=='Battleship')continue;
-    const running=ownTorpedoes.filter(t=>ownTorpedoMayHit(t,enemy,ammoId)).length;
+    const running=ownTorpedoes.filter(t=>ownTorpedoMayHit(t,enemy,ammoId,spec)).length;
     // Training U (2026-12-13): dropping the review stopped the second launcher of the same salvo.
     // The review stays (the running salvo still needs it); only a new entry is barred.
     if(running)salvoInFlight.push({id:enemy.id,runningTorpedoes:running});
@@ -587,18 +593,17 @@ function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId,
     const sideLaunchers=hasSide ? readyOn(side) : [];
     // Median over 20 Schlieffen torpedo tracks from five training launches.
     // This clock is for the current range; future target motion is evaluated separately.
-    const spec=torpedoSpecs.get(ammoId);
     const fixedRangeTravelSeconds=spec ? rangeKm/spec.speed : null;
-    const forecast=torpedoContactForecast(own,enemy,field,ammoId);
+    const forecast=torpedoContactForecast(own,enemy,field,ammoId,'own_centre',spec);
     const launcherPaths=sideLaunchers.map(index=>{
       const origin=moduleOrigins?.[index];
       const track=origin && Number.isFinite(origin.x) && Number.isFinite(origin.n) ?
-        torpedoContactForecast(origin,enemy,field,ammoId,'observed_launcher_centre') : null;
-      const spread=track?.waterPath==='water' ? schlieffenFanReview(field,origin,track) : null;
+        torpedoContactForecast(origin,enemy,field,ammoId,'observed_launcher_centre',spec) : null;
+      const spread=track?.waterPath==='water' ? schlieffenFanReview(field,origin,track,spec) : null;
       return {index,origin:track?origin:null,track,spread,...(spec?.arcs?{arc:spec.arcs[index]}:{})};
     });
     const turnUncertain=unstableTurn(enemy,forecast)||launcherPaths.some(p=>unstableTurn(enemy,p.track));
-    reviewed.push({id:enemy.id,rangeKm,fixedRangeTravelSeconds,forecast,launcherPaths,currentCentreLine,side,crossSide,sideLaunchers,baseDamage:baseTorpedoDamageReview(ammoId,enemy.hpAbsolute,enemy.parameterId),source:'current_centres',releaseAuthorized:false,turnUncertain,
+    reviewed.push({id:enemy.id,rangeKm,fixedRangeTravelSeconds,forecast,launcherPaths,currentCentreLine,side,crossSide,sideLaunchers,baseDamage:baseTorpedoDamageReview(ammoId,enemy.hpAbsolute,enemy.parameterId,spec),source:'current_centres',releaseAuthorized:false,turnUncertain,
       runningTorpedoes:running});
     if(!running && !turnUncertain && currentCentreLine==='water' && launcherPaths.some(p=>p.spread?.clearCount>0))candidates.push(enemy.id);
   }
@@ -1643,7 +1648,7 @@ class BattleDirector{
     // WP7: consume the local layer's verdict on the previous intent.
     if(obs.intentFeedback&&Number.isFinite(obs.now))
       this.intentMemory.observe(obs.intentFeedback,obs.now,this.lastStrategyMode==='strategic_transit');
-    if(this.ballistic===undefined)this.ballistic=loadBallisticLine(this.map?.mapName,undefined,this.map,this.model.mainAmmoId,this.model.ownParameterId);
+    if(this.ballistic===undefined)this.ballistic=loadBallisticLine(this.map?.mapName,undefined,this.map,this.model.mainAmmoId,this.model.ownParameterId,this.model.installedHull);
     obs=bindTorpedoCourse(obs,this.planner);
     obs=bindSalvos(reviewIncoming(obs,this.ballistic,this.planner));
     this.evasionFireReview=evasionFireReview(obs,this.map,this.model);
@@ -2063,7 +2068,7 @@ class BattleDirector{
     }
     if(obs.lastSeenBattleships.length)decision.strategy.lastSeenBroadsideReview=obs.lastSeenBattleships.map(t=>({
       id:t.id,secondsSinceObservation:t.age,waterPaths:t.poses[0].length,forecastHorizonSeconds:16}));
-    const torpedoes=torpedoAttackCandidates(obs.own,obs.enemies,fieldRoutes.get(this.map)?.field??this.oceanTorpedoField,obs.readyTorpedoLaunchers,obs.torpedoAmmoId,obs.torpedoModuleOrigins,obs.ownTorpedoes);
+    const torpedoes=torpedoAttackCandidates(obs.own,obs.enemies,fieldRoutes.get(this.map)?.field??this.oceanTorpedoField,obs.readyTorpedoLaunchers,obs.torpedoAmmoId,obs.torpedoModuleOrigins,obs.ownTorpedoes,obs.torpedoFit);
     for(const review of torpedoes.reviewed){
       const health=this.contactHealth.estimate(review.id);
       if(!health)continue;

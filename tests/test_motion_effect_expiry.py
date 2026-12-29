@@ -218,7 +218,7 @@ class BoosterBindingTests(TestCase):
                 self.assertIsNotNone(bundle['after_boost'])
                 total+=1
         self.assertEqual(total,371)
-        self.assertEqual(len(PORT_SHIPS),6)
+        self.assertEqual(len(PORT_SHIPS),12)
 
     def test_missing_wrong_or_duplicate_status_does_not_invent_a_timer(self):
         from wows_autopilot.fleet_motion import active_boost_selection

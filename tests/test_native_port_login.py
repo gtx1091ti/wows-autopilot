@@ -7,6 +7,7 @@ from tests import test_service_sessions as sessions, test_port_preparation as po
 from tools.queue_asymmetric_port import process_port
 from wows_autopilot.ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF
 from wows_autopilot.port_preparation import native_selection
+from wows_autopilot.port_flow import PortPreparationBlocked
 
 class NativeStartupTests(TestCase):
     def setUp(self):
@@ -82,6 +83,9 @@ class NativeStartupTests(TestCase):
         self.tick()
         for position,param in enumerate(SHIP_CHOICES[3:],3):
             sample,row=t.flow.read()
+            if param is None:
+                with self.assertRaises(RuntimeError):native_selection(sample,row,position)
+                continue
             self.assertEqual(native_selection(sample,row,position),('native_ship',param))
             for v in sample['changes'][-1]['fields']['inventory']['ships']:
                 if v['id']==param:v['locked']=True
@@ -98,6 +102,60 @@ class NativeStartupTests(TestCase):
             with patch.dict(t.fields['inventory']['modes'][0],patch_fields):
                 self.tick()
                 self.assertEqual(native_selection(*t.flow.read(),0)[0],'wait_for_mode')
+
+    def test_unsupported_dock_ship_that_disables_the_mode_is_replaced_first(self):
+        # User report 2026-12-23: tier V Hill was active after an account change.
+        hill=3765319664
+        t=self.t
+        event=t.fields['inventory']['modes'][1]
+        for status in (1,2,3):
+            for kind,param in (('RandomBattle',0),('EventBattle',4266503088)):
+                with self.subTest(status=status,kind=kind):
+                    t.ship(hill);t.mode.update(type=kind,battleTypeGameParamId=param)
+                    event['status']=status
+                    self.tick()
+                    self.assertEqual(native_selection(*t.flow.read(),2),('native_ship',VON_ZUCKERHOFF))
+                    # A supported ship cannot be the cause: the closed mode still stops the task.
+                    t.ship(VON_ZUCKERHOFF);self.tick()
+                    for choice in (0,1,2):
+                        self.assertEqual(native_selection(*t.flow.read(),choice),('wait_for_mode',None))
+        t.ship(hill);t.fields['inventory']['ships'].pop();self.tick()
+        self.assertEqual(native_selection(*t.flow.read(),2),('wait_for_ship',None))
+        t.fields['inventory']['modes'].remove(event);self.tick()
+        self.assertEqual(native_selection(*t.flow.read(),2),('wait_for_mode',None))
+
+    def test_ship_then_mode_reaches_the_queue_and_a_closed_mode_still_blocks(self):
+        for reopened in (True,False):
+            with self.subTest(reopened=reopened):
+                self.setUp()
+                t=self.t;self.choice=2;reports=[];t.flow.report=reports.append
+                event=t.fields['inventory']['modes'][1];event['status']=3
+                t.ship(3765319664);t.mode.update(type='RandomBattle',battleTypeGameParamId=0)
+                self.tick();actions=[]
+                def advance(_):
+                    if t.seq>90:raise AssertionError('stuck during preparation')
+                    if not self.box.exists():return self.tick(False)
+                    req=json.loads(self.box.read_bytes())
+                    if req['action'] in actions:return self.tick(False)
+                    actions.append(req['action'])
+                    if req['action']=='ship':
+                        t.ship(req['ship'])
+                        if reopened:event['status']=0
+                    else:t.mode.update(type='EventBattle',battleTypeGameParamId=4266503088)
+                    self.tick()
+                io=Mock()
+                def run():
+                    with patch('tools.queue_asymmetric_port.time.sleep',side_effect=advance):
+                        return process_port(None,None,io,Mock(),Mock(),Mock(side_effect=AssertionError('OCR')),
+                            flow=t.flow,staged_return=True,header=t.head,preview=True)
+                if reopened:
+                    self.assertEqual(run()['ship'],VON_ZUCKERHOFF)
+                    self.assertEqual(actions,['ship','mode'])
+                else:
+                    with self.assertRaisesRegex(PortPreparationBlocked,'wait_for_mode'):run()
+                    self.assertEqual(actions,['ship'])
+                    self.assertIn('wait_for_mode ship=%d mode=RandomBattle status=[3]'%VON_ZUCKERHOFF,reports)
+                io.click.assert_not_called()
 
     def test_switching_preference_or_session_cannot_repeat_command(self):
         t=self.t

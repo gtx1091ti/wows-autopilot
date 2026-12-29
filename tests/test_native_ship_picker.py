@@ -21,9 +21,14 @@ class ShipPickerTests(TestCase):
     def test_each_row_requires_ownership_and_unlocked_ship(self):
         items = [b for b in self.panel.iter('block') if any('AutoTaskPlanPick' in v.get('value','')
                  for v in b.findall('./bind'))]
-        self.assertEqual(len(items),len(SHIP_CHOICES))
-        for i,ship in enumerate(SHIP_CHOICES[1:]):
-            slot=i+1 if i<2 else i+2
+        from wows_autopilot.ship_identity import PORT_SHIPS
+        from wows_autopilot.ship_roles import role_for
+        from wows_autopilot.fleet_motion import catalogue
+        # Actual screen order is independent of persisted choices.
+        slots=[1,2,4,11,10,5,6,7,15,14,13,12]
+        self.assertEqual(len(items),len(PORT_SHIPS)+1)
+        for i,slot in enumerate(slots):
+            ship=SHIP_CHOICES[slot if slot<3 else slot-1]
             self.assertIn(f"'apOwn{slot}'; CC.ownShip; {ship}.0",self.bindings(self.panel,'primaryEntityDH'))
             lock = next(v for v in self.bindings(self.panel,'watchDH') if v.startswith(f"'apHas{slot}'"))
             self.assertIn(f'apOwn{slot} != null',lock)
@@ -33,6 +38,9 @@ class ShipPickerTests(TestCase):
             self.assertEqual(self.bindings(items[i],'visible'),[f'pvHas{slot}'])
             item, = self.bindings(items[i],'instance')
             self.assertIn(f'_param: {ship}.0',item)
+            tier=catalogue()['ships'][str(ship)]['level']
+            self.assertIn("_tier: '"+{7:'VII',8:'VIII',9:'IX',10:'X'}[tier]+"'",item)
+            self.assertIn("_role: '"+role_for(ship).label+"'",item)
             self.assertIn(f"_press: 'pvPick{slot}'",item)
         self.assertIn("'pvHas3'; apHasFleet",self.bindings(self.panel,'watch'))
         self.assertIn("_title: '任意舰船'",self.bindings(items[-1],'instance')[0])
@@ -59,10 +67,17 @@ class ShipPickerTests(TestCase):
         self.assertIn("'height'; pvPoolRows * 68", self.bindings(fleet, 'style'))
         self.assertIn("'hitTest'; pvSheet", self.bindings(fleet, 'style'))
         grid, = fleet.findall('./block')
-        self.assertEqual(grid.find('style/flow').get('value'), 'htile')
-        card = grid.find('./block')
-        self.assertEqual(px(card, 'height') + px(card, 'marginBottom'), 68)
-        self.assertEqual(px(grid, 'width') // (px(card, 'width') + px(card, 'marginRight')), 3)
+        self.assertEqual(grid.find('style/flow').get('value'), 'vertical')
+        self.assertEqual(len(grid.findall('block')),3)
+        for i,group in enumerate(grid.findall('block'),1):
+            self.assertEqual(group.find("bind[@name='visible']").get('value'),f'pvGroupSize{i} > 0')
+            caption,tiles=group.findall('block')
+            self.assertEqual(tiles.find('style/flow').get('value'),'htile')
+            card=tiles.find('block')
+            self.assertEqual(px(card, 'height') + px(card, 'marginBottom'), 68)
+            self.assertEqual(px(tiles, 'width') // (px(card, 'width') + px(card, 'marginRight')), 3)
+            self.assertLessEqual(px(tiles,'left')+px(tiles,'width'),px(grid,'width'))
+            self.assertIn(f"'height'; pvGroupRows{i} * 68",self.bindings(group,'style'))
         self.assertLess(px(grid, 'width'), px(fleet, 'width'))
         self.assertFalse(any('AutoTaskPool' in x for x in self.bindings(fleet, 'instance')))
 
@@ -74,7 +89,8 @@ class ShipPickerTests(TestCase):
         right = left + px(gutter, 'width')
         self.assertGreaterEqual(60 + 1.25 * left, 240)
         self.assertLessEqual(60 + 1.25 * right, 300)
-        self.assertGreaterEqual(px(fleet, 'left') - right, 8)
+        self.assertGreaterEqual(px(fleet,'left')+px(tiles,'left') - right,8)
+        self.assertLessEqual(px(fleet,'left')+px(caption,'width'),left)
         self.assertEqual(px(gutter, 'top'), px(fleet, 'top'))
         up, down = gutter.findall('block')
         self.assertLess(px(up, 'top') + px(up, 'height'), px(down, 'top'))
@@ -124,6 +140,10 @@ class ShipPickerTests(TestCase):
         for block in self.panel.iter('block'):
             texts=block.findall("./block[@type='text']")
             if len(texts)!=2 or texts[1].find("styleClass[@value='$TextDefault13NM']") is None:
+                continue
+            if block.find('style/position[@value="absolute"]') is not None:
+                # The role captions live in the fixed-width label rail.
+                self.assertEqual([t.find('style/left').get('value') for t in texts],['11px','11px'])
                 continue
             self.assertEqual([t.find('style/marginLeft') for t in texts],[None,None])
             rows.extend(self.bindings(texts[0],'text'))

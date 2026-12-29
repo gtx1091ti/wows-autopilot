@@ -210,6 +210,18 @@ class CombatLoop:
             self.loadout_status = describe_loadout(own.get('loadout'), self.profile)
             self.loadout_status.update(ship_parameter_id=parameter,
                                        profile_parameter_id=self.profile['ship_parameter_id'])
+            proof=getattr(self.fleet_models,'proof',None)
+            if proof and proof.get('armament'):
+                from .fleet_loadout import fire_profile
+                from .fleet_weapons import battery
+                fitted=fire_profile(proof,frame)
+                self.loadout_status.update(hull=fitted['hull'],engine=proof['engine'],
+                    main_rotation_deg_s=[round(m['rotation']*fitted['rotationScale']+
+                                                fitted['rotationBonus'],4) for m in battery(parameter)['main']],
+                    main_period_estimate_s=round(fitted['mainPeriod'],4),
+                    torpedo_speed_knots=(fitted['torpedo'] or {}).get('speed'),
+                    secondary_reload_factor=round(fitted['secondaryPeriodScale'],5),
+                    auxiliary_boost=fitted['auxiliaryActive'])
         key=(world.source_session,world.battle_serial)
         if self.context is not None and key!=self.context:raise ValueError('battle changed while controller active')
         self.context=key

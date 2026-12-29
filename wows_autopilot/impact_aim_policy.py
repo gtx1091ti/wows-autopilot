@@ -71,11 +71,12 @@ def _he_tables():
     return {}
 
 
-@lru_cache(maxsize=1024)
-def _he_grid(ammo_id,parameter_id):
+@lru_cache(maxsize=2048)
+def _he_grid(ammo_id,parameter_id,fit='standard'):
     data=_he_tables()
     if not data:return None
-    profiles=data['tables'].get(str(ammo_id))
+    tables=data['tables'] if fit=='standard' else data.get('loadouts',{}).get(fit,{})
+    profiles=tables.get(str(ammo_id))
     grid=profiles.get(str(parameter_id)) if isinstance(profiles,dict) else None
     count=len(data['angles'])
     if (not isinstance(grid,str) or len(grid)!=count*len(data['ranges']) or
@@ -91,9 +92,9 @@ def _he_grid(ammo_id,parameter_id):
     return data['ranges'],rows
 
 
-def _he_adjustment(ammo_id,parameter_id,distance,angle):
+def _he_adjustment(ammo_id,parameter_id,distance,angle,fit='standard'):
     if distance>=10 or type(ammo_id) is not int or type(parameter_id) is not int:return 0.
-    grid=_he_grid(ammo_id,parameter_id)
+    grid=_he_grid(ammo_id,parameter_id,fit)
     if grid is None:return 0.
     distances,rows=grid
     i=max(0,bisect_right(distances,distance)-1)
@@ -104,7 +105,7 @@ def _he_adjustment(ammo_id,parameter_id,distance,angle):
     return a+(b-a)*max(0.,(distance-distances[i])/(distances[i+1]-distances[i]))
 
 
-def cruiser_he_region(kind,pose,dimensions,*,ammo_id=None,build=None):
+def cruiser_he_region(kind,pose,dimensions,*,ammo_id=None,build=None,fit='standard'):
     """A continuous surface HE anchor. Range and aspect are at predicted impact.
 
     Side-on, put the centre of dispersion high in the freeboard. End-on, a
@@ -132,7 +133,7 @@ def cruiser_he_region(kind,pose,dimensions,*,ammo_id=None,build=None):
     correction=0.
     if kind=='Battleship' and build=='13699633':
         correction=_he_adjustment(ammo_id,dimensions.parameter_id,distance,
-                                  aspect if end=='bow' else 180.-aspect)
+                                    aspect if end=='bow' else 180.-aspect,fit)
         height+=correction*(dimensions.deck_height+3.-height)
         longitudinal*=1.-correction
     part=(end if end_weight*(1.-correction)>=.5 else
@@ -141,7 +142,7 @@ def cruiser_he_region(kind,pose,dimensions,*,ammo_id=None,build=None):
     if end_weight>0:allowed.append(end)
     return dict(method='secondary_cruiser_he',target_kind=kind,impact_pose=pose,selected_part=part,
                 candidate_groups=[tuple(allowed)],anchor_m=(0.,height,longitudinal),
-                he_first_contact_weight=correction,
+                he_first_contact_weight=correction,he_loadout=fit,
                 coarse_dimensions_only=not correction,armor_angle_checked=False,expected_damage_modelled=False,
                 weapon_release_authorized=False)
 

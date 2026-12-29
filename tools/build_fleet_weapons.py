@@ -5,11 +5,13 @@ checked for identical guns, hull geometry and ammunition before sharing the curv
 The client remains the source of actual time-to-reticle and turret readiness.
 """
 import argparse,hashlib,json,math,sys
+from statistics import median
 from pathlib import Path
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from wows_autopilot.ship_identity import (PORT_SHIPS,SCHLIEFFEN,VON_ZUCKERHOFF,
-                                         LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE)
+                                         LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
+                                         MODULE_FLEET,PAN_AMERICAN_BATTLESHIPS)
 from wows_autopilot.firing_arcs import available
 from wows_autopilot.gameparams import decode_parameters,plain
 from tools.build_fleet_catalog import save,take,BUILD
@@ -49,16 +51,16 @@ def table(ammo,h0,other):
                 heightsM=np.round(heights,2).tolist())
 
 
-def mounts(ship,reference,component):
+def mounts(ship,reference,component,hull='A_Hull'):
     result=[]
     ref=reference.get(component) or {}
     for key,item in ship.get(component,{}).items():
         if not key.startswith('HP_') or not isinstance(item,dict) or not item.get('ammoList'):continue
         control={**ref.get('COMMON',{}),**ref[key]}
         for field in ('horizSector','deadZone','position'):
-            if field=='position' and component=='A_ATBA':continue
+            if field=='position' and component.endswith('_ATBA'):continue
             if control.get(field)!=item[field]:raise ValueError((key,field,item[field],control.get(field)))
-        base=reference['A_Hull']['ANGLES'][key]
+        base=reference[hull]['ANGLES'][key]
         result.append(dict(hardpoint=key,position=item.get('position'),base=base,
                     sector=item['horizSector'],dead=item['deadZone'],barrels=int(item['numBarrels']),
                     reload=item['shotDelay'],rotation=item['rotationSpeed'][0],ammo=item['ammoList']))
@@ -84,6 +86,34 @@ def secondary(profile,refs,gp):
         totalPhysicalNominalAlphaPerSecond=sum(m['nominalAlphaPerSecond']for m in physical),mounts=physical)
 
 
+def assemblies(ship,ref):
+    """Walk actual module dependencies. A shared AB mount is not A plus B."""
+    result={}
+    for entry in ship['ShipUpgradeInfo'].values():
+        if not isinstance(entry,dict) or entry.get('ucType')!='_Hull':continue
+        parts=entry['components']
+        h,=parts['hull']
+        if h in result:raise ValueError('ambiguous hull assembly')
+        def get(name):
+            values=parts.get(name) or []
+            if not values:return None
+            value,=values
+            return value
+        main=get('artillery')
+        second=get('atba')
+        tubes=get('torpedoes')
+        pos=ref[h]['POSITIONS']
+        guns=mounts(ship,ref,main,h)
+        result[h]=dict(main=guns,secondary=mounts(ship,ref,second,h),
+                       torpedo=mounts(ship,ref,tubes,h) if tubes else [],
+                       components=dict(main=main,secondary=second,torpedo=tubes,instruction=get('specials')),
+                       health=ship[h]['health'],secondary_m=ship[second]['maxDist'],
+                       main_m=ship[main]['maxDist'],
+                       mount_height_estimate_m=round(median(2*ship[h]['size'][2]*pos[g['hardpoint']][2]
+                                                          for g in guns),4))
+    return result
+
+
 def compile_weapons(path):
     resources=ROOT/'assets/parameters'/BUILD
     raw=(resources/'GameParams.pickle').read_bytes()
@@ -95,9 +125,25 @@ def compile_weapons(path):
         rs,=[s for s in ref['Ship'] if s['id']==parameter]
         ship=plain(gp[rs['name']])
         if ship['id']!=parameter:raise ValueError('reference hull mismatch')
-        main=mounts(ship,rs,'A_Artillery')
-        aux=mounts(ship,rs,'A_ATBA')
-        tubes=mounts(ship,rs,'A_Torpedoes')
+        variants={}
+        tube_component='A_Torpedoes'
+        special='A_Specials'
+        if parameter in MODULE_FLEET:
+            variants=assemblies(ship,rs)
+            base=variants['A_Hull']
+            main,aux,tubes=base['main'],base['secondary'],base['torpedo']
+            tube_component=base['components']['torpedo']
+            special=base['components']['instruction']
+            # A new upgrade that changes the main gun or torpedo loadout
+            # needs its own bound fire profile rather than an implicit alias.
+            for hull,layout in variants.items():
+                if (layout['main']!=main or layout['torpedo']!=tubes or
+                        layout['components']['instruction']!=special):
+                    raise ValueError('unreviewed upgraded weapon assembly '+rs['name']+' '+hull)
+        else:
+            main=mounts(ship,rs,'A_Artillery')
+            aux=mounts(ship,rs,'A_ATBA')
+            tubes=mounts(ship,rs,tube_component)
         if any(m['ammo']!=main[0]['ammo'] for m in main):raise ValueError('mixed battery')
         shells={gp[key].ammoType:take(gp[key],SHELL)for key in main[0]['ammo']}
         ap=shells['AP']
@@ -110,14 +156,18 @@ def compile_weapons(path):
                 active=[i for i,b in enumerate(mask) if b]
                 if len(active)!=max(active)-min(active)+1:raise ValueError('discontinuous torpedo sector')
                 tube['arc']=[min(active),max(active)+1]
-                tube['angles']=plain(ship['A_Torpedoes'][tube['hardpoint']]['torpedoAngles'])
+                tube['angles']=plain(ship[tube_component][tube['hardpoint']]['torpedoAngles'])
                 tube['projectile']=take(torp,('name','id','alphaDamage','damage','speed','maxDist','armingTime','uwCritical'))
         for shell in shells.values():
             if shell['id']==4171219760 or shell['id'] in curves:continue
             other,=[p for p in ref['Projectile'] if p['name']==shell['name']]
-            curves[shell['id']]=table(shell,HEIGHT.get(parameter,18.838500380516052),other)
-        instruction=(ship.get('A_Specials') or {}).get('RageMode')
-        if bool(instruction)!=(parameter in (LIBERTAD,LATOUCHE_TREVILLE)):
+            height=variants['A_Hull']['mount_height_estimate_m'] if variants else HEIGHT.get(parameter,18.838500380516052)
+            curve=table(shell,height,other)
+            if variants:
+                curve['height_source']='normalized hardpoint position × hull height × 2, estimated; not a live muzzle measurement'
+            curves[shell['id']]=curve
+        instruction=(ship.get(special) or {}).get('RageMode')
+        if bool(instruction)!=(parameter in (LIBERTAD,LATOUCHE_TREVILLE,*PAN_AMERICAN_BATTLESHIPS)):
             raise ValueError('combat instruction availability changed')
         if instruction:
             instruction={k:instruction[k] for k in ('rageModeName','isAutoUsage','boostDuration','modifiers')}
@@ -126,6 +176,14 @@ def compile_weapons(path):
         ships[str(parameter)]=dict(parameter_id=parameter,name=rs['name'],main=main,instruction=instruction,
             secondary=secondary(aux,rs,gp),torpedo=tubes,shells=shells,
             shell_table=('main-ap-arcs' if ap['id']==4171219760 else str(ap['id']))+'.json')
+        if variants:
+            record=ships[str(parameter)]
+            record['hulls']={}
+            for key,layout in variants.items():
+                block={k:v for k,v in layout.items() if k not in ('secondary','main','torpedo')}
+                if layout['secondary']!=aux:
+                    block['secondary']=secondary(layout['secondary'],rs,gp)
+                record['hulls'][key]=block
     a,b=ships[str(NAPOLI)],ships[str(NAPOLI_B)]
     if any(a[k]!=b[k] for k in ('main','shells','torpedo')) or a['secondary']['mounts']!=b['secondary']['mounts']:
         raise ValueError('Napoli variants differ')

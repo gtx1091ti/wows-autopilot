@@ -383,7 +383,8 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
         provider=NS(close=lambda:order.append('provider_close'))
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source=root/'probe';source.mkdir()
-            for rel in ('assets/fleet/motion.json','assets/ui/13699633/schlieffen-reload-seconds.json','output/live-motion-profile.json','output/controlled-motion-candidate-v9.json'):
+            for rel in ('assets/fleet/motion.json','assets/fleet/loadout-effects.json',
+                        'assets/ui/13699633/schlieffen-reload-seconds.json','output/live-motion-profile.json','output/controlled-motion-candidate-v9.json'):
                 (root/rel).parent.mkdir(parents=True,exist_ok=True)
                 (root/rel).write_bytes((Path(__file__).resolve().parents[1]/rel).read_bytes())
             def read(path):

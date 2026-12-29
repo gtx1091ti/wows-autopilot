@@ -28,6 +28,12 @@ function battery(parameter){
   return record;
 }
 function reviewed(parameter){return parameter===REFERENCE||parameter===VARIANT;}
+function secondaryFor(record,hull){
+  if(!record?.hulls)return record.secondary;
+  const installed=record.hulls[hull];
+  if(!installed)throw Error('secondary mount set has no matching installed hull');
+  return installed.secondary??record.secondary;
+}
 function damageScale(b){
   const ref=battery(REFERENCE),count=record=>record.main.reduce((v,m)=>v+m.barrels,0);
   // Ratios of nominal one-side output. The broad effective damage assumptions
@@ -39,13 +45,38 @@ function ownModel(model,bundle,parameter,ammoId){
   const b=battery(parameter);
   const ammo=ammoId??b.shells.AP.id;
   if(!Object.values(b.shells).some(x=>x.id===ammo))throw Error('own ammunition identity mismatch');
-  const mounts=reviewed(parameter)?model.mounts:b.main.map(m=>({
+  const hull=bundle?.identity?.hull;
+  const secondary=secondaryFor(b,hull);
+  const mounts=reviewed(parameter)?model.mounts.map(m=>({...m})):b.main.map(m=>({
     base:m.base,sector:m.sector,dead:m.dead,barrels:m.barrels,reloadSeconds:m.reload,rotationSpeedDegS:m.rotation
   }));
-  return {...model,mounts,ownParameterId:parameter,mainAmmoId:ammo,torpedoMounts:b.torpedo,nominalScale:damageScale(b),
+  return {...model,mounts,installedHull:hull,ownParameterId:parameter,mainAmmoId:ammo,torpedoMounts:b.torpedo,
+    nominalScale:damageScale({...b,secondary}),
     combatProfile:combatProfile(parameter),
     ...(bundle?{motion:{...bundle.parameters,turning_radius_km:bundle.kinematics.turning_radius_km,
                          yaw_tau:bundle.kinematics.yaw_tau_s},sharedMotion:bundle}:{})};
+}
+// Static mounts are copied, never modified in the JSON cache. Power/aim
+// updates can be replayed any number of times without compounding bonuses.
+function fitBattery(model,fit){
+  if(!fit)return model.nominalScale;
+  const b=battery(model.ownParameterId),positive=x=>Number.isFinite(x)&&x>0;
+  if(fit.parameterId!==model.ownParameterId||fit.hull!==model.installedHull||
+      ![fit.rotationScale,fit.mainPeriod,fit.mainDamage?.AP,fit.mainDamage?.HE,
+        fit.secondaryDamage,fit.secondaryPeriodScale].every(positive)||
+      !Number.isFinite(fit.rotationBonus)||fit.rotationBonus<0||
+      (b.torpedo.length?(fit.torpedo?.id!==b.torpedo[0].projectile.id||
+        ![fit.torpedo.speed,fit.torpedo.rangeKm,fit.torpedo.damage,fit.torpedo.reload,
+          fit.torpedo.rotationScale].every(positive)):fit.torpedo!==null))
+    throw Error('unbound live battery');
+  const base=model.baseMounts??=model.mounts.map(m=>({...m}));
+  model.mounts.forEach((m,i)=>{
+    m.rotationSpeedDegS=(base[i].rotationSpeedDegS??b.main[i].rotation)*fit.rotationScale+fit.rotationBonus;
+    m.reloadSeconds=fit.mainPeriod;
+  });
+  const scale=model.nominalScale;
+  return {AP:scale.AP*fit.mainDamage.AP,HE:scale.HE*fit.mainDamage.HE,
+    secondary:scale.secondary*fit.secondaryDamage};
 }
 function matchesBoost(identity,selector){
   const applied=identity.boost||{};
@@ -79,4 +110,4 @@ function sameInstallation(a,b){
     (shift===null||Number.isFinite(shift)&&shift>0&&Math.abs(shift-2/p.rudder_rate_per_second)<.01)&&
     Number.isFinite(b.kinematics.turning_radius_km)&&b.kinematics.turning_radius_km>0;
 }
-module.exports={battery,combatProfile,reviewed,ownModel,sameInstallation,REFERENCE,VARIANT};
+module.exports={battery,combatProfile,reviewed,ownModel,fitBattery,secondaryFor,sameInstallation,REFERENCE,VARIANT};

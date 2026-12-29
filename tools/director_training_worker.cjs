@@ -29,10 +29,10 @@ const {loadSurfaceShipCatalog} = require('../wows_autopilot/surface_ship_catalog
 const {validateBundle,canBear} = require('../wows_autopilot/secondary_battery.js');
 
 const clone = value => JSON.parse(JSON.stringify(value));
-function loadSecondaryBundle(root=path.resolve(__dirname,'..'),parameter=fleet.REFERENCE) {
+function loadSecondaryBundle(root=path.resolve(__dirname,'..'),parameter=fleet.REFERENCE,hull) {
   if(!fleet.reviewed(parameter)){
     const name='assets/fleet/weapons.json',payload=fs.readFileSync(path.join(root,name));
-    const data=JSON.parse(payload),bundle=validateBundle(data.ships?.[parameter]?.secondary);
+    const data=JSON.parse(payload),bundle=validateBundle(fleet.secondaryFor(data.ships[parameter],hull));
     if(data.build!==bundle.build||bundle.parameterId!==parameter||bundle.mounts.length===0)
       throw Error('secondary fleet identity mismatch');
     return {bundle,provenance:{file:name,sha256:crypto.createHash('sha256').update(payload).digest('hex'),
@@ -286,7 +286,7 @@ class DirectorFoundation extends DecisionFoundation {
     this.directorMapSignature = null;
     this.director = null;
     this.lastDirectorDecision = null;
-    const secondary=loadSecondaryBundle(undefined,model.ownParameterId);
+    const secondary=loadSecondaryBundle(undefined,model.ownParameterId,model.installedHull);
     this.secondaryProvenance=secondary.provenance;
     this.secondaryAllocation=createSecondaryAllocation(secondary.bundle);
   }
@@ -506,6 +506,9 @@ class DirectorFoundation extends DecisionFoundation {
       used: true, publicMapOnly: true, hiddenEnvironmentRead: false,
       mapName: map.mapName, calibrationId: map.calibrationId, mapSource: map.source,
       planCount: this.director.planCount, observedTorpedoes: torpedoes.length,
+      fittedBattery:packet.armament?{parameterId:this.model.ownParameterId,hull:this.model.installedHull,
+        traverseDegPerS:this.model.mounts.map(m=>m.rotationSpeedDegS),mainPeriod:packet.armament.mainPeriod,
+        torpedoSpeedKnots:packet.armament.torpedo?.speed??null}:null,
       unresolvedTorpedoes: packet.unresolvedTorpedoCount || 0,
       secondaryModel:{...this.secondaryProvenance,...this.secondaryAllocation.diagnostics(),
         ...(this.director.ballistic?.secondary?{horizontalOnly:false,occlusionSource:'secondary_projectile_arc'}:{})},

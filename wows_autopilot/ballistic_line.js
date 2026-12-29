@@ -120,7 +120,7 @@ function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
   };
 }
 // Map name as the public map gives it (IDS_SPACES/54_FAROE); null when this client has no terrain boxes for it.
-function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null,ammoId=4171219760,ownParameter=null){
+function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null,ammoId=4171219760,ownParameter=null,hull){
   if(!Number.isInteger(ammoId)||ammoId<=0)throw Error('bound shell identity required');
   const key=String(mapName||'').split('/').pop().toLowerCase();
   const maps=path.join(assets,'maps',BUILD),arcs=path.join(assets,'ballistics',BUILD,ammoId===4171219760?'main-ap-arcs.json':String(ammoId)+'.json');
@@ -147,7 +147,7 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
   // at load, outside the candidate loop. Do not modify time of flight.
   table.heightsM=h.map(row=>row.map(terrainHeight));
   return {space,arc:createBallisticLine(model,table,CALIBRATION,columns),flightSeconds:km=>flightSeconds(table,km),
-    secondary:ownParameter==null?null:require('./secondary_arcs').bindSecondary(columns,CALIBRATION.verticalMetresPerRaw,ownParameter),
+    secondary:ownParameter==null?null:require('./secondary_arcs').bindSecondary(columns,CALIBRATION.verticalMetresPerRaw,ownParameter,hull),
     incoming:require('./incoming_fire.js').incomingArcs(columns,CALIBRATION.verticalMetresPerRaw)};
 }
 module.exports={createBallisticLine,loadBallisticLine,boxInterval,shellHeight,flightSeconds,indexBoxes,CALIBRATION};

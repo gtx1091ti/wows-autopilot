@@ -28,6 +28,9 @@ ANGLES=(0,5,*range(10,171,10),175,180)
 SCALE=METRES/15.
 LEVELS=(0.,.25,.5,.75,1.)
 LIFT=3.
+# Build 13699633. Horizontal accuracy upgrade, IFHE and their combination.
+# These alter the footprint/penetration, never the physical flight curve.
+FITS=(('standard',1.,1.),('aim',.93,1.),('ifhe',1.,1.25),('aim_ifhe',.93,1.25))
 
 
 def measure(hull,dim,g,ammo,curve,km,bearing):
@@ -58,13 +61,21 @@ def measure(hull,dim,g,ammo,curve,km,bearing):
         raster=first_faces(tri,normals,codes,bearing,fall,port,nx,ny)
         mm=np.zeros((len(yy),len(xx)))
         mm[valid]=values[raster[np.ix_(ny+yy[np.abs(yy)<=ny],nx+xx[np.abs(xx)<=nx])]&63]
-        planes.extend([mm>0,(mm>0)&(mm<=ammo['alphaPiercingHE'])])
-    matrix=np.array(planes).reshape(4,-1).astype(float)
+        planes.append(mm)
     d2=(((xx[None,None,:]*DX-x0[:,None,None])/radius)**2+
         ((yy[None,:,None]*DY-y0[:,None,None])/(radius*factor))**2).reshape(len(LEVELS),-1)
+    result={}
+    for name,dispersion,penetration in FITS:
+        masks=[p for mm in planes for p in (mm>0,(mm>0)&(mm<=ammo['alphaPiercingHE']*penetration))]
+        matrix=np.array(masks).reshape(4,-1).astype(float)
+        result[name]=best_level(matrix,d2/(dispersion*dispersion),g['sigma'])
+    return result
+
+
+def best_level(matrix,d2,sigma):
     gains=[]; hits=[]
     for scale in (.78,1.,1.2):
-        w=np.where(d2<=scale*scale,np.exp(-.5*g['sigma']**2*d2/scale**2),0.)
+        w=np.where(d2<=scale*scale,np.exp(-.5*sigma**2*d2/scale**2),0.)
         w/=np.maximum(w.sum(axis=1,keepdims=True),1.e-10)
         # No penalty for a shatter replaced by a penetration, but avoid
         # buying this by sending much of the salvo over the superstructure.
@@ -118,7 +129,7 @@ def sources(game):
 
 def build(game,out):
     gp,ammo,geometry,catalog,packages,digest=sources(game)
-    tables={str(i):{} for i in sorted(ammo)}
+    families={name:{str(i):{} for i in sorted(ammo)} for name,_,_ in FITS}
     seen={};count=0
     for pid,s in sorted(catalog.items()):
         if s['kind']!='Battleship' or pid not in geometry:continue
@@ -140,13 +151,15 @@ def build(game,out):
                 grid=[]
                 for km in RANGES[:-1]:
                     grid.extend(measure(hull,d,*args,km,a) for a in ANGLES)
-                grid.extend([0]*len(ANGLES))
-                if any(grid):seen[key][str(aid)]=''.join(map(str,grid))
-        for aid,grid in seen[key].items():tables[aid][pid]=grid
+                for name,_,_ in FITS:
+                    levels=[v[name] for v in grid]+[0]*len(ANGLES)
+                    if any(levels):seen[key][name,str(aid)]=''.join(map(str,levels))
+        for (name,aid),grid in seen[key].items():families[name][aid][pid]=grid
         count+=1
         if count%30==0:print(count,len(seen),flush=True)
+    tables=families.pop('standard')
     doc=dict(schema=1,build=BUILD,source_sha256=digest,kind='Battleship',ranges=RANGES,angles=ANGLES,
-             lift_m=LIFT,levels=LEVELS,measured=count,tables=tables)
+             lift_m=LIFT,levels=LEVELS,measured=count,tables=tables,loadouts=families)
     out.write_bytes((json.dumps(doc,sort_keys=True,separators=(',',':'))+'\n').encode('ascii'))
     print('measured',count,'profiles',len(seen),'nonzero',{k:len(v)for k,v in tables.items()})
 

@@ -14,7 +14,7 @@ from wows_autopilot.fleet_weapons import battery
 from wows_autopilot.ship_roles import role_for,combat_profile
 from wows_autopilot.ship_identity import (
     SCHLIEFFEN,VON_ZUCKERHOFF,LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
-    SHIP_CHOICES,PORT_SHIPS)
+    SHIP_CHOICES,PORT_SHIPS,PAN_AMERICAN_BATTLESHIPS,GERMAN_LARGE_CRUISERS)
 from wows_autopilot.asymmetric_battle_plan import validate_bound_plan
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -29,6 +29,8 @@ class ShipRoleTests(TestCase):
             NAPOLI:('secondary_cruiser',2,None),
             NAPOLI_B:('secondary_cruiser',2,None),
             LATOUCHE_TREVILLE:('secondary_cruiser',2,'he_atba_penetration_boost')}
+        expected.update({p:('secondary_battleship',0,'atba_range_damage') for p in PAN_AMERICAN_BATTLESHIPS})
+        expected.update({p:('secondary_cruiser',2,None) for p in GERMAN_LARGE_CRUISERS})
         self.assertEqual(set(expected),set(PORT_SHIPS))
         for pid,(role,tubes,instruction) in expected.items():
             p=combat_profile(pid)
@@ -48,6 +50,7 @@ class ShipRoleTests(TestCase):
         duty.BindingTests.setUpClass()
         stack=combat_stack({},False)
         for choice,pid in enumerate(SHIP_CHOICES[1:],1):
+            if pid is None:continue
             with self.subTest(pid=pid):
                 h,f=duty.BindingTests().fixture(duty.COOP,choice)
                 p=h.bind(f)
@@ -65,7 +68,7 @@ class ShipRoleTests(TestCase):
         const fleet=require('./wows_autopilot/fleet_weapons');
         const assert=require('node:assert/strict');
         const result=JSON.parse(process.argv[1]).map(id=>{
-          const model=fleet.ownModel({mounts:[]},null,id);
+          const model=fleet.ownModel({mounts:[]},fleet.battery(id).hulls?{identity:{hull:'A_Hull'},kinematics:{}}:null,id);
           assert.equal(model.combatProfile,fleet.combatProfile(id));
           assert.equal(model.combatProfile.torpedo_launchers,model.torpedoMounts.length);
           return model.combatProfile;

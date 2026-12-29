@@ -119,6 +119,20 @@ class PlanTests(TestCase):
         self.assertEqual(mod.allowed_selection(req),dict(shipId=SHIP_CHOICES[6],modeId=0))
         self.assertIsNone(mod.allowed_selection(dict(req,ship=SHIP_CHOICES[4])))
         self.assertIsNone(mod.allowed_selection(dict(req,step=step_at(PLAN,3))))
+        # A disabled mode only releases the planned ship, and only from an unsupported dock ship.
+        coop.status=3
+        self.assertIsNone(mod.allowed_selection(req))
+        random.selected=True;coop.selected=False
+        hill=3765319664
+        groups['shipSelection'][0]['shipSelection'].currentShipId=hill
+        mod.allowed_selection.__globals__['dock']=NS(getActiveShipId=lambda:hill)
+        req.update(from_type='RandomBattle',from_ship=hill)
+        self.assertEqual(mod.allowed_selection(req),dict(shipId=SHIP_CHOICES[6],modeId=0))
+        self.assertIsNone(mod.allowed_selection(dict(req,ship=SHIP_CHOICES[4])))
+        self.assertIsNone(mod.allowed_selection(dict(req,action='mode')))
+        coop.status=0
+        self.assertIsNone(mod.allowed_selection(req))
+        self.assertEqual(mod.allowed_selection(dict(req,action='mode')),dict(shipId=0,modeId=-1))
 
     def test_full_capacity_is_not_clipped_to_one_card(self):
         plan=[card(m,s,999) for m in (2,1) for s in range(7)]
@@ -227,13 +241,21 @@ class BindingTests(TestCase):
         pid=SHIP_CHOICES[choice]
         if choice==1:return h,f
         own=f.frame['own_ship']
-        ship_parts=[fleet.STEER] if choice==3 else [fleet.ENGINE]
+        # All three Pan-American tech-tree hulls have the native start boost.
+        ship_parts=[fleet.STEER] if choice in (3,9,10) else [fleet.ENGINE]
         own['loadout']=fleet.frame(pid,ship_parts,[fleet.FLAG])['own_ship']['loadout']
-        own['subtype']='Battleship' if choice in (2,3) else 'Cruiser'
+        from wows_autopilot.ship_roles import role_for
+        from wows_autopilot.fleet_weapons import battery
+        from wows_autopilot.fleet_motion import catalogue
+        from wows_autopilot.ship_identity import unlimited_damage_control
+        own['subtype']=role_for(pid).ship_class
+        if battery(pid).get('hulls'):
+            ids=catalogue()['ships'][str(pid)]['hull']['A_Hull']['units']
+            own['loadout']['installed_modules']=dict(owner=own['uiId'],ship_id=pid,ids=ids)
         fleet.armed(f.frame,pid)
         own['weapon_ranges']['own_parameter_id']=pid
         f.hud['own_parameter_id']=pid
-        if choice>2:
+        if unlimited_damage_control(pid):
             for c in own['consumables']:
                 if 'CrashCrew' in c['icon']:c['num']=-1
             ui_rows=f.frame['components']['global']['battleConsumable']
@@ -245,8 +267,9 @@ class BindingTests(TestCase):
         f.world=replace(f.world,ships=tuple(replace(s,parameter_id=pid) if s.own else s for s in f.world.ships))
         return h,f
 
-    def test_both_modes_bind_all_six_real_ids(self):
-        for choice in range(1,7):
+    def test_both_modes_bind_all_registered_real_ids(self):
+        from wows_autopilot.ship_identity import DUTY_CHOICES
+        for choice in sorted(DUTY_CHOICES-{0}):
             for kind in (ASYM,COOP):
                 with self.subTest(mode=kind,ship=choice):
                     h,f=self.fixture(kind,choice)

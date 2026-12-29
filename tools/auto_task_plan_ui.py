@@ -8,11 +8,13 @@ from __future__ import annotations
 from html import escape
 
 from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF, PORT_SHIPS, SHIP_CHOICES
+from wows_autopilot.fleet_motion import catalogue
+from wows_autopilot.ship_roles import role_for
 
 MODES = {1:('非对称战斗', 'PCVE027'), 2:('联合作战', 'CooperativeBattle')}
 # 13/23 are the persisted any-ship cells. They must not turn into Libertad.
 SLOTS = {1:SCHLIEFFEN, 2:VON_ZUCKERHOFF,
-         **{n+1:ship for n,ship in enumerate(SHIP_CHOICES) if n>=3}, 3:None}
+         **{n+1:ship for n,ship in enumerate(SHIP_CHOICES) if n>=3 and ship is not None}, 3:None}
 VISIBLE = 3  # Drag seats per queue row, independent of the ship picker.
 
 PICK_COLUMNS = 3
@@ -22,6 +24,21 @@ PICK_STEP = PICK_HEIGHT + PICK_GAP
 PICK_SCROLL = 'pvFleet'
 PICK_LEFT = 198
 ARROW_WIDTH, ARROW_HEIGHT = 38, 28
+TIERS=('', 'I','II','III','IV','V','VI','VII','VIII','IX','X','★')
+
+
+def picker_groups():
+    """Stable slot keys and user-defined sailing order are independent of display order."""
+    grouped={}
+    for slot,ship in SLOTS.items():
+        if ship is not None:
+            grouped.setdefault(role_for(ship).label,[]).append(slot)
+    groups=[]
+    for label,slots in grouped.items():
+        slots.sort(key=lambda s:(-catalogue()['ships'][str(SLOTS[s])]['level'],s))
+        groups.append((label,slots))
+    if 3 in SLOTS:groups.append(('自动选择',[3]))
+    return groups
 
 
 def cell_id(mode, slot):
@@ -236,7 +253,9 @@ def ship_face():
                               hitTest='false'), visible='!_any && pvShip != null')
     body += rect(222, 28, 0, 32, '0xA6051220')
     body += rect(222, 1, 0, 0, '0x4474ABBB')
-    body += label("_any ? '⇄' : 'X'", 'TextDefaultBold17NM', position='absolute', left=11, top=6)
+    body += rect(107, 25, 0, 3, '0x90061624', '!_any')
+    body += label("_any ? '⇄' : _tier", 'TextDefaultBold17NM', position='absolute', left=7, top=5)
+    body += label('_role', 'TextDefault13NM', TEAL, position='absolute', right=118, top=8)
     hull = bind('style', "'backgroundImage'; pvShip ? 'url:' + pvShip.pathTinyIcon : ''")
     body += block(hull, style(position='absolute', right=9, top=5, width=105, height=20,
                               backgroundSize='fill', hitTest='false'))
@@ -254,8 +273,11 @@ def ship_face():
 
 def face_props(s, qty):
     param = SLOTS[s] or SCHLIEFFEN
+    tier=TIERS[catalogue()['ships'][str(param)]['level']] if SLOTS[s] else ''
+    role=role_for(param).label if SLOTS[s] else ''
     return dict(_param=f'{param}.0', _title=quoted(PORT_SHIPS.get(SLOTS[s], '任意舰船')),
-                _any='true' if SLOTS[s] is None else 'false', _qty=qty)
+                _any='true' if SLOTS[s] is None else 'false', _qty=qty,
+                _tier=quoted(tier), _role=quoted(role))
 
 
 def ship_tile(*, drag):
@@ -268,7 +290,8 @@ def ship_tile(*, drag):
         body = interactive()
         active = '_active'
         name = 'AutoTaskPlanPick'
-    face = instance('AutoTaskPlanFace', _param='_param', _title='_title', _any='_any', _qty='_qty')
+    face = instance('AutoTaskPlanFace', _param='_param', _title='_title', _any='_any', _qty='_qty',
+                    _role='_role', _tier='_tier')
     body += block(face, style(width=222, height=60, hitTest='false'))
     body += shade(222, 60, '0x2F54CDD2', 'rollOver')
     body += shade(222, 60, '0x1811504F', active)
@@ -339,8 +362,14 @@ def picker_fields():
     # picking the first ship in that mode cannot move the card under the mouse.
     count = ' + '.join(f'(pvHas{s} ? 1 : 0)' for s in SLOTS)
     out = watch('pvPoolSize', count)
-    n = f'(pvPoolSize + {PICK_COLUMNS-1})'
-    out += watch('pvPoolRows', f'({n} - {n} % {PICK_COLUMNS}) / {PICK_COLUMNS}')
+    previous=[]
+    for i,(_,slots) in enumerate(picker_groups(),1):
+        out+=watch(f'pvGroupSize{i}',' + '.join(f'(pvHas{s} ? 1 : 0)' for s in slots))
+        n=f'(pvGroupSize{i} + {PICK_COLUMNS-1})'
+        out+=watch(f'pvGroupRows{i}',f'({n} - {n} % {PICK_COLUMNS}) / {PICK_COLUMNS}')
+        out+=watch(f'pvGroupStart{i}',' + '.join(previous) or '0')
+        previous.append(f'pvGroupRows{i}')
+    out += watch('pvPoolRows',' + '.join(previous))
     # Logical stage units, as used by stageSize and the modal's own scaler.
     # The full two-mode panel is 545, 613 or 681 px before the native header.
     out += watch('pvRowLimit', 'stageHeight >= 768 ? 3 : stageHeight >= 688 ? 2 : 1')
@@ -607,6 +636,8 @@ def user_write(event, key, value, gate=None):
 def task_actions(done):
     # Commit all ranks and quantities before publishing the run token.
     draft = [('first', 'pvRow1')] + [(f'c{c}', f'pvLive{c}') for c in CELLS]
+    # Only an explicit save replaces a plan left by the independent DD trial.
+    draft += [(f'c{m}{s}', '0') for m in MODES for s in (8,9) if s not in SLOTS]
     draft += [('box', 'apDBox')]
     draft += [(key, 'apD'+suffix+' ? 1 : 0') for suffix, key, _ in OPTIONS]
     out = ''
@@ -681,13 +712,14 @@ def picker_navigation():
     # Opening a queued card should reveal it in inventory order, even if the
     # player moved it to a different position in the queue. Normal card clicks
     # must not reset a wheel/drag in progress.
-    preceding = []
-    for s in SLOTS:
-        before = '(' + ' + '.join(preceding) + ')' if preceding else '0'
-        row = f'({before} - {before} % {PICK_COLUMNS}) / {PICK_COLUMNS}'
-        for m in MODES:
-            out += bind('dispatch', f"'pvModify{m}{s}'; '{PICK_SCROLL}ScrollToIndex'; {row}; {NONE}; 0")
-        preceding.append(f'(pvHas{s} ? 1 : 0)')
+    for group,(_,slots) in enumerate(picker_groups(),1):
+        preceding = []
+        for s in slots:
+            before = '(' + ' + '.join(preceding) + ')' if preceding else '0'
+            row = f'pvGroupStart{group} + ({before} - {before} % {PICK_COLUMNS}) / {PICK_COLUMNS}'
+            for m in MODES:
+                out += bind('dispatch', f"'pvModify{m}{s}'; '{PICK_SCROLL}ScrollToIndex'; {row}; {NONE}; 0")
+            preceding.append(f'(pvHas{s} ? 1 : 0)')
     return out
 
 
@@ -723,9 +755,9 @@ def picker_buttons():
                  visible='pvSheet && pvOverflow')
 
 
-def editor(ui):
-    cards = ''
-    for s in SLOTS:
+def picker_group(index,role,slots):
+    cards=''
+    for s in slots:
         args = dict(**face_props(s, f'pvPicker{s}'), _blocked='false', _press=quoted(f'pvPick{s}'),
                     _active=f'pvFocus == {s}')
         entrance = tween('pvSheet', dict(alpha=0, top=7), dict(alpha=1, top=0),
@@ -733,17 +765,28 @@ def editor(ui):
         cards += block(entrance + instance('AutoTaskPlanPick', **args),
                        style(width=222, height=PICK_HEIGHT, marginRight=PICK_GAP,
                              marginBottom=PICK_GAP), visible=f'pvHas{s}')
-    title = label("pvEdit == 2 ? '联合作战' : '非对称战斗'", 'TextDefaultBold17NM',
-                  position='absolute', left=16, top=23)
-    title += label("'选择舰船'", 'TextDefault17NM', DIM, position='absolute', left=16, top=49)
-    title += picker_buttons()
+    size=f'pvGroupSize{index}'
+    height=bind('style',f"'height'; pvGroupRows{index} * {PICK_STEP}")
+    color='0xFF72EAD8' if index==1 else '0xFF85CBED' if 3 not in slots else '0xFFEDC780'
+    caption=rect(3,42,0,9,color)
+    caption+=label(quoted(role),'TextDefaultBold17NM',position='absolute',left=11,top=9)
+    hint=f"{size} + ' 艘可用'" if 3 not in slots else "'任意已解锁舰船'"
+    caption+=label(hint,'TextDefault13NM',DIM,position='absolute',left=11,top=33)
+    rail=block(caption,style(position='absolute',left=0,top=0,width=126,height=60,hitTest='false'))
+    tiles=block(height+cards,style(position='absolute',left=PICK_LEFT-16,top=0,
+                                   width=PICK_COLUMNS*(222+PICK_GAP)+4,flow='htile',align='left'))
+    return block(height+rail+tiles,style(width=880),visible=size+' > 0')
+
+
+def editor(ui):
     # Match the stock port selector. An almost transparent background keeps
     # the space between cards inside the wheel hit area. Account for the last
     # gutter in both heights to avoid a spurious partial row at the bottom.
-    grid = block(bind('style', f"'height'; pvPoolRows * {PICK_STEP}") + cards,
-                 style(width=PICK_COLUMNS*(222+PICK_GAP)+4, flow='htile', align='left'))
+    sections=''.join(picker_group(i,title,slots) for i,(title,slots) in enumerate(picker_groups(),1))
+    grid = block(bind('style', f"'height'; pvPoolRows * {PICK_STEP}") + sections,
+                 style(width=880, flow='vertical', align='left'))
     fleet = block('<styleClass value="$DefaultScrollBar"/>'
-                  + style(position='absolute', left=PICK_LEFT, top=14, width=714,
+                  + style(position='absolute', left=16, top=14, width=896,
                           backgroundColor='0x01000000')
                   + bind('style', f"'height'; pvRowsShown * {PICK_STEP}")
                   + bind('style', "'hitTest'; pvSheet") + picker_navigation() + grid,
@@ -771,7 +814,7 @@ def editor(ui):
     actions = block(bind('style', "'top'; 85 + pvPickExtra") + actions,
                     style(position='absolute', left=16, width=896, height=42,
                           flow='horizontal', align='middle'))
-    contents = title + fleet + block(none, visible='!pvHas3') + actions
+    contents = fleet + picker_buttons() + block(none, visible='!pvHas3') + actions
     inner = block(bind('style', "'height'; pvSheetHeight - 7") + contents,
                   style(width=WIDTH, marginTop=7, backgroundColor='0xDC0C2434'))
     shell = (tween('pvSheet ? pvSheetHeight : 0', dict(height=0, alpha=0),

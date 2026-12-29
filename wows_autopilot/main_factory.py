@@ -69,6 +69,7 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
         from .ship_roles import role_for
         core.cruiser_he=role_for(parameter).role=='secondary_cruiser'
         core.battery_parameter=parameter
+        core.installed_battery=getattr(formal_ui,'armament',None)
         core.ammunition_profiles=profiles
     core.ammo_type=ammo['ammoType']
     ui_schema = read('assets/ui/13699633/weapon-ui-schema.json')

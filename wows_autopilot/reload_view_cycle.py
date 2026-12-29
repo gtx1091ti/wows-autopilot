@@ -158,6 +158,22 @@ class ReloadViewCycle:
         elif c['reason'] != 'actual_shot_guns_ready':
             c['remaining_seconds'] = max(0., c['shot_at']+c['estimate']-now_game) if c['estimate'] is not None else None
             c.update(remaining_source=c['estimate_source'], real_countdown_used=False)
+            # A new hull may lack measured seconds/unit. A normalized same-
+            # gun fraction times the current configured duration is suitable
+            # for camera scheduling only, never for a release decision.
+            raw=reload_observation or {}
+            period=raw.get('fitted_period_s')
+            if (raw.get('state')=='reload_progress_candidate' and number(period) and .5<=period<=120
+                    and raw.get('source_frame')==world.sequence and raw.get('own_id')==world.own_id
+                    and tuple(raw.get('context',()))==self.context[:2] and c.get('busy_at') is not None
+                    and number(raw.get('observed_at')) and 0<=now_game-raw['observed_at']<=.75):
+                rows=raw.get('progress_by_gun') or {}
+                selected=[rows.get(str(i)) for i in c['guns']]
+                if selected and all(isinstance(v,dict) and v.get('state')=='RELOAD'
+                                   and number(v.get('value')) and number(v.get('max'))
+                                   and v['max']>0 and 0<=v['value']<=v['max'] for v in selected):
+                    c.update(remaining_seconds=max(period*(1-v['value']/v['max']) for v in selected),
+                             remaining_source='fitted_period_times_remaining_fraction')
             remaining = None
         # A per-turret countdown may still belong to the previous round
         # while a salvo propagates. Revoke a forecast only when its guns

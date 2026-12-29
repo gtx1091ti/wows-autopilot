@@ -90,6 +90,9 @@ class BoundAsymmetricWeaponUI:
             raise ValueError('bound asymmetric execution plan required for weapon UI')
         self.parameter_id=plan['battle_identity']['own_parameter_id']
         self.ammo_id=plan.get('initial_main_ammo_id')
+        self.armament=deepcopy((plan.get('motion_loadout') or {}).get('armament'))
+        if self.armament is not None and self.armament.get('ship')!=self.parameter_id:
+            raise ValueError('fitted battery and formal UI ship differ')
         self.plan=deepcopy({k:plan[k] for k in ('experiment','training_profile','battle_binding',
                                                 'battle_identity','capture_limits')})
         # The formal UI performs the same mode and ship check as the host.

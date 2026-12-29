@@ -103,7 +103,7 @@ class FleetTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'motion'):plans.validate_bound_plan(override,h.args())
 
     def test_all_three_surfaces_share_approved_ship_ids(self):
-        for s in SHIP_CHOICES[1:]:
+        for s in PORT_SHIPS:
             for path in ('sandbox/AutoTask/Main.py','sandbox/PortObserver/Main.py',
                          'sandbox/AutoTask/gui/unbound/mods/AutoTask/port.xml'):
                 self.assertIn(str(s),(ROOT/path).read_text(encoding='utf8'))
@@ -111,7 +111,7 @@ class FleetTests(unittest.TestCase):
                           (ROOT/'installer/TaskPanel.cs').read_text(encoding='utf8'))
 
     def test_both_trajectory_tables_cover_observed_projectile(self):
-        for pid in SHIP_CHOICES[1:]:
+        for pid in PORT_SHIPS:
             for ammo in battery(pid)['shells'].values():
                 table=GameVisibility(ROOT,'13699633',ammo['id'])
                 self.assertGreaterEqual(max(table.ranges),20)
@@ -119,10 +119,13 @@ class FleetTests(unittest.TestCase):
         with self.assertRaises(ValueError):GameVisibility(ROOT,'13699633',99)
 
     def test_director_changed_skill_preserves_contact_and_helm(self):
-        for pid in SHIP_CHOICES[1:]:
+        for pid in PORT_SHIPS:
             with self.subTest(ship=pid):
-                spec=resolve(pid)
-                models=FleetModels(bind_motion_profile(frame(pid,[])))
+                f=frame(pid,[])
+                layouts=battery(pid).get('hulls')
+                if layouts:f['own_ship']['health']=dict(maxHealth=layouts['A_Hull']['health'])
+                models=FleetModels(bind_motion_profile(f))
+                spec=models.base
                 bridge=DirectorTrainingBridge(ROOT,director.public_map(),interval=.5,
                                               motion_bundle=models.for_world(None)[1])
                 bridge.fleet_models=models
@@ -137,7 +140,7 @@ class FleetTests(unittest.TestCase):
                         self.assertTrue(result['refreshed'])
                         self.assertEqual(result['proposal']['status'],'planning_proposal')
                         self.assertEqual(len(result['recorded_mount_states']),gun_count(pid))
-                        self.assertEqual(bridge.guard_parameters.propulsion.max_forward,world.mobility[0])
+                        self.assertAlmostEqual(bridge.guard_parameters.propulsion.max_forward,world.mobility[0],places=12)
                         self.assertEqual(bridge.motion_bundle['identity']['ship_parameter_id'],pid)
                 finally:bridge.close()
 

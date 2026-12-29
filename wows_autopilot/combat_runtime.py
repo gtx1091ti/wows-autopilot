@@ -530,9 +530,19 @@ class CombatRuntime:
             observe_feedback=getattr(self.actor,'observe_frame',None)
             if callable(observe_feedback):observe_feedback(self.world,self.frame,self._reload_ui,now_game)
             if self.reload_view is not None:
+                # Refresh only the scheduling estimate. READY/aim and the
+                # same-gun countdown proof remain independent fire checks.
+                proof=getattr(getattr(getattr(self.controller,'decision_provider',None),
+                                      'fleet_models',None),'proof',None)
+                if proof and proof.get('armament'):
+                    from .fleet_loadout import fire_profile
+                    profile=fire_profile(proof,self.frame)
+                    self.reload_view.nominal=profile['mainPeriod']
                 self._reload_observation=decode_main_reload(self.frame,schema,now_game,
                     unit_validation=self.reload_unit_validation,
                     formal_ui=getattr(self.controller.weapons.main_lock_decoder,'formal_ui',None))
+                if proof and proof.get('armament'):
+                    self._reload_observation['fitted_period_s']=profile['mainPeriod']
         if self.reload_view is not None:
             before=(self.reload_view.cycle or {}).get('shot')
             self.reload_view.observe_shots(self.actor.shots,self.world,now_game)

@@ -55,9 +55,10 @@ function clearArc(c,grid,scale,own,target,vx,vn){
   const value=surfaceClearance(grid,own,end,d,height,scale,c.cols-1,true);
   return !!value&&value.clearanceM>0;
 }
-function bindSecondary(columns,units,parameter){
+function bindSecondary(columns,units,parameter,hull){
   if(!columns||!Number.isInteger(parameter)||parameter<=0)return null;
-  const bundle=require('./fleet_weapons').battery(parameter).secondary;
+  const fleet=require('./fleet_weapons');
+  const bundle=fleet.secondaryFor(fleet.battery(parameter),hull);
   const names=[...new Set(bundle.mounts.map(m=>m.ammoName))];
   if(!names.length||names.length>30)throw Error('unbound secondary armament');
   const shots=names.map(profile),bits=new Map(names.map((name,k)=>[name,1<<k])),all=(1<<shots.length)-1;

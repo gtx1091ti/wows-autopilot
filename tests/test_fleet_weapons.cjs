@@ -1,25 +1,54 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {battery,ownModel}=require('../wows_autopilot/fleet_weapons.js');
+const {battery,ownModel,fitBattery}=require('../wows_autopilot/fleet_weapons.js');
 const {torpedoAttackCandidates,torpedoPosture,oceanTrainingTorpedoField}=require('../wows_autopilot/battle_director.js');
 const {loadSecondaryBundle}=require('../tools/director_training_worker.cjs');
 const {stepGap}=require('../wows_autopilot/torpedo_evasion.js');
 const map={mapName:'IDS_SPACES/00_CO_OCEAN',widthKm:36,heightKm:36,
            calibrationId:'13699633/Ocean/36km/static-grid-and-recorded-scale'};
 const field=oceanTrainingTorpedoField(map);
+test('Ship fit is hull-bound, does not compound and reaches the launch forecast',()=>{
+  const parameter=4277057328,b=battery(parameter),ammo=b.torpedo[0].projectile;
+  const stock=ownModel({},installed(parameter),parameter);
+  const top=ownModel({},installed(parameter,'B_Hull'),parameter);
+  assert.notEqual(top.nominalScale.secondary,stock.nominalScale.secondary);
+  assert.throws(()=>ownModel({},null,parameter));
+  const fit={parameterId:parameter,hull:'B_Hull',rotationScale:1.15*1.2,rotationBonus:0,mainPeriod:18,
+    mainDamage:{AP:1,HE:1.1},secondaryDamage:1.3,secondaryPeriodScale:.81,
+    torpedo:{id:ammo.id,speed:68.25,rangeKm:8.01,damage:15755,reload:80,rotationScale:1.2}};
+  assert.throws(()=>fitBattery(stock,fit));
+  for(let n=0;n<4;n++){
+    const scale=fitBattery(top,fit);
+    assert.equal(scale.HE,top.nominalScale.HE*1.1);
+    assert.equal(top.mounts[0].rotationSpeedDegS,6.5*fit.rotationScale);
+    assert.equal(top.mounts[1].reloadSeconds,18);
+  }
+  assert.equal(stock.mounts[0].rotationSpeedDegS,6.5);
+  const own={x:0,n:0,h:0};
+  const offer=torpedoAttackCandidates(own,[target],field,[1],ammo.id,{1:own},[],fit.torpedo);
+  const track=offer.reviewed[0].launcherPaths[0].track;
+  assert.equal(offer.reviewed[0].baseDamage.basePerHit,15755);
+  assert.ok(Math.abs(track.seconds*68.25*.0026854-3)<1e-6);
+  const other=torpedoAttackCandidates(own,[target],field,[1],ammo.id,{1:own});
+  assert.ok(Math.abs(other.reviewed[0].launcherPaths[0].track.seconds*65*.0026854-3)<1e-6);
+});
 const target={id:'bb',active:true,visible:true,kind:'Battleship',hpAbsolute:61000,x:3,n:0,h:90,
               motionEstimate:{speedIsMeasured:true,eastKmPerSecond:0,northKmPerSecond:0,headingDeg:90}};
+const installed=(id,hull='A_Hull')=>battery(id).hulls?{identity:{hull,ship_parameter_id:id},kinematics:{}}:null;
 for(const [parameter,main,aux,count,speed,near,far] of [
   [4284429648,6,18,0], [3760109296,3,10,4,56,33,142],
-  [3676223216,3,10,4,56,33,142], [3539908432,3,10,3,60,30,150]
+  [3676223216,3,10,4,56,33,142], [3539908432,3,10,3,60,30,150],
+  [4276041040,6,14,0], [4274992464,6,16,0],
+  [4277057328,2,11,4,65,38,160], [4276008752,2,10,4,65,25,155],
+  [4274960176,3,12,4,65,41,145], [4284397360,3,13,5,65,45,145]
 ]){
   test('Bound batteries and launch geometry for '+parameter,()=>{
     const spec=battery(parameter);
-    const model=ownModel({},null,parameter,spec.shells.HE.id);
+    const model=ownModel({},installed(parameter),parameter,spec.shells.HE.id);
     assert.equal(model.mounts.length,main);
     assert.throws(()=>ownModel({},null,parameter,4171219760));
-    assert.equal(loadSecondaryBundle(undefined,parameter).bundle.mounts.length,aux);
+    assert.equal(loadSecondaryBundle(undefined,parameter,'A_Hull').bundle.mounts.length,aux);
     if(!count){assert.equal(model.torpedoMounts.length,0);return;}
     const ammo=spec.torpedo[0].projectile.id;
     const own={x:0,n:0,h:0};
@@ -44,16 +73,22 @@ test('Swept torpedo gap uses the current hull at the same world pose',()=>{
 });
 
 const {salvoPostures,canBear,seedBank,readyMounts}=require('../wows_autopilot/sustained_tactics.js');
-for(const [ship,start,end] of [[4284429648,35,147],[3760109296,30,150],[3676223216,30,150],[3539908432,29,138]]){
+// Inclusive dead zones exclude an endpoint even if the opposing turret's
+// mechanical traverse includes that same angle.
+for(const [ship,start,end,openBow=false,openStern=false] of [
+  [4284429648,35,147],[3760109296,30,150],[3676223216,30,150],[3539908432,29,138],
+  [4276041040,30,150,true,true],[4274992464,30,150],[4277057328,35,145],[4276008752,36,145],
+  [4274960176,27,144,true],[4284397360,28,137,true]]){
   test('Firing solutions respect both edges and orientation for '+ship,()=>{
-    const model=ownModel({},null,ship);
+    const model=ownModel({},installed(ship),ship);
     const layout=salvoPostures(model);
-    assert.equal(layout.bow,start+3);
-    assert.equal(layout.stern,end-3);
+    assert.equal(layout.bow,start+3+Number(openBow));
+    assert.equal(layout.stern,end-3-Number(openStern));
     for(const side of [-1,1]){
       for(let n=0;n<=1800;n++){
         const a=n/10;
-        assert.equal(model.mounts.every(m=>canBear(m,side*a)),a>=start&&a<=end);
+        assert.equal(model.mounts.every(m=>canBear(m,side*a)),
+          (openBow?a>start:a>=start)&&(openStern?a<end:a<=end));
       }
       for(const a of [layout.bow,layout.stern]){
         for(const drift of [-2,0,2]){

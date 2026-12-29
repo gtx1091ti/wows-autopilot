@@ -3,7 +3,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from .ship_identity import PORT_SHIPS,SCHLIEFFEN,supported_ship
+from .ship_identity import PORT_SHIPS,SCHLIEFFEN,MODULE_FLEET,supported_ship
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD='13699633'
@@ -26,6 +26,19 @@ def weapons_catalog(root=ROOT):
 def battery(parameter=SCHLIEFFEN,root=ROOT):
     if not supported_ship(parameter):raise ValueError('unsupported battery identity')
     return weapons_catalog(root)[str(parameter)]
+
+
+def secondary_battery(parameter,*,hull=None,frame=None):
+    record=battery(parameter)
+    options=record.get('hulls') or {}
+    if not any('secondary' in item for item in options.values()):
+        return record['secondary']
+    if not hull and frame is not None and own_id(frame)==parameter:
+        from .fleet_motion import from_frame
+        hull=from_frame(frame,active_boost=False).hull_name
+    if hull not in options:
+        raise ValueError('secondary sectors require the installed hull')
+    return options[hull].get('secondary',record['secondary'])
 
 
 def own_id(frame):
@@ -71,6 +84,12 @@ def reload_validation(parameter,root=ROOT):
     if parameter in (SCHLIEFFEN,VON_ZUCKERHOFF):
         return json.loads((Path(root)/'assets/ui'/BUILD/'schlieffen-reload-seconds.json').read_bytes())
     proof=json.loads((Path(root)/'assets/fleet/reload.json').read_bytes()).get(str(parameter)) or {}
+    if not proof and parameter in MODULE_FLEET:
+        # The common reload display can use a same-entity progress fraction
+        # and the fitted period for view scheduling only. Never claim a
+        # verified seconds/unit scale before a real ready edge is measured.
+        return dict(build=BUILD,own_parameter_id=parameter,live_verified=False,
+                    verified_ready_edges=0,semantics='progress_fraction_for_planning_only')
     if (proof.get('build')!=BUILD or proof.get('own_parameter_id')!=parameter
             or proof.get('verified_ready_edges')!=gun_count(parameter) or proof.get('live_verified') is not True
             or not proof.get('source_prefix_sha256') or max(map(abs,proof.get('ready_edge_error_s',[])),default=1.)>.75):

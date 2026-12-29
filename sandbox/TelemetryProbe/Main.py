@@ -48,6 +48,10 @@ JOURNAL_FILES = {}
 JOURNAL_CLOSED = [False]
 JOURNAL_CLOSE_REASON = [None]
 JOURNAL_FAILURE = [None]
+# At most one already published projection can await a *first* write.
+# No file handle survives a tick. The sandbox may deny append while a
+# reader holds the file, and does not expose IOError on all builds.
+JOURNAL_REOPEN = [None]
 JOURNAL_STREAMS = dict((name, {'published_count': 0, 'appended_count': 0,
     'first_published_index': None, 'last_published_index': None,
     'first_appended_index': None, 'last_appended_index': None}) for name in ('full', 'projection'))
@@ -122,7 +126,7 @@ def checked_probe_open(name, mode, stage):
     # Report the actual open stage before read/write/close masks that failure.
     handle = open(ROOT + '/' + name, mode)
     if handle is None:
-        error = IOError('probe open returned None at ' + stage + ': ' + name + ' (mode=' + mode + ')')
+        error = Exception('probe open returned None at ' + stage + ': ' + name + ' (mode=' + mode + ')')
         error.probe_open_stage = stage
         raise error
     return handle
@@ -319,6 +323,10 @@ def write_journal_status():
 def close_battle_journal(reason):
     if not JOURNAL_INITIALIZED[0] or JOURNAL_CLOSED[0]:
         return
+    if JOURNAL_REOPEN[0] is not None:
+        JOURNAL_FAILURE[0] = JOURNAL_FAILURE[0] or {'stage': 'projection_append',
+            'error': JOURNAL_REOPEN[0][2], 'pending_index': JOURNAL_REOPEN[0][1]}
+        JOURNAL_REOPEN[0] = None
     JOURNAL_CLOSED[0] = True
     JOURNAL_CLOSE_REASON[0] = reason
     try:
@@ -377,6 +385,11 @@ def journal_can_publish():
             (binding.get('capture_id'), binding.get('session'), binding.get('battle_serial')) !=
             ((CAPTURE_LIMITS[0] or {}).get('id'), SESSION, BATTLE_SERIAL[0])):
         return fail_battle_journal('binding', 'journal capture/session/battle changed')
+    if JOURNAL_REOPEN[0] is not None:
+        # Do not sleep on the render thread. Recover before publishing the
+        # next packet, in the same battle, under the original time limits.
+        encoded, index, error = JOURNAL_REOPEN[0]
+        return append_published('projection', encoded, index, True)
     return True
 
 
@@ -386,7 +399,7 @@ def publish_encoded_snapshot(name, encoded):
         try:
             written = handle.write(encoded)
             if type(written) in (int, long) and written != len(encoded):
-                raise IOError('short snapshot write')
+                raise Exception('short snapshot write')
         finally:
             handle.close()
         return True
@@ -403,6 +416,11 @@ def journal_published(stream, encoded, index):
     counts['published_count'] += 1
     if counts['first_published_index'] is None: counts['first_published_index'] = index
     counts['last_published_index'] = index
+    return append_published(stream, encoded, index, False)
+
+
+def append_published(stream, encoded, index, reopening):
+    counts = JOURNAL_STREAMS[stream]
     # An already published last sample may hit the sample count exactly. This
     # append copies that sample; it is not another sample or a renewed quota.
     if not ALIVE[0] or utils.isFile(ROOT + '/pause.json'):
@@ -416,12 +434,24 @@ def journal_published(stream, encoded, index):
         stop_sampling('capture_limit_reached')
         return False
     try:
-        handle = checked_probe_open(JOURNAL_FILES[stream], 'a', stream + '_append')
+        try:
+            handle = checked_probe_open(JOURNAL_FILES[stream], 'a', stream + '_append')
+        except Exception as error:
+            # Only a failed OPEN can be retried. A write/close error may
+            # mean part or all of the line has already reached the file.
+            if (stream == 'projection' and not reopening and JOURNAL_REOPEN[0] is None and
+                    (getattr(error, 'probe_open_stage', None) == 'projection_append' or
+                     getattr(error, 'winerror', None) in (32, 33))):
+                JOURNAL_REOPEN[0] = (encoded, index, str(error)[:180])
+                return True
+            raise
+        if reopening:
+            JOURNAL_REOPEN[0] = None
         try:
             line = encoded + '\n'
             written = handle.write(line)
             if type(written) in (int, long) and written != len(line):
-                raise IOError('short journal append')
+                raise Exception('short journal append')
         finally:
             handle.close()
         counts['appended_count'] += 1
@@ -652,7 +682,7 @@ def visible_air_groups(own, roster):
 
 def own_mobility_parameters(own_id):
     # The native ship parameters panel uses parameter(ownerID, id). Read only
-    # the two own-ship values; no lookups are performed on the fast channels.
+    # own attributes in this half-second pass. Do not touch the fast channels.
     result = {}
     try:
         for entry in entity_collection('parameter'):
@@ -660,7 +690,10 @@ def own_mobility_parameters(own_id):
             if parameter.ownerID != own_id:
                 continue
             key = parameter.id
-            if key not in ('maxSpeed', 'rudderTime'):
+            if key not in ('maxSpeed', 'rudderTime', 'artilleryReloadTime',
+                            'atbaReloadTime', 'atbaMaxDist', 'artilleryMaxDist',
+                            'torpedoReloadTime', 'torpedoMaxDist', 'torpedoSpeed',
+                            'torpedoDamage', 'damageAP', 'damageHE','alphaPiercingHE'):
                 continue
             if key in result:
                 result[key] = {'unavailable': 'duplicate'}
@@ -669,6 +702,29 @@ def own_mobility_parameters(own_id):
     except Exception as error:
         result['unavailable'] = str(error)[:128]
     return result
+
+
+def own_installed_modules(own_id, parameter_id):
+    # ModuleLayout is optional in the battle scene. Never use a selected
+    # tech-tree preview. Only accept numeric identifiers on the bound ship.
+    try:
+        cc = constants.UiComponents
+        rows = [e[cc.moduleLayout] for e in entity_collection('moduleLayout')
+                if e[cc.moduleLayout].shipId == parameter_id]
+        if len(rows) != 1:
+            return None
+        units = []
+        for entry in rows[0].installedModules:
+            if len(units) >= 32:
+                return None
+            value = entry.get('id') if isinstance(entry, dict) else getattr(entry, 'id', entry)
+            if type(value) in (int, long, float) and 0 < value <= 4294967295 and value == int(value):
+                units.append(int(value))
+        if units:
+            return dict(owner=own_id, ship_id=parameter_id, ids=units)
+    except Exception:
+        pass
+    return None
 
 
 def consumable_state(item):
@@ -706,6 +762,9 @@ def describe_ship(ship, own=False):
             'commander_skills': loadout_data(call(ship, 'getCommanderSkills'))}
         if OWN_MOTION_ENABLED[0]:
             result['mobility'] = own_mobility_parameters(ship.uiId)
+            modules = own_installed_modules(ship.uiId, result['parameter_binding'].get('parameter_id'))
+            if modules:
+                result['loadout']['installed_modules'] = modules
         result['consumables'] = [consumable_state(item)
                                  for item in (call(ship, 'getConsumablesState') or [])][:16]
         result['artillery_modules'] = [fields(item, MODULE_FIELDS)
@@ -2228,7 +2287,7 @@ def reset_capture_state():
     # All previous IO has stopped. Preserve the client session and battle
     # counter, but no samples, requests, ribbon records, or journal quotas.
     for slot in (CAPTURE_LIMITS, CAPTURE_STARTED, CAPTURE_LAST_CLOCK, CAPTURE_WAIT_STARTED,
-                 CONFIG_REVISION, JOURNAL_BINDING, JOURNAL_CLOSE_REASON, JOURNAL_FAILURE, LAST_PROJECTION_RESULT):
+                 CONFIG_REVISION, JOURNAL_BINDING, JOURNAL_CLOSE_REASON, JOURNAL_FAILURE, JOURNAL_REOPEN, LAST_PROJECTION_RESULT):
         slot[0] = None
     for slot in (CAPTURE_SAMPLES, PROJECTION_TICKS, RIBBON_EVENT_SEQUENCE):
         slot[0] = 0

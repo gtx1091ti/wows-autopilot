@@ -146,18 +146,20 @@ class DecisionFoundation{
     const knownRange=packet.ownWeaponRanges?.secondaryKnown===true;
     const planningRange=active?Math.min(secondaryRange,
       priorRange??secondaryRange/Math.max(1,instruction.modifiers.GSMaxDist??1)):secondaryRange;
-    const nominalScale=active?{...this.model.nominalScale,
-      secondary:(this.model.nominalScale?.secondary??1)*(instruction.modifiers.GSAlphaFactor??1)/instruction.modifiers.GSShotDelay}
-      :this.model.nominalScale;
+    const fitted=fleet.fitBattery(this.model,packet.armament);
+    const nominalScale=active?{...fitted,
+      secondary:(fitted?.secondary??1)*(instruction.modifiers.GSAlphaFactor??1)/instruction.modifiers.GSShotDelay}
+      :fitted;
     const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,carrierSearch:packet.carrierSearch,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
       battleId:packet.battleId,combatProfile:this.model.combatProfile,salvoObservation:packet.salvoObservation,
-      torpedoViewTarget:packet.torpedoViewTarget??null,
+      torpedoViewTarget:packet.torpedoViewTarget??null,torpedoFit:packet.armament?.torpedo,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
       sustainedSecondaryRangeKm:planningRange,
       secondaryInstruction:instruction?{name:instruction.rageModeName,active,
         ready:observedInstruction?.ready===true&&observedInstruction?.state===2,
-        fastestReloadSeconds:Math.min(...armament.secondary.mounts.map(m=>m.reloadSeconds))*instruction.modifiers.GSShotDelay,
+        fastestReloadSeconds:Math.min(...armament.secondary.mounts.map(m=>m.reloadSeconds))*
+          (packet.armament?.secondaryPeriodScale??1)*instruction.modifiers.GSShotDelay,
         prospectiveRangeKm:secondaryRange*(active?1:(instruction.modifiers.GSMaxDist??1))}:null,
       secondaryRangeKnown:packet.ownWeaponRanges?.secondaryKnown!==false,
       damageAssumptions:{mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,

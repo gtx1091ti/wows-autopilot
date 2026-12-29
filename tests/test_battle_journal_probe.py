@@ -74,6 +74,53 @@ class JournalProbeTests(unittest.TestCase):
             self.assertEqual(status['streams']['full']['appended_count'],1)
             self.assertFalse(status['published_sample_coverage_complete'])
 
+    def test_fast_projection_open_collision_reopens_once_in_order_before_next_publish(self):
+        for mode in ('once','locked','pause','short','closed','changed'):
+            clock=[0.]
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as tmp,patch('time.monotonic',lambda:clock[0]):
+                self.config(tmp,fast=True)
+                scope=self.load(tmp,clock)
+                scope['IOError']=None  # not provided by the restricted game interpreter
+                attempts=[]
+                def busy(path,flags='r'):
+                    if str(path).endswith('-projection.jsonl') and flags=='a':
+                        attempts.append(clock[0])
+                        if mode=='short':
+                            return NS(write=lambda text:0,close=lambda:None)
+                        if len(attempts)==1 or mode=='locked':
+                            return None
+                    return builtins.open(path,flags)
+                scope['open']=busy
+                clock[0]=.06
+                scope['tick']()
+                self.assertEqual(len(attempts),1)
+                if mode=='short':
+                    self.assertFalse(scope['ALIVE'][0])
+                    self.assertIn('short journal append',self.status(tmp)['write_failure']['error'])
+                    continue
+                first=(Path(tmp)/'projection-snapshot.json').read_text()
+                self.assertTrue(scope['ALIVE'][0])
+                self.assertFalse(scope['battle_journal_status']()['published_sample_coverage_complete'])
+                if mode=='pause':(Path(tmp)/'pause.json').write_text('{}')
+                if mode=='changed':scope['BATTLE_SERIAL'][0]+=1
+                if mode=='closed':scope['onDel']()
+                else:
+                    clock[0]=.12
+                    scope['tick']()
+                rows=(Path(tmp)/'journal-journal-test-projection.jsonl').read_text().splitlines()
+                if mode=='once':
+                    self.assertEqual(attempts,[.06,.12,.12])
+                    self.assertEqual(rows,[first,(Path(tmp)/'projection-snapshot.json').read_text()])
+                    scope['onDel']()
+                    self.assertTrue(self.status(tmp)['published_sample_coverage_complete'])
+                else:
+                    self.assertFalse(scope['ALIVE'][0])
+                    self.assertEqual(rows,[])
+                    self.assertEqual(len(attempts),2 if mode=='locked' else 1)
+                    self.assertFalse(self.status(tmp)['published_sample_coverage_complete'])
+                    if mode=='locked':
+                        self.assertIn('open returned None',self.status(tmp)['write_failure']['error'])
+
     def test_none_status_open_reports_status_filename_stage_in_pause_receipt(self):
         clock=[0.]
         with tempfile.TemporaryDirectory() as tmp,patch('time.monotonic',lambda:clock[0]):

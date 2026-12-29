@@ -10,11 +10,12 @@ import datetime
 SECTION = 'chatBoxWidth'
 HEARTBEAT = 2.0
 # Mirrors ship_identity.SHIP_CHOICES. Preserve the persisted 0/1/2 choices.
-SHIP_CHOICES = (None,4074714928,3319740208,4284429648,3760109296,3676223216,3539908432)
+SHIP_CHOICES = (None,4074714928,3319740208,4284429648,3760109296,3676223216,3539908432,
+                None,None,4276041040,4274992464,4277057328,4276008752,4274960176,4284397360)
 
 
 # Slot 3 has always meant "any". Ranks are per mode, not global.
-SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6)
+SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6, None, None, 9, 10, 11, 12, 13, 14)
 
 
 def daily_schedule(section, choice, count):
@@ -28,7 +29,11 @@ def daily_schedule(section, choice, count):
         ordered = []
         for slot, ship in enumerate(SLOT_CHOICES, 1):
             code = section.get('gtxap_plan_c%d%d' % (m, slot), 0)
-            if type(code) not in (int, float) or not 0 <= code < (len(SLOT_CHOICES)+1)*1000 or code != int(code):
+            if ship is None:
+                if code:
+                    return []
+                continue
+            if type(code) not in (int, float) or not 0 <= code < (len(SLOT_CHOICES)-SLOT_CHOICES.count(None)+1)*1000 or code != int(code):
                 return []
             if code:
                 rank, amount = divmod(int(code), 1000)
@@ -160,10 +165,12 @@ class AutoTask(object):
                 or any(type(settings.get(k)) is not bool for k in ('login_start','exit_when_done','guard'))):
             raise ValueError('invalid external settings')
         self.ship_choice = int(settings.get('ship_choice',0))
-        if self.ship_choice not in range(len(SHIP_CHOICES)):
+        if self.ship_choice not in SLOT_CHOICES:
             raise ValueError('invalid preferred ship')
         self.daily_plan = settings.get('daily_plan', [{'mode':1, 'ship_choice':self.ship_choice, 'count':max(1,count)}])
-        if not isinstance(self.daily_plan,list) or len(self.daily_plan)>2*len(SHIP_CHOICES):
+        if (not isinstance(self.daily_plan,list) or len(self.daily_plan)>2*(len(SLOT_CHOICES)-SLOT_CHOICES.count(None))
+                or any(not isinstance(c,dict) or type(c.get('ship_choice')) is not int
+                       or c['ship_choice'] not in SLOT_CHOICES for c in self.daily_plan)):
             self.daily_plan = []
         self.prefs_ready = True
         action = settings.get('action')
@@ -535,17 +542,22 @@ class AutoTask(object):
         else:
             choice = self.ship_choice
             mode = 1
-        if choice not in range(len(SHIP_CHOICES)) or mode not in (1,2):
+        if type(choice) is not int or choice not in SLOT_CHOICES or mode not in (1,2):
             return
         kind, param = ('CooperativeBattle',0) if mode==2 else ('EventBattle',4266503088)
-        choices = [m for m in modes if m.type == kind and m.battleTypeGameParamId == param and m.status == 0]
+        choices = [m for m in modes if m.type == kind and m.battleTypeGameParamId == param]
         if len(choices)!=1:
+            return
+        # An unsupported dock ship can itself disable the mode. Allow only the
+        # planned ship to replace it; every other request needs an open mode.
+        disabled = choices[0].status != 0
+        if disabled and (req.get('action') != 'ship' or current and current in SHIP_CHOICES[1:]):
             return
         if req.get('action') == 'ship':
             ship = req.get('ship')
             preferred = SHIP_CHOICES[choice]
-            if (ship not in SHIP_CHOICES[1:] or ship == current or
-                    (preferred and ship!=preferred) or choices[0].selected is not True):
+            if (not ship or ship not in SHIP_CHOICES[1:] or ship == current or
+                    (preferred and ship!=preferred) or (choices[0].selected is not True and not disabled)):
                 return
             for e in dataHub.getEntityCollections('ownShip'):
                 if e[cc.ship].id == ship and e[cc.ownShip].isLocked is False:
