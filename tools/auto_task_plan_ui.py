@@ -253,9 +253,8 @@ def ship_face():
                               hitTest='false'), visible='!_any && pvShip != null')
     body += rect(222, 28, 0, 32, '0xA6051220')
     body += rect(222, 1, 0, 0, '0x4474ABBB')
-    body += rect(107, 25, 0, 3, '0x90061624', '!_any')
+    body += rect(38, 25, 0, 3, '0x90061624', '!_any')
     body += label("_any ? '⇄' : _tier", 'TextDefaultBold17NM', position='absolute', left=7, top=5)
-    body += label('_role', 'TextDefault13NM', TEAL, position='absolute', right=118, top=8)
     hull = bind('style', "'backgroundImage'; pvShip ? 'url:' + pvShip.pathTinyIcon : ''")
     body += block(hull, style(position='absolute', right=9, top=5, width=105, height=20,
                               backgroundSize='fill', hitTest='false'))
@@ -274,10 +273,9 @@ def ship_face():
 def face_props(s, qty):
     param = SLOTS[s] or SCHLIEFFEN
     tier=TIERS[catalogue()['ships'][str(param)]['level']] if SLOTS[s] else ''
-    role=role_for(param).label if SLOTS[s] else ''
     return dict(_param=f'{param}.0', _title=quoted(PORT_SHIPS.get(SLOTS[s], '任意舰船')),
                 _any='true' if SLOTS[s] is None else 'false', _qty=qty,
-                _tier=quoted(tier), _role=quoted(role))
+                _tier=quoted(tier))
 
 
 def ship_tile(*, drag):
@@ -291,7 +289,7 @@ def ship_tile(*, drag):
         active = '_active'
         name = 'AutoTaskPlanPick'
     face = instance('AutoTaskPlanFace', _param='_param', _title='_title', _any='_any', _qty='_qty',
-                    _role='_role', _tier='_tier')
+                    _tier='_tier')
     body += block(face, style(width=222, height=60, hitTest='false'))
     body += shade(222, 60, '0x2F54CDD2', 'rollOver')
     body += shade(222, 60, '0x1811504F', active)

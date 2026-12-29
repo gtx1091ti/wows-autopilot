@@ -1001,6 +1001,43 @@ def own_combat_instruction(own_ship):
         return {'error': str(error)[:160]}
 
 
+def own_weapon_panel():
+    """Read the same local HUD slots as ShipWeaponSlots, without any key or aim state."""
+    try:
+        cc = constants.UiComponents
+        slots = entity_collection('weaponSlot')
+        if not slots or len(slots) > 16:
+            return None
+        types, seen = [], set()
+        tails = selectors = 0
+        for entity in slots:
+            slot = entity[cc.weaponSlot]
+            if entity.id in seen or type(slot.type) not in (int, long) or slot.tail not in (True, False):
+                return None
+            seen.add(entity.id)
+            types.append(int(slot.type))
+            tails += int(slot.tail)
+            if slot.type == 2:  # TORPEDO. SlotRenderer inserts the toggle only with multiple choices.
+                try:
+                    options = entity[cc.slotOptions]
+                except (KeyError, IndexError):
+                    options = None
+                if (options is not None and options.type == 2 and options.showItemsSelector
+                        and len(options.items) > 1):
+                    selectors += 1
+        result = dict(slot_types=types, group_ends=tails, angle_selectors=selectors)
+        # Some builds expose the slots but not the auxiliary collections.
+        for name, key in [('rageMode', 'rage_count'), ('fireModeSlot', 'fire_count')]:
+            try:
+                result[key] = len(entity_collection(name))
+            except Exception:
+                pass
+        return result
+    except Exception:
+        # This observation is optional. Never interrupt a control sample.
+        return None
+
+
 def structured_components(visible_ids, instruction=None):
     result = {'global': {}, 'visible_entities': {}}
     for name, selected in GLOBAL_COMPONENTS.items():
@@ -1664,6 +1701,10 @@ def snapshot(helm_transition=False):
     if instruction is not None:
         result['own_ship']['combat_instruction'] = instruction
     result['components'] = structured_components(visible_ids, instruction)
+    if active_battle and result.get('own_ship'):
+        panel = own_weapon_panel()
+        if panel is not None:
+            result['own_ship']['weapon_panel'] = panel
     helm = HELM_SAMPLING[0]
     if helm is not None:
         result['probe_sampling']['cruise_transition_enabled'] = helm['used'] < helm['limit'] or helm_transition

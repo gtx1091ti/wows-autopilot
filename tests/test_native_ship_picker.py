@@ -22,7 +22,6 @@ class ShipPickerTests(TestCase):
         items = [b for b in self.panel.iter('block') if any('AutoTaskPlanPick' in v.get('value','')
                  for v in b.findall('./bind'))]
         from wows_autopilot.ship_identity import PORT_SHIPS
-        from wows_autopilot.ship_roles import role_for
         from wows_autopilot.fleet_motion import catalogue
         # Actual screen order is independent of persisted choices.
         slots=[1,2,4,11,10,5,6,7,15,14,13,12]
@@ -40,10 +39,17 @@ class ShipPickerTests(TestCase):
             self.assertIn(f'_param: {ship}.0',item)
             tier=catalogue()['ships'][str(ship)]['level']
             self.assertIn("_tier: '"+{7:'VII',8:'VIII',9:'IX',10:'X'}[tier]+"'",item)
-            self.assertIn("_role: '"+role_for(ship).label+"'",item)
+            self.assertNotIn("_role:",item)
             self.assertIn(f"_press: 'pvPick{slot}'",item)
         self.assertIn("'pvHas3'; apHasFleet",self.bindings(self.panel,'watch'))
         self.assertIn("_title: '任意舰船'",self.bindings(items[-1],'instance')[0])
+
+    def test_role_captions_once_per_group_not_on_cards_or_queue(self):
+        for role in ('副炮战列舰','副炮巡洋舰'):
+            self.assertEqual(self.bindings(self.panel, 'text').count(repr(role)),1)
+        self.assertIn("_any ? '⇄' : _tier",self.bindings(self.views['AutoTaskPlanFace'], 'text'))
+        for name in ('AutoTaskPlanFace','AutoTaskPlanCard','AutoTaskPlanPick','AutoTaskWindowContent'):
+            self.assertNotIn('_role',ElementTree.tostring(self.views[name],encoding='unicode'))
 
     def test_picker_uses_native_art_and_does_not_select_reward_items(self):
         face = self.views['AutoTaskPlanFace']

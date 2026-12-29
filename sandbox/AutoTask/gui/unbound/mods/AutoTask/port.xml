@@ -1082,31 +1082,31 @@
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas1"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.031 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvPicker1, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _blocked: false, _press: &#x27;pvPick1&#x27;, _active: pvFocus == 1}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvPicker1, _tier: &#x27;X&#x27;, _blocked: false, _press: &#x27;pvPick1&#x27;, _active: pvFocus == 1}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas2"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.062 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvPicker2, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _blocked: false, _press: &#x27;pvPick2&#x27;, _active: pvFocus == 2}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvPicker2, _tier: &#x27;X&#x27;, _blocked: false, _press: &#x27;pvPick2&#x27;, _active: pvFocus == 2}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas4"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: pvPicker4, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _blocked: false, _press: &#x27;pvPick4&#x27;, _active: pvFocus == 4}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: pvPicker4, _tier: &#x27;X&#x27;, _blocked: false, _press: &#x27;pvPick4&#x27;, _active: pvFocus == 4}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas11"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: pvPicker11, _tier: &#x27;IX&#x27;, _role: &#x27;副炮战列舰&#x27;, _blocked: false, _press: &#x27;pvPick11&#x27;, _active: pvFocus == 11}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: pvPicker11, _tier: &#x27;IX&#x27;, _blocked: false, _press: &#x27;pvPick11&#x27;, _active: pvFocus == 11}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas10"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: pvPicker10, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮战列舰&#x27;, _blocked: false, _press: &#x27;pvPick10&#x27;, _active: pvFocus == 10}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: pvPicker10, _tier: &#x27;VIII&#x27;, _blocked: false, _press: &#x27;pvPick10&#x27;, _active: pvFocus == 10}"/>
 </block>
 </block>
 </block>
@@ -1137,43 +1137,43 @@
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas5"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: pvPicker5, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _blocked: false, _press: &#x27;pvPick5&#x27;, _active: pvFocus == 5}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: pvPicker5, _tier: &#x27;X&#x27;, _blocked: false, _press: &#x27;pvPick5&#x27;, _active: pvFocus == 5}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas6"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: pvPicker6, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _blocked: false, _press: &#x27;pvPick6&#x27;, _active: pvFocus == 6}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: pvPicker6, _tier: &#x27;X&#x27;, _blocked: false, _press: &#x27;pvPick6&#x27;, _active: pvFocus == 6}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas7"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: pvPicker7, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _blocked: false, _press: &#x27;pvPick7&#x27;, _active: pvFocus == 7}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: pvPicker7, _tier: &#x27;X&#x27;, _blocked: false, _press: &#x27;pvPick7&#x27;, _active: pvFocus == 7}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas15"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: pvPicker15, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _blocked: false, _press: &#x27;pvPick15&#x27;, _active: pvFocus == 15}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: pvPicker15, _tier: &#x27;X&#x27;, _blocked: false, _press: &#x27;pvPick15&#x27;, _active: pvFocus == 15}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas14"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: pvPicker14, _tier: &#x27;IX&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _blocked: false, _press: &#x27;pvPick14&#x27;, _active: pvFocus == 14}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: pvPicker14, _tier: &#x27;IX&#x27;, _blocked: false, _press: &#x27;pvPick14&#x27;, _active: pvFocus == 14}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas13"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: pvPicker13, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _blocked: false, _press: &#x27;pvPick13&#x27;, _active: pvFocus == 13}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: pvPicker13, _tier: &#x27;VIII&#x27;, _blocked: false, _press: &#x27;pvPick13&#x27;, _active: pvFocus == 13}"/>
 </block>
 <block>
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas12"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: pvPicker12, _tier: &#x27;VII&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _blocked: false, _press: &#x27;pvPick12&#x27;, _active: pvFocus == 12}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: pvPicker12, _tier: &#x27;VII&#x27;, _blocked: false, _press: &#x27;pvPick12&#x27;, _active: pvFocus == 12}"/>
 </block>
 </block>
 </block>
@@ -1204,7 +1204,7 @@
 <style><width value="222px"/><height value="60px"/><marginRight value="8px"/><marginBottom value="8px"/></style>
 <bind name="visible" value="pvHas3"/>
 <bind name="transition" value="pvSheet; 0.17; {alpha: 0, top: 7}; {alpha: 1, top: 0}; {alpha: 0, top: 7}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; pvSheet ? 0.093 : 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvPicker3, _tier: &#x27;&#x27;, _role: &#x27;&#x27;, _blocked: false, _press: &#x27;pvPick3&#x27;, _active: pvFocus == 3}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanPick&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvPicker3, _tier: &#x27;&#x27;, _blocked: false, _press: &#x27;pvPick3&#x27;, _active: pvFocus == 3}"/>
 </block>
 </block>
 </block>
@@ -1397,7 +1397,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat11 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat11 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvQty11, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 1, _key: 11, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat11 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 1, _press: &#x27;pvModify11&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvQty11, _tier: &#x27;X&#x27;, _lane: 1, _key: 11, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat11 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 1, _press: &#x27;pvModify11&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1414,7 +1414,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat12 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat12 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvQty12, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 1, _key: 12, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat12 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 2, _press: &#x27;pvModify12&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvQty12, _tier: &#x27;X&#x27;, _lane: 1, _key: 12, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat12 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 2, _press: &#x27;pvModify12&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1431,7 +1431,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat14 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat14 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: pvQty14, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 1, _key: 14, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat14 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 4, _press: &#x27;pvModify14&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: pvQty14, _tier: &#x27;X&#x27;, _lane: 1, _key: 14, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat14 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 4, _press: &#x27;pvModify14&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1448,7 +1448,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat15 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat15 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: pvQty15, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 1, _key: 15, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat15 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 5, _press: &#x27;pvModify15&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: pvQty15, _tier: &#x27;X&#x27;, _lane: 1, _key: 15, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat15 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 5, _press: &#x27;pvModify15&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1465,7 +1465,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat16 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat16 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: pvQty16, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 1, _key: 16, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat16 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 6, _press: &#x27;pvModify16&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: pvQty16, _tier: &#x27;X&#x27;, _lane: 1, _key: 16, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat16 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 6, _press: &#x27;pvModify16&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1482,7 +1482,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat17 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat17 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: pvQty17, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 1, _key: 17, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat17 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 7, _press: &#x27;pvModify17&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: pvQty17, _tier: &#x27;X&#x27;, _lane: 1, _key: 17, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat17 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 7, _press: &#x27;pvModify17&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1499,7 +1499,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat110 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat110 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: pvQty110, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 1, _key: 110, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat110 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 10, _press: &#x27;pvModify110&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: pvQty110, _tier: &#x27;VIII&#x27;, _lane: 1, _key: 110, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat110 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 10, _press: &#x27;pvModify110&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1516,7 +1516,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat111 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat111 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: pvQty111, _tier: &#x27;IX&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 1, _key: 111, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat111 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 11, _press: &#x27;pvModify111&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: pvQty111, _tier: &#x27;IX&#x27;, _lane: 1, _key: 111, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat111 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 11, _press: &#x27;pvModify111&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1533,7 +1533,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat112 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat112 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: pvQty112, _tier: &#x27;VII&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 1, _key: 112, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat112 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 12, _press: &#x27;pvModify112&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: pvQty112, _tier: &#x27;VII&#x27;, _lane: 1, _key: 112, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat112 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 12, _press: &#x27;pvModify112&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1550,7 +1550,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat113 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat113 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: pvQty113, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 1, _key: 113, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat113 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 13, _press: &#x27;pvModify113&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: pvQty113, _tier: &#x27;VIII&#x27;, _lane: 1, _key: 113, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat113 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 13, _press: &#x27;pvModify113&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1567,7 +1567,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat114 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat114 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: pvQty114, _tier: &#x27;IX&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 1, _key: 114, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat114 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 14, _press: &#x27;pvModify114&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: pvQty114, _tier: &#x27;IX&#x27;, _lane: 1, _key: 114, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat114 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 14, _press: &#x27;pvModify114&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1584,7 +1584,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat115 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat115 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: pvQty115, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 1, _key: 115, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat115 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 15, _press: &#x27;pvModify115&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: pvQty115, _tier: &#x27;X&#x27;, _lane: 1, _key: 115, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat115 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 15, _press: &#x27;pvModify115&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1601,7 +1601,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat13 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat13 &gt; 0 &amp;&amp; pvDrag != 1; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvQty13, _tier: &#x27;&#x27;, _role: &#x27;&#x27;, _lane: 1, _key: 13, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat13 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 3, _press: &#x27;pvModify13&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvQty13, _tier: &#x27;&#x27;, _lane: 1, _key: 13, _blocked: false, _sortable: pvSize1 &gt; 1 &amp;&amp; pvSeat13 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 1 &amp;&amp; pvFocus == 3, _press: &#x27;pvModify13&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1671,7 +1671,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat21 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat21 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvQty21, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 2, _key: 21, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat21 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 1, _press: &#x27;pvModify21&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: pvQty21, _tier: &#x27;X&#x27;, _lane: 2, _key: 21, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat21 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 1, _press: &#x27;pvModify21&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1688,7 +1688,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat22 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat22 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvQty22, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 2, _key: 22, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat22 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 2, _press: &#x27;pvModify22&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: pvQty22, _tier: &#x27;X&#x27;, _lane: 2, _key: 22, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat22 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 2, _press: &#x27;pvModify22&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1705,7 +1705,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat24 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat24 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: pvQty24, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 2, _key: 24, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat24 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 4, _press: &#x27;pvModify24&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: pvQty24, _tier: &#x27;X&#x27;, _lane: 2, _key: 24, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat24 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 4, _press: &#x27;pvModify24&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1722,7 +1722,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat25 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat25 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: pvQty25, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 2, _key: 25, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat25 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 5, _press: &#x27;pvModify25&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: pvQty25, _tier: &#x27;X&#x27;, _lane: 2, _key: 25, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat25 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 5, _press: &#x27;pvModify25&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1739,7 +1739,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat26 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat26 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: pvQty26, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 2, _key: 26, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat26 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 6, _press: &#x27;pvModify26&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: pvQty26, _tier: &#x27;X&#x27;, _lane: 2, _key: 26, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat26 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 6, _press: &#x27;pvModify26&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1756,7 +1756,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat27 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat27 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: pvQty27, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 2, _key: 27, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat27 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 7, _press: &#x27;pvModify27&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: pvQty27, _tier: &#x27;X&#x27;, _lane: 2, _key: 27, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat27 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 7, _press: &#x27;pvModify27&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1773,7 +1773,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat210 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat210 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: pvQty210, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 2, _key: 210, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat210 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 10, _press: &#x27;pvModify210&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: pvQty210, _tier: &#x27;VIII&#x27;, _lane: 2, _key: 210, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat210 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 10, _press: &#x27;pvModify210&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1790,7 +1790,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat211 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat211 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: pvQty211, _tier: &#x27;IX&#x27;, _role: &#x27;副炮战列舰&#x27;, _lane: 2, _key: 211, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat211 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 11, _press: &#x27;pvModify211&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: pvQty211, _tier: &#x27;IX&#x27;, _lane: 2, _key: 211, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat211 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 11, _press: &#x27;pvModify211&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1807,7 +1807,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat212 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat212 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: pvQty212, _tier: &#x27;VII&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 2, _key: 212, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat212 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 12, _press: &#x27;pvModify212&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: pvQty212, _tier: &#x27;VII&#x27;, _lane: 2, _key: 212, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat212 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 12, _press: &#x27;pvModify212&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1824,7 +1824,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat213 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat213 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: pvQty213, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 2, _key: 213, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat213 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 13, _press: &#x27;pvModify213&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: pvQty213, _tier: &#x27;VIII&#x27;, _lane: 2, _key: 213, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat213 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 13, _press: &#x27;pvModify213&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1841,7 +1841,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat214 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat214 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: pvQty214, _tier: &#x27;IX&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 2, _key: 214, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat214 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 14, _press: &#x27;pvModify214&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: pvQty214, _tier: &#x27;IX&#x27;, _lane: 2, _key: 214, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat214 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 14, _press: &#x27;pvModify214&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1858,7 +1858,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat215 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat215 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: pvQty215, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;, _lane: 2, _key: 215, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat215 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 15, _press: &#x27;pvModify215&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: pvQty215, _tier: &#x27;X&#x27;, _lane: 2, _key: 215, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat215 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 15, _press: &#x27;pvModify215&#x27;}"/>
 </block>
 </block>
 </block>
@@ -1875,7 +1875,7 @@
 <style><width value="222px"/><height value="60px"/></style>
 <bind name="style" value="&#x27;hitTest&#x27;; pvSeat23 &gt; 0 &amp;&amp; (pvDrag == 0 || pvDrag &gt;= 10)"/>
 <bind name="transition" value="pvSeat23 &gt; 0 &amp;&amp; pvDrag != 2; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvQty23, _tier: &#x27;&#x27;, _role: &#x27;&#x27;, _lane: 2, _key: 23, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat23 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 3, _press: &#x27;pvModify23&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanCard&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: pvQty23, _tier: &#x27;&#x27;, _lane: 2, _key: 23, _blocked: false, _sortable: pvSize2 &gt; 1 &amp;&amp; pvSeat23 &gt; 0, _busy: pvDrag &gt; 0, _active: pvEdit == 2 &amp;&amp; pvFocus == 3, _press: &#x27;pvModify23&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2123,18 +2123,13 @@
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4474ABBB"/></style>
 </block>
 <block>
-<style><position value="absolute"/><left value="0px"/><top value="3px"/><width value="107px"/><height value="25px"/><hitTest value="false"/><backgroundColor value="0x90061624"/></style>
+<style><position value="absolute"/><left value="0px"/><top value="3px"/><width value="38px"/><height value="25px"/><hitTest value="false"/><backgroundColor value="0x90061624"/></style>
 <bind name="visible" value="!_any"/>
 </block>
 <block type="text">
 <style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><left value="7px"/><top value="5px"/></style>
 <styleClass value="$TextDefaultBold17NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
 <bind name="text" value="_any ? &#x27;⇄&#x27; : _tier"/>
-</block>
-<block type="text">
-<style><hitTest value="false"/><multiline value="false"/><position value="absolute"/><right value="118px"/><top value="8px"/></style>
-<styleClass value="$TextDefault13NM"/><bind name="class" value="&#x27;$FontColorTurquoise&#x27;"/>
-<bind name="text" value="_role"/>
 </block>
 <block>
 <style><position value="absolute"/><right value="9px"/><top value="5px"/><width value="105px"/><height value="20px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
@@ -2314,7 +2309,7 @@
 <bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? _press : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: _param, _title: _title, _any: _any, _qty: _qty, _role: _role, _tier: _tier}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: _param, _title: _title, _any: _any, _qty: _qty, _tier: _tier}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0x2F54CDD2"/></style>
@@ -2354,7 +2349,7 @@
 <bind name="dispatch" value="&#x27;click&#x27;; (!_blocked) ? !pvWasDrag &amp;&amp; !dragging &amp;&amp; !_busy ? _press : null : &#x27;&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP"/>
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: _param, _title: _title, _any: _any, _qty: _qty, _role: _role, _tier: _tier}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: _param, _title: _title, _any: _any, _qty: _qty, _tier: _tier}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="222px"/><height value="60px"/><hitTest value="false"/><backgroundColor value="0x2F54CDD2"/></style>
@@ -2473,7 +2468,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank1 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: _qty1, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4074714928.0, _title: &#x27;施里芬&#x27;, _any: false, _qty: _qty1, _tier: &#x27;X&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2489,7 +2484,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank2 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: _qty2, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3319740208.0, _title: &#x27;冯·祖克霍夫&#x27;, _any: false, _qty: _qty2, _tier: &#x27;X&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2505,7 +2500,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank4 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: _qty4, _tier: &#x27;X&#x27;, _role: &#x27;副炮战列舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4284429648.0, _title: &#x27;自由&#x27;, _any: false, _qty: _qty4, _tier: &#x27;X&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2521,7 +2516,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank5 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: _qty5, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3760109296.0, _title: &#x27;那不勒斯&#x27;, _any: false, _qty: _qty5, _tier: &#x27;X&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2537,7 +2532,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank6 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: _qty6, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3676223216.0, _title: &#x27;那不勒斯B&#x27;, _any: false, _qty: _qty6, _tier: &#x27;X&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2553,7 +2548,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank7 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: _qty7, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 3539908432.0, _title: &#x27;拉图什·特雷维尔&#x27;, _any: false, _qty: _qty7, _tier: &#x27;X&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2569,7 +2564,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank10 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: _qty10, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮战列舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4276041040.0, _title: &#x27;伊皮兰加&#x27;, _any: false, _qty: _qty10, _tier: &#x27;VIII&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2585,7 +2580,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank11 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: _qty11, _tier: &#x27;IX&#x27;, _role: &#x27;副炮战列舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4274992464.0, _title: &#x27;安第斯&#x27;, _any: false, _qty: _qty11, _tier: &#x27;IX&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2601,7 +2596,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank12 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: _qty12, _tier: &#x27;VII&#x27;, _role: &#x27;副炮巡洋舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4277057328.0, _title: &#x27;舍尔&#x27;, _any: false, _qty: _qty12, _tier: &#x27;VII&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2617,7 +2612,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank13 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: _qty13, _tier: &#x27;VIII&#x27;, _role: &#x27;副炮巡洋舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4276008752.0, _title: &#x27;克尼塞伯克&#x27;, _any: false, _qty: _qty13, _tier: &#x27;VIII&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2633,7 +2628,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank14 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: _qty14, _tier: &#x27;IX&#x27;, _role: &#x27;副炮巡洋舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4274960176.0, _title: &#x27;曼陀菲尔&#x27;, _any: false, _qty: _qty14, _tier: &#x27;IX&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2649,7 +2644,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank15 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: _qty15, _tier: &#x27;X&#x27;, _role: &#x27;副炮巡洋舰&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4284397360.0, _title: &#x27;阿达尔伯特亲王&#x27;, _any: false, _qty: _qty15, _tier: &#x27;X&#x27;}"/>
 </block>
 </block>
 </block>
@@ -2665,7 +2660,7 @@
 <block>
 <style><width value="222px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="transition" value="_rank3 &gt; 0; 0.14; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: _qty3, _tier: &#x27;&#x27;, _role: &#x27;&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskPlanFace&#x27;; {_param: 4074714928.0, _title: &#x27;任意舰船&#x27;, _any: true, _qty: _qty3, _tier: &#x27;&#x27;}"/>
 </block>
 </block>
 </block>
