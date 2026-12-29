@@ -14,7 +14,7 @@ from wows_autopilot.fleet_weapons import battery
 from wows_autopilot.ship_roles import role_for,combat_profile
 from wows_autopilot.ship_identity import (
     SCHLIEFFEN,VON_ZUCKERHOFF,LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
-    SHIP_CHOICES,PORT_SHIPS,PAN_AMERICAN_BATTLESHIPS,GERMAN_LARGE_CRUISERS)
+    SHIP_CHOICES,PORT_SHIPS,PAN_AMERICAN_BATTLESHIPS,GERMAN_LARGE_CRUISERS,SCHLIEFFEN_LINE)
 from wows_autopilot.asymmetric_battle_plan import validate_bound_plan
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -31,6 +31,7 @@ class ShipRoleTests(TestCase):
             LATOUCHE_TREVILLE:('secondary_cruiser',2,'he_atba_penetration_boost')}
         expected.update({p:('secondary_battleship',0,'atba_range_damage') for p in PAN_AMERICAN_BATTLESHIPS})
         expected.update({p:('secondary_cruiser',2,None) for p in GERMAN_LARGE_CRUISERS})
+        expected.update({p:('secondary_battleship',n,None) for p,n in zip(SCHLIEFFEN_LINE,(2,2,4),strict=True)})
         self.assertEqual(set(expected),set(PORT_SHIPS))
         for pid,(role,tubes,instruction) in expected.items():
             p=combat_profile(pid)

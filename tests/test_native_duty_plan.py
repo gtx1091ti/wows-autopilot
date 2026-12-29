@@ -117,14 +117,15 @@ class PlanMarkupTests(TestCase):
     def test_live_preference_isolation(self):
         events = bindings(self.modal, 'action')
         writes = [a for a in events if a.startswith("'apSave';") and "'gtxap_plan_" in a]
-        self.assertEqual(len(writes), 36)
+        # Two modes × (15 ships + any + two reserved cells) and six settings.
+        self.assertEqual(len(writes), 42)
         for event in ('apSave', 'apStart'):
             for key in ('collect', 'box'):
                 self.assertEqual(len([s for s in events if s.startswith("'"+event+"';") and
                                       "'gtxap_plan_"+key+"'" in s]), 1)
         for mode in (1,2):
-            for slot in range(1,16):
-                self.assertTrue(any(f'gtxap_plan_c{mode}{slot}' in a for a in writes))
+            for slot in range(1,19):
+                self.assertEqual(sum(f"'gtxap_plan_c{mode}{slot}'" in a for a in writes),1)
                 if slot in (8,9):
                     self.assertTrue(any(f"'gtxap_plan_c{mode}{slot}', value: 0" in a for a in writes))
         self.assertTrue(all("'gtxap_plan_" in a and "'setUserPref'" in a for a in writes))
@@ -138,7 +139,7 @@ class PlanMarkupTests(TestCase):
 
     def test_two_independent_native_drag_surfaces(self):
         row = self.parts['AutoTaskPlanRow']
-        self.assertEqual(sum('AutoTaskPlanFace' in v for v in bindings(row,'instance')),13)
+        self.assertEqual(sum('AutoTaskPlanFace' in v for v in bindings(row,'instance')),16)
         for block, group in [(row, 'apPlanMode'), (self.parts['AutoTaskPlanCard'],'apPlanFleet')]:
             drag, = bindings(block, 'draggable')
             self.assertIn(group, drag)

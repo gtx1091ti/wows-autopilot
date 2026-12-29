@@ -62,6 +62,13 @@ class PlanTests(TestCase):
         parse=mod.read_prefs.__globals__['daily_schedule']
         choices=mod.read_prefs.__globals__['SHIP_CHOICES']
         self.assertEqual(choices, SHIP_CHOICES)
+        for mode in (ASYM, COOP):
+            cells={'gtxap_plan_first':mode, f'gtxap_plan_c{mode}18':1003,
+                   f'gtxap_plan_c{mode}16':2002, f'gtxap_plan_c{mode}17':3001}
+            self.assertEqual(parse(cells,0,1),[card(mode,17,3),card(mode,15,2),card(mode,16,1)])
+        self.assertEqual(parse({'gtxap_plan_first':1,'gtxap_plan_c13':1001,
+                                'gtxap_plan_c23':1002},1,1),[card(ASYM,0,1),card(COOP,0,2)])
+        self.assertEqual(parse({'gtxap_plan_first':1,'gtxap_plan_c18':1001},0,1),[])
         data={'gtxap_plan_first':2,'gtxap_plan_c27':2001,'gtxap_plan_c25':1002,
               'gtxap_plan_c13':2002,'gtxap_plan_c14':1001}
         self.assertEqual(parse(data,2,7),PLAN)

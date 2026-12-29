@@ -4,7 +4,7 @@ import json
 from math import isfinite, isclose
 from pathlib import Path
 
-from .fleet_weapons import ROOT, BUILD, battery, own_id
+from .fleet_weapons import ROOT, BUILD, battery, own_id, torpedo_battery
 from .ship_identity import supported_ship
 
 
@@ -122,12 +122,28 @@ def bind_effects(config,own,root=ROOT):
     """Freeze only installed inputs. Cooldowns, fire, boost and spotting can change."""
     skills=learned(own['loadout'])
     mods,conditional=static_effects(config.kind,config.equipment,skills,root)
-    return dict(ship=config.ship_id,hull=config.hull_name,skills=[list(s) for s in skills],
+    result=dict(ship=config.ship_id,hull=config.hull_name,skills=[list(s) for s in skills],
                 effects=dict(mods),conditional=conditional)
+    options=effects(root)['fire_controls'].get(str(config.ship_id))
+    if options:
+        active={i for i in installed_units(own,config.ship_id) if str(i) in options}
+        if len(active)>1:raise ValueError('conflicting fire control modules')
+        if active:result['fire_control_unit']=active.pop()
+    return result
+
+
+def _fire_control_range(installation,root=ROOT):
+    unit=installation.get('fire_control_unit')
+    if unit is None:return 1.
+    options=effects(root)['fire_controls'].get(str(installation['ship']),{})
+    if type(unit) is not int or str(unit) not in options:
+        raise ValueError('fire control module does not match own ship')
+    return options[str(unit)]
 
 
 def verify_effects(config,installation,root=ROOT):
     if not isinstance(installation,dict):raise ValueError('missing fitted battery proof')
+    _fire_control_range(installation,root)
     skills=tuple(tuple(s) for s in installation['skills'])
     if (tuple(sorted(set(skills)))!=skills or
             any(not isinstance(k,str) or type(v) is not bool for k,v in skills)):
@@ -202,9 +218,11 @@ def fire_profile(proof,frame):
                 secondaryRangeScale=data.get('GSMaxDist',1.),secondaryPeriodScale=secondary_delay,
                 secondaryDispersion=data.get('GSIdealRadius',1.),mainDispersion=data.get('GMIdealRadius',1.),
                 secondaryPenetration=data.get('GSPenetrationCoeffHE',1.),
-                mainRangeScale=data.get('GMMaxDist',1.),auxiliaryActive=boost,torpedo=None)
-    if arm['torpedo']:
-        item=arm['torpedo'][0]
+                mainRangeScale=data.get('GMMaxDist',1.)*_fire_control_range(bound),
+                auxiliaryActive=boost,torpedo=None)
+    tubes=torpedo_battery(parameter,hull=bound['hull'])
+    if tubes:
+        item=tubes[0]
         ammo=item['projectile']
         normal=ammo['alphaDamage']/3.+ammo['damage']
         result['torpedo']=dict(id=ammo['id'],

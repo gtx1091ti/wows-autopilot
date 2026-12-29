@@ -16,8 +16,8 @@ for (const [verb,src] of binding) {
   if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext)/.test(name)) watches.push([name,compile(body)]);
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
-const fleet=[1,2,4,5,6,7,10,11,12,13,14,15];
-const groups=[[1,2,4,11,10],[5,6,7,15,14,13,12],[3]];
+const fleet=[1,2,4,5,6,7,10,11,12,13,14,15,16,17,18];
+const groups=[[1,2,4,11,18,10,17,16],[5,6,7,15,14,13,12],[3]];
 function modal(prefs={}, owned=[true,true]){
   const scope={stageWidth:1920,stageHeight:1080,apSection:prefs,apRunning:false,apOnline:true};
   fleet.forEach((slot,i)=>scope['apHas'+slot]=!!owned[i]);
@@ -41,7 +41,7 @@ function modal(prefs={}, owned=[true,true]){
 const prefs={gtxap_guard:0,gtxap_count:6,gtxap_ship:2,gtxap_plan_first:1};
 // All inventory masks, including holes, locked variants and no playable ship.
 // Order 3 is the legacy "any ship" identifier and appears at the end.
-assert.equal(reveal.size,26);
+assert.equal(reveal.size,32);
 for(let mask=0;mask<(1<<fleet.length);++mask) {
   const owned=fleet.map((_,i)=>!!(mask&(1<<i)));
   const visible=fleet.filter((_,i)=>owned[i]);
@@ -58,7 +58,7 @@ for(let mask=0;mask<(1<<fleet.length);++mask) {
   assert.equal(state.pvPoolSize,visible.length);
   assert.equal(state.pvPoolRows,rows);
   const heights=[[480,1],[687,1],[688,2],[720,2],[767,2],[768,3],[864,3],[1080,3],[4320,3]];
-  for(const [h,limit] of (mask<64||mask===4095 ? heights:[heights[mask%heights.length]])) {
+  for(const [h,limit] of (mask<64||mask===(1<<fleet.length)-1 ? heights:[heights[mask%heights.length]])) {
     ui.act({stageHeight:h});
     const shown=Math.max(1,Math.min(rows,limit));
     assert.equal(state.pvRowsShown,shown);
@@ -88,7 +88,7 @@ for(let mask=0;mask<(1<<fleet.length);++mask) {
 // Port 13699633, 1920 x 1083 at 125% UI scale. All except the second
 // battleship were unlocked. Both sheets were blank despite a valid queue.
 for(const mode of [1,2]){
-  const sample=modal({gtxap_plan_first:1,gtxap_plan_c11:1001},fleet.map(s=>s!==2));
+  const sample=modal({gtxap_plan_first:1,gtxap_plan_c11:1001},fleet.map(s=>s!==2&&s<=15));
   const page=sample.act({stageWidth:1536,stageHeight:867},'pvOpen'+mode);
   assert.deepEqual([page.pvGroupSize1,page.pvGroupSize2,page.pvPoolRows,page.pvRowsShown],[4,7,6,3]);
   assert.equal(page.pvOverflow,true);
@@ -100,6 +100,26 @@ for(const mode of [1,2]){
   assert.equal(reveal.get('pvModify'+mode+'12')(page),4);
   assert.equal(reveal.get('pvModify'+mode+'3')(page),5);
   assert.equal(page.pvQty11,1);
+}
+// Inventory updates change the live pool and compact ranks. Merely
+// losing/receiving an entity never writes a pref or starts a duty.
+for(const mode of [1,2]){
+  const prefs={gtxap_plan_first:mode,['gtxap_plan_c'+mode+'17']:1002,['gtxap_plan_c'+mode+'1']:2001};
+  const prior=JSON.stringify(prefs);
+  const {scope:v,act:change}=modal(prefs,fleet.map(s=>s===1||s===17));
+  change('pvOpen'+mode);
+  assert.equal(v.pvTotal,3);
+  change({apHas17:false});
+  assert.equal(v.pvTotal,1);
+  assert.equal(v['pvRank'+mode+'1'],1000);
+  change({apHas18:true,apHas16:true});
+  assert.deepEqual([v.pvGroupSize1,v.pvTotal,v.pvPicker18,v.pvPicker16],[3,1,0,0]);
+  change({apHas1:false,apHas16:false,apHas18:false});
+  assert.equal(v.pvHas3,false);
+  assert.equal(v.apCanStart,false);
+  assert.equal(JSON.stringify(prefs),prior);
+  change({apHas17:true,apHas1:true});
+  assert.equal(v.pvTotal,3);
 }
 const changing=modal({},fleet.map(()=>true));
 changing.act({stageHeight:720},'pvOpen1','pvPick3','pvIncrease','pvApply','pvOpen2','pvPick1');
@@ -159,7 +179,7 @@ assert(!Object.hasOwn(prefs,'gtxap_run'));
 reload.act('pvRemoveMode1','apSave');
 assert.equal(modal(prefs).scope.pvTotal,0);
 assert.equal(prefs.gtxap_login,0);
-for (const ship of [0,1,2,3,4,5,6,9,10,11,12,13,14]){
+for (const ship of [0,1,2,3,4,5,6,9,10,11,12,13,14,15,16,17]){
   const before={gtxap_ship:ship,gtxap_count:7,gtxap_guard:1,gtxap_exit:1};
   const mig=modal(before,fleet.map(()=>true));
   assert.deepEqual([mig.scope.apPlan,mig.scope.apCanStart,mig.scope.apDCount,mig.scope.apDShip],[true,true,7,ship]);

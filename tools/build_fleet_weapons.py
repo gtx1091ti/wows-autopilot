@@ -114,6 +114,25 @@ def assemblies(ship,ref):
     return result
 
 
+def torpedo_racks(ship, component, mounts, gp):
+    """Bind launch geometry to this assembly, independently of projectile identity."""
+    racks=[]
+    for mount in mounts:
+        key,=mount['ammo']
+        sign=-1 if mount['position'][1]==2 else 1
+        sector=dict(horizSector=mount['sector'],deadZone=mount['dead'])
+        active=[angle for angle in range(180) if available(sign*(angle+.5),sector,mount['base'])]
+        if not active or len(active)!=max(active)-min(active)+1:
+            raise ValueError('discontinuous torpedo sector')
+        racks.append(dict(mount,arc=[min(active),max(active)+1],
+            angles=plain(ship[component][mount['hardpoint']]['torpedoAngles']),
+            projectile=take(gp[key],('name','id','alphaDamage','damage','speed','maxDist','armingTime','uwCritical'))))
+    # The shared fan and damage calculation requires uniform tubes within a loadout.
+    if any(any(r[k]!=racks[0][k] for k in ('ammo','barrels','angles','reload','rotation')) for r in racks):
+        raise ValueError('mixed torpedo battery')
+    return racks
+
+
 def compile_weapons(path):
     resources=ROOT/'assets/parameters'/BUILD
     raw=(resources/'GameParams.pickle').read_bytes()
@@ -134,10 +153,11 @@ def compile_weapons(path):
             main,aux,tubes=base['main'],base['secondary'],base['torpedo']
             tube_component=base['components']['torpedo']
             special=base['components']['instruction']
-            # A new upgrade that changes the main gun or torpedo loadout
-            # needs its own bound fire profile rather than an implicit alias.
+            # The role advertises a fixed launcher count. Per-hull tubes,
+            # firing arcs, fan and reload are bound separately below.
             for hull,layout in variants.items():
-                if (layout['main']!=main or layout['torpedo']!=tubes or
+                if (layout['main']!=main or len(layout['torpedo'])!=len(tubes) or
+                        layout['mount_height_estimate_m']!=base['mount_height_estimate_m'] or
                         layout['components']['instruction']!=special):
                     raise ValueError('unreviewed upgraded weapon assembly '+rs['name']+' '+hull)
         else:
@@ -147,25 +167,22 @@ def compile_weapons(path):
         if any(m['ammo']!=main[0]['ammo'] for m in main):raise ValueError('mixed battery')
         shells={gp[key].ammoType:take(gp[key],SHELL)for key in main[0]['ammo']}
         ap=shells['AP']
-        if tubes:
-            for tube in tubes:
-                key,=tube['ammo'];torp=gp[key]
-                sign=-1 if tube['position'][1]==2 else 1
-                mask=[available(sign*(angle+.5),dict(horizSector=tube['sector'],deadZone=tube['dead']),
-                                tube['base']) for angle in range(180)]
-                active=[i for i,b in enumerate(mask) if b]
-                if len(active)!=max(active)-min(active)+1:raise ValueError('discontinuous torpedo sector')
-                tube['arc']=[min(active),max(active)+1]
-                tube['angles']=plain(ship[tube_component][tube['hardpoint']]['torpedoAngles'])
-                tube['projectile']=take(torp,('name','id','alphaDamage','damage','speed','maxDist','armingTime','uwCritical'))
+        tubes=torpedo_racks(ship,tube_component,tubes,gp)
         for shell in shells.values():
-            if shell['id']==4171219760 or shell['id'] in curves:continue
-            other,=[p for p in ref['Projectile'] if p['name']==shell['name']]
+            if shell['id']==4171219760:continue
             height=variants['A_Hull']['mount_height_estimate_m'] if variants else HEIGHT.get(parameter,18.838500380516052)
+            original=curves.get(shell['id'])
+            if original and original['gun_height_m']==height:continue
+            other,=[p for p in ref['Projectile'] if p['name']==shell['name']]
             curve=table(shell,height,other)
             if variants:
                 curve['height_source']='normalized hardpoint position × hull height × 2, estimated; not a live muzzle measurement'
-            curves[shell['id']]=curve
+            if original:
+                # A common shell can be fired at different heights. Keep the
+                # legacy ammo file and choose the correct trajectory at load.
+                original.setdefault('by_ship',{})[str(parameter)]=curve
+            else:
+                curves[shell['id']]=curve
         instruction=(ship.get(special) or {}).get('RageMode')
         if bool(instruction)!=(parameter in (LIBERTAD,LATOUCHE_TREVILLE,*PAN_AMERICAN_BATTLESHIPS)):
             raise ValueError('combat instruction availability changed')
@@ -183,6 +200,9 @@ def compile_weapons(path):
                 block={k:v for k,v in layout.items() if k not in ('secondary','main','torpedo')}
                 if layout['secondary']!=aux:
                     block['secondary']=secondary(layout['secondary'],rs,gp)
+                racks=torpedo_racks(ship,layout['components']['torpedo'],layout['torpedo'],gp)
+                if racks!=tubes:
+                    block['torpedo']=racks
                 record['hulls'][key]=block
     a,b=ships[str(NAPOLI)],ships[str(NAPOLI_B)]
     if any(a[k]!=b[k] for k in ('main','shells','torpedo')) or a['secondary']['mounts']!=b['secondary']['mounts']:

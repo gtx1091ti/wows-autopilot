@@ -61,7 +61,7 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
         models=detailed if kind=='AP' else {
             key:(replace(m,armor_selector=None,coarse_dimensions_only=True)
                  if m.armor_selector is not None else m) for key,m in detailed.items()}
-        profiles[entry['id']]=(kind,models,GameVisibility(root,'13699633',entry['id']))
+        profiles[entry['id']]=(kind,models,GameVisibility(root,'13699633',entry['id'],own_parameter=parameter))
     _,models,visibility=profiles[ammo_id]
     core=StructuredMainAim(models,ammo_id=ammo_id,max_engagement_range_km=max_engagement_range_km,
                            visibility=visibility)

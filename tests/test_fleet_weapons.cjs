@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const {battery,ownModel,fitBattery}=require('../wows_autopilot/fleet_weapons.js');
-const {torpedoAttackCandidates,torpedoPosture,oceanTrainingTorpedoField}=require('../wows_autopilot/battle_director.js');
+const {BattleDirector,targetPredictor,torpedoAttackCandidates,torpedoPosture,oceanTrainingTorpedoField}=require('../wows_autopilot/battle_director.js');
 const {loadSecondaryBundle}=require('../tools/director_training_worker.cjs');
 const {stepGap}=require('../wows_autopilot/torpedo_evasion.js');
 const map={mapName:'IDS_SPACES/00_CO_OCEAN',widthKm:36,heightKm:36,
@@ -36,6 +36,61 @@ test('Ship fit is hull-bound, does not compound and reaches the launch forecast'
 const target={id:'bb',active:true,visible:true,kind:'Battleship',hpAbsolute:61000,x:3,n:0,h:90,
               motionEstimate:{speedIsMeasured:true,eastKmPerSecond:0,northKmPerSecond:0,headingDeg:90}};
 const installed=(id,hull='A_Hull')=>battery(id).hulls?{identity:{hull,ship_parameter_id:id},kinematics:{}}:null;
+for(const [parameter,arcs,topArcs] of [
+  [4077860656,[[35,144]],[[37,135]]],
+  [4076812080,[[17,158]],[[17,158]]],
+  [4075763504,[[22,150],[25,151]],[[26,150],[29,151]]]
+]){
+  test('Installed racks, not a shared ammo ID, set current and future launch geometry '+parameter,()=>{
+    const record=battery(parameter),own={x:0,n:0,h:0};
+    const ammo=record.torpedo[0].projectile.id;
+    assert.throws(()=>ownModel({},installed(parameter,'C_Hull'),parameter));
+    assert.deepEqual(torpedoAttackCandidates(own,[target],field,[1],ammo,{1:own}).candidates,[]);
+    for(const hull of ['B_Hull','A_Hull','B_Hull']){
+      const model=ownModel({},installed(parameter,hull),parameter),racks=model.torpedoMounts;
+      const bounds=hull==='A_Hull'?arcs:topArcs,lanes=hull==='A_Hull'?3:4;
+      assert.equal(racks.length,bounds.length*2);
+      assert.equal(model.combatProfile.torpedo_launchers,racks.length);
+      assert.equal(model.combatProfile.instruction,null);
+      const available=racks.map((r,i)=>i),origins=Object.fromEntries(available.map(i=>[i,own]));
+      const fit={id:ammo,speed:52.5,rangeKm:10,damage:15000};
+      for(const side of [-1,1]){
+        const other={...target,x:side*target.x};
+        const result=torpedoAttackCandidates(own,[other],field,available,ammo,origins,[],fit,racks);
+        assert.deepEqual(result.candidates,['bb']);
+        const review=result.reviewed[0];
+        assert.equal(review.baseDamage.basePerLauncher,lanes*15000);
+        assert.deepEqual(review.launcherPaths.map(t=>t.arc),bounds);
+        for(const path of review.launcherPaths){
+          assert.equal(path.spread.clearCount,lanes);
+          assert.equal(path.spread.baseDamageIfAllClearLanesHit,lanes*15000);
+          assert.ok(Math.abs(path.track.projectileSpeedKmS-52.5*.0026854)<1e-9);
+        }
+        const forecast=BattleDirector.prototype.torpedoFutureStance.call({model},
+          {own,torpedoAmmoId:ammo,torpedoFit:fit},null,review,targetPredictor(other),field,0);
+        assert.equal(forecast.samples[0].ok,true);
+      }
+      assert.deepEqual(torpedoAttackCandidates(own,[target],field,available,ammo+1,origins,[],fit,racks).candidates,[]);
+      const second=loadSecondaryBundle(undefined,parameter,hull).bundle;
+      assert.equal(second.mounts.length,parameter===4077860656?18:16);
+      if(parameter===4077860656)assert.equal(second.mounts.some(m=>m.ammoName.includes('88MM')),hull==='A_Hull');
+    }
+  });
+}
+test('Shared 406 mm ammunition uses the bound ship height for terrain and flight time',()=>{
+  const {loadBallisticLine}=require('../wows_autopilot/ballistic_line');
+  const gun=battery(4076812080);
+  for(const ammo of Object.values(gun.shells)){
+    const rows=require('../assets/ballistics/13699633/'+ammo.id+'.json');
+    const next=rows.by_ship['4075763504'];
+    const i=rows.flightSeconds.findIndex((t,j)=>t!==next.flightSeconds[j]);
+    assert.ok(i>=0);
+    for(const [id,t]of [[4076812080,rows],[4075763504,next]]){
+      const line=loadBallisticLine('54_FAROE',undefined,null,ammo.id,id,'B_Hull');
+      assert.equal(line.flightSeconds(t.rangesKm[i]),t.flightSeconds[i]);
+    }
+  }
+});
 for(const [parameter,main,aux,count,speed,near,far] of [
   [4284429648,6,18,0], [3760109296,3,10,4,56,33,142],
   [3676223216,3,10,4,56,33,142], [3539908432,3,10,3,60,30,150],
@@ -78,7 +133,8 @@ const {salvoPostures,canBear,seedBank,readyMounts}=require('../wows_autopilot/su
 for(const [ship,start,end,openBow=false,openStern=false] of [
   [4284429648,35,147],[3760109296,30,150],[3676223216,30,150],[3539908432,29,138],
   [4276041040,30,150,true,true],[4274992464,30,150],[4277057328,35,145],[4276008752,36,145],
-  [4274960176,27,144,true],[4284397360,28,137,true]]){
+  [4274960176,27,144,true],[4284397360,28,137,true],
+  [4077860656,26,148,true],[4076812080,35,145],[4075763504,30,149]]){
   test('Firing solutions respect both edges and orientation for '+ship,()=>{
     const model=ownModel({},installed(ship),ship);
     const layout=salvoPostures(model);

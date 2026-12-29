@@ -19,7 +19,8 @@ from wows_autopilot.fleet_loadout import effects,fire_profile,he_profile
 from wows_autopilot.fleet_weapons import battery,secondary_battery,gun_count,fire_preferences,reload_validation
 from wows_autopilot.ship_identity import (IPIRANGA,LOS_ANDES,ADMIRAL_SCHEER,KNESEBECK,
     MANTEUFFEL,PRINZ_ADALBERT,GERMAN_LARGE_CRUISERS,MODULE_FLEET,DUTY_CHOICES,PORT_SHIPS,
-    SHIP_CHOICES,desired_ship,unlimited_damage_control)
+    SHIP_CHOICES,desired_ship,unlimited_damage_control,PRINZ_HEINRICH,ZIETEN,PRINZ_RUPPRECHT,
+    PAN_AMERICAN_BATTLESHIPS)
 from wows_autopilot.ship_roles import role_for
 from wows_autopilot.training_profile import consumable_profile_limits,ASYMMETRIC
 from wows_autopilot.consumable_observation import consumable_identity,decode_consumable_observation
@@ -38,7 +39,8 @@ TURRET='PCM006_MainGun_Mod_II'
 RELOAD='PCM013_MainGun_Mod_III'
 PROFILES={IPIRANGA:(8,6,2,14,7600),LOS_ANDES:(9,6,2,16,7950),
           ADMIRAL_SCHEER:(7,2,3,11,6300),KNESEBECK:(8,2,3,10,7600),
-          MANTEUFFEL:(9,3,2,12,7950),PRINZ_ADALBERT:(10,3,3,13,8300)}
+          MANTEUFFEL:(9,3,2,12,7950),PRINZ_ADALBERT:(10,3,3,13,8300),
+          PRINZ_HEINRICH:(7,4,2,18,6300),ZIETEN:(8,3,2,16,7600),PRINZ_RUPPRECHT:(9,4,2,16,7950)}
 
 
 def fitted(pid,hull='A_Hull',gear=(),flags=(),skills=(),epic=()):
@@ -86,10 +88,10 @@ class FittingTests(unittest.TestCase):
 
     def test_equipment_skills_and_ship_caps(self):
         self.assertEqual(set(PROFILES),MODULE_FLEET)
-        self.assertEqual(len(PORT_SHIPS),12)
+        self.assertEqual(len(PORT_SHIPS),15)
         self.assertEqual(effects()['source_sha256'],catalogue()['source_sha256'])
-        self.assertEqual(MAX_CARDS,26)
-        for reserved in (7,8,-1,15,True):
+        self.assertEqual(MAX_CARDS,32)
+        for reserved in (7,8,-1,18,True):
             with self.assertRaises(ValueError):desired_ship(reserved)
         cards=[dict(mode=m,ship_choice=i,count=999) for m in (2,1) for i in sorted(DUTY_CHOICES,reverse=True)]
         self.assertEqual(freeze_plan(dict(daily_plan=cards)),cards)
@@ -105,19 +107,20 @@ class FittingTests(unittest.TestCase):
                 self.assertEqual(reload_validation(pid)['verified_ready_edges'],0)
                 caps=consumable_profile_limits(ASYMMETRIC,pid)
                 cruiser=pid in GERMAN_LARGE_CRUISERS
+                pan_am=pid in PAN_AMERICAN_BATTLESHIPS
                 self.assertEqual('auxiliary_boost' in caps,cruiser)
-                self.assertEqual('combat_instruction' in caps,not cruiser)
+                self.assertEqual('combat_instruction' in caps,pan_am)
                 self.assertEqual(role_for(pid).main_ammunition,'HE' if cruiser else 'keep_selected')
-                self.assertEqual(unlimited_damage_control(pid),not cruiser)
-                self.assertEqual('Limited' in consumable_identity('damage_control',pid)['ident'],cruiser)
-                self.assertEqual(bool(spec(pid)),not cruiser)
-                self.assertEqual(len(g['torpedo']),2 if cruiser else 0)
+                self.assertEqual(unlimited_damage_control(pid),pan_am)
+                self.assertEqual('Limited' in consumable_identity('damage_control',pid)['ident'],not pan_am)
+                self.assertEqual(bool(spec(pid)),pan_am)
+                self.assertEqual(len(g['torpedo']),0 if pan_am else 4 if pid==PRINZ_RUPPRECHT else 2)
 
-    def test_all_eleven_assemblies_with_real_engine_rudder_and_speed_signal(self):
+    def test_all_assemblies_with_real_engine_rudder_and_speed_signal(self):
         seen=set()
         for pid in PROFILES:
             for hull,layout in battery(pid)['hulls'].items():
-                for gear in ((motion.STEER,), (motion.ENGINE,) if pid in GERMAN_LARGE_CRUISERS else ()):
+                for gear in ((motion.STEER,), (motion.ENGINE,) if pid not in PAN_AMERICAN_BATTLESHIPS else ()):
                     with self.subTest(pid=pid,hull=hull,gear=gear):
                         f=fitted(pid,hull,gear,(motion.FLAG,))
                         proof=bind_motion_profile(f)
@@ -139,7 +142,7 @@ class FittingTests(unittest.TestCase):
                         self.assertGreater(pose.speed_knots,0.)
                         self.assertGreater(pose.heading_deg,0.)
                         seen.add((pid,hull))
-        self.assertEqual(len(seen),11)
+        self.assertEqual(len(seen),17)
         with self.assertRaisesRegex(ValueError,'incompatible'):
             from_frame(fitted(IPIRANGA,gear=(motion.ENGINE,)))
 

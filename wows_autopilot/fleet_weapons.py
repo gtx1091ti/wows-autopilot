@@ -28,17 +28,35 @@ def battery(parameter=SCHLIEFFEN,root=ROOT):
     return weapons_catalog(root)[str(parameter)]
 
 
-def secondary_battery(parameter,*,hull=None,frame=None):
+def _installed_battery(parameter,kind,hull,frame):
     record=battery(parameter)
     options=record.get('hulls') or {}
-    if not any('secondary' in item for item in options.values()):
-        return record['secondary']
+    if not any(kind in item for item in options.values()):
+        return record[kind]
     if not hull and frame is not None and own_id(frame)==parameter:
         from .fleet_motion import from_frame
         hull=from_frame(frame,active_boost=False).hull_name
     if hull not in options:
-        raise ValueError('secondary sectors require the installed hull')
-    return options[hull].get('secondary',record['secondary'])
+        raise ValueError(kind+' sectors require the installed hull')
+    return options[hull].get(kind,record[kind])
+
+
+def secondary_battery(parameter,*,hull=None,frame=None):
+    return _installed_battery(parameter,'secondary',hull,frame)
+
+
+def torpedo_battery(parameter,*,hull=None,frame=None):
+    return _installed_battery(parameter,'torpedo',hull,frame)
+
+
+def observed_torpedo_battery(frame):
+    """Missing or conflicting hull evidence only disarms the launcher observation."""
+    parameter=own_id(frame)
+    if not supported_ship(parameter):return []
+    try:
+        return torpedo_battery(parameter,frame=frame)
+    except (KeyError,TypeError,ValueError):
+        return []
 
 
 def own_id(frame):
@@ -77,7 +95,7 @@ def fire_preferences(parameter):
     return len(mounts),next(iter(counts))
 
 
-@lru_cache(maxsize=12)
+@lru_cache(maxsize=32)
 def reload_validation(parameter,root=ROOT):
     """Timing evidence for scheduling only. It cannot stand in for a READY edge."""
     from .ship_identity import VON_ZUCKERHOFF

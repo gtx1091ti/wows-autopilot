@@ -246,11 +246,13 @@ def button(label, event, name, focus, enabled='true', margin='16px'):
 def ship_bindings():
     from tools.auto_task_plan_ui import SLOTS
     ships = [(slot,parameter) for slot,parameter in SLOTS.items() if parameter is not None]
-    items = []
+    # A sale/purchase changes the collection, whereas a lock transition
+    # updates an existing entity. Re-evaluate eligibility on either event.
+    items = ['<bind name="collectionDH" value="CC.ownShip; \'apOwnedShips\'"/>\n']
     for slot, ship in ships:
         items.append(f"""
     <bind name="primaryEntityDH" value="'apOwn{slot}'; CC.ownShip; {ship}.0"/>
-    <bind name="watchDH" value="'apHas{slot}'; ['apOwn{slot}.ownShip.evUpdateLock']; apOwn{slot} != null &amp;&amp; apOwn{slot}.ownShip != null &amp;&amp; apOwn{slot}.ownShip.isLocked == false"/>
+    <bind name="watchDH" value="'apHas{slot}'; ['apOwnedShips.evAdded', 'apOwnedShips.evRemoved', 'apOwn{slot}.ownShip.evUpdateLock']; apOwn{slot} != null &amp;&amp; apOwn{slot}.ownShip != null &amp;&amp; apOwn{slot}.ownShip.isLocked == false"/>
 """)
     available = ' || '.join(f'apHas{s}' for s, _ in ships)
     items.append(f"""

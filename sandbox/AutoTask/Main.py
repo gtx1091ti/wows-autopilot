@@ -11,11 +11,12 @@ SECTION = 'chatBoxWidth'
 HEARTBEAT = 2.0
 # Mirrors ship_identity.SHIP_CHOICES. Preserve the persisted 0/1/2 choices.
 SHIP_CHOICES = (None,4074714928,3319740208,4284429648,3760109296,3676223216,3539908432,
-                None,None,4276041040,4274992464,4277057328,4276008752,4274960176,4284397360)
+                None,None,4276041040,4274992464,4277057328,4276008752,4274960176,4284397360,
+                4077860656,4076812080,4075763504)
 
 
 # Slot 3 has always meant "any". Ranks are per mode, not global.
-SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6, None, None, 9, 10, 11, 12, 13, 14)
+SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6, None, None, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 
 
 def daily_schedule(section, choice, count):

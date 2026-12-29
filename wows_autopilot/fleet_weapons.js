@@ -34,6 +34,12 @@ function secondaryFor(record,hull){
   if(!installed)throw Error('secondary mount set has no matching installed hull');
   return installed.secondary??record.secondary;
 }
+function torpedoesFor(record,hull){
+  if(!record.hulls)return record.torpedo;
+  const installed=record.hulls[hull];
+  if(!installed)throw Error('torpedo mount set has no matching installed hull');
+  return installed.torpedo??record.torpedo;
+}
 function damageScale(b){
   const ref=battery(REFERENCE),count=record=>record.main.reduce((v,m)=>v+m.barrels,0);
   // Ratios of nominal one-side output. The broad effective damage assumptions
@@ -50,7 +56,7 @@ function ownModel(model,bundle,parameter,ammoId){
   const mounts=reviewed(parameter)?model.mounts.map(m=>({...m})):b.main.map(m=>({
     base:m.base,sector:m.sector,dead:m.dead,barrels:m.barrels,reloadSeconds:m.reload,rotationSpeedDegS:m.rotation
   }));
-  return {...model,mounts,installedHull:hull,ownParameterId:parameter,mainAmmoId:ammo,torpedoMounts:b.torpedo,
+  return {...model,mounts,installedHull:hull,ownParameterId:parameter,mainAmmoId:ammo,torpedoMounts:torpedoesFor(b,hull),
     nominalScale:damageScale({...b,secondary}),
     combatProfile:combatProfile(parameter),
     ...(bundle?{motion:{...bundle.parameters,turning_radius_km:bundle.kinematics.turning_radius_km,
@@ -61,11 +67,12 @@ function ownModel(model,bundle,parameter,ammoId){
 function fitBattery(model,fit){
   if(!fit)return model.nominalScale;
   const b=battery(model.ownParameterId),positive=x=>Number.isFinite(x)&&x>0;
+  const racks=torpedoesFor(b,model.installedHull);
   if(fit.parameterId!==model.ownParameterId||fit.hull!==model.installedHull||
       ![fit.rotationScale,fit.mainPeriod,fit.mainDamage?.AP,fit.mainDamage?.HE,
         fit.secondaryDamage,fit.secondaryPeriodScale].every(positive)||
       !Number.isFinite(fit.rotationBonus)||fit.rotationBonus<0||
-      (b.torpedo.length?(fit.torpedo?.id!==b.torpedo[0].projectile.id||
+      (racks.length?(fit.torpedo?.id!==racks[0].projectile.id||
         ![fit.torpedo.speed,fit.torpedo.rangeKm,fit.torpedo.damage,fit.torpedo.reload,
           fit.torpedo.rotationScale].every(positive)):fit.torpedo!==null))
     throw Error('unbound live battery');
@@ -110,4 +117,4 @@ function sameInstallation(a,b){
     (shift===null||Number.isFinite(shift)&&shift>0&&Math.abs(shift-2/p.rudder_rate_per_second)<.01)&&
     Number.isFinite(b.kinematics.turning_radius_km)&&b.kinematics.turning_radius_km>0;
 }
-module.exports={battery,combatProfile,reviewed,ownModel,fitBattery,secondaryFor,sameInstallation,REFERENCE,VARIANT};
+module.exports={battery,combatProfile,reviewed,ownModel,fitBattery,secondaryFor,torpedoesFor,sameInstallation,REFERENCE,VARIANT};

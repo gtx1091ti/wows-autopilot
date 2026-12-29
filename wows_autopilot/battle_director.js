@@ -379,18 +379,31 @@ function evasionFireReview(obs,map,model){
 const torpedoBeltCards=new Map([
   [4276041424,{percent:55,source:'https://battleintel.net/Ships/4276041424'}],
 ]);
-const torpedoSpecs=new Map();
-for(const record of Object.values(require('../assets/fleet/weapons.json').ships)){
-  const racks=record.torpedo;
-  if(!racks.length)continue;
+// Ammo alone identifies a projectile, not its fan or the deck installation.
+// Keep the legacy ammo-only API only for unambiguous historical loadouts.
+const torpedoSpecs=new Map(),rackSpecs=new WeakMap();
+function launcherSpec(racks){
+  if(!racks?.length)return null;
+  if(rackSpecs.has(racks))return rackSpecs.get(racks);
   const first=racks[0],p=first.projectile;
   const measured=p.id===4251337520;
-  torpedoSpecs.set(p.id,{measured,range:p.maxDist*.03,speed:p.speed*.0026854,
+  const spec={measured,range:p.maxDist*.03,speed:p.speed*.0026854,
     perHit:Math.floor(p.alphaDamage/3+p.damage),barrels:first.barrels,angle:first.angles[0],
-    arcs:measured?null:racks.map(r=>r.arc)});
+    arcs:measured?null:racks.map(r=>r.arc)};
+  rackSpecs.set(racks,spec);
+  return spec;
 }
-function fittedTorpedoes(ammoId,fit){
-  const base=torpedoSpecs.get(ammoId);
+for(const record of Object.values(require('../assets/fleet/weapons.json').ships)){
+  for(const racks of [record.torpedo,...Object.values(record.hulls??{}).map(h=>h.torpedo)]){
+    if(!racks?.length)continue;
+    const id=racks[0].projectile.id,spec=launcherSpec(racks);
+    if(!torpedoSpecs.has(id))torpedoSpecs.set(id,spec);
+    else if(JSON.stringify(torpedoSpecs.get(id))!==JSON.stringify(spec))torpedoSpecs.set(id,null);
+  }
+}
+function fittedTorpedoes(ammoId,fit,racks){
+  if(racks && (!racks.length || racks.some(r=>r.projectile.id!==ammoId)))return null;
+  const base=racks?launcherSpec(racks):torpedoSpecs.get(ammoId);
   if(!fit)return base;
   if(!base||fit.id!==ammoId||![fit.speed,fit.rangeKm,fit.damage].every(v=>Number.isFinite(v)&&v>0))
     return null;
@@ -530,6 +543,7 @@ function unstableTurn(enemy,track){
   return across>Math.max(.12,track.rangeKm*Math.sin(fanSpanDeg*Math.PI/180));
 }
 function schlieffenFanReview(field, origin, track, spec=torpedoSpecs.get(track.ammoId??4251337520)){
+  if(!spec)return {clearCount:0,model:'unbound_launcher',baseDamageIfAllClearLanesHit:0};
   const fan=spec.measured?measuredGameFan:Array.from({length:spec.barrels},(_,i)=>{
     const rank=(spec.barrels-1)/2-i;
     return [rank*spec.angle/spec.barrels,0];
@@ -560,10 +574,10 @@ function ownTorpedoMayHit(torpedo,enemy,ammoId,type=torpedoSpecs.get(ammoId)){
   }
   return false;
 }
-function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId, moduleOrigins={}, ownTorpedoes=[],fit){
+function torpedoAttackCandidates(own, enemies, field, readyLaunchers=[], ammoId, moduleOrigins={}, ownTorpedoes=[],fit,racks){
   const candidates=[], reviewed=[], salvoInFlight=[];
-  const spec=fittedTorpedoes(ammoId,fit);
-  if(fit&&!spec)return {candidates,reviewed,salvoInFlight};
+  const spec=fittedTorpedoes(ammoId,fit,racks);
+  if((racks||fit||torpedoSpecs.get(ammoId)===null)&&!spec)return {candidates,reviewed,salvoInFlight};
   for(const enemy of enemies){
     if(!enemy.active || enemy.visible===false || (enemy.kind||enemy.profile?.binding?.kind)!=='Battleship')continue;
     const running=ownTorpedoes.filter(t=>ownTorpedoMayHit(t,enemy,ammoId,spec)).length;
@@ -2068,7 +2082,7 @@ class BattleDirector{
     }
     if(obs.lastSeenBattleships.length)decision.strategy.lastSeenBroadsideReview=obs.lastSeenBattleships.map(t=>({
       id:t.id,secondsSinceObservation:t.age,waterPaths:t.poses[0].length,forecastHorizonSeconds:16}));
-    const torpedoes=torpedoAttackCandidates(obs.own,obs.enemies,fieldRoutes.get(this.map)?.field??this.oceanTorpedoField,obs.readyTorpedoLaunchers,obs.torpedoAmmoId,obs.torpedoModuleOrigins,obs.ownTorpedoes,obs.torpedoFit);
+    const torpedoes=torpedoAttackCandidates(obs.own,obs.enemies,fieldRoutes.get(this.map)?.field??this.oceanTorpedoField,obs.readyTorpedoLaunchers,obs.torpedoAmmoId,obs.torpedoModuleOrigins,obs.ownTorpedoes,obs.torpedoFit,this.model.torpedoMounts);
     for(const review of torpedoes.reviewed){
       const health=this.contactHealth.estimate(review.id);
       if(!health)continue;
@@ -2295,10 +2309,12 @@ class BattleDirector{
   // its stance, so the stance is judged on the future: the hull is rolled forward under `combo`; at
   // each moment both launchers' intercepts are re-solved from their moved positions against the
   // predicted target track, and a moment counts only if every launcher is inside its arc AND its
-  // four-torpedo fan to that intercept is clear of terrain (the same check as the current review).
+  // installed launcher's fan to that intercept is clear of terrain (as in the current review).
   torpedoFutureStance(obs,combo,review,predictor,field,horizon=8){
     const paths=review.launcherPaths.filter(p=>p.origin&&Number.isFinite(p.origin.x)&&Number.isFinite(p.origin.n));
     if(!paths.length||!review.side||!predictor)return null;
+    const ammoId=obs.torpedoAmmoId??paths[0].track?.ammoId;
+    const spec=fittedTorpedoes(ammoId,obs.torpedoFit,this.model?.torpedoMounts);
     const sign=review.side==='starboard'?1:-1,base=obs.own;
     let own=clone(obs.own),applied=clone(obs.applied);
     const samples=[];
@@ -2314,7 +2330,7 @@ class BattleDirector{
         let clear=false;
         if(inArc||t===0){
           const track={mapBearingDeg:hit.mapBearingDeg,ammoId:p.track?.ammoId,rangeKm:hit.seconds*(p.track?.projectileSpeedKmS??schlieffenTorpedoKmPerGameSecond)};
-          clear=torpedoWaterPath(field,origin,hit.point)==='water'&&(schlieffenFanReview(field,origin,track).clearCount||0)>0;
+          clear=torpedoWaterPath(field,origin,hit.point)==='water'&&(schlieffenFanReview(field,origin,track,spec).clearCount||0)>0;
         }
         const margin=Math.min(relative-arc[0],arc[1]-relative);
         const restore=relative-clamp(relative,arc[0]+TORPEDO_POSTURE_MARGIN,arc[1]-TORPEDO_POSTURE_MARGIN);

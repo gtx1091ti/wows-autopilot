@@ -7,7 +7,7 @@
       "ship_class": "Battleship",
       "main_ammunition": "keep_selected",
       "solver": "secondary_surface",
-      "ships": [4074714928, 3319740208, 4284429648, 4274992464, 4276041040]
+      "ships": [4074714928, 3319740208, 4284429648, 4274992464, 4075763504, 4276041040, 4076812080, 4077860656]
     },
     "secondary_cruiser": {
       "label": "副炮巡洋舰",

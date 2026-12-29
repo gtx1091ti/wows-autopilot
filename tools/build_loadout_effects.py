@@ -8,6 +8,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from wows_autopilot.fleet_motion import BUILD, catalogue
 from wows_autopilot.gameparams import decode_parameters, plain
+from wows_autopilot.ship_identity import MODULE_FLEET
 
 # Conditional triggers are recorded separately. They must never be multiplied
 # into the base profile merely because the commander learned a skill.
@@ -62,8 +63,18 @@ def build():
             effects=extract(skill)
             if effects and effects!=item.setdefault('enhanced',effects):
                 raise ValueError('different enhanced values need a commander identity: '+name)
+    fire_controls={}
+    for parameter in MODULE_FLEET:
+        ship=plain(gp[catalogue()['ships'][str(parameter)]['parameter_name']])
+        options={}
+        for unit,entry in ship['ShipUpgradeInfo'].items():
+            if not isinstance(entry,dict) or entry.get('ucType')!='_Suo':continue
+            component,=entry['components']['fireControl']
+            options[str(gp[unit].id)]=ship[component]['maxDistCoef']
+        if len(options)>1:fire_controls[str(parameter)]=options
     bonus=selected(gp['PCOM915_AuxiliaryTorpedoArmamentBooster'].modifier)
     return dict(schema=1,build=BUILD,source_sha256=checksum,equipment=equipment,skills=skills,
+                fire_controls=fire_controls,
                 auxiliary={k:v for k,v in bonus.items() if k in ('GTShotDelay','GSAlphaFactor','GSShotDelay')})
 
 

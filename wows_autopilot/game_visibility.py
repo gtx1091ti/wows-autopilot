@@ -85,10 +85,13 @@ class TerrainColumns:
 
 
 class GameVisibility(TerrainColumns):
-    def __init__(self, root, build, ammo_id=4171219760):
-        from .fleet_weapons import arc_file
+    def __init__(self, root, build, ammo_id=4171219760, *, own_parameter=None):
+        from .fleet_weapons import arc_file, shell_type
         super().__init__(root, build)
+        if own_parameter is not None and not shell_type(own_parameter,ammo_id):
+            raise ValueError('projectile does not belong to this ship')
         table = json.loads((self.coasts.parent/arc_file(ammo_id)).read_bytes())
+        table = table.get('by_ship',{}).get(str(own_parameter),table)
         if table['build'] != self.build or table['ammo_id'] != ammo_id or not table.get('near_display'):
             raise ValueError('incompatible game curve profile')
         self.ranges = table['rangesKm']

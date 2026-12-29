@@ -130,7 +130,8 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
   const file=path.join(maps,space,'terrain-columns.json');
   if(!fs.existsSync(file))return null;
   const model=JSON.parse(fs.readFileSync(file,'utf8'));
-  const table=JSON.parse(fs.readFileSync(arcs,'utf8'));
+  const curves=JSON.parse(fs.readFileSync(arcs,'utf8'));
+  const table=curves.by_ship?.[ownParameter]??curves;
   if(model.space!==space||model.build!==BUILD||model.schema!==2||table.build!==BUILD||
      table.ammo_id!==ammoId||!table.flight_fit)throw Error('incompatible game visibility assets');
   if(map&&(!Number.isFinite(map.widthKm)||!Number.isFinite(map.heightKm)||

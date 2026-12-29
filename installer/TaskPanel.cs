@@ -23,7 +23,7 @@ internal sealed class TaskPanel : Form {
     readonly List<Card> plan=new List<Card>();
     // Stored IDs are independent of the picker order. 7 and 8 are reserved
     // for the separate destroyer build and must not select surface ships.
-    static readonly int[] Choices={0,1,2,3,10,9,4,5,6,14,13,12,11};
+    static readonly int[] Choices={0,1,2,3,10,17,9,16,15,4,5,6,14,13,12,11};
     static int ShipIndex(int choice) {
         int index=Array.IndexOf(Choices,choice);
         if(index<0)throw new InvalidDataException("当前版本不支持这张舰船卡，请重新设置值守计划。");
@@ -99,7 +99,8 @@ internal sealed class TaskPanel : Form {
         ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},176,299,237,32);
         ship.Items.AddRange(new object[]{"自动选择",
             "副炮战列舰 · X 施里芬","副炮战列舰 · X 冯·祖克霍夫","副炮战列舰 · X 自由",
-            "副炮战列舰 · IX 安第斯","副炮战列舰 · VIII 伊皮兰加",
+            "副炮战列舰 · IX 安第斯","副炮战列舰 · IX 鲁普雷希特亲王",
+            "副炮战列舰 · VIII 伊皮兰加","副炮战列舰 · VIII 齐滕","副炮战列舰 · VII 海因里希亲王",
             "副炮巡洋舰 · X 那不勒斯","副炮巡洋舰 · X 那不勒斯B","副炮巡洋舰 · X 拉图什·特雷维尔",
             "副炮巡洋舰 · X 阿达尔伯特亲王","副炮巡洋舰 · IX 曼陀菲尔","副炮巡洋舰 · VIII 克尼塞伯克","副炮巡洋舰 · VII 舍尔"});
         ship.DropDownWidth=Math.Max(ship.Width,320);
