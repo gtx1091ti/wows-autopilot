@@ -11,13 +11,14 @@ from wows_autopilot.consumable_observation import decode_consumable_observation,
 from wows_autopilot.consumable_keys import INSTRUCTION_COMMAND
 from wows_autopilot.training_profile import ASYMMETRIC, FULL, consumable_profile_limits
 from wows_autopilot.ship_identity import LIBERTAD, LATOUCHE_TREVILLE, NAPOLI, NAPOLI_B, SCHLIEFFEN
+from wows_autopilot.ship_identity import PAN_AMERICAN_BATTLESHIPS
 from wows_autopilot.windows_input import InputPreconditionRejected
 from wows_autopilot.training_execution import TrainingExecutionGate
 
 def slot(own,parameter,state=2,progress=100):
     # Shape and field identifiers from native 13699633 replays. Only the
     # charged and active values are synthesized in this fixture.
-    name='atba_range_damage' if parameter==LIBERTAD else 'he_atba_penetration_boost'
+    name='atba_range_damage' if parameter in (LIBERTAD,*PAN_AMERICAN_BATTLESHIPS) else 'he_atba_penetration_boost'
     owner=own['status']['vehicle_id']
     return dict(slot_entity_id=25502,state_entity_id=25501,owner_id=owner,name=name,auto=False,
         cmd_name=INSTRUCTION_COMMAND,command_binding=dict(state='observed',command_id=105,
@@ -95,6 +96,21 @@ class InstructionTests(unittest.TestCase):
         self.assertAlmostEqual(row['trigger_evidence']['contacts'][0]['relative_deg'],36.8698976)
         f.world=replace(f.world,ships=(f.world.ships[0],replace(f.world.ships[1],map_xy=None)))
         self.assertFalse(self.decode(f)['eligible'])
+
+    def test_pan_american_range_is_based_on_installed_equipment_and_meter(self):
+        for parameter,base in zip(PAN_AMERICAN_BATTLESHIPS,(7.6,7.95)):
+            fitted=base*1.2*1.2*1.05
+            f=self.sample(parameter,fitted*1.19)
+            current=f.frame['own_ship']['weapon_ranges']['rows'][0]
+            current.update(current_value=fitted,circle_radius=fitted/.03*.002)
+            seen=self.decode(f)
+            self.assertTrue(seen['eligible'],seen)
+            self.assertEqual(seen['key'],'f')
+            self.assertAlmostEqual(seen['trigger_evidence']['eligible_km'],fitted*1.2)
+            self.assertEqual(clear_secondary_target(f.decision,f.world,seen),f.target)
+            f.slot['meter'].update(state=3,currentProgress=-1.)
+            self.assertFalse(self.decode(f)['eligible'])
+            self.assertTrue(observe_meter(f.frame)['active'])
 
     def test_no_slot_on_other_hulls_or_training_profiles(self):
         for hull in (SCHLIEFFEN,NAPOLI,NAPOLI_B):

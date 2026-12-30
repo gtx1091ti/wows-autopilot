@@ -235,10 +235,13 @@ function steeringSafety(model,ctx,desired,keepPath=false,receiptAware=false){
 // only when it also has a verified path back to neutral.
 function releaseReserve(model,ctx,order){
   const c=ctx.current,buffer=ctx.fieldBufferKm;
+  // A throttle pulse during an established turn can remove the last
+  // safe release, even if continuing at full rudder is clear.
+  const gaining=order.telegraph>c.telegraph&&order.rudder===c.rudder;
   if(!ctx.forwardTransit||!ctx.independent_helm||!ctx.terrainField||!(buffer>0)||
      ctx.pending_axes?.length||ctx.pending_navigation||ctx.existingHazards.length||
-     ctx.tracks.length||ctx.jammed_axes?.length||ctx.initial.obstructed||ctx.confirmed_contact||
-     ctx.degradedIntent||ctx.degradedEscape||c.telegraph<1||order.telegraph!==c.telegraph||
+     (ctx.tracks.length&&!gaining)||ctx.jammed_axes?.length||ctx.initial.obstructed||ctx.confirmed_contact||
+     ctx.degradedIntent||ctx.degradedEscape||c.telegraph<1||(!gaining&&order.telegraph!==c.telegraph)||
      Math.abs(order.rudder)!==2||c.rudder*order.rudder<0||
      ctx.initial.speed_knots<=9.5||!model.parameters?.propulsion||typeof ctx.terrainField.at!=='function')return null;
   const half={...c,rudder:Math.sign(order.rudder)};
@@ -249,15 +252,35 @@ function releaseReserve(model,ctx,order){
   const leadSeconds=3,turnAt=4*leadSeconds,end=turnAt+64;
   const reach=(16+leadSeconds)*Math.max(model.parameters.propulsion.max_forward,Math.abs(initial.speed_knots))*.0026854;
   if(first>reach+.5+buffer)return null;
-  const trial=(command,next)=>{
+  const trial=(command,next,verify=false)=>{
     let ship=initial;
-    const poses=[];
+    const poses=[],path=verify?[]:null;
     for(let i=0;i<=end;i++){
-      poses.push([ship.x-ctx.width/2,ship.north-ctx.height/2,ship.heading_deg]);
+      if(path)path.push(ship);
+      else poses.push([ship.x-ctx.width/2,ship.north-ctx.height/2,ship.heading_deg]);
       if(i<end)ship=model.advance(ship,i<2&&c.rudder===0?half:i<turnAt?command:next,.25);
+    }
+    if(path){
+      const proof=checkPath(path,ctx,null);
+      return proof.hazards.length?-Infinity:proof.field;
     }
     return Math.min(...field.capsule(poses));
   };
+  if(gaining){
+    // Compare the first executable notch and an unchanged telegraph.
+    // Check the entire retained route against ships and torpedoes,
+    // including the release. Never clear a hazard by comparison to hold.
+    const pulse={...c,telegraph:c.telegraph+1};
+    const unwind=trial(pulse,{...half,telegraph:pulse.telegraph});
+    if(unwind>=buffer)return null;
+    const preserved=trial(c,half,true);
+    if(!(preserved>=buffer))return null;
+    const proof=steeringSafety(model,ctx,c,false,true);
+    if(!proof.allowed||proof.branches.some(b=>!(b.field>=buffer)||b.waived?.length))return null;
+    return {state:'alternative_checked',selected:{...c},selectionReason:'keep_power_for_helm_release',
+      releaseReserve:{unwindKm:unwind,currentKm:preserved,bufferKm:buffer,leadSeconds,trialGear:pulse.telegraph},
+      evaluated:2,eligible:1};
+  }
   const unwind=trial(order,half);
   if(unwind>=buffer)return null;
   const hold=trial(order,order);
@@ -353,6 +376,11 @@ function selectPlatformControl(model,ctx,order) {
         // Escape movers must also pass the immediate-pulse projection that the Python
         // execution guard uses (it applies the next key at t=0, not after ACK).
         if(stopEscape&&gear){if(steeringSafety(model,ctx,candidate).allowed)movers.push(candidate);continue;}
+        // At rest opposite wheel inputs can give exactly the same track, notch
+        // count and gear (e.g. while a neighbouring ship has no velocity yet).
+        // Preserve the requested turn in that tie, independent of loop order.
+        // Only fully checked candidates participate; degraded ranking is unchanged.
+        rank.push(Math.abs(rudder-order.rudder));
         if(!best||precedes(rank,best.rank))best={selected:candidate,rank};
       }else if(!ctx.initial.obstructed&&!ctx.confirmed_contact&&!ctx.existingHazards.length&&
                proof.branches.every(b=>b.hazards.every(h=>h==='public_obstacle')&&

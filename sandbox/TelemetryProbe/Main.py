@@ -7,6 +7,7 @@ MOD_NAME = 'TelemetryProbe'
 ROOT = utils.getModDir().replace('\\', '/').rstrip('/')
 ALIVE = [True]
 LAST_TICK = [-1.0]
+HELM_SAMPLING = [None]
 SEQUENCE = [0]
 PHASE = ['loaded']
 ERRORS = []
@@ -48,6 +49,10 @@ JOURNAL_FILES = {}
 JOURNAL_CLOSED = [False]
 JOURNAL_CLOSE_REASON = [None]
 JOURNAL_FAILURE = [None]
+# At most one already published projection can await a *first* write.
+# No file handle survives a tick. The sandbox may deny append while a
+# reader holds the file, and does not expose IOError on all builds.
+JOURNAL_REOPEN = [None]
 JOURNAL_STREAMS = dict((name, {'published_count': 0, 'appended_count': 0,
     'first_published_index': None, 'last_published_index': None,
     'first_appended_index': None, 'last_appended_index': None}) for name in ('full', 'projection'))
@@ -122,7 +127,7 @@ def checked_probe_open(name, mode, stage):
     # Report the actual open stage before read/write/close masks that failure.
     handle = open(ROOT + '/' + name, mode)
     if handle is None:
-        error = IOError('probe open returned None at ' + stage + ': ' + name + ' (mode=' + mode + ')')
+        error = Exception('probe open returned None at ' + stage + ': ' + name + ' (mode=' + mode + ')')
         error.probe_open_stage = stage
         raise error
     return handle
@@ -222,6 +227,7 @@ def refresh_field_config():
     MOTION_PROBE_ENABLED[0] = config.get('inspect_ship_motion') is True
     PROJECTION_ENABLED[0] = config.get('enable_projection_queries') is True
     FAST_PROJECTION_ENABLED[0] = config.get('enable_fast_projection') is True and PROJECTION_ENABLED[0]
+    configure_helm_samples(config)
     if (config.get('enable_marker_feedback') is True and FAST_PROJECTION_ENABLED[0]
             and (CAPTURE_LIMITS[0] or {}).get('purpose') == 'asymmetric_battle'):
         MARKER_FEEDBACK[0] = dict(run=CAPTURE_LIMITS[0]['id'], seq=0, start=None, next=0., errors=0)
@@ -318,6 +324,10 @@ def write_journal_status():
 def close_battle_journal(reason):
     if not JOURNAL_INITIALIZED[0] or JOURNAL_CLOSED[0]:
         return
+    if JOURNAL_REOPEN[0] is not None:
+        JOURNAL_FAILURE[0] = JOURNAL_FAILURE[0] or {'stage': 'projection_append',
+            'error': JOURNAL_REOPEN[0][2], 'pending_index': JOURNAL_REOPEN[0][1]}
+        JOURNAL_REOPEN[0] = None
     JOURNAL_CLOSED[0] = True
     JOURNAL_CLOSE_REASON[0] = reason
     try:
@@ -376,6 +386,11 @@ def journal_can_publish():
             (binding.get('capture_id'), binding.get('session'), binding.get('battle_serial')) !=
             ((CAPTURE_LIMITS[0] or {}).get('id'), SESSION, BATTLE_SERIAL[0])):
         return fail_battle_journal('binding', 'journal capture/session/battle changed')
+    if JOURNAL_REOPEN[0] is not None:
+        # Do not sleep on the render thread. Recover before publishing the
+        # next packet, in the same battle, under the original time limits.
+        encoded, index, error = JOURNAL_REOPEN[0]
+        return append_published('projection', encoded, index, True)
     return True
 
 
@@ -385,7 +400,7 @@ def publish_encoded_snapshot(name, encoded):
         try:
             written = handle.write(encoded)
             if type(written) in (int, long) and written != len(encoded):
-                raise IOError('short snapshot write')
+                raise Exception('short snapshot write')
         finally:
             handle.close()
         return True
@@ -402,6 +417,11 @@ def journal_published(stream, encoded, index):
     counts['published_count'] += 1
     if counts['first_published_index'] is None: counts['first_published_index'] = index
     counts['last_published_index'] = index
+    return append_published(stream, encoded, index, False)
+
+
+def append_published(stream, encoded, index, reopening):
+    counts = JOURNAL_STREAMS[stream]
     # An already published last sample may hit the sample count exactly. This
     # append copies that sample; it is not another sample or a renewed quota.
     if not ALIVE[0] or utils.isFile(ROOT + '/pause.json'):
@@ -415,12 +435,24 @@ def journal_published(stream, encoded, index):
         stop_sampling('capture_limit_reached')
         return False
     try:
-        handle = checked_probe_open(JOURNAL_FILES[stream], 'a', stream + '_append')
+        try:
+            handle = checked_probe_open(JOURNAL_FILES[stream], 'a', stream + '_append')
+        except Exception as error:
+            # Only a failed OPEN can be retried. A write/close error may
+            # mean part or all of the line has already reached the file.
+            if (stream == 'projection' and not reopening and JOURNAL_REOPEN[0] is None and
+                    (getattr(error, 'probe_open_stage', None) == 'projection_append' or
+                     getattr(error, 'winerror', None) in (32, 33))):
+                JOURNAL_REOPEN[0] = (encoded, index, str(error)[:180])
+                return True
+            raise
+        if reopening:
+            JOURNAL_REOPEN[0] = None
         try:
             line = encoded + '\n'
             written = handle.write(line)
             if type(written) in (int, long) and written != len(line):
-                raise IOError('short journal append')
+                raise Exception('short journal append')
         finally:
             handle.close()
         counts['appended_count'] += 1
@@ -651,7 +683,7 @@ def visible_air_groups(own, roster):
 
 def own_mobility_parameters(own_id):
     # The native ship parameters panel uses parameter(ownerID, id). Read only
-    # the two own-ship values; no lookups are performed on the fast channels.
+    # own attributes in this half-second pass. Do not touch the fast channels.
     result = {}
     try:
         for entry in entity_collection('parameter'):
@@ -659,7 +691,10 @@ def own_mobility_parameters(own_id):
             if parameter.ownerID != own_id:
                 continue
             key = parameter.id
-            if key not in ('maxSpeed', 'rudderTime'):
+            if key not in ('maxSpeed', 'rudderTime', 'artilleryReloadTime',
+                            'atbaReloadTime', 'atbaMaxDist', 'artilleryMaxDist',
+                            'torpedoReloadTime', 'torpedoMaxDist', 'torpedoSpeed',
+                            'torpedoDamage', 'damageAP', 'damageHE','alphaPiercingHE'):
                 continue
             if key in result:
                 result[key] = {'unavailable': 'duplicate'}
@@ -668,6 +703,29 @@ def own_mobility_parameters(own_id):
     except Exception as error:
         result['unavailable'] = str(error)[:128]
     return result
+
+
+def own_installed_modules(own_id, parameter_id):
+    # ModuleLayout is optional in the battle scene. Never use a selected
+    # tech-tree preview. Only accept numeric identifiers on the bound ship.
+    try:
+        cc = constants.UiComponents
+        rows = [e[cc.moduleLayout] for e in entity_collection('moduleLayout')
+                if e[cc.moduleLayout].shipId == parameter_id]
+        if len(rows) != 1:
+            return None
+        units = []
+        for entry in rows[0].installedModules:
+            if len(units) >= 32:
+                return None
+            value = entry.get('id') if isinstance(entry, dict) else getattr(entry, 'id', entry)
+            if type(value) in (int, long, float) and 0 < value <= 4294967295 and value == int(value):
+                units.append(int(value))
+        if units:
+            return dict(owner=own_id, ship_id=parameter_id, ids=units)
+    except Exception:
+        pass
+    return None
 
 
 def consumable_state(item):
@@ -705,6 +763,9 @@ def describe_ship(ship, own=False):
             'commander_skills': loadout_data(call(ship, 'getCommanderSkills'))}
         if OWN_MOTION_ENABLED[0]:
             result['mobility'] = own_mobility_parameters(ship.uiId)
+            modules = own_installed_modules(ship.uiId, result['parameter_binding'].get('parameter_id'))
+            if modules:
+                result['loadout']['installed_modules'] = modules
         result['consumables'] = [consumable_state(item)
                                  for item in (call(ship, 'getConsumablesState') or [])][:16]
         result['artillery_modules'] = [fields(item, MODULE_FIELDS)
@@ -941,20 +1002,67 @@ def own_combat_instruction(own_ship):
         return {'error': str(error)[:160]}
 
 
-def structured_components(visible_ids, instruction=None):
+def own_weapon_panel():
+    """Read the same local HUD slots as ShipWeaponSlots, without any key or aim state."""
+    try:
+        cc = constants.UiComponents
+        slots = entity_collection('weaponSlot')
+        if not slots or len(slots) > 16:
+            return None
+        types, seen = [], set()
+        tails = selectors = 0
+        for entity in slots:
+            slot = entity[cc.weaponSlot]
+            if entity.id in seen or type(slot.type) not in (int, long) or slot.tail not in (True, False):
+                return None
+            seen.add(entity.id)
+            types.append(int(slot.type))
+            tails += int(slot.tail)
+            if slot.type == 2:  # TORPEDO. SlotRenderer inserts the toggle only with multiple choices.
+                try:
+                    options = entity[cc.slotOptions]
+                except (KeyError, IndexError):
+                    options = None
+                if (options is not None and options.type == 2 and options.showItemsSelector
+                        and len(options.items) > 1):
+                    selectors += 1
+        result = dict(slot_types=types, group_ends=tails, angle_selectors=selectors)
+        # Some builds expose the slots but not the auxiliary collections.
+        for name, key in [('rageMode', 'rage_count'), ('fireModeSlot', 'fire_count')]:
+            try:
+                result[key] = len(entity_collection(name))
+            except Exception:
+                pass
+        return result
+    except Exception:
+        # This observation is optional. Never interrupt a control sample.
+        return None
+
+
+def structured_components(visible_ids, instruction=None, depth_charges=False):
     result = {'global': {}, 'visible_entities': {}}
     for name, selected in GLOBAL_COMPONENTS.items():
         try:
             entities = entity_collection(name)
             result['global'][name] = [dict(entity_id=e.id, data=component_data(e, name, selected))
                                       for e in entities[:48]]
-            if name == 'battleConsumable':
-                commands = list(result['global'][name])
-                if instruction and instruction.get('cmd_name'):
-                    commands.append({'data': instruction})
-                bind_consumable_commands(commands)
         except Exception as error:
             result['global'][name] = {'error': str(error)[:180]}
+    # The ship-borne depth charge is an instant weapon command. The G in
+    # the command name is not the current binding. Resolve the whole group
+    # in one lookup after both collections, regardless of iteration order.
+    commands = result['global'].get('battleConsumable')
+    if isinstance(commands, list):
+        commands = list(commands)
+        if instruction and instruction.get('cmd_name'):
+            commands.append({'data': instruction})
+        weapons = result['global'].get('weapon')
+        if depth_charges and isinstance(weapons, list):
+            for row in weapons:
+                if row['data'].get('type') == 5:
+                    row['data']['cmd_name'] = 'CMD_AMMO_SLOT_G'
+                    commands.append(row)
+        bind_consumable_commands(commands)
     # Only read per-ship state for IDs provided by the visible-ship API or own ship.
     for name, selected in ENTITY_COMPONENTS.items():
         try:
@@ -1408,11 +1516,14 @@ def marker_tick(now):
         if state['errors']>=3:MARKER_FEEDBACK[0] = None
 
 
+KNIFE_DUTY_IDS = (4179507024, 3445503824, 3435018064)
+
+
 def knife_source(frame):
     """Keep IDs only until the next full frame, never stale bearings or readiness."""
     own=frame.get('own_ship') or {}
     parameter=(own.get('parameter_binding') or {}).get('parameter_id')
-    if (parameter not in (4074649424, 4179507024) or not frame.get('battle_started')
+    if (parameter not in KNIFE_DUTY_IDS or not frame.get('battle_started')
             or (CAPTURE_LIMITS[0] or {}).get('purpose')!='asymmetric_battle'):
         return None
     components=frame.get('components') or {}
@@ -1420,9 +1531,7 @@ def knife_source(frame):
     info=rows[0].get('data', {}) if len(rows)==1 else {}
     mode=info.get('battleType')
     coop=mode=='CooperativeBattle' and info.get('battleTypeGameParamsId')==0
-    if (info.get('isReplayPlaying') is not False or not (coop or
-            (parameter==4074649424 and mode=='EventBattle' and
-             info.get('battleTypeGameParamsId') in (4266503088,4273843120)))):
+    if info.get('isReplayPlaying') is not False or not coop:
         return None
     ids=[]
     entities=components.get('visible_entities') or {}
@@ -1537,7 +1646,56 @@ def fast_projection_tick(now):
     journal_published('projection', encoded, next_tick)
 
 
-def snapshot():
+def configure_helm_samples(config):
+    # Extra samples count against the original full-frame allowance. A
+    # configuration refresh must never reset the used count mid-battle.
+    limits = CAPTURE_LIMITS[0] or {}
+    budget = config.get('cruise_transition_samples')
+    prior = HELM_SAMPLING[0]
+    if (limits.get('purpose') != 'asymmetric_battle' or not FAST_PROJECTION_ENABLED[0] or
+            type(budget) not in (int, long) or not 0 < budget <= 480):
+        if prior is not None:
+            prior['limit'] = 0
+        return
+    if prior is not None and prior['id'] == limits.get('id'):
+        prior['limit'] = min(prior['limit'], budget)
+    else:
+        HELM_SAMPLING[0] = dict(id=limits['id'], limit=budget, used=0, prior=None, next=0.)
+
+
+def cruise_pair(rows):
+    values = {}
+    for row in rows:
+        kind, state = row.get('type'), row.get('state')
+        if type(kind) not in (int, long) or kind not in (0, 1):
+            continue
+        if (kind in values or type(state) not in (int, long) or
+                (kind == 0 and not -1 <= state <= 4) or (kind == 1 and not -2 <= state <= 2)):
+            return None
+        values[kind] = state
+    return (values[0], values[1]) if len(values) == 2 else None
+
+
+def changed_cruise(now):
+    # This uncached read only wakes the sampler. The authoritative,
+    # journalled full frame still supplies all controls and safety data.
+    state = HELM_SAMPLING[0]
+    if (not state or state['used'] >= state['limit'] or state['prior'] is None or
+            CAPTURE_STARTED[0] is None or state['id'] != (CAPTURE_LIMITS[0] or {}).get('id') or
+            now < state['next'] or now - LAST_TICK[0] < .25 or now - LAST_TICK[0] > .42):
+        return False
+    state['next'] = now + .05
+    try:
+        entities = dataHub.getEntityCollections('cruise') or []
+        if not 2 <= len(entities) <= 8:
+            return False
+        value = cruise_pair(fields(e[constants.UiComponents.cruise], ('type','state')) for e in entities)
+        return value is not None and value != state['prior']
+    except Exception:
+        return False
+
+
+def snapshot(helm_transition=False):
     if not ALIVE[0]:
         return
     if TERMINAL_STARTED[0] is not None:
@@ -1641,10 +1799,26 @@ def snapshot():
     instruction = own_combat_instruction(result.get('own_ship') or {}) if active_battle else None
     if instruction is not None:
         result['own_ship']['combat_instruction'] = instruction
-    result['components'] = structured_components(visible_ids, instruction)
+    own_parameter = ((result.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+    result['components'] = structured_components(visible_ids, instruction,
+            active_battle and own_parameter in KNIFE_DUTY_IDS)
     KNIFE_SOURCE[0] = knife_source(result)
     if KNIFE_SOURCE[0] and FAST_PROJECTION_ENABLED[0]:
         result['probe_sampling']['projection_interval_game_seconds'] = .014
+    if active_battle and result.get('own_ship'):
+        panel = own_weapon_panel()
+        if panel is not None:
+            result['own_ship']['weapon_panel'] = panel
+    helm = HELM_SAMPLING[0]
+    if helm is not None:
+        result['probe_sampling']['cruise_transition_enabled'] = helm['used'] < helm['limit'] or helm_transition
+        rows = result['components']['global'].get('cruise', [])
+        captured = cruise_pair(r['data'] for r in rows if isinstance(r, dict) and isinstance(r.get('data'), dict))
+        if helm_transition:
+            helm['used'] += 1
+            result['probe_sampling']['cruise_transition'] = dict(
+                previous=helm['prior'], current=captured, number=helm['used'])
+        helm['prior'] = captured
     if PROJECTION_ENABLED[0] and result['battle_started']:
         result['point_projection'] = (LAST_PROJECTION_RESULT[0] or {'state': 'fast_projection_pending'}) if FAST_PROJECTION_ENABLED[0] else projection_snapshot()
     try:
@@ -1917,7 +2091,8 @@ def tick(*args):
         if not ALIVE[0]:return
         if terminal_tick():return
         if MARKER_FEEDBACK[0] is not None:marker_tick(now)
-        if now >= LAST_TICK[0] and now - LAST_TICK[0] < .5:
+        transition = now >= LAST_TICK[0] and now - LAST_TICK[0] < .5
+        if transition and not changed_cruise(now):
             return
         LAST_TICK[0] = now
         if utils.isFile(ROOT + '/pause.json'):
@@ -1941,7 +2116,7 @@ def tick(*args):
                 # Official ModsAPI maintenance of this probe only; no arbitrary code/paths.
                 flash.reloadMod(MOD_NAME, True)
                 return
-        snapshot()
+        snapshot(transition)
     except Exception as error:
         note('tick', error)
         utils.logInfo('[TelemetryProbe] ' + str(error))
@@ -2251,13 +2426,14 @@ def idle_fields():
 def reset_capture_state():
     KNIFE_SOURCE[0] = None
     MARKER_FEEDBACK[0] = None
+    HELM_SAMPLING[0] = None
     OWN_MOTION_ENABLED[0]=False
     take_motion_batch()
     OWN_MOTION.update(last=None,next=None)
     # All previous IO has stopped. Preserve the client session and battle
     # counter, but no samples, requests, ribbon records, or journal quotas.
     for slot in (CAPTURE_LIMITS, CAPTURE_STARTED, CAPTURE_LAST_CLOCK, CAPTURE_WAIT_STARTED,
-                 CONFIG_REVISION, JOURNAL_BINDING, JOURNAL_CLOSE_REASON, JOURNAL_FAILURE, LAST_PROJECTION_RESULT):
+                 CONFIG_REVISION, JOURNAL_BINDING, JOURNAL_CLOSE_REASON, JOURNAL_FAILURE, JOURNAL_REOPEN, LAST_PROJECTION_RESULT):
         slot[0] = None
     for slot in (CAPTURE_SAMPLES, PROJECTION_TICKS, RIBBON_EVENT_SEQUENCE):
         slot[0] = 0

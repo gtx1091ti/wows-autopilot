@@ -3,8 +3,7 @@ from functools import lru_cache
 import json
 from math import cos, degrees, isfinite, sin
 from pathlib import Path
-from .ship_identity import supported_ship
-from .fleet_weapons import battery, BUILD
+from .fleet_weapons import observed_torpedo_battery, BUILD
 
 
 @lru_cache(maxsize=1)
@@ -111,8 +110,7 @@ def torpedo_ui_snapshot(frame, sequence, range_km):
     build, names = gun_state_names()
     matches_build = str(frame.get('game_version', '')).split(',')[-1] == build
     own = frame.get('own_ship') or {}
-    own_id = (own.get('parameter_binding') or {}).get('parameter_id')
-    launchers = battery(own_id)['torpedo'] if supported_ship(own_id) else []
+    launchers = observed_torpedo_battery(frame)
     count=len(launchers)
     mounts={tuple(m['position']):dict(hardpoint=m['hardpoint'],horizontal_sector_deg=m['sector'],
             dead_zones_deg=m['dead'],launcher_index=i,barrels=m['barrels']) for i,m in enumerate(launchers)}

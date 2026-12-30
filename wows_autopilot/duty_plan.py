@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .ship_identity import PORT_SHIPS, desired_ship, supported_ship, KLEBER
+from .ship_identity import PORT_SHIPS, desired_ship, supported_ship, KNIFE_SHIPS
 
 ASYM = 1
 COOP = 2
@@ -15,7 +15,7 @@ COOP_SOURCE = 'observed_cooperative_battle_and_local_terrain'
 def allowed_ship(ship, mode):
     """Duty eligibility is checked even when a card says 'any ship'."""
     return (type(mode) is int and mode in MODE_LABELS and supported_ship(ship)
-            and (ship != KLEBER or mode == COOP))
+            and (ship not in KNIFE_SHIPS or mode == COOP))
 
 
 MAX_CARDS = sum(1 + sum(allowed_ship(s,m) for s in PORT_SHIPS) for m in MODE_LABELS)

@@ -1,4 +1,4 @@
-"""No GUI, client or keyboard. Both duty hulls use the actual runtime trajectory and tube tables."""
+"""No GUI, client or keyboard. All duty hulls use the actual runtime trajectory and tube tables."""
 import json
 from dataclasses import replace
 from math import degrees
@@ -17,7 +17,7 @@ from wows_autopilot.knife_navigation import Water
 from wows_autopilot.knife_observation import knife_kit, read_racks, size, ContactHistory
 from wows_autopilot.knife_policy import (PassPolicy, Salvos, Target, Rack, meeting,
     intercept, READY, RELOAD, WORK, DESTROYED, PORT)
-from wows_autopilot.ship_identity import KLEBER, MARCEAU, LIBERTAD
+from wows_autopilot.ship_identity import KLEBER, MARCEAU, LIBERTAD, KLEBER_FAMILY
 
 FULL=Controls(4,0)
 OBJECTIVE=XY(20.,33.)
@@ -29,7 +29,18 @@ def sea():
                     x0=-20.,n0=20.,dx=.1,dn=.1))
 
 
-def boat(pid=MARCEAU,speed=None):
+def archived_marceau():
+    """Frozen test data only. Runtime identity and loadout admission must reject it."""
+    from wows_autopilot.knife_observation import Hardware,Kit
+    data=json.loads((Path(__file__).parent/'fixtures/dd-marceau-reference-kit.json').read_bytes())
+    parts=[]
+    for row in data['weapons']:
+        parts.append(Hardware(**dict(row,offset=XY(*row['offset']),sector=tuple(row['sector']),
+                                     hud=tuple(row['hud']),fan=tuple(row['fan']))))
+    return Kit(**dict(data,weapons=tuple(parts)))
+
+
+def boat(pid=KLEBER,speed=None):
     model=HelmResponse(fleet_model(resolve(pid,boost=True))[0])
     p=model.parameters.propulsion
     kit=knife_kit(pid,[],[])
@@ -86,7 +97,7 @@ class OrderTests(TestCase):
         self.racks=tuple(replace(m,state=RELOAD) if m.key==key else m for m in self.racks)
         return self.book.observe(t+.23,self.racks)
 
-    def test_never_target_receding_or_crossed_while_armed(self):
+    def test_armed_ship_takes_overtaking_shot_and_reacquires_a_passed_ship(self):
         forward=contact(7,1.,5.)
         running=contact(3,.3,.32,angle=0.,kn=22.)
         astern=contact(8,.3,-.2)
@@ -95,20 +106,24 @@ class OrderTests(TestCase):
         for v in (running,astern,stopped,reversing):
             self.assertFalse(meeting(self.own,v))
         order=self.order(running,astern,stopped,reversing,forward)
-        self.assertEqual((order.phase,order.target.id,order.side),('pass',7,1))
-        # The same hull is still visible after a miss. No HP or damage event
-        # exists in the selector. It may not recover its old rank.
-        result=self.order(replace(astern,id=7),running,stopped,t=4.)
-        self.assertEqual((result.phase,result.target),('search',None))
-        self.assertGreater((result.aim-centre(self.own)).dot(unit(self.own.heading_deg)),0.)
-        self.assertIsNone(self.order(forward,t=5.).target)
-        self.assertEqual(self.order(replace(forward,id=36),t=6.).target.id,36)
+        self.assertEqual((order.phase,order.target.id,order.side),('pass',3,1))
+        self.assertEqual(order.reason,'closing_intercept')
+        result=self.order(replace(astern,id=3),forward,t=4.)
+        self.assertEqual((result.phase,result.target.id),('pass',7))
+        # No permanent exclusion on a previous pass. With no cheaper
+        # option a turn is planned while the live sight still vetoes fire.
+        q=self.order(replace(astern,id=7),t=5.)
+        self.assertEqual((q.target.id,q.phase),(7,'pass'))
+        self.assertGreater(abs(difference(q.course,self.own.heading_deg)),90.)
+        self.assertFalse(aim(self.kit,self.model,self.own,q.target,q.side).fire)
 
-    def test_only_a_confirmed_opposing_track_can_be_selected(self):
+    def test_only_an_observed_track_can_enter_the_weapon_phase(self):
         approaching=contact(81)
-        for other in (contact(82,x=-.1,y=2.,angle=91.),replace(approaching,tracked=False),
+        self.assertIsNone(self.order(replace(approaching,tracked=False)).target)
+        for other in (contact(82,x=-.1,y=2.,angle=91.),
                       contact(82,y=2.,angle=90.),contact(83,y=.5,kn=0.)):
-            self.assertIsNone(self.order(other).target)
+            self.assertFalse(meeting(self.own,other))
+            self.assertEqual(self.order(other).reason,'closing_intercept')
         self.assertTrue(meeting(self.own,replace(approaching,pos=ANCHOR+XY(.93,.08))))
         self.assertFalse(meeting(self.own,replace(approaching,pos=ANCHOR+XY(.93,-.08))))
 
@@ -123,10 +138,11 @@ class OrderTests(TestCase):
         self.book.interrupt()
         self.assertFalse(self.book.observe(3.1,damaged).spent)
 
-    def test_new_meeting_requires_enemy_turn_back(self):
-        self.assertIsNone(self.order(contact(42,0.,1.,angle=0.)).target)
+    def test_returning_target_replaces_the_prior_turn_estimate(self):
+        self.assertEqual(self.order(contact(42,0.,1.,angle=0.)).reason,'closing_intercept')
         fresh=self.order(contact(42,0.,3.,angle=180.),t=6.)
         self.assertEqual(fresh.target.id,42)
+        self.assertEqual(fresh.reason,'incoming_launcher_available')
 
     def test_turning_target_integral_is_continuous(self):
         q=replace(contact(),turn=2.)
@@ -148,7 +164,7 @@ class OrderTests(TestCase):
         self.assertFalse(book.observe(3.,reloading).ram)
         self.assertFalse(book.snapshot().spent)
 
-    def test_until_last_receipt_never_chase_or_ram_then_nearest_large(self):
+    def test_four_receipts_unlock_intercept_but_reloading_stays_reversible(self):
         astern=contact(99,-.33,-.42)
         ahead=contact(101,.9,1.)
         other=contact(102,-.9,1.8)
@@ -159,20 +175,23 @@ class OrderTests(TestCase):
             if n==1:
                 order=self.order(astern,ahead,other,small,t=3.5)
                 self.assertEqual((order.target.id,order.side),(102,PORT))
-        self.assertIsNone(self.order(astern,t=4.8).target)
+        last=self.order(astern,t=4.8)
+        self.assertEqual((last.phase,last.target.id,last.side),('pass',99,PORT))
         state=self.fire(self.racks[0].key,5.)
         self.assertTrue(state.ram)
         self.assertEqual(len(state.spent),4)
         order=self.order(astern,ahead,other,small,t=5.24)
-        self.assertEqual((order.phase,order.target.id),('ram',99))
-        self.assertEqual(self.order(replace(astern,kind='AirCarrier'),small,ahead,t=5.25).target.id,99)
+        self.assertEqual(order.phase,'ram')
+        self.assertIn(order.target.id,(101,102))
+        self.assertEqual(self.order(replace(astern,kind='AirCarrier'),small,ahead,t=5.25).target.id,101)
         self.assertEqual(self.order(replace(astern,kind='Cruiser'),small,t=5.26).target.id,99)
         self.assertIsNone(self.order(small,t=5.27).target)
         self.racks=tuple(replace(m,state=READY) if m.side==PORT else m for m in self.racks)
         active=self.book.observe(86.,self.racks)
         self.assertFalse(active.ram)
         self.assertEqual(active.generation,1)
-        self.assertEqual(self.order(astern,other,t=86.).phase,'pass')
+        order=self.order(astern,other,t=86.)
+        self.assertEqual((order.phase,order.target.id,order.side),('pass',102,PORT))
         events=self.book.drain()
         self.assertEqual(sum(e['kind']=='knife_reload_confirmed' for e in events),4)
         self.assertEqual(sum(e['kind']=='knife_all_spent' for e in events),1)
@@ -206,10 +225,36 @@ class OrderTests(TestCase):
         history.update(.65,[])
         self.assertFalse(history.update(.7,[v])[0].tracked)
 
+    def test_plateau_does_not_advance_the_fix_epoch_at_either_frame_rate(self):
+        q=contact(kn=32.)
+        for hz in (25,65,144):
+            history=ContactHistory()
+            for i in range(3*hz):
+                t=i/hz
+                last=int(t*1.25)*.8
+                item=replace(q,pos=q.at(last),tracked=False,velocity=XY(0.,0.))
+                v=history.update(t,[item])[0]
+                if t>1.72:
+                    self.assertTrue(v.tracked)
+                    self.assertAlmostEqual(v.velocity.norm()/KNOT,32.,delta=.2)
+                    self.assertLess((q.at(t)-v.pos).norm(),.003)
+            for i in range(hz):
+                final=history.update(3.+i/hz,[item])[0]
+            self.assertFalse(final.tracked)
+
+    def test_a_held_marker_cannot_move_a_ship_that_navigation_measured_stopped(self):
+        h=ContactHistory(navigation=True)
+        q=contact()
+        h.update(1.,[q])
+        h.update(1.5,[replace(q,pos=q.at(1.))])
+        still=replace(q,pos=q.at(1.),velocity=XY(0.,0.))
+        self.assertEqual(h.update(2.,[still])[0].velocity.norm(),0.)
+        self.assertFalse(h.update(2.5,[replace(q,tracked=False)])[0].tracked)
+
 
 class ReleaseTests(TestCase):
     def test_mirrored_volley_and_no_single_side_reuse(self):
-        for pid in (MARCEAU,KLEBER):
+        for pid in KLEBER_FAMILY:
             model,kit,own=boat(pid)
             for side in (-1,1):
                 states={}
@@ -259,7 +304,7 @@ class ReleaseTests(TestCase):
 
     def test_real_marceau_deck_bound_by_installation_not_list_order(self):
         r=json.loads((Path(__file__).parent/'fixtures/dd-marceau-ocean.json').read_bytes())
-        kit=knife_kit(MARCEAU,[],[])
+        kit=archived_marceau()
         own=r['poses'][str(r['self'])]
         raw=[dict(position=dict(x=m['pos'][0],z=m['pos'][1]),currentHP=m['hp']) for m in r['modules']]
         def extract():
@@ -272,7 +317,8 @@ class ReleaseTests(TestCase):
         with self.assertRaises(ValueError):extract()
 
     def test_ship_specific_ammo_speed_and_signals(self):
-        a=knife_kit(MARCEAU,[],[])
+        with self.assertRaises(ValueError):knife_kit(MARCEAU,[],[])
+        a=archived_marceau()
         b=knife_kit(KLEBER,[],[])
         self.assertNotEqual(a.ammo,b.ammo)
         self.assertAlmostEqual(b.speed/a.speed,75./60.)

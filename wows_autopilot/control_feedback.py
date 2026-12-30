@@ -133,6 +133,11 @@ class ParallelHelmFeedback:
         self.sent_from={}
         self.reconcile={}
         self.last_conflict={}
+        # Only a new HUD detent proves the game is accepting controls.
+        # SendInput success, elapsed time and a resized client do not.
+        self.last_helm_ack_frame=-1
+        self.unanswered={}
+        self._unchanged={}
         self.last_sent={axis:float('-inf') for axis in self.axes}
         self.departure_open=True
         self.departure_misses=0
@@ -140,6 +145,14 @@ class ParallelHelmFeedback:
         self._neutral_samples=0
         self._neutral_seq=-1
         self._interval_wakeup=None
+        self._companion_wakeup=None
+
+    def forget_activation_evidence(self):
+        """Do not carry a stalled-input diagnosis across a manual handoff."""
+        self.last_helm_ack_frame=-1
+        self.unanswered.clear()
+        self._unchanged.clear()
+        self.departure_misses=0
 
     @staticmethod
     def axis_goal(current,desired,axis):
@@ -156,7 +169,14 @@ class ParallelHelmFeedback:
         # The helm has independent ACKs: a moving rudder does not confirm W.
         for axis,feedback in self.axes.items():
             actual=getattr(current,axis)
+            previous=self.unanswered.get(axis)
+            if previous and (actual!=previous['detent'] or now-previous['observed_at']>2*feedback.timeout):
+                # A delayed detent or unrelated later command breaks the
+                # chain of consecutive misses. Neither proves a current stall.
+                del self.unanswered[axis]
             if type(actual) is not int or axis in jammed_axes:
+                self._unchanged.pop(axis,None)
+                self.unanswered.pop(axis,None)
                 continue
             if axis in self.reconcile:
                 prior_frame,prior_value=self.reconcile[axis]
@@ -171,12 +191,30 @@ class ParallelHelmFeedback:
                 continue
             _,expected,issued,stamp=command
             before=self.sent_from[axis]
+            if actual==getattr(expected,axis) and actual!=before:
+                self.last_helm_ack_frame=max(frame_id,self.last_helm_ack_frame)
+                self.unanswered.clear()
+                self._unchanged.pop(axis,None)
+            elif actual==before:
+                last,count=self._unchanged.get(axis,(issued,0))
+                if frame_id>last:
+                    count+=1
+                    self._unchanged[axis]=(frame_id,count)
+                if (count>=3 and now-stamp>=feedback.timeout and
+                        issued>=self.last_helm_ack_frame and not self.departure_open):
+                    prior=self.unanswered.get(axis)
+                    if not prior or prior['sent_frame']!=issued:
+                        self.unanswered[axis]=dict(sent_frame=issued,source_frame=frame_id,
+                            detent=actual,observed_at=now,unchanged_frames=count,
+                            misses=(prior['misses'] if prior else 0)+1)
             if actual in (before,getattr(expected,axis)):
                 continue
             # A different detent contradicts the entire one-step forecast.
             # Require another stable sample before accepting a fresh order.
             feedback.pending=None
             feedback.missed_frame=frame_id
+            self.unanswered.clear()
+            self._unchanged.pop(axis,None)
             self.reconcile[axis]=(frame_id,actual)
             self.last_conflict[axis]=dict(axis=axis,source_frame=frame_id,sent_frame=issued,
                 before=before,expected=getattr(expected,axis),observed=actual,elapsed=now-stamp)
@@ -202,6 +240,7 @@ class ParallelHelmFeedback:
         keys=[]
         deadlines=[]
         self._interval_wakeup=None
+        self._companion_wakeup=None
         for axis,f in self.axes.items():
             key=f.preview_key(current,self.axis_goal(current,desired,axis),frame_id,now)
             if not key:continue
@@ -210,6 +249,10 @@ class ParallelHelmFeedback:
         # Schedule a single re-evaluation, never a stored key or path permit.
         if deadlines and not keys:
             self._interval_wakeup=(frame_id,min(deadlines))
+        elif deadlines:
+            # A ready axis must not discard the other one's upcoming
+            # observation check. Only arm it on successful reservation.
+            self._companion_wakeup=(frame_id,min(deadlines),tuple(keys))
         return keys
 
     def take_interval_wakeup(self,frame_id,now):
@@ -227,7 +270,12 @@ class ParallelHelmFeedback:
     def submitted(self,key,current,desired,frame_id,now):
         axis=helm_axis(key)
         self._interval_wakeup=None
+        self._unchanged.pop(axis,None)
         self.axes[axis].submitted(key,current,self.axis_goal(current,desired,axis),frame_id,now)
+        companion=self._companion_wakeup
+        if companion and companion[0]==frame_id and key in companion[2]:
+            self._interval_wakeup=companion[:2]
+        self._companion_wakeup=None
         self.sent_from[axis]=getattr(current,axis)
         self.last_sent[axis]=now
         if axis=='telegraph':

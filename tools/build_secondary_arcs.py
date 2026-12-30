@@ -19,7 +19,8 @@ def build():
     parameters = decode_parameters(binary)
     shells = {}
     for ship in fleet['ships'].values():
-        for mount in ship['secondary']['mounts']:
+        assemblies=[ship['secondary'],*(h['secondary'] for h in ship.get('hulls',{}).values() if 'secondary' in h)]
+        for mount in (m for group in assemblies for m in group['mounts']):
             name = mount['ammoName']
             shell = parameters[name]
             if shell.name != name or shell.alphaDamage != mount['ammoAlpha']:

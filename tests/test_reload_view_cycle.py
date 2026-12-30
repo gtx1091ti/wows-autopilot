@@ -126,6 +126,42 @@ class ReloadViewCycleTests(unittest.TestCase):
             w=self.world(101.5,4)
             self.assertTrue(c.observe(w,self.ui(w),101.5,ready_reopen_allowed=True)['wide_reload'])
 
+    def test_trident_1484_previous_clock_cannot_hold_scope_for_a_new_reload(self):
+        c = ReloadViewCycle(27., 7.)
+        c.observe_shots([dict(self.shot(), aimed_ready_guns_before=[0], fire_mode='salvo')], self.world(100.), 100.)
+        def sample(i, age, values):
+            w = self.world(100.+age, i)
+            ui = self.ui(w)
+            for gun in ui['guns']:
+                gun['aim_ready_from_ui'] = True
+            return c.observe(w, ui, w.game_clock, reload_observation=self.countdown(w, values))
+        self.assertFalse(sample(1484, .12, {0:.000629, 1:14.})['wide_reload'])
+        actual = sample(1485, .63, {'0':21.53, '1':21.53})
+        self.assertTrue(actual['wide_reload'])
+        self.assertEqual(actual['reason'], 'preaim_reload_replaced')
+        self.assertTrue(sample(1486, 1.14, {0:21., 1:21.})['wide_reload'])
+        self.assertFalse(sample(1514, 15.2, {0:6.78, 1:6.78})['wide_reload'])
+        notes = [v for v in c.drain_events() if v['kind']=='reload_view_preaim_cancelled']
+        self.assertEqual(len(notes), 1)
+        self.assertFalse(notes[0]['weapon_release_authorized'])
+
+    def test_preserve_real_followup_and_do_not_chase_changes_in_mount_alignment(self):
+        c = self.start()
+        w = self.world(101., 3)
+        ui = self.ui(w, ('RELOAD',)*3)
+        ui['guns'][2]['aim_ready_from_ui'] = True
+        self.assertFalse(c.observe(w, ui, 101., reload_observation=self.countdown(w, {0:20.,1:19.,2:.65}))['wide_reload'])
+        w = self.world(101.5, 4)
+        ui = self.ui(w, ('RELOAD',)*3)
+        ui['guns'][0]['aim_ready_from_ui'] = True
+        self.assertFalse(c.observe(w, ui, 101.5, reload_observation=self.countdown(w, {0:19.,1:18.,2:.15}))['wide_reload'])
+        w = self.world(102., 5)
+        ui = self.ui(w, ('RELOAD','RELOAD','READY'))
+        active = c.observe(w, ui, 102., ready_reopen_allowed=True,
+                           reload_observation=self.countdown(w, {0:18.5,1:17.5,2:0.}))
+        self.assertEqual(active['reason'], 'available_unfired_guns')
+        self.assertFalse(active['wide_reload'])
+
     def test_missing_countdown_reverts_to_labeled_estimate(self):
         c=self.start();w=self.world(105.,3)
         c.observe(w,self.ui(w),105.,reload_observation=self.countdown(w,{0:20.,1:20.}))

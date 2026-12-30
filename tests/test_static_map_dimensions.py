@@ -38,14 +38,22 @@ class StaticMapDimensionsTests(unittest.TestCase):
         (base/'static-map-dimensions.json').write_text(json.dumps(table))
         return table
 
-    def test_all_31_local_maps_have_preloaded_nominal_dimensions(self):
+    def test_all_surface_maps_have_preloaded_nominal_dimensions(self):
         loader = StaticMapDimensions(ROOT)
-        self.assertEqual(len(loader.data['maps']),31)
+        catalog=json.loads((ROOT/'output/map-catalog.json').read_bytes())
+        self.assertEqual(set(loader.data['maps']),set(catalog['maps']))
+        self.assertEqual(len(loader.data['maps']),40)
+        additional={'01_solomon_islands':30.,'04_archipelago':30.,'10_ne_big_race':30.,
+                    '33_new_tierra':24.,'34_oc_islands':24.,'37_ridge':48.,
+                    '55_seychelles':48.,'56_angelwings':48.,'58_ridgenew':48.}
+        for name,width in additional.items():
+            self.assertEqual(loader.resolve(name)['width_km'],width)
+            self.assertEqual(catalog['maps']['spaces/'+name]['variants'],[])
         for key in loader.data['maps']:
             with self.subTest(key=key):
                 result = loader.resolve(key)
                 self.assertEqual(result['scope'],'nominal')
-                self.assertIn(result['width_km'],(36.,42.,48.))
+                self.assertIn(result['width_km'],(24.,30.,36.,42.,48.))
                 self.assertGreater(result['height_km'],0)
                 self.assertFalse(result['independently_measured'])
                 self.assertTrue(result['origin']['requires_owned_projection_crosscheck'])

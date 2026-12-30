@@ -1,7 +1,7 @@
 """Resolve native dock actions. Legacy card helpers are for offline recognition tests."""
 from .port_observation import _one, chooser_hidden
 from .duty_plan import ASYM, MODE_IDS, check_mode, dock_matches, allowed_ship
-from .ship_identity import PORT_SHIPS, SHIP_CHOICES, desired_ship
+from .ship_identity import PORT_SHIPS, supported_ship, DUTY_CHOICES, desired_ship
 
 
 def visible_ship_card(rows, width, height):
@@ -101,13 +101,19 @@ def native_selection(snapshot, row, preference, duty_mode=ASYM):
     if not current or row.get('active_ship')!=current:
         return None
     inventory=fields.get('inventory') or {}
-    if type(preference) is not int or preference not in range(len(SHIP_CHOICES)):
+    if type(preference) is not int or preference not in DUTY_CHOICES:
         raise RuntimeError('invalid preferred ship')
     modes=inventory.get('modes',[])
     check_mode(duty_mode)
     event=[m for m in modes if isinstance(m,dict) and dock_matches(m.get('type'),m.get('battleTypeGameParamId'),duty_mode)
            and (duty_mode!=ASYM or m.get('event')=='PCVE027')]
-    if len(event)!=1 or type(event[0].get('status')) is not int or event[0]['status']!=0:
+    if len(event)!=1 or type(event[0].get('status')) is not int:
+        return ('wait_for_mode',None)
+    # The client disables a mode for a dock ship it does not admit (tier V Hill
+    # after an account change). Only a ship outside the roster can be the cause
+    # we resolve here; the mode is judged again once the planned ship is active.
+    disabled=event[0]['status']!=0
+    if disabled and supported_ship(current):
         return ('wait_for_mode',None)
     wanted=desired_ship(preference)
     if wanted is not None and not allowed_ship(wanted,duty_mode):
@@ -122,7 +128,7 @@ def native_selection(snapshot, row, preference, duty_mode=ASYM):
     available=[s.get('id') for s in inventory.get('ships',[]) if s.get('locked') is False]
     if wanted and wanted!=current and available.count(wanted)!=1:
         return ('wait_for_ship',None)
-    if not correct:
+    if not correct and not disabled:
         return ('native_mode',MODE_IDS[duty_mode])
     if row['reason']=='availability_differs' and (wanted==current or not wanted and allowed_ship(current,duty_mode)):
         return ('wait_for_ship',None)

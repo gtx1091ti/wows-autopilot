@@ -15,18 +15,19 @@ from experiments.destroyers.profiles import audited, profile
 from experiments.destroyers.scenarios import (KLEBER, MARCEAU, HARUGUMO, KIT, ENGINE, FLAG,
                                               STEERING, platform)
 from wows_autopilot.control_rollout import Controls
+from wows_autopilot.ship_identity import KLEBER_FAMILY
 from wows_autopilot.fleet_motion import fleet_model, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class Profiles(unittest.TestCase):
-    def test_only_two_promoted_knife_hulls_are_duty_eligible(self):
+    def test_only_kleber_family_is_eligible_for_knife_duty(self):
         self.assertIs(audited()['offline_only'], True)
         roles = json.loads((ROOT / 'assets/fleet/roles.json').read_bytes())['roles']
         self.assertEqual({e['solver'] for e in roles.values()}, {'secondary_surface','knife_destroyer'})
-        self.assertEqual(set(roles['knife_destroyer']['ships']),{KLEBER,MARCEAU})
-        self.assertFalse({n for item in roles.values() for n in item['ships']} & {HARUGUMO})
+        self.assertEqual(set(roles['knife_destroyer']['ships']),set(KLEBER_FAMILY))
+        self.assertFalse({n for item in roles.values() for n in item['ships']} & {HARUGUMO,MARCEAU})
 
     def test_roles_not_named_tactical_branches(self):
         self.assertEqual(profile(KLEBER).role, profile(MARCEAU).role)

@@ -22,7 +22,7 @@ from wows_autopilot.vision import character_mean_score
 from wows_autopilot.post_battle_survey import SurveyDismissal, survey_action
 from wows_autopilot.viewport_contract import image_content_rect
 from wows_autopilot.port_flow import PortFlow
-from wows_autopilot.continuation import request_record, review_results, review_terminal, review_open_exit
+from wows_autopilot.continuation import UNPOSTED_STATES, request_record, review_results, review_terminal, review_open_exit
 from wows_autopilot.runtime_paths import probe_directory
 from wows_autopilot.task_focus import DutyMenuInput, ForegroundUnavailable, menu_owner, resume_menu
 from wows_autopilot.windows_input import MenuCursorNotPressed
@@ -135,13 +135,16 @@ def _request_on_view(prior,read,check,click,pause,clock,output,measure,follow_qu
 
 
 def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, measure_back, *,
-                   pause=time.sleep, clock=time.time, timeout=75, measure_exit=None):
+                   pause=time.sleep, clock=time.time, timeout=75, measure_exit=None, passive_sunk_wait=0):
     """Terminal path with no matchmaking capability. A menu click is not a port receipt."""
     from tools.queue_asymmetric_port import process_port, port_reader
     if flow is None or type(serial) is not int or serial<=0:
         raise RuntimeError('missing final battle binding')
+    if type(passive_sunk_wait) is not int or not 0<=passive_sunk_wait<=600:
+        raise ValueError('invalid post-sinking observation budget')
     start=clock()
     opened=left=False
+    watching=False
     cursor_misses=0
     rejected_seq=-1
 
@@ -165,11 +168,25 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
 
     # If sunk before the round ends, only leave a confirmed spectator
     # screen. Never press Escape while alive, loading or able to respawn.
-    while clock()-start<timeout:
+    while clock()-start<max(timeout,passive_sunk_wait):
         try:
             current=bound()
             if current and current[0].get('in_battle') is False:
+                if passive_sunk_wait:start=clock()  # separate post-quit budget
                 break
+            # Re-entry only. If the sunk client does not offer a verified
+            # exit, keep watching this same match for its natural quit.
+            # No additional Escape, pointer transport or enrollment.
+            if not watching and passive_sunk_wait and clock()-start>=timeout:
+                if not (modal() or spectator()):
+                    raise TimeoutError('unverified spectator at return deadline')
+                watching=True
+                print(json.dumps(dict(kind='waiting_for_sunk_quit',serial=serial)),flush=True)
+            if watching:
+                if current and current[1].get('phase') in ('alive','respawning'):
+                    raise RuntimeError('spectator state was revoked')
+                pause(.5)
+                continue
             if not opened and not left and spectator():
                 opened=open_spectator_menu(spectator,io.key_pulse,pause=pause)
             before=None if left else modal()
@@ -212,7 +229,7 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
             # Keep issued requests, drop the old modal and re-read the match.
             # 'clock' is also used to validate wall-clock heartbeats.
             # Pass the remaining budget into the monotonic waiting clock.
-            resume_menu(io,lost,remaining=timeout-(clock()-start))
+            resume_menu(io,lost,remaining=max(timeout,passive_sunk_wait if watching else 0)-(clock()-start))
             continue
     else:
         raise TimeoutError('no verified port or results after final match')
@@ -264,7 +281,8 @@ def main():
         if os.environ.get('WOWS_AUTO_TASK')=='1':
             digest=hashlib.sha256((ROOT/'sandbox/TelemetryProbe/Main.py').read_bytes()).hexdigest()
             check_live_rearm(probe_directory(),digest)
-    initial_battle = None
+    initial_battle = (int(os.environ['WOWS_EXIT_SERIAL']) if os.environ.get('WOWS_EXIT_SERIAL')
+                      and isinstance(io,DutyMenuInput) else None)
     latest = None
 
     def observe_phase():
@@ -344,7 +362,8 @@ def main():
         phase = observe_phase()
         if flow is not None and phase is None and not allow_missing:
             raise RuntimeError('missing fresh terminal heartbeat')
-        if phase and phase.get('phase') in ('alive','respawning','port_candidate','daily_rewards'):
+        if phase and (phase.get('phase') in ('alive','respawning') or
+                      not allow_missing and phase.get('phase') in ('port_candidate','daily_rewards')):
             raise RuntimeError('exit no longer applicable: '+phase['phase'])
         return (latest,phase) if latest else None
 
@@ -380,7 +399,7 @@ def main():
                                   sequence=snapshot['seq']))
                 return point
             receipt=finish_in_port(args.final_port,flow,io,backend,check_final,terminal,read_screen,measure_back,
-                                   measure_exit=measure_exit)
+                                   measure_exit=measure_exit,passive_sunk_wait=int(os.environ.get('WOWS_WAIT_SUNK','0')))
             print(json.dumps(receipt),flush=True)
             result.update(state='port_verified',**receipt)
             return 0
@@ -398,8 +417,13 @@ def main():
         if flow is not None or args.results_only is not None:
             from io import StringIO
             deadline=time.monotonic()+30.
+            posted=False
             while True:
                 staged=StringIO() if isinstance(io,DutyMenuInput) else None
+                def reserve():
+                    nonlocal posted
+                    posted=True
+                    print(staged.getvalue(),end='',flush=True)
                 def click_again(point):
                     origin=latest
                     def recheck():
@@ -410,7 +434,7 @@ def main():
                     if staged is None:
                         io.click(point,before_press=recheck)
                     else:
-                        io.post_continuation(point,recheck,lambda:print(staged.getvalue(),end='',flush=True))
+                        io.post_continuation(point,recheck,reserve)
                     result['cursor_verified_input_inserted']=True
                 def spectator():
                     current=guard(allow_missing=True)
@@ -421,15 +445,24 @@ def main():
                     follow=args.results_only is None
                     if follow and not result['escape_pressed'] and not check_screen():
                         result['escape_pressed']=open_spectator_menu(spectator,io.key_pulse)
-                    result['state']=request_again(read_screen,check_screen,click_again,measure=measure,
-                                                   follow_quit=follow,output=staged)
+                    try:
+                        result['state']=request_again(read_screen,check_screen,click_again,measure=measure,
+                                                       follow_quit=follow,output=staged)
+                    except MenuCursorNotPressed:
+                        if staged is None or posted or io.cancel.is_set():raise
+                        result['state']='cursor_not_pressed'
                     result['next_battle']=result['state']=='requested'
-                    if (not result['next_battle'] and result['escape_pressed'] and
+                    if (staged is not None and not posted and initial_battle is not None
+                            and result['state'] in UNPOSTED_STATES):
+                        # Preserve an already verified spectator modal for
+                        # the return-only worker. No second Escape here.
+                        result.update(unposted=True,battle_serial=initial_battle)
+                    elif (not result['next_battle'] and result['escape_pressed'] and
                             check_screen() and latest.get('in_battle') is True):
                         io.key_pulse('escape')
                     return 0 if result['next_battle'] else 2
                 except ForegroundUnavailable as lost:
-                    if result.get('cursor_verified_input_inserted'):raise
+                    if posted or result.get('cursor_verified_input_inserted'):raise
                     resume_menu(io,lost,remaining=deadline-time.monotonic())
                     latest=None
                     continue

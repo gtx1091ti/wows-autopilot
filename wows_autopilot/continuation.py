@@ -7,6 +7,31 @@ from .queue_return import QueueReturn, queue_origin
 
 PREFIX = 'port-continuation '
 
+UNPOSTED_STATES=frozenset(('unverified','no_unique_button','label_changed','geometry_changed',
+                           'view_changed','stale','cursor_not_pressed'))
+
+
+def unposted_continuation(text, code, key):
+    """Only a completed pre-down review permits the zero-queue return worker.
+
+    Absence of a request line is not evidence. Even a torn reservation
+    takes precedence over a later negative report.
+    """
+    if (code!=2 or not key or type(key[1]) is not int or key[1]<1
+            or any(line.startswith(PREFIX) for line in text.splitlines())):
+        return None
+    try:
+        record=json.loads(text.rstrip().splitlines()[-1])
+    except (ValueError,IndexError):
+        return None
+    if (isinstance(record,dict) and record.get('unposted') is True
+            and type(record.get('battle_serial')) is int and record['battle_serial']==key[1]
+            and record.get('next_battle') is False and record.get('clicked') is None
+            and not record.get('cursor_verified_input_inserted')
+            and isinstance(record.get('state'),str) and record['state'] in UNPOSTED_STATES):
+        return record['state']
+    return None
+
 
 def request_record(snapshot, issued_at):
     """A durable intent precedes the click so a later helper failure cannot trigger a retry."""
@@ -65,7 +90,11 @@ def _review_exit(current,serial,now,build,opening,returning):
         return False
     fields=snapshot['changes'][-1]['fields']
     survey=fields.get('surveyData')
-    if not isinstance(survey,dict) or survey.get('state')!='empty' or survey.get('count')!=0:
+    if (returning and row.get('retained_while_sunk') and view.get('retained_while_sunk')):
+        # This permits the independently verified return action only.
+        # The automatic requeue path still requires a clear survey state.
+        pass
+    elif not isinstance(survey,dict) or survey.get('state')!='empty' or survey.get('count')!=0:
         return False
     for name,key in (('gamefaceGlobalState','gamefaceHasControl'),('webBrowserGlobalState','browserHasControl')):
         component=fields.get(name)

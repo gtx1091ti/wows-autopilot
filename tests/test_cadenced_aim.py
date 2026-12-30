@@ -126,3 +126,96 @@ class VerticalResponseTests(unittest.TestCase):
         self.assertEqual(vertical_prior_factor(None),1.)
         self.assertAlmostEqual(vertical_prior_factor(445.),1.)
         self.assertEqual(vertical_prior_factor(10.),2.6)
+
+class CloseVerticalCalibrationTests(unittest.TestCase):
+    """Reproduce the response seen in the last Montana pass without OS input."""
+    def follow(self,*,gain=2.09,range_native=42.,drift=0.,delay=.02,age=.008,
+               period=12,error=-77.,ratio=.72647):
+        c=CadencedAim()
+        c.vertical_ratios.extend([ratio]*5)
+        history=[(-1.,0)]
+        corrections=[]
+        for n in range(4*240):
+            now=n/240
+            if n%period==0:
+                at=now-age
+                sent=next(k for t,k in reversed(history) if t<=at-delay)
+                dy=error+drift*at-gain*sent
+                old_goal=c.trajectory.goal
+                action=c.observe(('ship','final','hull'),n,(0.,dy),at,now,range_native,close_final=True)
+                if action['state']=='finish_current_trajectory':
+                    self.assertEqual(old_goal,c.trajectory.goal)
+                if action.get('close_response'):
+                    corrections.append(action['close_response'])
+                if c.state=='holding' and abs(dy)<=4 and at-history[-1][0]>=.03:
+                    return c,now,corrections
+            delta=c.step(now)
+            if delta:
+                self.assertEqual(delta[0],0)
+                c.committed(delta,now)
+                history.append((now,history[-1][1]+delta[1]))
+        self.fail('close final failed to settle under delayed observation')
+
+    def test_saturated_response_needs_feedback_and_preserves_input_limits(self):
+        for gain in (2.03,2.09,2.316):
+            with self.subTest(gain=gain):
+                c,t,corrections=self.follow(gain=gain)
+                self.assertLess(t,2.)
+                self.assertTrue(corrections)
+                self.assertAlmostEqual(corrections[-1],gain,delta=.35)
+                self.assertEqual(c.tolerance,4.)
+                self.assertEqual((c.trajectory.max_speed,c.trajectory.max_acceleration),(1100.,6500.))
+                self.assertAlmostEqual(c.vertical_ratio(),.72647)
+
+    def test_brief_crossing_of_deadband_must_still_settle(self):
+        _,t,corrections=self.follow(gain=2.316,range_native=20.,drift=-35.,delay=.008,age=.003,period=4)
+        self.assertTrue(corrections)
+        self.assertLess(t,2.)
+
+    def test_normal_response_and_distant_view_do_not_get_an_override(self):
+        for d,g,r in ((40.,.99,.72647),(85.,1.34,1.),(135.,.9,1.),(445.,.52,1.)):
+            c,_,corrections=self.follow(gain=g,range_native=d,ratio=r)
+            self.assertFalse(corrections)
+            self.assertIsNone(c.near_vertical.gain)
+            if d>=135.:
+                self.assertFalse(c.near_vertical.samples)
+
+    def test_calibration_never_survives_a_new_target_anchor_or_camera_owner(self):
+        for key,final,d,gap in ((('other','final','hull'),True,42.,.04),
+                (('ship','final','bow'),True,42.,.04),(('ship','final','hull'),False,42.,.04),
+                (('ship','final','hull'),True,42.,.26),(('ship','final','hull'),True,78.,.04)):
+            c,t,_=self.follow()
+            self.assertIsNotNone(c.near_vertical.gain)
+            c.observe(key,2001,(0.,1.),t+gap,t+gap,d,close_final=final)
+            self.assertIsNone(c.near_vertical.gain)
+            self.assertFalse(c.near_vertical.commands)
+        c,_,_=self.follow()
+        c.halt()
+        self.assertFalse(c.near_vertical.samples)
+        self.assertFalse(c.near_vertical.commands)
+        self.assertIsNone(c.near_vertical.gain)
+
+    def test_drift_or_one_direction_alone_cannot_change_response(self):
+        for steps in ([0]*16,[5]*16,[1,-1]*8):
+            fit=CadencedAim().near_vertical
+            sent=0
+            fit.observe(80.,0.,30.)
+            for i,dy in enumerate(steps,1):
+                fit.committed(dy,i*.04-.01)
+                sent+=dy
+                fit.observe(80.+44.*i*.04-2.2*sent,i*.04,30.)
+                self.assertIsNone(fit.resolve(1.))
+
+    def test_identifies_both_directions_with_lag_and_retires_a_superseded_fit(self):
+        fit=CadencedAim().near_vertical
+        fit.observe(0.,0.,31.)
+        motion=0
+        for i in range(1,49):
+            t=i*.04
+            dy=8 if i%6<3 else -8
+            fit.committed(dy,t-.008)
+            fit.observe(70*t-motion,t,31.)
+            motion+=dy*(2.2 if i<=16 else 1.)
+            value=fit.resolve(1.)
+            if i==16:self.assertAlmostEqual(value,2.2)
+        self.assertIsNone(value)

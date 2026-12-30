@@ -1,27 +1,48 @@
 {
-  "schema": 1,
-  "build": "13699633",
-  "roles": {
-    "secondary_battleship": {
-      "label": "副炮战列舰",
-      "ship_class": "Battleship",
-      "main_ammunition": "keep_selected",
-      "solver": "secondary_surface",
-      "ships": [4074714928, 3319740208, 4284429648]
-    },
-    "secondary_cruiser": {
-      "label": "副炮巡洋舰",
-      "ship_class": "Cruiser",
-      "main_ammunition": "HE",
-      "solver": "secondary_surface",
-      "ships": [3760109296, 3676223216, 3539908432]
-    },
-    "knife_destroyer": {
-      "label": "刺刀驱逐舰",
-      "ship_class": "Destroyer",
-      "main_ammunition": "torpedo_only",
-      "solver": "knife_destroyer",
-      "ships": [4074649424, 4179507024]
-    }
+ "schema": 1,
+ "build": "13699633",
+ "roles": {
+  "secondary_battleship": {
+   "label": "副炮战列舰",
+   "ship_class": "Battleship",
+   "main_ammunition": "keep_selected",
+   "solver": "secondary_surface",
+   "ships": [
+    4074714928,
+    3319740208,
+    4284429648,
+    4274992464,
+    4075763504,
+    4276041040,
+    4076812080,
+    4077860656
+   ]
+  },
+  "secondary_cruiser": {
+   "label": "副炮巡洋舰",
+   "ship_class": "Cruiser",
+   "main_ammunition": "HE",
+   "solver": "secondary_surface",
+   "ships": [
+    3760109296,
+    3676223216,
+    3539908432,
+    4284397360,
+    4274960176,
+    4276008752,
+    4277057328
+   ]
+  },
+  "knife_destroyer": {
+   "label": "刺刀驱逐舰",
+   "ship_class": "Destroyer",
+   "main_ammunition": "HE",
+   "solver": "knife_destroyer",
+   "ships": [
+    4179507024,
+    3445503824,
+    3435018064
+   ]
   }
+ }
 }

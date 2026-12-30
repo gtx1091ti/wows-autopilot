@@ -38,6 +38,34 @@ def _rows(frame,name):
     return rows
 
 
+def fill_empty_health(frame):
+    """Complete only a missing own health pair from the same live UI entity."""
+    if not isinstance(frame,dict):
+        return
+    own=frame.get('own_ship') or {}
+    if not isinstance(own,dict) or own.get('health')!={} or own.get('alive')!=1:
+        return
+    binding=own.get('parameter_binding') or {}
+    uid=own.get('uiId')
+    if (type(uid) is not int or uid<=0 or binding.get('ui_id')!=uid
+            or binding.get('parameter_id') not in KNIFE_SHIPS):
+        return
+    components=frame.get('components') or {}
+    cells=(components.get('visible_entities') or {}).get(str(uid)) or {}
+    vehicle=(own.get('status') or {}).get('vehicle_id')
+    identity=cells.get('vehicle') or {}
+    rows=(components.get('global') or {}).get('selfVehicle') or []
+    if (type(vehicle) is not int or vehicle<=0 or identity.get('id')!=vehicle
+            or len(rows)!=1 or rows[0].get('entity_id')!=uid):
+        return
+    health=cells.get('health') or {}
+    hp,maximum=health.get('value'),health.get('max')
+    if (health.get('isAlive') is True and _number(hp) and _number(maximum)
+            and 0<hp<=maximum):
+        own['health']=dict(health=hp,maxHealth=maximum)
+        own['health_source']='own_ui_health_same_frame'
+
+
 def classify_hud_readiness(plan,frame,window_binding,now_utc):
     """Return ready+marker or an explicit waiting reason from supplied data.
 

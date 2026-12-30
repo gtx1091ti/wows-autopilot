@@ -34,6 +34,21 @@ def _layout(snapshot,binding,*,in_battle=False):
         return None
 
 
+def _measured_stage(snapshot,binding,*,in_battle=False):
+    """Use recorded logical anchors only under an exact physical mapping."""
+    m=_layout(snapshot,binding,in_battle=in_battle)
+    if not m or m['logical_size_rounded']:return None
+    scale=m['ui_to_client_scale']
+    if scale!=1:
+        # 2400x1350 / 120 DPI retained the measured 1920x1080 stage.
+        # A DPI value alone cannot determine the actual game UI scale.
+        raw=snapshot['changes'][-1]['fields']['stage']['rows'][0]
+        if (not 1<scale<=2 or abs(binding.dpi/96-scale)>1e-6 or
+                (raw.get('widthNotScaled'),raw.get('heightNotScaled'))!=(binding.width,binding.height)):
+            return None
+    return m
+
+
 def _exit_shape(grab,snapshot,binding):
     """Shared candidate detection. An orange shape alone does not identify the action."""
     if not snapshot or snapshot.get('in_battle') is not True or not snapshot.get('changes'):
@@ -80,9 +95,9 @@ def measure_solo_exit(grab,snapshot,binding,*,now,build):
     """Observed modal on 13699633. Only a sunk, non-respawning solo ship."""
     from .continuation import review_terminal
     from .port_observation import inspect_continuation
-    m=_layout(snapshot,binding,in_battle=True)
-    if (not m or binding.dpi!=96 or (binding.width,binding.height) not in _MEASURED_MODAL_CLIENTS
-            or m['ui_to_client_scale']!=1 or m['logical_size_rounded']):
+    m=_measured_stage(snapshot,binding,in_battle=True)
+    if (not m or (m['stage_width_ui'],m['stage_height_ui']) not in _MEASURED_MODAL_CLIENTS
+            or m['ui_to_client_scale']==1 and binding.dpi!=96):
         return None
     fields=snapshot['changes'][-1]['fields']
     if fields.get('preBattle')!='empty' or fields.get('ended') is not False:
@@ -91,6 +106,10 @@ def measure_solo_exit(grab,snapshot,binding,*,now,build):
     if view.get('phase')!='sunk' or not review_terminal(
             (snapshot,view),serial=snapshot.get('battle_serial'),now=now,build=build):
         return None
+    if m['ui_to_client_scale']!=1:
+        # Require the complete three-button row on scaled displays, in
+        # addition to the stricter requeue authorization above.
+        return _spectator_button(grab,binding,m,again=True)
     measured=_exit_shape(grab,snapshot,binding)
     if not measured:return None
     rect,img,(x,y,w,h,area)=measured
@@ -126,6 +145,10 @@ def measure_spectator_return(grab, snapshot, binding, *, now, build):
     layout = _layout(snapshot, binding, in_battle=True)
     if not layout:
         return None
+    return _spectator_button(grab,binding,layout,again=False)
+
+
+def _spectator_button(grab,binding,layout,*,again):
     sx, sy = layout['scale_x'], layout['scale_y']
     w, h = binding.width, binding.height
     left = round(w/2 - 236*sx)
@@ -173,8 +196,8 @@ def measure_spectator_return(grab, snapshot, binding, *, now, build):
 
     candidates = []
     if button(83) and button(236) and button(389, again=True):
-        candidates.append(83)
-    if (button(159) and button(312) and accent.sum() < 80
+        candidates.append(389 if again else 83)
+    if (not again and button(159) and button(312) and accent.sum() < 80
             and neutral[21:42, :65].mean() < .05 and neutral[21:42, -65:].mean() < .05):
         candidates.append(159)
     if len(candidates) != 1:
@@ -221,10 +244,9 @@ def measure_solo_result(grab,snapshot,binding,*,now,build,return_control=False):
     """Only measured solo ResultsScreen layouts. Never applies to the exit modal."""
     from .continuation import review_results
     from .port_observation import inspect_continuation, verified_routes
-    m=_layout(snapshot,binding)
-    if not m or m['ui_to_client_scale']!=1 or m['logical_size_rounded']:
-        return None
-    center=_SOLO_RESULT_REGIONS.get((binding.width,binding.height))
+    m=_measured_stage(snapshot,binding)
+    if not m:return None
+    center=_SOLO_RESULT_REGIONS.get((m['stage_width_ui'],m['stage_height_ui']))
     if (not center or not verified_routes(snapshot,port=False)
             or snapshot['changes'][-1]['fields'].get('division')!='empty'):
         return None
@@ -237,13 +259,20 @@ def measure_solo_result(grab,snapshot,binding,*,now,build,return_control=False):
     # At 720p/768p the last pixels of the background are off screen.
     # Keep the full controls and their inner checks at native resolution.
     top=cy-35
-    height=min(70,binding.height-top)
+    height=min(70,int(m['stage_height_ui'])-top)
     if top<0 or height<54:return None
+    sx,sy=m['scale_x'],m['scale_y']
     point=None
-    for again,x in ((True,cx),(False,binding.width//2)):
-        rect=ClientRect(x-110,cy-35,220,height)
+    for again,x in ((True,cx),(False,int(m['stage_width_ui'])//2)):
+        left=round((x-110)*sx)
+        y0=round(top*sy)
+        rect=ClientRect(left,y0,round((x+110)*sx)-left,round((top+height)*sy)-y0)
+        if rect.box[2]>binding.width or rect.box[3]>binding.height:return None
         tile=grab(rect)
         if tile is None or tile.size!=(rect.width,rect.height):return None
+        if tile.size!=(220,height):
+            from PIL import Image
+            tile=tile.resize((220,height),Image.Resampling.LANCZOS)
         rgb=np.asarray(tile.convert('RGB'))
         mask=cv2.inRange(rgb,(140,35,0),(245,115,50))
         boxes=[b for b in cv2.connectedComponentsWithStats(mask)[2][1:].tolist() if b[4]>=200]

@@ -2,6 +2,18 @@
 from .world_state import component_rows
 
 
+def weapon_subject(proposal):
+    """Share one gun subject even when a different contact guides the helm.
+
+    In a sector hold the tactical subject remains eligible for a secondary
+    priority mark. This helper never grants main-weapon authorization.
+    """
+    current = (proposal.get('execution') or {}).get('fireTarget')
+    if current is not None:
+        return current
+    return (proposal.get('tactical') or {}).get('target')
+
+
 def observed_weapon_mode(frame, *, allow_legacy=False):
     """Read the bound own UI controller. Legacy fallback is for archived observations."""
     rows=(frame.get('components',{}).get('global',{}).get('selfVehicle') or [])

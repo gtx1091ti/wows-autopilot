@@ -48,7 +48,8 @@ def secondary_window(world,frame,*,extend):
     from .own_weapon_ranges import decode_own_weapon_ranges
     from .secondary_state import decode_secondary_state
     own=next((s for s in world.ships if s.own),None)
-    if (not own or not own.alive or not spec(own_id(frame)) or not number(own.heading_degrees) or
+    if (not own or not own.alive or not supported_ship(own_id(frame))
+            or (extend and not spec(own_id(frame))) or not number(own.heading_degrees) or
             decode_secondary_state(frame).get('enabled') is not True):
         return dict(reason='secondary_not_enabled_or_own_pose_unavailable',contacts=[])
     ranges=decode_own_weapon_ranges(world,frame,world.game_clock+world.age_seconds)
@@ -60,7 +61,11 @@ def secondary_window(world,frame,*,extend):
     config=spec(own_id(frame))
     factor=config['modifiers'].get('GSMaxDist',1.) if extend and config else 1.
     limit=current*factor
-    mounts=battery(own_id(frame))['secondary']['mounts']
+    from .fleet_weapons import secondary_battery
+    try:
+        mounts=secondary_battery(own_id(frame),frame=frame)['mounts']
+    except ValueError:
+        return dict(reason='secondary_hull_not_verified',contacts=[])
     seen={s.get('uiId'):s for s in frame.get('visible_ships',[]) if isinstance(s,dict)}
     contacts=[]
     for enemy in world.ships:

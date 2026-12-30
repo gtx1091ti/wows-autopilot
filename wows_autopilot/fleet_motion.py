@@ -13,7 +13,7 @@ import re
 
 from .ship_motion_inputs import ShipMotionInputs, hull_envelope
 from .motion_runtime import resource_motion, load_shared_motion
-from .ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF
+from .ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF, MODULE_FLEET, supported_ship
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD='13699633'
@@ -150,7 +150,11 @@ def from_frame(frame, *, root=ROOT, active_boost=None):
             equipped.append(item)
     if active_boost is None:
         active_boost=active_boost_selection(own,root)
-    result=resolve(parameter_id,equipped,boost=active_boost,root=root)
+    hull,units=None,()
+    if parameter_id in MODULE_FLEET:
+        from .fleet_loadout import select_hull
+        hull,units=select_hull(own,parameter_id,catalogue(root)['ships'][str(parameter_id)],equipped,root)
+    result=resolve(parameter_id,equipped,hull=hull,units=units,boost=active_boost,root=root)
     if own.get('subtype') and own['subtype']!=result.kind:raise ValueError('own ship class mismatch')
     return result
 
@@ -279,7 +283,12 @@ def _motion_channels(config,observation):
             speed=None
     if shift is not None:
         normal=config.hull['rudderTime']/1.305
-        if type(shift) not in (int,float) or not .25*normal<=shift<=2.*normal:
+        # Live channels are quantized to milliseconds by observed_mobility.
+        # E.g. 2 * (6.26 / 1.305) is displayed as 9.594 s on a damaged helm.
+        # Accept its exact rounded representation, not arbitrary extra time.
+        upper=2.*normal
+        rounded_limit=bool(flags&RUDDER_JAM) and shift==round(upper,3)
+        if type(shift) not in (int,float) or not (.25*normal<=shift<=upper or rounded_limit):
             issues.append('out-of-domain own rudder time')
             shift=None
     return (speed,shift,boost)+((flags,) if flags else ()),tuple(issues)
@@ -318,6 +327,9 @@ def bind_motion_profile(frame):
     skills=sorted(s['name'] for row in loadout.get('commander_skills') or () if isinstance(row,list)
                   for s in row if isinstance(s,dict) and s.get('isLearned') is True and isinstance(s.get('name'),str))
     proof=config.identity()
+    if supported_ship(config.ship_id):
+        from .fleet_loadout import bind_effects
+        proof['armament']=bind_effects(config,own)
     from .world_state import jammed_controls
     proof.update(learned_skills=skills,initial_mobility=list(observed_mobility(own,jammed_controls(frame))))
     return proof
@@ -331,6 +343,9 @@ class FleetModels:
         identity=self.base.identity()
         if any(proof.get(k)!=v for k,v in identity.items()):
             raise ValueError('observed motion profile differs from bound resource')
+        if 'armament' in proof or self.base.ship_id in MODULE_FLEET:
+            from .fleet_loadout import verify_effects
+            verify_effects(self.base,proof.get('armament'),root)
         self.initial=tuple(proof['initial_mobility'])
         self.proof=proof
         self._resolve=lru_cache(maxsize=12)(self._create)
@@ -411,11 +426,22 @@ def replay_motion_model(recipe,root=ROOT):
     raise ValueError('replay motion profile differs from the available solver')
 
 
+@lru_cache(maxsize=1)
+def _submarine_hulls():
+    """Geometry only. Submarines are absent from the surface propulsion catalogue."""
+    data=json.loads((ROOT/'assets/fleet/submarine-hulls.json').read_bytes())
+    if (data['schema']!=1 or data['build']!=BUILD or
+            data['source_sha256']!=catalogue()['source_sha256']):
+        raise ValueError('submarine hull geometry build mismatch')
+    return data['hulls_m']
+
+
 # For unknown ships retain the legacy capsule. A contact with multiple possible
 # hull modules uses the union bound (longest axis and widest beam).
 @lru_cache(maxsize=2048)
 def hull_capsule(parameter):
     record=catalogue()['ships'].get(str(parameter)) if type(parameter) is int else None
-    if not record:return .28205-.0336,.0336
-    sizes=[row['fields']['size'] for row in record['hull'].values()]
+    sizes=([row['fields']['size'] for row in record['hull'].values()] if record else
+           _submarine_hulls().get(str(parameter)) if type(parameter) is int and parameter>0 else None)
+    if not sizes:return .28205-.0336,.0336
     return max(length/1000.-beam/1000. for length,beam,*_ in sizes),max(s[1]/1000. for s in sizes)

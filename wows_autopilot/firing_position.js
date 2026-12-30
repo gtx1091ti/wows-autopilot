@@ -57,7 +57,7 @@ function impactHeight(e,origin,point,heading,weapon){
 
 // Only compare already shootable options. A likely transient opening is
 // weak evidence for a switch, never evidence to release a blocked shot.
-function windowChoice(ranking,current,held){
+function windowChoice(ranking,current,held,local=null){
   if(ranking.length<2)return ranking;
   const stable=r=>{
     const path=current.get(r.id);
@@ -69,6 +69,22 @@ function windowChoice(ranking,current,held){
   if(!steady.length)return ranking;
   const incumbent=ranking.find(r=>r.id===held);
   if(incumbent&&!steady.includes(incumbent))steady.push(incumbent);
+  // A ridge screening the ship *now* need not cost the next shot.
+  // If every stable alternative is outside the top band, keep a local
+  // firing position when its reload-time centre, both lateral probes and
+  // the neutral-helm continuation are clear. This is a ranking decision
+  // only: the present camera and discharge checks still own their gates.
+  if(local&&steady.length<ranking.length&&steady.every(r=>r.tier!==0)){
+    const opening=ranking.filter(r=>{
+      if(r.tier!==0||!r.shootable||!(r.rangeKm<=local.rangeKm)||!local.fullAtReload?.has(r.id))return false;
+      const line=current.get(r.id);
+      if(line?.blocked!==false||line.courseUncertain!==false||!(line.readySeconds>=6)||
+         line.window?.clearSides!==2)return false;
+      const reward=local.yields.find(row=>row.id===r.id);
+      return reward?.secondary>0&&!reward.secondaryTerrainUncertain&&!reward.terrainBlocked;
+    });
+    if(opening.length)return [...opening,...steady];
+  }
   return steady;
 }
 

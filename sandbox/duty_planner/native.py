@@ -16,7 +16,7 @@ from wows_autopilot.runtime_paths import BUILD, game_root
 def isolated_markup(source):
     """Keep layout, interactions and persistence; isolate all external effects."""
     xml = ui.build(source).replace(ui.SELECTION, '')
-    xml = xml.replace('gtxap_plan_', 'gtxpp_').replace('gtxap_open', 'gtxpp_open').replace('gtxap_', 'gtxpp_quick_')
+    xml = xml.replace('gtxap_plan_', 'gtxpp_ui_').replace('gtxap_open', 'gtxpp_ui_open').replace('gtxap_', 'gtxpp_ui_quick_')
     root = ET.fromstring(xml)
     for panel in root.findall('block'):
         for b in panel.findall('bind'):
@@ -25,21 +25,25 @@ def isolated_markup(source):
                 panel.remove(b)
             elif name == 'watchDH' and value.startswith("'apData';"):
                 b.set('name', 'watch')
-                b.set('value', "'apData'; {nonce: 1, running: false, status: '界面预览', toggleKey: 'Insert'}")
-            elif name == 'action' and (value.startswith(("'apStart';", "'apHalt';")) or 'gtxpp_quick_' in value):
+                b.set('value', "'apData'; {nonce: 1, online: true, running: false, status: '界面预览 · 不会出航', toggleKey: 'Insert'}")
+            elif name == 'action' and (value.startswith(("'apStart';", "'apHalt';")) or 'gtxpp_ui_quick_' in value):
+                panel.remove(b)
+            elif name == 'dispatch' and value.startswith(("'apStart';", "'apHalt';")):
                 panel.remove(b)
     for b in root.iter('bind'):
         name, value = b.get('name'), b.get('value', '')
         if name == 'instance' and 'btn_ap_start' in value:
-            value = value.replace('_enabled: apRunning || apCanStart', '_enabled: false')
-            b.set('value', value)
-        if name == 'action' and ("'setUserPref'" not in value or "'gtxpp_" not in value):
+            # Keep the original footprint. Remove the event and the enable
+            # expression altogether, even if the regular click rule changes.
+            b.set('value', "'DefaultButton'; {_width: '139px', _name: 'btn_ap_start', "
+                  "_enabled: false, _label: '开始', _dispatch: '', _focusIndex: 2, _defaultFocused: false}")
+        if name == 'action' and ("'setUserPref'" not in value or "'gtxpp_ui_" not in value):
             raise ValueError('Only isolated preference actions permitted')
         if name == 'request' and 'openModalWindowSelectPort' not in value:
             raise ValueError('Unexpected client request')
     xml = ET.tostring(root, encoding='unicode')
     for key in ('autotask.selection', 'CC.mods_DataComponent', 'gtxap_', 'selectShip',
-                'setBattleType', 'onBattleButtonClick', 'reenterBalancer'):
+                "'apStart'", "'apHalt'", 'setBattleType', 'onBattleButtonClick', 'reenterBalancer'):
         if key in xml:
             raise ValueError('Live binding in preview: ' + key)
     return xml.encode('utf-8')
@@ -47,7 +51,11 @@ def isolated_markup(source):
 
 def generate(directory):
     from client_resources import Resources
-    raw=Resources(game_root(),BUILD,'gui').read('gui/unbound/markup.xml')
+    from tools.auto_task_plan_ui import verify_filter_art, verify_box_art
+    resources = Resources(game_root(),BUILD,'gui')
+    verify_filter_art(resources)
+    verify_box_art(resources)
+    raw=resources.read('gui/unbound/markup.xml')
     xml=isolated_markup(raw.decode('utf8'))
     library,expressions=ui.compile_bindings(xml)
     directory.mkdir(parents=True,exist_ok=True)

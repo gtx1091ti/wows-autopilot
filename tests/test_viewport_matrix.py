@@ -11,11 +11,15 @@ from wows_autopilot.viewport_contract import ClientRect, ViewportRefresh, hud_ma
 from wows_autopilot.windows_input import WindowBinding
 
 
-SIZES=((640,480),(854,480),(800,600),(1024,768),(1280,720),(1280,800),(1366,768),
-       (1600,900),(1920,1080),(1920,1200),(2560,1440),(2880,1800),(3440,1440),
-       (3840,2160),(5120,1440),(7680,2160),(7680,4320))
+# Include the reported 2400x1350 / 120 DPI client, non-16:9 ratios,
+# fractional logical axes and a window dragged across display scales.
+SIZES=((640,480),(854,480),(800,600),(1024,768),(1280,720),(1280,800),(1280,960),
+       (1320,880),(1365,767),(1366,768),(1400,1050),(1440,900),(1536,864),(1600,900),
+       (1600,1000),(1680,1050),(1792,1120),(1920,1080),(1920,1083),(1920,1200),
+       (2256,1504),(2304,1440),(2400,1350),(2560,1440),(2560,1600),(2880,1800),
+       (3440,1440),(3840,2160),(5120,1440),(7680,2160),(7680,4320))
 SCALES=(1,1.25,1.5,1.75,2)
-DPIS=(96,120,144,192)
+DPIS=(96,120,144,168,192)
 ROOT=Path(__file__).resolve().parents[1]
 
 
@@ -44,8 +48,8 @@ class MatrixTests(unittest.TestCase):
 
     def test_render_aspect_with_rounded_stage_and_original_zoom_guard(self):
         ref=json.loads((ROOT/'output/scope-camera-response-reference.json').read_bytes())
-        recovered=0
-        for width,height in SIZES+((1280,960),(1440,900),(1320,880)):
+        recovered=set()
+        for width,height in SIZES:
             if width/height>1.8:
                 continue
             angle=.1380957507779712*width/height*9/16
@@ -57,13 +61,17 @@ class MatrixTests(unittest.TestCase):
                     try:
                         previous=scope_pixels_per_count(size,angle,ref)
                     except ValueError:
-                        recovered+=1
+                        recovered.add((width,height,k))
                         self.assertEqual(result,tuple(g*size[1]/1080 for g in ref['pixels_per_count']))
                     else:
                         self.assertEqual(result,previous)
                     with self.assertRaisesRegex(ValueError,'magnification'):
                         scope_pixels_per_count(size,angle*1.01,ref,stage_metadata=stage)
-        self.assertEqual(recovered,20)
+        # Count distinct render sizes, not repetitions of the 4:3 and
+        # 16:10 samples that are now part of the shared matrix.
+        self.assertEqual(len(recovered),39)
+        self.assertIn((1920,1083,1.25),recovered)
+        self.assertIn((1365,767,2),recovered)
 
     def test_rounded_aspect_needs_complete_consistent_metadata(self):
         stage=dict(width=853,height=640,widthNotScaled=1280,heightNotScaled=960,scale=1.5)
@@ -159,5 +167,6 @@ class MatrixTests(unittest.TestCase):
                     self.assertEqual(tracker.observe(frame,current,changed=False,age=.1),'current')
                     # Replay the same observation via the steady-state path.
                     self.assertEqual(tracker.observe(frame,current,changed=False,age=.1),'current')
-                    self.assertEqual(ClientRect(0,0,w,h).client_point((sw/2,sh/2),(sw,sh)),(w//2,h//2))
+                    # For odd axes the centre lies between two pixels.
+                    self.assertEqual(ClientRect(0,0,w,h).client_point((sw/2,sh/2),(sw,sh)),(round(w/2),round(h/2)))
         self.assertEqual(tracker.generation,len(SIZES)*len(SCALES)*len(DPIS))

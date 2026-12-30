@@ -19,3 +19,16 @@ test('tracks terminate at land instead of projecting the enemy through it',()=>{
   const coast={...field,at:x=>x-6.8};
   assert.deepEqual(waterTracks({own,enemies:[{...ship,lastSeenAge:12}]},coast),[]);
 });
+test('Faroe: two recently lost batteries can keep a dual beam without a visible anchor',()=>{
+  const b={...ship,id:'B',x:8,n:.4,parameterId:13};
+  const tracks=waterTracks({own,enemies:[ship,b]},field);
+  assert.equal(possibleBeam(own,tracks,4,clear,2),true);
+  assert.equal(possibleBeam(own,[tracks[0],tracks[0]],4,clear,2),false);
+  assert.equal(possibleBeam({...own,h:90},tracks,4,clear,2),false);
+  assert.equal(possibleBeam(own,tracks,4,{incoming:p=>({clear:p.parameterId===13})},2),false);
+  const reloading=waterTracks({own,enemies:[ship,b],
+    salvoReview:{unseenBatteries:[{id:'B',parameterId:13,until:7}]}},field);
+  assert.equal(possibleBeam(own,reloading,4,clear,2),false);
+  assert.equal(possibleBeam(own,reloading,4,clear),true);
+  assert.equal(possibleBeam(own,reloading,8,clear,2),true);
+});

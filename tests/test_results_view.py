@@ -114,6 +114,39 @@ class ResultButtonTests(TestCase):
                 self.assertEqual((result,record),('geometry_changed',''))
                 click.assert_not_called()
 
+    @skipUnless(find_spec('cv2'),'packaged vision environment')
+    def test_scaled_real_stage_requires_both_result_buttons_and_returns_physical_points(self):
+        fields=self.sample['changes'][-1]['fields']
+        fields.update(division='empty',port_routes=dict(state='observed',flags=dict(port=False,balancer=False,
+                      research=False,ship_preview=False,default_ship_preview=False,collection_preview=False)))
+        stage=fields['stage']['rows'][0]
+        again=Image.new('RGB',(220,70))
+        back=Image.new('RGB',(220,70))
+        again.paste((180,60,0),(37,20,183,51))
+        back.paste((70,70,70),(26,20,194,51))
+        for im,start,end in ((again,73,137),(back,81,138)):
+            for k in (start,start+13,start+26,start+39,end-4):
+                im.paste('white',(k,28,k+4,41))
+            im.paste('white',(start+4,28,start+13,31))
+        for scale in (1.25,1.5,2.):
+            w,h=int(1920*scale),int(1080*scale)
+            self.binding.width,self.binding.height,self.binding.dpi=w,h,int(96*scale)
+            stage.update(width=1920,height=1080,scale=scale,widthNotScaled=w,heightNotScaled=h)
+            def grab(rect):
+                tile=again if rect.left>w/2 else back
+                return tile.resize((rect.width,rect.height),Image.Resampling.NEAREST)
+            for returning,x in ((False,1582),(True,960)):
+                p=measure_solo_result(grab,self.sample,self.binding,now=self.sample['at'],build='13699633',
+                                      return_control=returning)
+                self.assertIsNotNone(p,scale)
+                self.assertLessEqual(abs(p[0]-x*scale),2)
+                self.assertLessEqual(abs(p[1]-1000*scale),2)
+            def missing_back(r):
+                return grab(r) if r.left>w/2 else Image.new('RGB',(r.width,r.height))
+            self.assertIsNone(measure_solo_result(missing_back,self.sample,self.binding,now=self.sample['at'],build='13699633'))
+            del stage['heightNotScaled']
+            self.assertIsNone(measure_solo_result(self.fail,self.sample,self.binding,now=self.sample['at'],build='13699633'))
+
     def test_unmeasured_scaled_and_unrequested_results_use_no_shortcut(self):
         fields=self.sample['changes'][-1]['fields']
         fields.update(division='empty',port_routes=dict(state='observed',flags=dict(port=False,balancer=False,
@@ -168,6 +201,25 @@ class ResultButtonTests(TestCase):
         self.assertIsNone(review(row))
         add(row,236)
         self.assertEqual(review(row),(807,543))
+        # Physical 2400x1350 with a 1920x1080 HUD as in the Dec 28
+        # reports. The continue control cannot be mistaken for btn_ok.
+        from wows_autopilot.results_view import measure_solo_exit
+        stage=fields['stage']['rows'][0]
+        prior=dict(stage)
+        stage.update(width=1920,height=1080,widthNotScaled=2400,heightNotScaled=1350,scale=1.25)
+        scaled=NS(width=2400,height=1350,dpi=120,coordinate_space='physical_client_pixels')
+        def detect(img,fn):
+            return fn(lambda r:img.resize((r.width,r.height),Image.Resampling.NEAREST),sample,
+                      scaled,now=sample['at'],build='13699633')
+        self.assertLess(detect(row,measure_spectator_return)[0],1050)
+        self.assertGreater(detect(row,measure_solo_exit)[0],1350)
+        obscured=row.copy()
+        obscured.paste('black',(0,0,156,64))
+        self.assertIsNone(detect(obscured,measure_solo_exit))
+        fields['own']['alive']=True
+        self.assertIsNone(detect(row,measure_solo_exit))
+        fields['own']['alive']=False
+        stage.clear();stage.update(prior)
         # Actual 53_Shoreside return row: neutral boxes 18/171, accent
         # 324, y=16 and ink 352..415, y=24..36 in the 472x64 ROI.
         measured=Image.new('RGB',(472,64))

@@ -342,6 +342,31 @@ class DirectorNavigationExecutionTests(unittest.TestCase):
         self.assertEqual([v['key'] for v in f.raw.events],['w','e','w'])
         self.assertEqual(len(f.controller.feedback.pending_commands()),2)
 
+    def test_other_axis_can_wake_after_dispatch_on_same_verified_receipt(self):
+        for blocked in (False,True):
+            f=self.fixture(desired=Controls(4,2),independent=True)
+            held=['rudder']
+            f.raw.held_helm_axes=lambda:tuple(held)
+            def pulses(keys,before,after):
+                for key in keys:
+                    before(key);f.raw.key_pulse(key);after(key)
+            f.raw.helm_pulses=pulses
+            self.assertEqual(self.execute(f)['keys'],['w'])
+            held.clear()
+            w=self.synthetic_latest(f,elapsed=.223,controls=Controls(1,0))
+            self.assertEqual(self.execute(f)['keys'],['e'])
+            fb=f.controller.feedback
+            self.assertFalse(fb.take_interval_wakeup(w.sequence,50.249))
+            f.clock.now=50.251
+            self.assertTrue(fb.take_interval_wakeup(w.sequence,f.clock.now))
+            if blocked:self.obstacle_at_own(f)
+            self.execute(f)
+            self.assertEqual([r['key'] for r in f.raw.events],['w','e'] if blocked else ['w','e','w'])
+            self.assertIsNone(self.execute(f))
+            self.assertEqual(len(fb.pending_commands()),1 if blocked else 2)
+            if not blocked:
+                self.assertEqual(f.validations[-1].get('authorized_axis_keys'),['w'])
+
     def test_busy_helm_axis_is_filtered_before_validation_and_reservation(self):
         for held, free, key in [('telegraph','rudder','e'), ('rudder','telegraph','w')]:
             with self.subTest(held=held):

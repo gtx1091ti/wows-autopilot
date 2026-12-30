@@ -6,7 +6,7 @@ import time
 from .port_observation import _one, disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes, known_survey
 from .port_button import solo_dock
 from .port_preparation import preparation_step, native_selection
-from .ship_identity import SHIP_CHOICES, desired_ship
+from .ship_identity import supported_ship, DUTY_CHOICES, desired_ship
 from .duty_plan import ASYM, MODE_LABELS, dock_matches, step_matches, validate_step, allowed_ship
 
 
@@ -120,7 +120,7 @@ class PortFlow:
                         matches=False
                     if not matches:raise PortPreparationBlocked('schedule_changed')
                     choice=self.duty_step['ship_choice']
-                if task.get('native_selection')!=1 or type(choice) is not int or choice not in range(len(SHIP_CHOICES)):
+                if task.get('native_selection')!=1 or type(choice) is not int or choice not in DUTY_CHOICES:
                     raise RuntimeError('native port module or preference unavailable')
                 if self.choice is None:self.choice=choice
                 if self.choice!=choice:raise RuntimeError('preferred ship changed during preparation')
@@ -157,6 +157,15 @@ class PortFlow:
                 self.previous=None
                 self.returned=False
             elif status != 'port_observed':
+                if self.native:
+                    # A dismiss action has already been posted. A generic
+                    # exception would restage another queue worker and press
+                    # Escape on this same screen for every backoff interval.
+                    if current:
+                        row=current[1]
+                        self.report_once('return %s %s %s %s'%(status,row.get('phase'),
+                                         row.get('reason'),row.get('top')))
+                    raise PortPreparationBlocked('port_return_unconfirmed')
                 raise RuntimeError('port return '+status)
             else:
                 self.pending = None
@@ -225,7 +234,10 @@ class PortFlow:
             if selection and selection[0].startswith('wait_for'):
                 reason=selection[0]
                 self.previous=None
-                self.report_once(reason)
+                modes=(sample['changes'][-1]['fields'].get('inventory') or {}).get('modes') or []
+                states=[m.get('status') for m in modes if isinstance(m,dict)
+                        and dock_matches(m.get('type'),m.get('battleTypeGameParamId'),self.mode)]
+                self.report_once('%s ship=%s mode=%s status=%s'%(reason,row.get('ship_id'),row.get('mode_type'),states))
                 key=(reason,row.get('ship_id'),row.get('mode_id'),sample.get('battle_serial'))
                 if not self.blocked or self.blocked[0]!=key:
                     self.blocked=key,sample['seq'],self.clock()

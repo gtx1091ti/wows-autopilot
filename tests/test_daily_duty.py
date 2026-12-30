@@ -16,11 +16,11 @@ from tools import auto_task_daemon as daemon
 from tools.prepare_asymmetric_battle import staged_hud
 from tools.queue_asymmetric_port import process_port
 from wows_autopilot import asymmetric_battle_plan as battle
-from wows_autopilot.duty_plan import (
+from wows_autopilot.duty_plan import (allowed_ship,
     ASYM, COOP, COOP_SOURCE, MODE_IDS, MODE_TYPES, freeze_plan, step_at,
     requires_switch, task_step, validate_step, step_matches)
 from wows_autopilot.port_flow import PortFlow, PortPreparationBlocked
-from wows_autopilot.ship_identity import SHIP_CHOICES
+from wows_autopilot.ship_identity import SHIP_CHOICES,DUTY_CHOICES,KNIFE_SHIPS
 from wows_autopilot.training_scope import validate_asymmetric_battle_binding
 
 
@@ -62,6 +62,13 @@ class PlanTests(TestCase):
         parse=mod.read_prefs.__globals__['daily_schedule']
         choices=mod.read_prefs.__globals__['SHIP_CHOICES']
         self.assertEqual(choices, SHIP_CHOICES)
+        for mode in (ASYM, COOP):
+            cells={'gtxap_plan_first':mode, f'gtxap_plan_c{mode}18':1003,
+                   f'gtxap_plan_c{mode}16':2002, f'gtxap_plan_c{mode}17':3001}
+            self.assertEqual(parse(cells,0,1),[card(mode,17,3),card(mode,15,2),card(mode,16,1)])
+        self.assertEqual(parse({'gtxap_plan_first':1,'gtxap_plan_c13':1001,
+                                'gtxap_plan_c23':1002},1,1),[card(ASYM,0,1),card(COOP,0,2)])
+        self.assertEqual(parse({'gtxap_plan_first':1,'gtxap_plan_c19':1001},0,1),[])
         data={'gtxap_plan_first':2,'gtxap_plan_c27':2001,'gtxap_plan_c25':1002,
               'gtxap_plan_c13':2002,'gtxap_plan_c14':1001}
         self.assertEqual(parse(data,2,7),PLAN)
@@ -80,13 +87,42 @@ class PlanTests(TestCase):
         mod.read_prefs()
         self.assertEqual(json.loads((e.folder/'auto-task.json').read_bytes())['daily_plan'],PLAN[::-1])
 
+    def test_external_roster_agrees_with_native_and_frozen_plans(self):
+        import re
+        from wows_autopilot.ship_identity import (PORT_SHIPS, DUTY_CHOICES, KLEBER_FAMILY,
+                                                   MARCEAU, desired_ship)
+        panel = (Path(__file__).resolve().parents[1]/'installer/TaskPanel.cs').read_text('utf-8')
+        choices = [int(v) for v in re.search(r'Choices=\{([0-9,]+)\}',panel).group(1).split(',')]
+        names = re.findall(r'"([^"]+)"',panel.split('ShipNames={',1)[1].split('};',1)[0])
+        self.assertEqual(len(names),len(choices))
+        self.assertEqual(set(choices),DUTY_CHOICES)
+        self.assertNotIn(MARCEAU,PORT_SHIPS)
+        self.assertEqual([desired_ship(n) for n in choices[choices.index(8):]],list(KLEBER_FAMILY))
+        for choice,label in zip(choices[1:],names[1:]):
+            self.assertTrue(label.endswith(' '+PORT_SHIPS[desired_ship(choice)]))
+        for old in ({'ship_choice':7}, {'daily_plan':[card(COOP,1),card(COOP,7)]}):
+            with self.assertRaises(ValueError):
+                freeze_plan(old)
+        with self.assertRaises(ValueError):
+            desired_ship(7)
+        self.assertIsNone(desired_ship(0))
+
     def test_knife_modes_do_not_share_the_last_picker_card(self):
         e=external.ExternalTasks()
         e.setUp();self.addCleanup(e.doCleanups)
         mod=e.load()
         read=mod.read_prefs.__globals__['daily_schedule']
         raw={'gtxap_plan_first':2,'gtxap_plan_c29':1001,'gtxap_plan_c18':1002}
-        self.assertEqual(read(raw,8,1),[card(COOP,8),card(ASYM,7,2)])
+        self.assertEqual(read(raw,8,1),[])
+        self.assertEqual(read({},7,1),[])
+        self.assertEqual(read(dict(raw,gtxap_plan_c18=0),8,1),[card(COOP,8)])
+        for choice in (7,8,18,19):
+            slot=choice+1
+            for mode in (COOP,ASYM):
+                expected=[card(mode,choice)] if mode==COOP and choice!=7 else []
+                self.assertEqual(read({'gtxap_plan_first':mode,f'gtxap_plan_c{mode}{slot}':1001},choice,1),expected)
+                if not expected:
+                    with self.assertRaises(ValueError):freeze_plan({'daily_plan':[card(mode,choice)]})
         self.assertEqual(read(dict(raw,gtxap_plan_c19=2001),8,1),[])
         self.assertEqual(read({},8,1),[])
         args=dict(schema=1,ship_choice=8,count=1,guard=True,login_start=True,exit_when_done=False)
@@ -115,7 +151,7 @@ class PlanTests(TestCase):
           route=[dict(route=NS(name=n,isActive=n in keys[:3])) for n in keys],
           shipSelection=[dict(shipSelection=NS(currentShipId=SHIP_CHOICES[1]))],
           battleType=[dict(battleType=coop),dict(battleType=random)],
-          ownShip=[dict(ship=NS(id=pid),ownShip=NS(isLocked=False)) for pid in SHIP_CHOICES[1:]])
+          ownShip=[dict(ship=NS(id=pid),ownShip=NS(isLocked=False)) for pid in SHIP_CHOICES[1:] if pid is not None])
         e.hub.getEntityCollections.side_effect=lambda name:groups.get(name,[])
         req=dict(step=step_at(PLAN,2),from_type='RandomBattle',from_mode=0,from_ship=SHIP_CHOICES[1],action='mode')
         self.assertEqual(mod.allowed_selection(req),dict(shipId=0,modeId=-1))
@@ -135,10 +171,24 @@ class PlanTests(TestCase):
         self.assertEqual(mod.allowed_selection(req),dict(shipId=SHIP_CHOICES[6],modeId=0))
         self.assertIsNone(mod.allowed_selection(dict(req,ship=SHIP_CHOICES[4])))
         self.assertIsNone(mod.allowed_selection(dict(req,step=step_at(PLAN,3))))
+        # A disabled mode only releases the planned ship, and only from an unsupported dock ship.
+        coop.status=3
+        self.assertIsNone(mod.allowed_selection(req))
+        random.selected=True;coop.selected=False
+        hill=3765319664
+        groups['shipSelection'][0]['shipSelection'].currentShipId=hill
+        mod.allowed_selection.__globals__['dock']=NS(getActiveShipId=lambda:hill)
+        req.update(from_type='RandomBattle',from_ship=hill)
+        self.assertEqual(mod.allowed_selection(req),dict(shipId=SHIP_CHOICES[6],modeId=0))
+        self.assertIsNone(mod.allowed_selection(dict(req,ship=SHIP_CHOICES[4])))
+        self.assertIsNone(mod.allowed_selection(dict(req,action='mode')))
+        coop.status=0
+        self.assertIsNone(mod.allowed_selection(req))
+        self.assertEqual(mod.allowed_selection(dict(req,action='mode')),dict(shipId=0,modeId=-1))
 
     def test_full_capacity_is_not_clipped_to_one_card(self):
-        plan=[card(m,s,999) for m in (2,1) for s in range(len(SHIP_CHOICES)) if m==COOP or s!=8]
-        self.assertEqual(len(plan),17)
+        plan=[card(m,s,999) for m in (2,1) for s in sorted(DUTY_CHOICES) if s==0 or allowed_ship(SHIP_CHOICES[s],m)]
+        self.assertEqual(len(plan),35)  # 15 surface ships, three co-op-only DD, plus both wildcards
         self.assertLess(len(json.dumps(dict(daily_plan=plan))),3000)
         self.assertEqual(step_at(freeze_plan(dict(daily_plan=plan)),len(plan)*999-1)['offset'],998)
 
@@ -147,7 +197,7 @@ class DockTests(TestCase):
     def setUp(self):
         self.t=t=dock.PreparePortTests()
         t.setUp();self.addCleanup(t.doCleanups)
-        t.fields['inventory']=dict(ships=[dict(id=pid,locked=False) for pid in SHIP_CHOICES[1:]],
+        t.fields['inventory']=dict(ships=[dict(id=pid,locked=False) for pid in SHIP_CHOICES[1:] if pid is not None],
                                    modes=[mode_row(ASYM),mode_row(COOP),dict(type='RandomBattle',status=0,battleTypeGameParamId=0)])
         self.path=t.flow.task.with_name('port-request.json')
         self.cards=deepcopy(PLAN)
@@ -193,7 +243,7 @@ class DockTests(TestCase):
 
     def test_knife_duty_dock_switches_and_never_falls_back_to_kleber_in_event(self):
         self.t.ship(SHIP_CHOICES[1])
-        self.cards=[card(ASYM,7),card(COOP,8),card(ASYM,0)]
+        self.cards=[card(ASYM,3),card(COOP,8),card(ASYM,0)]
         for n,item in enumerate(self.cards):
             self.submit(n)
             self.assertEqual(self.t.fields['active_ship'],SHIP_CHOICES[item['ship_choice'] or 1])
@@ -259,13 +309,21 @@ class BindingTests(TestCase):
         pid=SHIP_CHOICES[choice]
         if choice==1:return h,f
         own=f.frame['own_ship']
-        ship_parts=[fleet.STEER] if choice==3 else [fleet.ENGINE]
+        # All three Pan-American tech-tree hulls have the native start boost.
+        ship_parts=[fleet.STEER] if choice in (3,9,10) else [fleet.ENGINE]
         own['loadout']=fleet.frame(pid,ship_parts,[fleet.FLAG])['own_ship']['loadout']
-        own['subtype']='Battleship' if choice in (2,3) else 'Destroyer' if choice in (7,8) else 'Cruiser'
+        from wows_autopilot.ship_roles import role_for
+        from wows_autopilot.fleet_weapons import battery
+        from wows_autopilot.fleet_motion import catalogue
+        from wows_autopilot.ship_identity import unlimited_damage_control
+        own['subtype']=role_for(pid).ship_class
+        if battery(pid).get('hulls'):
+            ids=catalogue()['ships'][str(pid)]['hull']['A_Hull']['units']
+            own['loadout']['installed_modules']=dict(owner=own['uiId'],ship_id=pid,ids=ids)
         fleet.armed(f.frame,pid)
         own['weapon_ranges']['own_parameter_id']=pid
         f.hud['own_parameter_id']=pid
-        if choice>2:
+        if unlimited_damage_control(pid):
             for c in own['consumables']:
                 if 'CrashCrew' in c['icon']:c['num']=-1
             ui_rows=f.frame['components']['global']['battleConsumable']
@@ -275,7 +333,7 @@ class BindingTests(TestCase):
                 own['consumables']=[c for c in own['consumables'] if 'Sonar' not in c['icon']]
                 ui_rows[:]=[c for c in ui_rows if c['data']['type']!=10]
         f.world=replace(f.world,ships=tuple(replace(s,parameter_id=pid) if s.own else s for s in f.world.ships))
-        if choice in (7,8):
+        if pid in KNIFE_SHIPS:
             f.frame['components']['global'].pop('shipATBA',None)
             f.hud['secondary_not_applicable']=True
         return h,f
@@ -284,7 +342,7 @@ class BindingTests(TestCase):
         from tools.run_director_training import combat_stack
         from wows_autopilot.knife_runtime import KnifeRuntime
         from wows_autopilot.fleet_motion import KnifeModels,replay_motion_model
-        for mode,index in ((COOP,8),(COOP,7),(ASYM,7)):
+        for mode,index in ((COOP,8),(COOP,18),(COOP,19)):
             h,f=self.fixture(mode,index)
             ready=staged_hud(f.stage,f.frame,f.window,f.now)
             self.assertTrue(ready['ready'],ready)
@@ -292,11 +350,17 @@ class BindingTests(TestCase):
             plan=h.bind(f)
             args=h.args()
             with self.assertRaises(ValueError):battle.validate_bound_plan(plan,args)
-            args.shots=0;args.secondary=False
+            args.secondary=False
             battle.validate_bound_plan(plan,args)
             battle.validate_asymmetric_frame(f.frame,plan,now_utc=f.now)
             self.assertIs(combat_stack(plan,True)[2],KnifeRuntime)
-            self.assertEqual(plan['max_main_fire_events'],0)
+            self.assertEqual(plan['max_main_fire_events'],args.shots)
+            self.assertEqual(plan['max_main_fire_clicks'],2*args.shots)
+            self.assertEqual(plan['combat_profile']['main_ammunition'],'HE')
+            with self.assertRaises(ValueError):
+                battle.validate_bound_plan(dict(plan,structured_fire_validation_authorized=False),args)
+            with self.assertRaises(ValueError):
+                battle.validate_bound_plan(dict(plan,max_main_fire_clicks=1),args)
             self.assertEqual(plan['max_secondary_locks'],0)
             model,_=KnifeModels(plan['motion_loadout']).for_world(f.world)
             self.assertEqual(replay_motion_model(model.replay_recipe).identity,model.identity)
@@ -320,7 +384,7 @@ class BindingTests(TestCase):
                 self.assertEqual(replay_motion_model(model.replay_recipe).identity,model.identity)
 
     def test_knife_engine_boost_follows_equipped_slot_not_a_fixed_key(self):
-        for mode,index in ((COOP,8),(ASYM,7)):
+        for mode,index in ((COOP,8),(COOP,18),(COOP,19)):
             h,f=self.fixture(mode,index)
             boost='PCY015_SpeedBoosterPremium'
             f.frame['own_ship']['consumables'].insert(1,dict(icon=boost,currentState=0,num=3))
@@ -340,8 +404,9 @@ class BindingTests(TestCase):
             f.world=replace(f.world,telegraph=0)
             self.assertFalse(h.bind(f)['initial_consumable_observations']['engine_boost']['eligible'])
 
-    def test_both_modes_bind_all_six_real_ids(self):
-        for choice in range(1,7):
+    def test_both_modes_bind_all_registered_real_ids(self):
+        from wows_autopilot.ship_identity import DUTY_CHOICES
+        for choice in sorted(s for s in DUTY_CHOICES if s and SHIP_CHOICES[s] not in KNIFE_SHIPS):
             for kind in (ASYM,COOP):
                 with self.subTest(mode=kind,ship=choice):
                     h,f=self.fixture(kind,choice)

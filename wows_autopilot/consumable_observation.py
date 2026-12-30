@@ -7,7 +7,8 @@ from copy import deepcopy
 from functools import lru_cache
 import json
 from math import hypot
-from .ship_identity import supported_ship, SCHLIEFFEN, VON_ZUCKERHOFF, LATOUCHE_TREVILLE, KNIFE_SHIPS
+from .ship_identity import (supported_ship, LIMITED_DAMAGE_CONTROL, KNIFE_SHIPS,
+                            GERMAN_LARGE_CRUISERS, LATOUCHE_TREVILLE)
 from .ship_identity import unlimited_damage_control
 from .consumable_keys import observed_control, command_peers, INSTRUCTION_COMMAND
 from .combat_instruction import INSTRUCTION, spec, observe_meter, secondary_window
@@ -105,7 +106,8 @@ def consumable_trigger(world, frame, name):
     active = lambda value: value is True or type(value) is int and value > 0
     if name == 'damage_control':
         fire, flood = active(status.get('burning')), active(status.get('flooding'))
-        jammed=sorted(set(getattr(world,'jammed_axes',())) & {'telegraph','rudder'})
+        jammed=sorted((set(getattr(world,'jammed_axes',()))|set(getattr(world,'damaged_axes',())))
+                      & {'telegraph','rudder'})
         parameter=((frame.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
         supplies=[c.get('num') for c in (frame.get('own_ship') or {}).get('consumables',())
                   if isinstance(c,dict) and c.get('icon')==CONSUMABLE_BINDINGS['damage_control']['icon']]
@@ -141,7 +143,8 @@ def consumable_trigger(world, frame, name):
         # Leave the choice of direction and speed to the helm planner. Avoid
         # boosting a braking approach or held position.
         ahead=(getattr(world,'telegraph',None)==4 and number(world.speed_knots)
-               and world.speed_knots>=2 and not getattr(world,'jammed_axes',()))
+               and world.speed_knots>=2 and not getattr(world,'jammed_axes',())
+               and not getattr(world,'damaged_axes',()))
         return dict(result,triggered=ahead,reason='full_ahead' if ahead else 'not_making_full_ahead',
                     evidence=dict(telegraph=world.telegraph,speed=world.speed_knots),policy='sustained_advance')
     if name != 'hydro':
@@ -192,7 +195,7 @@ def consumable_identity(name, parameter_id):
     if name==INSTRUCTION:
         config=spec(parameter_id)
         return dict(expected,ident=config['rageModeName'] if config else None,unlimited=True)
-    limited=name=='damage_control' and parameter_id in (SCHLIEFFEN,VON_ZUCKERHOFF)
+    limited=name=='damage_control' and parameter_id in LIMITED_DAMAGE_CONTROL
     return dict(expected, ident='consumable_PCY009_CrashCrew_Limited_Premium' if limited
                 else 'consumable_'+expected['icon'], unlimited=name=='damage_control' and unlimited_damage_control(parameter_id))
 
@@ -274,7 +277,9 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
             current_state=meter['state'],charges=-1,is_locked=not meter['ready'],work_time_left=None,
             effect_verified=False,input_sent=False)
     if name in ('engine_boost','auxiliary_boost'):
-        if parameter!=LATOUCHE_TREVILLE and not (name=='engine_boost' and parameter in KNIFE_SHIPS):
+        if (parameter!=LATOUCHE_TREVILLE
+                and not (name=='engine_boost' and parameter in KNIFE_SHIPS)
+                and not (name=='auxiliary_boost' and parameter in GERMAN_LARGE_CRUISERS)):
             return unavailable('consumable_not_equipped')
         if info[0].get('isReplayPlaying') is not False or getattr(typed[0],'parameter_id',None)!=parameter:
             return unavailable('live_booster_owner_unavailable')

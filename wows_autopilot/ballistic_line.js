@@ -9,6 +9,16 @@ const {decodeColumns,surfaceClearance}=require('./terrain_columns.js');
 const BUILD='13699633';
 const CALIBRATION={verticalMetresPerRaw:30,marginM:0,endExclusionKm:0};
 
+// Match shell_path.scene_height before comparing physical trajectories
+// with scene terrain. At 442 observed terrain contacts the median surface
+// of the bilinear grid was 14.7 m above the actual collision point. Only
+// offset the compression, never raise a knot above the original curve.
+// This preserves both endpoints and the calibrated close-range display.
+function terrainHeight(h){
+  const y=.98*h;
+  return Math.min(h,y/(1+Math.max(0,y)/740)+14.7);
+}
+
 // Interval of the segment a->b (parameter 0..1) inside an oriented box, or null.
 function boxInterval(a,b,box){
   const angle=box.angleDeg*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
@@ -110,7 +120,7 @@ function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
   };
 }
 // Map name as the public map gives it (IDS_SPACES/54_FAROE); null when this client has no terrain boxes for it.
-function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null,ammoId=4171219760,ownParameter=null){
+function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null,ammoId=4171219760,ownParameter=null,hull){
   if(!Number.isInteger(ammoId)||ammoId<=0)throw Error('bound shell identity required');
   const key=String(mapName||'').split('/').pop().toLowerCase();
   const maps=path.join(assets,'maps',BUILD),arcs=path.join(assets,'ballistics',BUILD,ammoId===4171219760?'main-ap-arcs.json':String(ammoId)+'.json');
@@ -120,7 +130,8 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
   const file=path.join(maps,space,'terrain-columns.json');
   if(!fs.existsSync(file))return null;
   const model=JSON.parse(fs.readFileSync(file,'utf8'));
-  const table=JSON.parse(fs.readFileSync(arcs,'utf8'));
+  const curves=JSON.parse(fs.readFileSync(arcs,'utf8'));
+  const table=curves.by_ship?.[ownParameter]??curves;
   if(model.space!==space||model.build!==BUILD||model.schema!==2||table.build!==BUILD||
      table.ammo_id!==ammoId||!table.flight_fit)throw Error('incompatible game visibility assets');
   if(map&&(!Number.isFinite(map.widthKm)||!Number.isFinite(map.heightKm)||
@@ -133,8 +144,11 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
         h[i].some(y=>!Number.isFinite(y))))throw Error('invalid game visibility table');
   const coast=path.join(assets,'ballistics',BUILD,'coasts',space+'.json');
   const columns=decodeColumns(model,fs.existsSync(coast)?JSON.parse(fs.readFileSync(coast,'utf8')):null);
+  // Only the outgoing main-battery height table is in scope. Do this once
+  // at load, outside the candidate loop. Do not modify time of flight.
+  table.heightsM=h.map(row=>row.map(terrainHeight));
   return {space,arc:createBallisticLine(model,table,CALIBRATION,columns),flightSeconds:km=>flightSeconds(table,km),
-    secondary:ownParameter==null?null:require('./secondary_arcs').bindSecondary(columns,CALIBRATION.verticalMetresPerRaw,ownParameter),
+    secondary:ownParameter==null?null:require('./secondary_arcs').bindSecondary(columns,CALIBRATION.verticalMetresPerRaw,ownParameter,hull),
     incoming:require('./incoming_fire.js').incomingArcs(columns,CALIBRATION.verticalMetresPerRaw)};
 }
 module.exports={createBallisticLine,loadBallisticLine,boxInterval,shellHeight,flightSeconds,indexBoxes,CALIBRATION};

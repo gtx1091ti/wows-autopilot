@@ -3,7 +3,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from .ship_identity import PORT_SHIPS,SCHLIEFFEN,supported_ship
+from .ship_identity import PORT_SHIPS,SCHLIEFFEN,MODULE_FLEET,KNIFE_SHIPS,supported_ship
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD='13699633'
@@ -26,6 +26,37 @@ def weapons_catalog(root=ROOT):
 def battery(parameter=SCHLIEFFEN,root=ROOT):
     if not supported_ship(parameter):raise ValueError('unsupported battery identity')
     return weapons_catalog(root)[str(parameter)]
+
+
+def _installed_battery(parameter,kind,hull,frame):
+    record=battery(parameter)
+    options=record.get('hulls') or {}
+    if not any(kind in item for item in options.values()):
+        return record[kind]
+    if not hull and frame is not None and own_id(frame)==parameter:
+        from .fleet_motion import from_frame
+        hull=from_frame(frame,active_boost=False).hull_name
+    if hull not in options:
+        raise ValueError(kind+' sectors require the installed hull')
+    return options[hull].get(kind,record[kind])
+
+
+def secondary_battery(parameter,*,hull=None,frame=None):
+    return _installed_battery(parameter,'secondary',hull,frame)
+
+
+def torpedo_battery(parameter,*,hull=None,frame=None):
+    return _installed_battery(parameter,'torpedo',hull,frame)
+
+
+def observed_torpedo_battery(frame):
+    """Missing or conflicting hull evidence only disarms the launcher observation."""
+    parameter=own_id(frame)
+    if not supported_ship(parameter):return []
+    try:
+        return torpedo_battery(parameter,frame=frame)
+    except (KeyError,TypeError,ValueError):
+        return []
 
 
 def own_id(frame):
@@ -64,13 +95,19 @@ def fire_preferences(parameter):
     return len(mounts),next(iter(counts))
 
 
-@lru_cache(maxsize=12)
+@lru_cache(maxsize=32)
 def reload_validation(parameter,root=ROOT):
     """Timing evidence for scheduling only. It cannot stand in for a READY edge."""
     from .ship_identity import VON_ZUCKERHOFF
     if parameter in (SCHLIEFFEN,VON_ZUCKERHOFF):
         return json.loads((Path(root)/'assets/ui'/BUILD/'schlieffen-reload-seconds.json').read_bytes())
     proof=json.loads((Path(root)/'assets/fleet/reload.json').read_bytes()).get(str(parameter)) or {}
+    if not proof and (parameter in MODULE_FLEET or parameter in KNIFE_SHIPS):
+        # The common reload display can use a same-entity progress fraction
+        # and the fitted period for view scheduling only. Never claim a
+        # verified seconds/unit scale before a real ready edge is measured.
+        return dict(build=BUILD,own_parameter_id=parameter,live_verified=False,
+                    verified_ready_edges=0,semantics='progress_fraction_for_planning_only')
     if (proof.get('build')!=BUILD or proof.get('own_parameter_id')!=parameter
             or proof.get('verified_ready_edges')!=gun_count(parameter) or proof.get('live_verified') is not True
             or not proof.get('source_prefix_sha256') or max(map(abs,proof.get('ready_edge_error_s',[])),default=1.)>.75):

@@ -5,9 +5,11 @@ speed in UI knots is never silently substituted for game-world coordinate speed.
 """
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from math import degrees, hypot, isfinite
+from math import cos, degrees, hypot, isfinite, radians, sin
+from collections import deque
 from .map_scale import MapScaleEstimator
 from .sampled_speed import trace_rows
+from .surface_course import CourseFix, SurfaceCourse
 
 
 def number(value):
@@ -18,6 +20,44 @@ def vector(value, axes):
     if not isinstance(value,dict) or not all(number(value.get(axis)) for axis in axes):
         return None
     return tuple(float(value[axis]) for axis in axes)
+
+
+def allied_course(samples, clock, east, north, heading):
+    """Causal velocity in map km/s for both navigation consumers.
+
+    Several distinct HUD frames may contain a single minimap fix. Keep
+    their timestamps: differentiating only the last pair turns a steady
+    ally into alternating stationary and 50+ knot obstacles.
+    """
+    if not all(number(v) for v in (clock,east,north)):
+        samples.clear()
+        return None
+    if samples and not 0 < clock-samples[-1][0] <= 1.5:
+        samples.clear()
+    samples.append((clock,east,north))
+    # Four seconds stabilises the minimap publication cadence; a 1.5 s
+    # uninterrupted prefix is sufficient to start using the estimate.
+    while samples and clock-samples[0][0]>4:
+        samples.popleft()
+    if len(samples)<4 or clock-samples[0][0]<1.5:
+        return None
+    middle=sum(t for t,_,_ in samples)/len(samples)
+    scale=sum((t-middle)**2 for t,_,_ in samples)
+    vx=sum((t-middle)*(x-east) for t,x,_ in samples)/scale
+    vn=sum((t-middle)*(n-north) for t,_,n in samples)/scale
+    speed=hypot(vx,vn)
+    if speed>65*.0026854:
+        samples.clear()
+        return None
+    if number(heading) and speed>.0026854:
+        sx,sn=sin(radians(heading)),cos(radians(heading))
+        forward=sx*vx+sn*vn
+        if abs(forward)>.94*speed:
+            # Reduce lag through modest turns. Retain a cross-track
+            # component, and preserve astern motion and large slips.
+            vx+=.7*(forward*sx-vx)
+            vn+=.7*(forward*sn-vn)
+    return vx,vn
 
 
 def component_rows(frame,name):
@@ -46,6 +86,9 @@ class ShipState:
     metric_velocity_xz_km_s: tuple[float,float] | None = None
     parameter_id: int | None = None
     replicated_entity_id: int | None = None
+    allied_course_km_s: tuple[float,float] | None = None
+    reacquired_course_km_s: tuple[float,float] | None = None
+    reacquired_uncertainty_km: float = 0.
 
 
 @dataclass(frozen=True)
@@ -73,11 +116,37 @@ class Battlefield:
     collision_warning_level: int | None = None
     native_position_samples: tuple = ()
     mobility: tuple = ()
+    damaged_axes: frozenset = frozenset()
 
 
 def jammed_controls(frame):
+    """Raw damage flags, including controls which still work at reduced rate."""
     return frozenset(('telegraph','rudder')[r['type']] for r in component_rows(frame,'cruise')
                      if type(r.get('type')) is int and r['type'] in (0,1) and r.get('jammed') is True)
+
+
+def blocked_controls(frame,damaged):
+    """A soft critical changes capability, not input ownership.
+
+    The cruise component reports each axis separately. A missing capability,
+    duplicate axis or unreadable detent must not grant control.
+    """
+    if not damaged:
+        return damaged
+    blocked=set(damaged)
+    for ix,name in enumerate(('telegraph','rudder')):
+        if name not in damaged:
+            continue
+        group=[r for r in component_rows(frame,'cruise')
+               if type(r.get('type')) is int and r['type']==ix]
+        if len(group)!=1:
+            continue
+        row=group[0]
+        if (row.get('softCriticalEnabled') is True and row.get('jammed') is True
+                and type(row.get('state')) is int and number(row.get('value'))
+                and row['state'] in (range(-1,5) if ix==0 else range(-2,3))):
+            blocked.discard(name)
+    return frozenset(blocked)
 
 
 class SettledMapAnchor:
@@ -179,6 +248,9 @@ class WorldBuilder:
         self.last_sequence=-1
         self.history={}
         self.map_history={}
+        self.contact_courses={}
+        self.collision_fixes={}
+        self.ally_samples={}
         self.map_scale=MapScaleEstimator()
         self.native_unit=None
         self.map_motion_anchor=None
@@ -206,6 +278,9 @@ class WorldBuilder:
         if not 0<=age<=self.max_age:
             self.history.clear()
             self.map_history.clear()
+            self.contact_courses.clear()
+            self.collision_fixes.clear()
+            self.ally_samples.clear()
             raise ValueError('stale or future telemetry')
         battle_info=component_rows(frame,'battleInfo')
         info=battle_info[0] if len(battle_info)==1 else {}
@@ -218,6 +293,9 @@ class WorldBuilder:
             self._projection_map=None
             self.history.clear()
             self.map_history.clear()
+            self.contact_courses.clear()
+            self.collision_fixes.clear()
+            self.ally_samples.clear()
             self.last_sequence=-1
             self.native_unit=None
             self.map_motion_anchor=None
@@ -231,6 +309,9 @@ class WorldBuilder:
         if not frame.get('battle_started'):
             self.history.clear()
             self.map_history.clear()
+            self.contact_courses.clear()
+            self.collision_fixes.clear()
+            self.ally_samples.clear()
             raise ValueError('not in active battle')
         own=frame.get('own_ship') or {}
         own_id=own.get('uiId')
@@ -361,8 +442,48 @@ class WorldBuilder:
             issues.append('map width/height calibration incomplete')
         from dataclasses import replace
         rebuilt=[]
+        courses={}
+        # No phantom contacts. Keep only a short-lived velocity reference
+        # for exact identity matches when a marker becomes visible again.
+        visible_ids={s.entity_id for s in ships}
+        fixes={key:fix for key,fix in self.collision_fixes.items()
+               if key[0] not in visible_ids and 0<clock-fix.time<=min(1.5,self.max_age)
+               and (key not in self.contact_courses or self.contact_courses[key].samples[-1][0]==fix.time)}
+        allied={}
         for ship in ships:
             metric=None;velocity=None
+            if not ship.own and ship.team_id!=own.get('teamId'):
+                # Never let the one-frame difference of a held map marker
+                # become a velocity in collision prediction or in tactics.
+                estimate=None
+                if ship.alive and ship.hp!=0 and ship.map_xy and map_width and map_height:
+                    key=(ship.entity_id,ship.replicated_entity_id,ship.parameter_id,ship.team_id,
+                         round(map_width,2),round(map_height,2))
+                    track=courses[key]=self.contact_courses.get(key) or SurfaceCourse()
+                    east=(ship.map_xy[0]-.5)*map_width
+                    north=(.5-ship.map_xy[1])*map_height
+                    measured=track.observe(clock,east,north,ship.heading_degrees,
+                                           max_gap=min(self.max_age,1.5))
+                    if measured is not None:
+                        estimate=(measured[0]/map_width,-measured[1]/map_height)
+                        if number(ship.heading_degrees) and ship.replicated_entity_id and ship.parameter_id:
+                            fixes[key]=CourseFix(clock,east,north,ship.heading_degrees,measured)
+                    elif key in self.collision_fixes:
+                        previous=self.collision_fixes[key]
+                        # A fresh fit replacing a missing marker is distinct
+                        # from a live track reset by a jump or invalid velocity.
+                        start=track.samples[0][0] if track.samples else None
+                        if (start is not None and 0<start-previous.time<=min(self.max_age,1.5)
+                                and clock-previous.time<=3.):
+                            # A first point can still be on the previous HUD
+                            # tick. Keep the reference, never that point's
+                            # rejected estimate, until the new fit is ready.
+                            fixes[key]=previous
+                            match=previous.corroborate(clock,east,north,ship.heading_degrees)
+                            if match is not None:
+                                ship=replace(ship,reacquired_course_km_s=match[0],
+                                             reacquired_uncertainty_km=match[1])
+                ship=replace(ship,map_velocity_xy=estimate)
             if ship.native_xz and unit:
                 metric=(ship.native_xz[0]*unit,ship.native_xz[1]*unit)
             elif ship.map_xy and own_map and own_native and unit and map_width:
@@ -372,7 +493,18 @@ class WorldBuilder:
                 velocity=tuple(v*unit for v in ship.native_velocity_xz)
             elif ship.map_velocity_xy and map_width:
                 velocity=(ship.map_velocity_xy[0]*map_width,-ship.map_velocity_xy[1]*map_height)
-            rebuilt.append(replace(ship,metric_xz_km=metric,metric_velocity_xz_km_s=velocity))
+            course=None
+            if (not ship.own and ship.alive and ship.team_id==own.get('teamId') and
+                    ship.map_xy and map_width and map_height):
+                key=ship.entity_id,ship.replicated_entity_id,ship.parameter_id,map_width,map_height
+                samples=allied[key]=self.ally_samples.get(key,deque(maxlen=32))
+                course=allied_course(samples,clock,ship.map_xy[0]*map_width,
+                                     (1-ship.map_xy[1])*map_height,ship.heading_degrees)
+            rebuilt.append(replace(ship,metric_xz_km=metric,metric_velocity_xz_km_s=velocity,
+                                   allied_course_km_s=course))
+        self.ally_samples=allied
+        self.contact_courses=courses
+        self.collision_fixes=fixes
         ships=rebuilt
         speed=telegraph=rudder_command=rudder=None
         for row in component_rows(frame,'cruise'):
@@ -386,7 +518,8 @@ class WorldBuilder:
         info=battle_info[0] if len(battle_info)==1 else {}
         # Keep raw source-tagged state numbers until each API enum is calibrated.
         from .fleet_motion import observed_mobility
-        jammed=jammed_controls(frame)
+        damaged=jammed_controls(frame)
+        jammed=blocked_controls(frame,damaged)
         consumables=tuple(dict(item,source='Ship.getConsumablesState',num=-1 if item.get('num')==float('inf') else item.get('num'))
                           for item in own.get('consumables',[]))
         from .collision_state import collision_danger_snapshot,warning_level
@@ -395,4 +528,4 @@ class WorldBuilder:
                            map_width,map_height,map_calibration,
                            jammed,
                            warning_level(collision_danger_snapshot(frame)),
-                           trace_rows(frame.get('own_motion_samples')),observed_mobility(own,jammed))
+                           trace_rows(frame.get('own_motion_samples')),observed_mobility(own,damaged),damaged)

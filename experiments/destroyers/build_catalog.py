@@ -13,7 +13,10 @@ from wows_autopilot.gameparams import decode_parameters, plain
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-ROLES = {4179507024: 'knife_destroyer', 4074649424: 'knife_destroyer',
+# Historical Marceau observations remain available for offline comparisons.
+# Live eligibility is defined independently by ship_identity and roles.json.
+ROLES = {4179507024: 'knife_destroyer', 3445503824: 'knife_destroyer',
+         3435018064: 'knife_destroyer', 4074649424: 'knife_destroyer',
          4074649296: 'he_gun_destroyer'}
 
 
@@ -87,7 +90,7 @@ def waterlines(path, motion):
         raise ValueError('wrong section build')
     result = {}
     for pid in ('4181669328', '4076812240', '4181636912', '3760109296', '4284429648',
-                '4179507024', '4074649424', '4074714928', '3539908432', '4282267344'):
+                '4179507024', '3445503824', '3435018064', '4074649424', '4074714928', '3539908432', '4282267344'):
         source = data['sections'][data['ships'][pid]]
         rows, columns = source['rows'], source['cols']
         if not 3 <= rows <= 513 or not 1 <= columns <= 256 or not rows % 2:

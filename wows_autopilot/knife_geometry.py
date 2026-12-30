@@ -1,7 +1,7 @@
 """Time-aligned own paths and water contacts for destroyer fire control. km, seconds, true north."""
 from bisect import bisect_right
 from dataclasses import dataclass, replace
-from math import atan2, cos, degrees, hypot, isfinite, radians, sin
+from math import atan2, cos, degrees, hypot, isfinite, radians, sin, sqrt
 from typing import NamedTuple
 
 from wows_autopilot.control_rollout import Controls, MotionState
@@ -77,6 +77,56 @@ class Contact:
         a = radians(angle)
         factor = sin(a) / a if abs(a) > 1e-7 else 1. - a * a / 6
         return self.point + self.velocity.rotated(angle) * (seconds * factor)
+
+
+def intercept(relative, velocity, speed, reach=0.):
+    """Earliest time to reach a translating circle. Zero radius is the point solution."""
+    a=speed*speed-velocity.dot(velocity)
+    b=relative.dot(velocity)-speed*reach
+    c=relative.dot(relative)-reach*reach
+    if c<1.e-12:
+        return 0.
+    discriminant=b*b+a*c
+    if speed<=0 or discriminant<0:
+        return None
+    # c/(sqrt(D)-b) avoids loss of significance for a fast incoming target.
+    divisor=sqrt(discriminant)-b
+    return c/divisor if divisor>1.e-10 else None
+
+
+def contact_ray(target, source, at, speed, along=0., across=0.):
+    """Continue the observed motion and re-linearize a turn at arrival."""
+    offset=unit(target.heading)*along + unit(target.heading+90.)*across
+    delta=target.at(at)+offset.rotated(target.turn*at)-source
+    t=intercept(delta, target.velocity.rotated(target.turn*at), speed)
+    if t is None:
+        return None
+    if abs(target.turn)>.01:
+        for _ in range(3):
+            epoch=at+t
+            delta=target.at(epoch)+offset.rotated(target.turn*epoch)-source
+            v=target.velocity.rotated(target.turn*epoch)
+            t=intercept(delta-v*t,v,speed)
+            if t is None:
+                return None
+    p=target.at(at+t)+offset.rotated(target.turn*(at+t))-source
+    return (p.bearing(),t) if p.norm()>.001 else None
+
+
+RELEASE_DELAY=.78  # nominal middle torpedo in the existing fire solution
+
+
+def nominal_ray(target,source,kit,water):
+    """Match route scoring and fire control on lead, arming and the same shoreline."""
+    ray=contact_ray(target,source,RELEASE_DELAY,kit.speed)
+    if ray is None:
+        return None,'no_intersection'
+    _,t=ray
+    if not kit.arm<t<kit.reach/kit.speed:
+        return None,'outside_armed_reach'
+    if not water.clear(source,target.at(RELEASE_DELAY+t),.055):
+        return None,'blocked_terrain'
+    return ray,None
 
 
 @dataclass(frozen=True)

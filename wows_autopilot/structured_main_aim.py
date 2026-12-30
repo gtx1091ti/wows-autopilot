@@ -42,6 +42,9 @@ class StructuredMainAim:
         self.build, self.ammo_id = build, ammo_id
         self.ammo_type='AP'
         self.cruiser_he=False
+        self.destroyer_he=False
+        self.installed_battery=None
+        self.he_fit='standard'
         self.battery_parameter=None
         self.ammunition_profiles={}
         self.visibility = visibility
@@ -58,6 +61,9 @@ class StructuredMainAim:
         if not self.ammunition_profiles:return False
         own=frame.get('own_ship') or {}
         if (own.get('parameter_binding') or {}).get('parameter_id')!=self.battery_parameter:return False
+        if self.cruiser_he or self.destroyer_he:
+            from .fleet_loadout import he_profile
+            self.he_fit=he_profile(self.installed_battery,frame)
         fc=own.get('fire_control') or {}
         ammo_id=(fc.get('selected_ammo_ids') or {}).get('main')
         if type(ammo_id) is not int or ammo_id==self.ammo_id:return False
@@ -356,10 +362,21 @@ class StructuredMainAim:
         result.update(armor_selection=lead.get('impact_selection',self.selection), armor_selection_at=self.selection_at)
         return self.project_solution(result, lead, now)
 
+    def _he_region(self,kind,pose):
+        if self.ammo_type!='HE':return None
+        if self.destroyer_he:
+            from .destroyer_he import region
+            return region(kind,pose,self.model.dimensions,ammo_id=self.ammo_id,build=self.build,
+                          fit=self.he_fit,battery_parameter=self.battery_parameter)
+        elif self.cruiser_he:
+            region=cruiser_he_region
+        else:
+            return None
+        return region(kind,pose,self.model.dimensions,ammo_id=self.ammo_id,build=self.build,fit=self.he_fit)
+
     def _region(self,kind,pose,previous):
-        if self.cruiser_he and self.ammo_type=='HE':
-            selected=cruiser_he_region(kind,pose,self.model.dimensions)
-            if selected is not None:return selected
+        selected=self._he_region(kind,pose)
+        if selected is not None:return selected
         return select_impact_region(kind,pose,self.model.armor_selector,previous_part=previous,
             coarse_dimensions_only=self.model.coarse_dimensions_only,ammo_type=self.ammo_type)
 
@@ -377,7 +394,8 @@ class StructuredMainAim:
             return None
         selection=None
         automatic=preparation.get('aim_selection_mode')=='auto'
-        he=automatic and self.cruiser_he and self.ammo_type=='HE' and preparation.get('target_kind')!='Destroyer'
+        he=automatic and self.ammo_type=='HE' and (self.destroyer_he or
+            self.cruiser_he and preparation.get('target_kind')!='Destroyer')
         if (reselect or he) and automatic:
             pose=self._impact_pose(preparation,flight_time,final=final)
             selection=self._region(preparation['target_kind'],pose,aim_part)
@@ -393,7 +411,7 @@ class StructuredMainAim:
         if preparation.get('aim_selection_mode')=='auto':
             lead.update(aim_selection_mode='auto',impact_selection=selection or self.selection)
             pose=(lead['impact_selection'] or {}).get('impact_pose') or {}
-            if (self.model.coarse_dimensions_only and preparation.get('target_kind')=='Battleship'
+            if (not self.destroyer_he and self.model.coarse_dimensions_only and preparation.get('target_kind')=='Battleship'
                     and aim_part=='superstructure' and 40<pose.get('aspect_degrees',0)<=45):
                 # Keep the superstructure reference above deck at the aspect
                 # boundary. Preserve the original height when end-on.
@@ -466,11 +484,15 @@ class StructuredMainAim:
             unit = world.native_unit_km
             eye = view.get('gunPos') or {}
             origin = preparation['firing_origin_km']
-            if all(type(eye.get(axis)) in (float,int) and isfinite(eye[axis]) for axis in ('x','z')):
+            has_eye = all(type(eye.get(axis)) in (float,int) and isfinite(eye[axis]) for axis in ('x','z'))
+            if has_eye:
                 origin = (eye['x']*unit,eye['z']*unit)
             endpoint = tuple(preparation['position_native'][i]*unit for i in (0,2))
             if hasattr(self.visibility,'review_solution'):
                 visibility = self.visibility.review_solution(world,origin,endpoint,view,preparation['position_native'])
+                if has_eye and all(conditions.values()) and hasattr(self.visibility,'review_mounts'):
+                    visibility = self.visibility.review_mounts(world,origin,endpoint,ready_gun_ids,
+                                                               self.battery_parameter,self.ammo_id,visibility)
             else:
                 visibility = self.visibility.review(world,origin,endpoint)
             # Compact display provenance. A later camera sample can belong to
@@ -484,8 +506,7 @@ class StructuredMainAim:
                 conditions['game_curve_clear'] = visibility['clear']
         if lead.get('aim_selection_mode')=='auto':
             pose=self._impact_pose(preparation,flight_time,final=True)
-            region=cruiser_he_region(preparation['target_kind'],pose,self.model.dimensions) if (
-                self.cruiser_he and self.ammo_type=='HE') else None
+            region=self._he_region(preparation['target_kind'],pose)
             groups=region['candidate_groups'] if region else candidate_groups(preparation['target_kind'],pose,self.ammo_type)
             allowed={p for group in groups for p in group}
             conditions['impact_region_consistent']=lead['aim_part'] in allowed

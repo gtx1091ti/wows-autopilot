@@ -90,6 +90,9 @@ class BoundAsymmetricWeaponUI:
             raise ValueError('bound asymmetric execution plan required for weapon UI')
         self.parameter_id=plan['battle_identity']['own_parameter_id']
         self.ammo_id=plan.get('initial_main_ammo_id')
+        self.armament=deepcopy((plan.get('motion_loadout') or {}).get('armament'))
+        if self.armament is not None and self.armament.get('ship')!=self.parameter_id:
+            raise ValueError('fitted battery and formal UI ship differ')
         self.plan=deepcopy({k:plan[k] for k in ('experiment','training_profile','battle_binding',
                                                 'battle_identity','capture_limits')})
         # The formal UI performs the same mode and ship check as the host.
@@ -160,11 +163,10 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
         raise ValueError('public map proof does not belong to binding frame')
     result=deepcopy(staged)
     if knife:
-        # Narrow the shared pre-battle allowance once the actual hull is known.
+        # The destroyer's own director still owns the heading, focus and
+        # torpedoes. Inherit only the original, explicitly staged gun budget.
         result.update(secondary_lock_authorized=False,max_secondary_locks=0,
-                      secondary_disabled_confirmed=False,secondary_not_applicable=True,
-                      max_main_fire_clicks=0,max_main_fire_events=0,firing_allowed=False,
-                      structured_fire_validation_authorized=False,minimum_ready_guns=1)
+                      secondary_disabled_confirmed=False,secondary_not_applicable=True)
     result.update(stage='battle_bound',battle_binding=binding,battle_identity=identity,
         public_map=public,public_map_report=deepcopy(report),public_map_sha256=digest(public),
         initial_hud=deepcopy(hud),director_asymmetric_authorized=authorize_execution is True,
@@ -180,6 +182,11 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
     if own.get('subtype') and own['subtype']!=profile['ship_class']:
         raise ValueError('observed ship class differs from combat role')
     result['combat_profile']=profile
+    if profile['solver']=='knife_destroyer' and result.get('consumables_authorized') is True:
+        from .knife_depth import equipped_for_coop
+        depth=equipped_for_coop(identity['own_parameter_id'],binding)
+        if depth and authorize_execution is True:
+            result['ship_depth_charge_ammo']=depth.ammo
     result['initial_main_ammo_id']=initial_ammo(frame)
     if result.get('minimum_ready_guns')==4:
         result['minimum_ready_guns']=gun_count(identity['own_parameter_id'])
@@ -219,16 +226,24 @@ def validate_bound_plan(plan,args):
     secondary=bool(args.secondary);consumables=bool(args.consumables)
     parameter=(plan.get('battle_identity') or {}).get('own_parameter_id')
     knife=parameter in KNIFE_SHIPS
-    if knife and (secondary or args.shots or not plan.get('combat_profile') or
-                  plan.get('secondary_not_applicable') is not True or plan.get('firing_allowed') is not False or
-                  plan.get('max_main_fire_events')!=0 or plan.get('max_main_fire_clicks')!=0 or
-                  plan.get('structured_fire_validation_authorized') is not False):
-        raise ValueError('knife duty cannot acquire artillery permissions')
+    if knife:
+        if secondary or not plan.get('combat_profile') or plan.get('secondary_not_applicable') is not True:
+            raise ValueError('knife duty requires a bound hull without secondary control')
+        from .fire_budget import validate_trial_fire_scope
+        validate_trial_fire_scope(plan,args.shots,args.fire_mode,caps['max_fire_events'],profile=ASYMMETRIC)
+        if args.shots and (plan.get('firing_allowed') is not True or
+                           plan.get('structured_fire_validation_authorized') is not True):
+            raise ValueError('knife support fire requires explicit structured gun permission')
     if (plan.get('secondary_lock_authorized') is not secondary or plan.get('max_secondary_locks') not in ((12,60) if secondary else (0,)) or
         plan.get('secondary_disabled_confirmed') is not (not secondary and not knife) or plan.get('consumables_authorized') is not consumables):
         raise ValueError('formal secondary/consumable action scope differs')
     if 'combat_profile' in plan:
         validate_combat_profile(parameter,plan['combat_profile'])
+    if 'ship_depth_charge_ammo' in plan:
+        from .knife_depth import equipped_for_coop
+        depth=equipped_for_coop(parameter,plan.get('battle_binding'))
+        if not knife or not consumables or not depth or plan['ship_depth_charge_ammo']!=depth.ammo:
+            raise ValueError('ship depth charge authorization differs from bound co-op hull')
     if not shell_type(parameter,plan.get('initial_main_ammo_id')):
         raise ValueError('formal main shell not bound to battery')
     if plan.get('minimum_ready_guns')!=(gun_count(parameter) if args.shots and args.fire_mode=='salvo' else 1):

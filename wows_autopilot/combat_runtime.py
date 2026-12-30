@@ -14,7 +14,7 @@ from .capture_projection import body_projection,scope_alignment
 from .training_execution import ScopedTrainingInput, ObservationLeaseExpired
 from .observation_expiry import ObservationExpired
 from .windows_input import InputFocusUnavailable,OperatorTakeover
-from .weapon_ui import decode_main_ui
+from .weapon_ui import decode_main_ui,weapon_subject
 from .main_reload_observation import decode_main_reload
 from .map_projection_calibration import MapProjectionCalibrator
 from .static_map_dimensions import load_default_static_maps
@@ -40,6 +40,13 @@ SECONDARY_YIELD_AFTER_SECONDS=.5  # user rule 12-09: a ready priority lock waits
 SECONDARY_WANT_GRACE_SECONDS=2.  # one-frame dropouts of the wanted lock do not restart its wait
 SECONDARY_DECLINED_REASONS=frozenset(('retain_confirmed_secondary_priority','attempts_pending_or_suppressed',
     'already_confirmed','secondary_lock_not_allowed','target_not_current_enemy','target_outside_window','stage_dimensions_unavailable'))
+
+def _still_automatic(io):
+    # A key toggle can arrive between two frame polls, including while
+    # releasing keys for a focus refresh. Never act for the previous owner.
+    control=getattr(io.raw,'operator_control',None)
+    return control is None or control.ownership()==(False,io.raw.operator_epoch)
+
 
 def camera_view_status(status,proposal,target_id,now,*,entering=False):
     # Keep a future opportunity in the plan, but do not zoom into an island
@@ -163,6 +170,8 @@ class CombatRuntime:
         self.resume_reader=resume_reader
         self.activation_guard=activation_guard
         self._activation_tried=False
+        self._stalled_at_ack=None
+        self._stall_recoveries=0
         self._normal_view_count=0
         self._transient_view=False;self._last_normal_frame=-1
         self._secondary_budget_reported=False
@@ -237,7 +246,7 @@ class CombatRuntime:
                 self.recover_from_error(io,error);return None
             if self.knife_only:
                 self.knife_view.discard()
-            else:
+            if self.actor is not None:
                 self.actor.pause_for_order_refresh()
                 self.acquisition.trajectory.halt();self.acquisition.route=None
             self.exchange.pending=None;self._waiting_for_new_lease=True
@@ -374,7 +383,7 @@ class CombatRuntime:
                 self.input_handoff is not None or self.training_gate is None or
                 not self.decision or self.decision.get('state')!='approach' or
                 self.decision.get('navigation',{}).get('control',{}).get('telegraph',0)<=0 or
-                not self.activation_guard()):return False
+                not self.activation_guard() or not _still_automatic(io)):return False
         camera=component_rows(self.frame,'camera')
         if len(camera)!=1 or camera[0].get('observing') is not False or not self._own_view(self.frame,camera[0]):
             return False
@@ -387,7 +396,53 @@ class CombatRuntime:
         event=dict(kind='departure_activation',source_frame=world.sequence,misses=feedback.departure_misses)
         self.events.append(event)
         io.check()
-        event.update(io.raw.backend.refresh_game_activation())
+        if _still_automatic(io) and self.activation_guard():
+            event.update(io.raw.backend.refresh_game_activation())
+        return True
+
+    def _restore_stalled_controls(self,io):
+        """A live HWND and valid DPI do not prove the game consumed input.
+
+        Require repeated, separately submitted one-step failures AFTER
+        a confirmed helm response. Never infer failure just from a resize
+        or from unchanged speed. Do not replay either missed command.
+        """
+        if not self.activation_guard or not self.allow_navigation or not self.training_gate:
+            return False
+        fb=self.controller.feedback
+        misses=getattr(fb,'unanswered',None)
+        if not misses or self._stall_recoveries>=2:return False
+        ack=fb.last_helm_ack_frame
+        if (ack<0 or self._stalled_at_ack==ack or self.input_handoff is not None
+                or self._operator_helm_only or self._operator_return is not None
+                or not self.decision or self.decision.get('state')=='dead'
+                or self.world.jammed_axes or getattr(self.world,'damaged_axes',())):
+            return False
+        stalled={axis:q for axis,q in misses.items()
+                 if q['misses']>=2 and q['sent_frame']>=ack and q['source_frame']<=self.world.sequence}
+        if not stalled:return False
+        camera=component_rows(self.frame,'camera')
+        own=next((s for s in self.world.ships if s.own),None)
+        if (not own or not own.alive or not own.hp or own.hp<=0
+                or not 0<=self.world.age_seconds<=.75 or len(camera)!=1
+                or camera[0].get('observing') is not False
+                or camera[0].get('isAnimating') is not False
+                or not self._own_view(self.frame,camera[0]) or not self.activation_guard()
+                or not _still_automatic(io)):
+            return False
+        self.suspend_inputs(io,'unanswered helm after confirmed gameplay')
+        self.training_gate.discard_decision()
+        self.decision=None;self.submitted_identity=self.identity
+        self._discard_through_sequence=self.world.sequence
+        self._waiting_for_new_lease=True
+        self._stalled_at_ack=ack
+        self._stall_recoveries+=1
+        event=dict(kind='helm_activation',source_frame=self.world.sequence,
+                   last_ack_frame=ack,missed=stalled,recovery=self._stall_recoveries)
+        self.events.append(event)
+        io.check()
+        if _still_automatic(io) and self.activation_guard():
+            event.update(io.raw.backend.refresh_game_activation())
         return True
 
     def _step(self,frame,projection_packet,io,*,now_utc=None):
@@ -408,6 +463,9 @@ class CombatRuntime:
                 self.world,self.frame,self.identity=world,frame,identity
                 self._stage='observation'
                 self.frame_timing=dict(source_frame=world.sequence,received_ms=round(world.age_seconds*1000,2))
+                cruise=(frame.get('probe_sampling') or {}).get('cruise_transition')
+                if cruise:
+                    self.frame_timing['cruise_transition']=cruise
                 self.anchor_mono=self.clock();self.anchor_game=world.game_clock+world.age_seconds
                 own=next((s for s in world.ships if s.own and s.entity_id==world.own_id),None)
                 if self.input_handoff is None and own is not None and (own.alive is False or own.hp==0):
@@ -436,7 +494,7 @@ class CombatRuntime:
                     if not self._can_resume(world,frame,cameras,own):return
                     projection_packet=None
                 if self.require_viewport_binding:self._observe_viewport(frame)
-                self.lock=None if self._operator_helm_only or self.knife_only else self.controller.weapons.main_lock_decoder.observe(frame)
+                self.lock=None if self._operator_helm_only or self.actor is None else self.controller.weapons.main_lock_decoder.observe(frame)
                 if self.training_gate is not None:
                     self.training_gate.observe(world,frame,self.anchor_game,self.anchor_mono)
                 new_frame=True
@@ -458,7 +516,7 @@ class CombatRuntime:
                 for conflict in getattr(self.controller.feedback,'last_conflict',{}).values():
                     if conflict['source_frame']==self.world.sequence:
                         self.events.append(dict(kind='helm_receipt_conflict',**conflict))
-                if self._restore_departure_focus(io):return
+                if self._restore_departure_focus(io) or self._restore_stalled_controls(io):return
             core=getattr(self.actor,'core',None)
             if getattr(core,'ammunition_profiles',None) and core.observe_ammunition(self.frame) is True:
                 self.actor.interrupt('observed main ammunition changed')
@@ -470,34 +528,7 @@ class CombatRuntime:
             if callable(observe_ranges):observe_ranges(self.world,self.frame,now_game)
         if self.knife_only:
             return self.drive_knife(io,projection_packet,new_frame,now_utc)
-        schema=getattr(self.controller.weapons,'ui_schema',None)
-        if new_frame and schema is not None:
-            self._reload_ui=decode_main_ui(self.frame,schema)
-            # Delayed shell/ribbon outcomes must continue while the view is
-            # wide, while no target is selected, and while main aim is paused.
-            observe_feedback=getattr(self.actor,'observe_frame',None)
-            if callable(observe_feedback):observe_feedback(self.world,self.frame,self._reload_ui,now_game)
-            if self.reload_view is not None:
-                self._reload_observation=decode_main_reload(self.frame,schema,now_game,
-                    unit_validation=self.reload_unit_validation,
-                    formal_ui=getattr(self.controller.weapons.main_lock_decoder,'formal_ui',None))
-        if self.reload_view is not None:
-            before=(self.reload_view.cycle or {}).get('shot')
-            self.reload_view.observe_shots(self.actor.shots,self.world,now_game)
-            if (self.reload_view.cycle or {}).get('shot')!=before:
-                self._select_observation(None,now_game,'shot_sent')
-            reopen=getattr(self.actor,'reload_view_should_preaim',None)
-            focus=(self.decision or {}).get('focus_id')
-            current_lock=(focus is not None and self.lock is not None and self.lock.semantics_verified
-                and self.lock.source_frame==self.world.sequence and self.lock.target_id==focus
-                and self.lock.context==self.world.source_session+'/'+str(self.world.battle_serial))
-            self.reload_status=self.reload_view.observe(self.world,self._reload_ui,now_game,
-                reload_observation=self._reload_observation,
-                ready_reopen_allowed=bool(current_lock and self._reload_ui and callable(reopen)
-                    and reopen(self._reload_ui,now_game)))
-            self.actor.reload_placement_window=bool(self.reload_status.get('phase')=='scope_preaim' and
-                isinstance(self.reload_status.get('remaining_seconds'),(int,float)) and
-                0<self.reload_status['remaining_seconds']<=.8)
+        self._observe_main_feedback(new_frame,now_game)
         self._stage='decision'
         try:
             result=self.worker.poll()
@@ -614,11 +645,15 @@ class CombatRuntime:
                 cycle.camera.halt()
         now_game=self.anchor_game+self.clock()-self.anchor_mono
         yielding=False if slot_busy else self._secondary_priority_step(io,now_game,new_frame)
-        if result is None and not yielding and self.worker.future is None and not self._waiting_for_new_lease:
+        # A marker click can own the camera, not the latched helm. A new
+        # full sample still has to pass the same leases and route review.
+        independent=getattr(self.controller,'independent_controls',False)
+        if result is None and (not yielding or independent) and self.worker.future is None and not self._waiting_for_new_lease:
             if new_frame or (getattr(self.controller,'independent_controls',False)
                     and self.controller.feedback.take_interval_wakeup(self.world.sequence,self.clock())):
                 self._continue_navigation_after_ack(io,self.anchor_game+self.clock()-self.anchor_mono)
-        if self.worker.future is None and self.submitted_identity!=self.identity:
+        if (self.worker.future is None and self.submitted_identity!=self.identity
+                and not self._receipt_only_until_regular_plan(now_game)):
             if not self._current_sample('submission'):return
             self.frame_timing['submission_age_ms']=round(1000*self._source_age(),2)
             feedback=next(({'target':str(shot['target_id']),'at':shot['input_game_clock']}
@@ -626,18 +661,72 @@ class CombatRuntime:
                 and tuple(shot['context'])==self.context),None)
             options={'execution_feedback':feedback} if feedback is not None else {}
             if self.worker.submit(self.frame,self.clock(),now_utc,self._motion_sample,**options):self.submitted_identity=self.identity
+        return self._drive_main_battery(io,projection_packet,new_frame,yielding=yielding,slot_busy=slot_busy)
+
+    def _drive_main_battery(self,io,projection_packet,new_frame,*,yielding=False,slot_busy=False):
+        """Common ammo, observation and view handoff after independent hull controls."""
+        shell_wait=False
         if self.main_shell is not None and not slot_busy:
             budget=self.training_gate.scope.budget
             current=self.decision is not None and self.training_gate.current(self.decision)
             ready=self.main_shell.update(self.frame,self._reload_ui,self.anchor_game+self.clock()-self.anchor_mono,
                 may_press=current and not yielding,send=io.select_main_he,events=self.events,
-                budget=budget['limits']['main_he_keys']-budget['reserved']['main_he_keys'])
-            if not ready or self.actor.core.ammo_id!=self.main_shell.he_id:
+                budget=budget['limits']['main_he_keys']-budget['reserved']['main_he_keys'],
+                helm_ack_frame=getattr(self.controller.feedback,'last_helm_ack_frame',None))
+            shell_wait=not ready or self.actor.core.ammo_id!=self.main_shell.he_id
+            if shell_wait:
                 if self.mode=='aim':
                     self.actor.interrupt('waiting for confirmed main HE shell')
                     self.mode=None;self.exchange.pending=None
-                return
+                # Only a bound main battery may track through an AP -> HE
+                # handoff. Unknown/torpedo mode must not inherit its camera.
+                if self.main_shell.status=='awaiting_battery':return
         if self.helm_only or self.decision is None or yielding or slot_busy:return
+        return self._drive_main_view(io,projection_packet,new_frame,shell_wait=shell_wait)
+
+    def _observe_main_feedback(self,new_frame,now_game):
+        """Observe shots and reloads even while another weapon owns the view."""
+        schema=getattr(self.controller.weapons,'ui_schema',None)
+        if new_frame and schema is not None:
+            self._reload_ui=decode_main_ui(self.frame,schema)
+            # Delayed shell/ribbon outcomes must continue while the view is
+            # wide, while no target is selected, and while main aim is paused.
+            observe_feedback=getattr(self.actor,'observe_frame',None)
+            if callable(observe_feedback):observe_feedback(self.world,self.frame,self._reload_ui,now_game)
+            if self.reload_view is not None:
+                # Refresh only the scheduling estimate. READY/aim and the
+                # same-gun countdown proof remain independent fire checks.
+                proof=getattr(getattr(getattr(self.controller,'decision_provider',None),
+                                      'fleet_models',None),'proof',None)
+                if proof and proof.get('armament'):
+                    from .fleet_loadout import fire_profile
+                    profile=fire_profile(proof,self.frame)
+                    self.reload_view.nominal=profile['mainPeriod']
+                self._reload_observation=decode_main_reload(self.frame,schema,now_game,
+                    unit_validation=self.reload_unit_validation,
+                    formal_ui=getattr(self.controller.weapons.main_lock_decoder,'formal_ui',None))
+                if proof and proof.get('armament'):
+                    self._reload_observation['fitted_period_s']=profile['mainPeriod']
+        if self.reload_view is not None:
+            before=(self.reload_view.cycle or {}).get('shot')
+            self.reload_view.observe_shots(self.actor.shots,self.world,now_game)
+            if (self.reload_view.cycle or {}).get('shot')!=before:
+                self._select_observation(None,now_game,'shot_sent')
+            reopen=getattr(self.actor,'reload_view_should_preaim',None)
+            focus=(self.decision or {}).get('focus_id')
+            current_lock=(focus is not None and self.lock is not None and self.lock.semantics_verified
+                and self.lock.source_frame==self.world.sequence and self.lock.target_id==focus
+                and self.lock.context==self.world.source_session+'/'+str(self.world.battle_serial))
+            self.reload_status=self.reload_view.observe(self.world,self._reload_ui,now_game,
+                reload_observation=self._reload_observation,
+                ready_reopen_allowed=bool(current_lock and self._reload_ui and callable(reopen)
+                    and reopen(self._reload_ui,now_game)))
+            self.actor.reload_placement_window=bool(self.reload_status.get('phase')=='scope_preaim' and
+                isinstance(self.reload_status.get('remaining_seconds'),(int,float)) and
+                0<self.reload_status['remaining_seconds']<=.8)
+
+    def _drive_main_view(self,io,projection_packet,new_frame,*,shell_wait=False):
+        """Acquire and fire only at the accepted target. Never requests helm or target selection."""
         if not self._current_sample('camera'):return
         now_game=self.anchor_game+self.clock()-self.anchor_mono
         decision=self.decision;report=decision.get('weapon_preparation') or {};view=report.get('view_task')
@@ -654,13 +743,13 @@ class CombatRuntime:
         order=next((o for o in report.get('orders',[]) if o['weapon']=='main'),None)
         # A sector hold withholds main fire, but the same visible strategic
         # target still needs to be acquired in wide view for its priority mark.
-        selected=((decision.get('foundation') or {}).get('proposal') or {}).get('tactical',{}).get('target')
+        proposal=(decision.get('foundation') or {}).get('proposal') or {}
+        selected=weapon_subject(proposal)
         mark=next((o for o in report.get('orders',[]) if o['weapon']=='secondary'
             and o.get('action') in ('priority_lock','keep_priority') and o.get('target_id') is not None
             and str(o['target_id'])==str(selected) and now_game<=o['expires_at']),None)
         observe_mark=bool(mark and order and order.get('action')=='hold' and order['target_id'] is None
             and not view and decision.get('focus_id') is None)
-        proposal=(decision.get('foundation') or {}).get('proposal') or {}
         hold_reason=(proposal.get('diagnostics') or {}).get('mainHoldReason')
         range_hold=hold_reason in ('outside_main_range','persistent_target_obstruction')
         if order and order['target_id'] is not None and getattr(self.controller,'use_live_weapon_ranges',False):
@@ -718,14 +807,14 @@ class CombatRuntime:
                                require_ui=self.require_viewport_binding)))
         self._select_observation(target_context if tracking else None,now_game,
                                  'preparing_attack' if tracking else 'waiting_for_battery')
-        if not tracking or speed_warming or retry_wide or observe_mark or self.reload_status and self.reload_status['wide_reload']:
+        if shell_wait or not tracking or speed_warming or retry_wide or observe_mark or self.reload_status and self.reload_status['wide_reload']:
             if self.mode!='wide_reload':
                 self.actor.interrupt('target lock recovery' if retry_wide else 'strategic target wide observation' if observe_mark else 'shot reload wide view')
                 self.acquisition.reset();self.acquisition.bind(target_context,self.clock())
                 self.exchange.pending=None;self.mode='wide_reload';self._next_reload_projection=0.
                 self.events.append({'kind':'camera_phase','phase':'wide_reload','target_id':target_id,
                     'game_clock':now_game,'reload_view':dict(self.reload_status or {}),'main_held_for_sector':observe_mark,
-                    'awaiting_position_speed':speed_warming})
+                    'awaiting_position_speed':speed_warming,'awaiting_main_he':shell_wait})
             self._track_reload_wide(target_id,projection_packet,io,now_game,new_frame)
             return
         verified=(self.lock is not None and self.lock.semantics_verified and self.lock.target_id==target_id
@@ -977,6 +1066,34 @@ class CombatRuntime:
         if proof is not None:
             self.events.append(dict(kind='navigation_check_expired',stage=stage,
                 source_frame=proof['source_frame'],timing=proof,reason='no_axis_authorized'))
+
+    def _receipt_only_until_regular_plan(self,now_game):
+        """Use an extra transit receipt for input without reopening lane ranking.
+
+        The next ordinary tick or earlier scene change always wins. This
+        never waits for an expired plan or delays a combat observation.
+        """
+        if not ((self.frame.get('probe_sampling') or {}).get('cruise_transition')
+                and self.decision and self.training_gate and self.training_gate.current(self.decision)
+                and getattr(self.controller,'independent_controls',False)):
+            return False
+        previous=self.decision['world']
+        # Do not schedule the very same intermediate snapshot once it
+        # has grown old enough to cross .5 s. Only a later observation
+        # makes a new transit plan useful; the live lease is still checked.
+        if (not 0<self.world.game_clock-previous.game_clock<.5
+                or now_game<self.world.game_clock or self.world.jammed_axes or self.frame.get('visible_torpedoes')):
+            return False
+        strategy=(((self.decision.get('foundation') or {}).get('proposal') or {}).get('strategy') or {})
+        line=strategy.get('engagementLine') or {}
+        account=line.get('account') or {}
+        if (line.get('task')!='advance_current_line' or account.get('currentlyVisible')!=0
+                or account.get('lastSeen')!=0 or self.world.collision_warning_level!=previous.collision_warning_level
+                or self.decision['navigation'].get('execution_hold')):
+            return False
+        def picture(world):
+            return {(v.entity_id,v.alive,v.hp if v.own else None)for v in world.ships}
+        return picture(previous)==picture(self.world)
 
     def _continue_navigation_after_ack(self,io,now_game):
         """Use a fresh ACK to advance the still-current order before starting the next planning task."""
@@ -1238,6 +1355,8 @@ class CombatRuntime:
         self._operator_helm_only=False
         self._returned_vehicle=None
         if self.main_shell is not None:self.main_shell.reset()
+        if getattr(self.controller,'independent_controls',False):
+            self.controller.feedback.forget_activation_evidence()
         self.suspend_inputs(io,'operator manual control')
         if self.training_gate is not None:self.training_gate.discard_decision()
         self.decision=self.target_context=self.lock=None
@@ -1395,7 +1514,7 @@ class CombatRuntime:
         events,self.events=self.events,[]
         if self.knife_only:
             events.extend(self.controller.decision_provider.salvos.drain())
-            return events
+            if self.actor is None:return events
         events.extend(self.actor.drain_events())
         events.extend({'kind':'acquisition',**e} for e in self.acquisition.events)
         self.acquisition.events=[]
@@ -1425,7 +1544,7 @@ class CombatRuntime:
         except Exception:pass
         if self.knife_only:
             self.knife_view.discard()
-        else:
+        if self.actor is not None:
             self.actor.interrupt('recovered after internal error')
             self.actor.stopped=False
             self.acquisition.reset()
@@ -1448,7 +1567,7 @@ class CombatRuntime:
             if not self.closed:
                 self.closed=True
                 if self.knife_only:self.knife_view.discard()
-                else:self.actor.stop();self.acquisition.reset()
+                if self.actor is not None:self.actor.stop();self.acquisition.reset()
         finally:io.release_all()
 
     def observe_own_motion(self,world):
@@ -1475,7 +1594,7 @@ class CombatRuntime:
         self._select_observation(None,getattr(self,'anchor_game',None),reason)
         if self.knife_only:
             self.knife_view.discard()
-        else:
+        if self.actor is not None:
             self.actor.interrupt(reason)
             self.acquisition.reset()
         self.exchange.pending=None;self.mode=None

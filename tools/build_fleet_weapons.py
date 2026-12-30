@@ -5,11 +5,13 @@ checked for identical guns, hull geometry and ammunition before sharing the curv
 The client remains the source of actual time-to-reticle and turret readiness.
 """
 import argparse,hashlib,json,math,sys
+from statistics import median
 from pathlib import Path
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from wows_autopilot.ship_identity import (PORT_SHIPS,SCHLIEFFEN,VON_ZUCKERHOFF,
-                                         LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,KNIFE_SHIPS)
+from wows_autopilot.ship_identity import (PORT_SHIPS,SCHLIEFFEN,VON_ZUCKERHOFF,KLEBER,
+                                         LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
+                                         KNIFE_SHIPS,MODULE_FLEET,PAN_AMERICAN_BATTLESHIPS)
 from wows_autopilot.firing_arcs import available
 from wows_autopilot.gameparams import decode_parameters,plain
 from tools.build_fleet_catalog import save,take,BUILD
@@ -20,7 +22,7 @@ SHELL=('id','name','ammoType','bulletDiametr','bulletSpeed','bulletMass',
        'bulletAirDrag','bulletRicochetAt','bulletAlwaysRicochetAt','alphaDamage','bulletKrupp')
 
 
-def table(ammo,h0,other):
+def table(ammo,h0,other,*,destroyer=False):
     # Compute a separate physical curve. Do not carry over any Schlieffen-only
     # close-range visual adjustment or call its empirical flight fit.
     v0,mass,caliber,drag=(ammo[k]for k in ('bulletSpeed','bulletMass','bulletDiametr','bulletAirDrag'))
@@ -28,15 +30,19 @@ def table(ammo,h0,other):
         if not math.isclose(ammo[k],other[k],abs_tol=1e-6):raise ValueError('shell discrepancy '+k)
     f=np.linspace(0,1,51)
     args=(h0,9.8,1.,v0,mass,caliber,drag)
-    probes=np.arange(-2.,27.,.025);dist=fly(probes,*args)
-    ranges=np.r_[np.arange(20,120)/20,np.arange(6,26.01,.25)]
+    # The short-range DD projectiles need higher elevations. Do not
+    # extrapolate beyond the last independently tabulated kilometre.
+    limit=min(26,len(other['TRAJECTORY']['flightTime'])-1) if destroyer else 26
+    probes=np.arange(-2.,40. if destroyer else 27.,.025);dist=fly(probes,*args)
+    if limit<6 or not np.all(np.diff(dist)>0):raise ValueError('invalid direct-fire envelope')
+    ranges=np.r_[np.arange(20,120)/20,np.arange(6,limit+.01,.25)]
     angles=np.interp(ranges*1000,dist,probes)
     check,heights,seconds=fly(angles,*args,fractions=f)
     if np.max(abs(check-ranges*1000))>1.:raise ValueError('table inversion failed')
     heights[:,-1]=0.
     estimated=seconds/2.75
-    reference=np.asarray(other['TRAJECTORY']['flightTime'][1:26])
-    error=abs(np.interp(np.arange(1,26),ranges,estimated)-reference)
+    reference=np.asarray(other['TRAJECTORY']['flightTime'][1:min(25,limit)+1])
+    error=abs(np.interp(np.arange(1,len(reference)+1),ranges,estimated)-reference)
     if max(error)>.20:raise ValueError('trajectory reference time discrepancy '+str(max(error)))
     return dict(schema=1,build=BUILD,ammo_id=ammo['id'],gun_height_m=h0,
                 shell=dict(speed_m_s=v0,mass_kg=mass,caliber_m=caliber,air_drag=drag),
@@ -49,16 +55,16 @@ def table(ammo,h0,other):
                 heightsM=np.round(heights,2).tolist())
 
 
-def mounts(ship,reference,component):
+def mounts(ship,reference,component,hull='A_Hull'):
     result=[]
     ref=reference.get(component) or {}
     for key,item in ship.get(component,{}).items():
         if not key.startswith('HP_') or not isinstance(item,dict) or not item.get('ammoList'):continue
         control={**ref.get('COMMON',{}),**ref[key]}
         for field in ('horizSector','deadZone','position'):
-            if field=='position' and component=='A_ATBA':continue
+            if field=='position' and component.endswith('_ATBA'):continue
             if control.get(field)!=item[field]:raise ValueError((key,field,item[field],control.get(field)))
-        base=reference['A_Hull']['ANGLES'][key]
+        base=reference[hull]['ANGLES'][key]
         result.append(dict(hardpoint=key,position=item.get('position'),base=base,
                     sector=item['horizSector'],dead=item['deadZone'],barrels=int(item['numBarrels']),
                     reload=item['shotDelay'],rotation=item['rotationSpeed'][0],ammo=item['ammoList']))
@@ -86,7 +92,7 @@ def secondary(profile,refs,gp):
 
 def knife_battery(parameter, gp, reference_hash, source_hash):
     # Use the dual-checked hardpoints, including the four independent HUD
-    # positions. No invented secondary coverage, ballistic table or reload ACK.
+    # positions. No invented secondary coverage or reload ACK.
     data=json.loads((ROOT/'experiments/destroyers/catalog.json').read_bytes())
     if (data['build']!=BUILD or data['source_sha256']!=source_hash or
             data['sector_reference']['sha256']!=reference_hash):
@@ -114,7 +120,34 @@ def knife_battery(parameter, gp, reference_hash, source_hash):
         raise ValueError('two triple racks per side required')
     return dict(parameter_id=parameter,name=item['name'],main=main,shells=shells,
         secondary=dict(schema=1,parameterId=parameter,build=BUILD,mounts=[],fullSideReference=0),
-        torpedo=tubes,torpedo_range_km=kit['range_km'],instruction=None,shell_table=None)
+        torpedo=tubes,torpedo_range_km=kit['range_km'],instruction=None,shell_table=str(shells['AP']['id'])+'.json')
+
+
+def knife_curves(battery,ref):
+    pid=battery['parameter_id']
+    spec,=[s for s in ref['Ship'] if s['id']==pid and s['name']==battery['name']]
+    hull=spec['A_Hull']
+    if pid in KNIFE_SHIPS:
+        # Same three-dimensional barrel origins are required before sharing
+        # the measured height. Launchers are compiled separately per ship.
+        base,=[s for s in ref['Ship'] if s['id']==KLEBER]
+        if (pid!=KLEBER and (spec.get('originShipName')!=base['name'] or
+                hull['size']!=base['A_Hull']['size'] or any(
+                hull['POSITIONS'][m['hardpoint']]!=base['A_Hull']['POSITIONS'][m['hardpoint']]
+                for m in battery['main']))):
+            raise ValueError('unverified Kleber variant turret geometry')
+        # 942 main-slot observations in five co-op games of build 13699633.
+        height=11.6415
+        source='median own hoop gunPos.y x 30, five cooperative battles'
+    else:
+        height=round(median(2*hull['size'][2]*hull['POSITIONS'][m['hardpoint']][2]
+                            for m in battery['main']),4)
+        source='normalized hardpoint height x hull height x 2, estimated'
+    for shell in battery['shells'].values():
+        other,=[p for p in ref['Projectile'] if p['name']==shell['name']]
+        curve=table(shell,height,other,destroyer=True)
+        curve['height_source']=source
+        yield shell['id'],curve
 
 
 def knife_evidence(reference_hash, source_hash):
@@ -123,6 +156,53 @@ def knife_evidence(reference_hash, source_hash):
             or source['sector_reference']['sha256']!=reference_hash):
         raise ValueError('knife configuration does not belong to this catalogue')
     return {k:source[k] for k in ('build','schema','source_sha256','effects','waterlines')}
+
+
+def assemblies(ship,ref):
+    """Walk actual module dependencies. A shared AB mount is not A plus B."""
+    result={}
+    for entry in ship['ShipUpgradeInfo'].values():
+        if not isinstance(entry,dict) or entry.get('ucType')!='_Hull':continue
+        parts=entry['components']
+        h,=parts['hull']
+        if h in result:raise ValueError('ambiguous hull assembly')
+        def get(name):
+            values=parts.get(name) or []
+            if not values:return None
+            value,=values
+            return value
+        main=get('artillery')
+        second=get('atba')
+        tubes=get('torpedoes')
+        pos=ref[h]['POSITIONS']
+        guns=mounts(ship,ref,main,h)
+        result[h]=dict(main=guns,secondary=mounts(ship,ref,second,h),
+                       torpedo=mounts(ship,ref,tubes,h) if tubes else [],
+                       components=dict(main=main,secondary=second,torpedo=tubes,instruction=get('specials')),
+                       health=ship[h]['health'],secondary_m=ship[second]['maxDist'],
+                       main_m=ship[main]['maxDist'],
+                       mount_height_estimate_m=round(median(2*ship[h]['size'][2]*pos[g['hardpoint']][2]
+                                                          for g in guns),4))
+    return result
+
+
+def torpedo_racks(ship, component, mounts, gp):
+    """Bind launch geometry to this assembly, independently of projectile identity."""
+    racks=[]
+    for mount in mounts:
+        key,=mount['ammo']
+        sign=-1 if mount['position'][1]==2 else 1
+        sector=dict(horizSector=mount['sector'],deadZone=mount['dead'])
+        active=[angle for angle in range(180) if available(sign*(angle+.5),sector,mount['base'])]
+        if not active or len(active)!=max(active)-min(active)+1:
+            raise ValueError('discontinuous torpedo sector')
+        racks.append(dict(mount,arc=[min(active),max(active)+1],
+            angles=plain(ship[component][mount['hardpoint']]['torpedoAngles']),
+            projectile=take(gp[key],('name','id','alphaDamage','damage','speed','maxDist','armingTime','uwCritical'))))
+    # The shared fan and damage calculation requires uniform tubes within a loadout.
+    if any(any(r[k]!=racks[0][k] for k in ('ammo','barrels','angles','reload','rotation')) for r in racks):
+        raise ValueError('mixed torpedo battery')
+    return racks
 
 
 def compile_weapons(path):
@@ -136,33 +216,55 @@ def compile_weapons(path):
         if parameter in KNIFE_SHIPS:
             ships[str(parameter)]=knife_battery(parameter,gp,hashlib.sha256(reference).hexdigest(),
                                                 hashlib.sha256(raw).hexdigest())
+            for key,curve in knife_curves(ships[str(parameter)],ref):
+                if key in curves and curve!=curves[key]:
+                    raise ValueError('inconsistent destroyer trajectory for a shared shell')
+                curves[key]=curve
             continue
         rs,=[s for s in ref['Ship'] if s['id']==parameter]
         ship=plain(gp[rs['name']])
         if ship['id']!=parameter:raise ValueError('reference hull mismatch')
-        main=mounts(ship,rs,'A_Artillery')
-        aux=mounts(ship,rs,'A_ATBA')
-        tubes=mounts(ship,rs,'A_Torpedoes')
+        variants={}
+        tube_component='A_Torpedoes'
+        special='A_Specials'
+        if parameter in MODULE_FLEET:
+            variants=assemblies(ship,rs)
+            base=variants['A_Hull']
+            main,aux,tubes=base['main'],base['secondary'],base['torpedo']
+            tube_component=base['components']['torpedo']
+            special=base['components']['instruction']
+            # The role advertises a fixed launcher count. Per-hull tubes,
+            # firing arcs, fan and reload are bound separately below.
+            for hull,layout in variants.items():
+                if (layout['main']!=main or len(layout['torpedo'])!=len(tubes) or
+                        layout['mount_height_estimate_m']!=base['mount_height_estimate_m'] or
+                        layout['components']['instruction']!=special):
+                    raise ValueError('unreviewed upgraded weapon assembly '+rs['name']+' '+hull)
+        else:
+            main=mounts(ship,rs,'A_Artillery')
+            aux=mounts(ship,rs,'A_ATBA')
+            tubes=mounts(ship,rs,tube_component)
         if any(m['ammo']!=main[0]['ammo'] for m in main):raise ValueError('mixed battery')
         shells={gp[key].ammoType:take(gp[key],SHELL)for key in main[0]['ammo']}
         ap=shells['AP']
-        if tubes:
-            for tube in tubes:
-                key,=tube['ammo'];torp=gp[key]
-                sign=-1 if tube['position'][1]==2 else 1
-                mask=[available(sign*(angle+.5),dict(horizSector=tube['sector'],deadZone=tube['dead']),
-                                tube['base']) for angle in range(180)]
-                active=[i for i,b in enumerate(mask) if b]
-                if len(active)!=max(active)-min(active)+1:raise ValueError('discontinuous torpedo sector')
-                tube['arc']=[min(active),max(active)+1]
-                tube['angles']=plain(ship['A_Torpedoes'][tube['hardpoint']]['torpedoAngles'])
-                tube['projectile']=take(torp,('name','id','alphaDamage','damage','speed','maxDist','armingTime','uwCritical'))
+        tubes=torpedo_racks(ship,tube_component,tubes,gp)
         for shell in shells.values():
-            if shell['id']==4171219760 or shell['id'] in curves:continue
+            if shell['id']==4171219760:continue
+            height=variants['A_Hull']['mount_height_estimate_m'] if variants else HEIGHT.get(parameter,18.838500380516052)
+            original=curves.get(shell['id'])
+            if original and original['gun_height_m']==height:continue
             other,=[p for p in ref['Projectile'] if p['name']==shell['name']]
-            curves[shell['id']]=table(shell,HEIGHT.get(parameter,18.838500380516052),other)
-        instruction=(ship.get('A_Specials') or {}).get('RageMode')
-        if bool(instruction)!=(parameter in (LIBERTAD,LATOUCHE_TREVILLE)):
+            curve=table(shell,height,other)
+            if variants:
+                curve['height_source']='normalized hardpoint position × hull height × 2, estimated; not a live muzzle measurement'
+            if original:
+                # A common shell can be fired at different heights. Keep the
+                # legacy ammo file and choose the correct trajectory at load.
+                original.setdefault('by_ship',{})[str(parameter)]=curve
+            else:
+                curves[shell['id']]=curve
+        instruction=(ship.get(special) or {}).get('RageMode')
+        if bool(instruction)!=(parameter in (LIBERTAD,LATOUCHE_TREVILLE,*PAN_AMERICAN_BATTLESHIPS)):
             raise ValueError('combat instruction availability changed')
         if instruction:
             instruction={k:instruction[k] for k in ('rageModeName','isAutoUsage','boostDuration','modifiers')}
@@ -171,6 +273,17 @@ def compile_weapons(path):
         ships[str(parameter)]=dict(parameter_id=parameter,name=rs['name'],main=main,instruction=instruction,
             secondary=secondary(aux,rs,gp),torpedo=tubes,shells=shells,
             shell_table=('main-ap-arcs' if ap['id']==4171219760 else str(ap['id']))+'.json')
+        if variants:
+            record=ships[str(parameter)]
+            record['hulls']={}
+            for key,layout in variants.items():
+                block={k:v for k,v in layout.items() if k not in ('secondary','main','torpedo')}
+                if layout['secondary']!=aux:
+                    block['secondary']=secondary(layout['secondary'],rs,gp)
+                racks=torpedo_racks(ship,layout['components']['torpedo'],layout['torpedo'],gp)
+                if racks!=tubes:
+                    block['torpedo']=racks
+                record['hulls'][key]=block
     a,b=ships[str(NAPOLI)],ships[str(NAPOLI_B)]
     if any(a[k]!=b[k] for k in ('main','shells','torpedo')) or a['secondary']['mounts']!=b['secondary']['mounts']:
         raise ValueError('Napoli variants differ')

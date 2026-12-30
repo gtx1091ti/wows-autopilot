@@ -113,7 +113,7 @@ def main(argv=None):
     modes=plan.get('authorized_fire_modes') or []
     if len(modes)!=1:raise ValueError('one explicit formal firing mode required')
     call=['--execute','--navigation','--seconds',str(args.seconds if args.seconds is not None else plan.get('training_seconds')),
-        '--shots',str(0 if knife else args.shots if args.shots is not None else plan.get('max_main_fire_events')),
+        '--shots',str(args.shots if args.shots is not None else plan.get('max_main_fire_events')),
         '--fire-mode',args.fire_mode or modes[0],'--wait-seconds',str(args.wait_seconds)]
     if plan.get('secondary_lock_authorized') is True:call.append('--secondary')
     if plan.get('consumables_authorized') is True:call.append('--consumables')

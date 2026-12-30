@@ -22,7 +22,7 @@ def selected_shell(frame,parameter):
 class MainHESelection:
     """Two short slot-1 pulses, scheduled without waiting in the tactical loop.
 
-    Build 13699633 uses CMD_AMMO_SLOT_1 for HE on the reviewed cruisers.
+    Build 13699633 uses CMD_AMMO_SLOT_1 for HE on the registered HE roles.
     A single press may only queue a change. Verify a new observation of the
     selected shell separately from turret readiness and the fast shot lease.
     """
@@ -41,8 +41,9 @@ class MainHESelection:
         self.attempts=0
         self.next_press=0.
         self.status='awaiting_battery'
+        self.recovery_used=False
 
-    def update(self,frame,ui,now,*,may_press,send,events,budget):
+    def update(self,frame,ui,now,*,may_press,send,events,budget,helm_ack_frame=None):
         seq=frame['sequence']
         shell=selected_shell(frame,self.parameter)
         def state(name):
@@ -59,13 +60,28 @@ class MainHESelection:
                 return state('awaiting_fresh_shell')
             self.sent=self.attempts=0
             self.request_frame=None
+            self.recovery_used=False
             return state('he_selected')
-        if not may_press or now<self.next_press:
-            return state('awaiting_shell_ack' if self.sent else 'pending_automatic_selection')
+        if now<self.next_press:
+            return state('awaiting_shell_ack')
         if self.sent==2:
-            if seq<=self.request_frame or self.attempts>=2:
+            if seq<=self.request_frame:
+                return state('awaiting_shell_ack')
+            # Some clients ignore every key during the first few seconds.
+            # Keep the final pair for a *later observed* helm response.
+            # Do not alternate status on fast ticks with no active lease.
+            if self.attempts>=2 and (self.recovery_used or type(helm_ack_frame) is not int
+                    or not self.request_frame<helm_ack_frame<=seq):
                 return state('he_not_confirmed')
+            if not may_press:return state('he_not_confirmed')
+            if budget<2:return state('shell_budget_exhausted')
+            if self.attempts>=2:
+                self.recovery_used=True
+                events.append(dict(kind='main_shell_recovery',source_frame=seq,
+                    last_request_frame=self.request_frame,helm_ack_frame=helm_ack_frame))
             self.sent=0
+        if not may_press:
+            return state('awaiting_shell_ack' if self.sent else 'pending_automatic_selection')
         if budget<2-self.sent:return state('shell_budget_exhausted')
         if self.sent==0:self.attempts+=1
         send(self.sent+1)

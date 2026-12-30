@@ -8,16 +8,43 @@ NAPOLI_B = 3676223216
 LATOUCHE_TREVILLE = 3539908432
 MARCEAU = 4074649424
 KLEBER = 4179507024
-KNIFE_SHIPS = frozenset((MARCEAU,KLEBER))
+KLEBER_CLR = 3445503824
+KLEBER_TE = 3435018064
+KLEBER_FAMILY = (KLEBER, KLEBER_CLR, KLEBER_TE)
+KNIFE_SHIPS = frozenset(KLEBER_FAMILY)
+IPIRANGA = 4276041040
+LOS_ANDES = 4274992464
+ADMIRAL_SCHEER = 4277057328
+KNESEBECK = 4276008752
+MANTEUFFEL = 4274960176
+PRINZ_ADALBERT = 4284397360
+PRINZ_HEINRICH = 4077860656
+ZIETEN = 4076812080
+PRINZ_RUPPRECHT = 4075763504
+PAN_AMERICAN_BATTLESHIPS = (IPIRANGA, LOS_ANDES)
+GERMAN_LARGE_CRUISERS = (ADMIRAL_SCHEER, KNESEBECK, MANTEUFFEL, PRINZ_ADALBERT)
+SCHLIEFFEN_LINE = (PRINZ_HEINRICH, ZIETEN, PRINZ_RUPPRECHT)
+MODULE_FLEET = frozenset(PAN_AMERICAN_BATTLESHIPS+GERMAN_LARGE_CRUISERS+SCHLIEFFEN_LINE)
+LIMITED_DAMAGE_CONTROL = frozenset((SCHLIEFFEN, VON_ZUCKERHOFF, *GERMAN_LARGE_CRUISERS, *SCHLIEFFEN_LINE))
 PORT_SHIPS = {SCHLIEFFEN: '施里芬', VON_ZUCKERHOFF: '冯·祖克霍夫',
               LIBERTAD: '自由', NAPOLI: '那不勒斯', NAPOLI_B: '那不勒斯B',
-              LATOUCHE_TREVILLE: '拉图什·特雷维尔', MARCEAU: '玛索', KLEBER: '克莱贝尔'}
+              LATOUCHE_TREVILLE: '拉图什·特雷维尔',
+              IPIRANGA: '伊皮兰加', LOS_ANDES: '安第斯',
+              ADMIRAL_SCHEER: '舍尔', KNESEBECK: '克尼塞伯克',
+              MANTEUFFEL: '曼陀菲尔', PRINZ_ADALBERT: '阿达尔伯特亲王',
+              PRINZ_HEINRICH: '海因里希亲王', ZIETEN: '齐滕', PRINZ_RUPPRECHT: '鲁普雷希特亲王',
+              KLEBER: '克莱贝尔', KLEBER_CLR: '克莱贝尔 炫彩', KLEBER_TE: '克莱贝尔 TE'}
 # Stable player preferences, independent of the visual order of UI rows.
-SHIP_CHOICES = (None,SCHLIEFFEN,VON_ZUCKERHOFF,LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,MARCEAU,KLEBER)
+# Slot 7 is retired (Marceau). Do not compact the remaining choices or
+# interpret the hole as the explicit any-ship choice at 0.
+SHIP_CHOICES = (None,SCHLIEFFEN,VON_ZUCKERHOFF,LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
+                None,KLEBER,IPIRANGA,LOS_ANDES,ADMIRAL_SCHEER,KNESEBECK,MANTEUFFEL,PRINZ_ADALBERT,
+                *SCHLIEFFEN_LINE,KLEBER_CLR,KLEBER_TE)
+DUTY_CHOICES = frozenset(i for i,p in enumerate(SHIP_CHOICES) if not i or p is not None)
 
 
 def desired_ship(choice):
-    if type(choice) is not int or not 0<=choice<len(SHIP_CHOICES):
+    if type(choice) is not int or choice not in DUTY_CHOICES:
         raise ValueError('unknown duty ship choice')
     return SHIP_CHOICES[choice]
 
@@ -42,7 +69,7 @@ def supported_ship(parameter):
 
 def unlimited_damage_control(parameter):
     """Current build's reviewed surface-ship roster. Unknown profiles must not inherit this."""
-    return supported_ship(parameter) and parameter not in (SCHLIEFFEN,VON_ZUCKERHOFF)
+    return supported_ship(parameter) and parameter not in LIMITED_DAMAGE_CONTROL
 
 
 def profile_matches(observed, reference, build):

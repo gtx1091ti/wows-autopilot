@@ -91,7 +91,9 @@ def port_inventory(hub, cc):
             ships = []
             for entity in entities:
                 ship = entity[cc.ship].id
-                if ship in (4074714928, 3319740208, 4284429648, 3760109296, 3676223216, 3539908432, 4074649424, 4179507024):
+                if ship in (4074714928, 3319740208, 4284429648, 3760109296, 3676223216, 3539908432,
+                            4276041040, 4274992464, 4277057328, 4276008752, 4274960176, 4284397360,
+                            4077860656, 4076812080, 4075763504, 4179507024, 3445503824, 3435018064):
                     ships.append(dict(id=ship, locked=scalar(entity[cc.ownShip].isLocked)))
             out['ships'] = ships
     except Exception:

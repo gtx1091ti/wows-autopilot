@@ -92,7 +92,7 @@ def consumable_profile_limits(profile=None, parameter_id=None):
             {'damage_control': 1, 'repair': 1, 'hydro': 1})
     if caps.name==ASYMMETRIC:
         from .combat_instruction import spec, INSTRUCTION
-        from .ship_identity import LATOUCHE_TREVILLE, KNIFE_SHIPS, unlimited_damage_control
+        from .ship_identity import LATOUCHE_TREVILLE, KNIFE_SHIPS, GERMAN_LARGE_CRUISERS, unlimited_damage_control
         if unlimited_damage_control(parameter_id):
             # The shortest observed active period on this roster is 5 s.
             # A coarse upper bound only. Fresh READY + a confirmed cycle
@@ -107,6 +107,10 @@ def consumable_profile_limits(profile=None, parameter_id=None):
             return {'damage_control':limits['damage_control'], 'engine_boost':4}
         if parameter_id==LATOUCHE_TREVILLE:
             limits.update(engine_boost=4,auxiliary_boost=4)
+        if parameter_id in GERMAN_LARGE_CRUISERS:
+            # The actual loadout provides either sonar or the auxiliary
+            # booster. The original per-battle observation caps both.
+            limits.update(auxiliary_boost=4,hydro=4)
     return limits
 
 

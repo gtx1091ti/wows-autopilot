@@ -62,17 +62,22 @@ dl.kv dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
 #board.dragging{cursor:grabbing}
 .overlay{position:absolute;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none}
 .overlay>*{pointer-events:auto}
-.layers{top:10px;left:10px;max-width:70%}
+.map-wrap{container-type:inline-size}
+.map-top{position:absolute;top:10px;left:10px;right:10px;display:flex;gap:12px;align-items:flex-start;pointer-events:none}
+.map-top>.overlay{position:static}
+.layers{flex:1;min-width:0}
 .chip{font-size:12px;padding:3px 10px;border-radius:999px;background:#0b1720d9;border:1px solid var(--line2);color:var(--muted);backdrop-filter:blur(6px)}
 .chip[aria-pressed=true]{color:var(--text);border-color:#3f6a86;background:#14304380}
 .mapctl{right:10px;bottom:10px;flex-direction:column}
 .mapctl button{background:#0b1720e0;backdrop-filter:blur(6px)}
 .mapctl button[aria-pressed=true]{border-color:var(--own);color:var(--own)}
 .legend{left:10px;bottom:10px;gap:12px;padding:6px 10px;border-radius:10px;background:#0b1720d0;border:1px solid var(--line);font-size:12px;color:var(--muted);backdrop-filter:blur(6px);align-items:center}
+.legend{max-width:calc(100% - 68px)}
 .legend span{display:inline-flex;align-items:center;gap:4px}
-.banner{top:10px;right:10px;max-width:46%;justify-content:flex-end}
+.banner{max-width:44%;justify-content:flex-end}
 .banner div{padding:6px 12px;border-radius:10px;background:#0b1720e0;border:1px solid var(--line2);font-size:13px;backdrop-filter:blur(6px);text-align:right}
 .banner b{color:var(--gold);font-weight:600}
+@container(max-width:650px){.map-top>.banner{display:none}.layers{gap:4px}.chip{padding-inline:7px}.legend{gap:6px}}
 .tip{position:absolute;z-index:5;pointer-events:none;min-width:200px;max-width:280px;padding:10px 12px;border-radius:10px;background:#0b1720f2;border:1px solid var(--line2);box-shadow:0 8px 30px #0008;font-size:13px}
 .tip header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .tip header b{font-size:15px}
@@ -107,6 +112,25 @@ dl.kv dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
 .ship-row .hp{grid-column:2/-1;height:3px;border-radius:2px;background:#ffffff14;overflow:hidden;margin-top:-2px}
 .ship-row .hp i{display:block;height:100%}
 .own-tag{font-size:10px;padding:0 5px;border-radius:4px;background:#5cc8ff22;color:var(--own);margin-left:4px}
+.fire-list{display:grid;gap:3px;max-height:190px;overflow:auto;scrollbar-width:thin}
+.fire-item{display:grid;grid-template-columns:minmax(72px,1fr) auto;align-items:center;gap:6px;
+  font-size:12px;text-align:left;min-height:29px;padding:5px 7px;background:var(--panel2);border-color:transparent}
+.fire-item b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:550}
+.fire-item span{font-variant-numeric:tabular-nums;color:#f4c76e}
+.fire-item[aria-pressed=true]{border-color:var(--own)}
+.fire-selected{font-size:12px;padding:7px 0;color:#bcd0de;border-top:1px solid var(--line2);margin-top:7px;line-height:1.6}
+.fire-selected div{display:flex;gap:6px;justify-content:space-between}
+.fire-selected span:last-child{color:#d9eafa;text-align:right}
+.fire-trace{background:#09151e;margin:7px 0 5px;border-radius:6px;padding:7px 9px}
+.fire-trace canvas{display:block;width:100%;height:76px}
+.fire-caption{font-size:12px;line-height:1.55;color:#a8c0cf;overflow-wrap:anywhere}
+#fire-card .foot{margin-top:6px}
+#received-list{max-height:196px;overflow:auto;scrollbar-width:thin}
+#received-list .fire-item{grid-template-columns:minmax(0,1fr) auto auto;border-radius:4px}
+#received-list .fire-item small{color:var(--muted);font-size:11px}
+#received-list .fire-item span{min-width:46px;text-align:right}
+#program-status:empty{display:none}
+#program-status{margin-top:8px;border-left:2px solid var(--own);padding-left:8px}
 
 /* decision */
 .hero{font-size:17px;font-weight:600;line-height:1.35}
@@ -173,8 +197,10 @@ dl.kv dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
   <section class="stage">
     <div class="map-wrap" id="map-wrap">
       <canvas id="board" aria-label="数据重建的二维战场"></canvas>
-      <div class="overlay layers" id="layers"></div>
-      <div class="overlay banner"><div id="compact-state">等待决策</div></div>
+      <div class="map-top">
+        <div class="overlay layers" id="layers"></div>
+        <div class="overlay banner"><div id="compact-state">等待决策</div></div>
+      </div>
       <div class="overlay legend" id="legend"></div>
       <div class="overlay mapctl">
         <button class="icon-btn" id="zoom-in" title="放大（滚轮）">＋</button>
@@ -204,6 +230,24 @@ dl.kv dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
       <div class="hero" id="hero">等待决策</div>
       <div class="reason" id="reason"></div>
       <div id="target-box"></div>
+      <div class="fire-caption" id="program-status"></div>
+    </section>
+    <section class="card" id="received-card" hidden>
+      <h3>本舰受击 <span id="received-tag" class="tag"></span></h3>
+      <div class="fire-list" id="received-list"></div>
+      <div class="foot" id="received-note"></div>
+    </section>
+    <section class="card" id="fire-card" hidden>
+      <h3>敌舰火力 <span id="fire-tag" class="tag"></span></h3>
+      <div class="fire-caption" id="fire-state"></div>
+      <div class="fire-trace" id="fire-trace" hidden>
+        <div class="fire-caption" id="fire-title"></div>
+        <canvas id="fire-arc" aria-label="单发来弹的垂直剖面"></canvas>
+        <div class="fire-caption" id="fire-detail"></div>
+      </div>
+      <div class="fire-list" id="fire-list"></div>
+      <div class="fire-selected" id="fire-selected" hidden></div>
+      <div class="foot" id="fire-help"></div>
     </section>
     <section class="card">
       <h3>执行对照 <span class="tag" id="exec-tag"></span></h3>
@@ -265,10 +309,10 @@ const S={
   frame:null,mode:'live',follow:true,history:[],archive:null,index:0,
   playing:false,playClock:0,playWall:0,inflight:false,serial:0,
   view:{z:1,cx:.5,cy:.5},followOwn:false,selected:null,hover:null,
-  layers:{tracks:true,forecast:true,route:true,ranges:true,zones:true,lastseen:true,torps:true,aim:true,labels:true,first:false},
+  layers:{tracks:true,forecast:true,route:true,ranges:true,zones:true,lastseen:true,torps:true,aim:true,fire:true,labels:true,first:false},
   ops:[],opsKey:null,lastKey:null,timeline:[],captureStart:null
 };
-const LAYER_NAMES={tracks:'航迹',forecast:'预测',route:'航线',ranges:'射程圈',zones:'占领区',lastseen:'失联估计',torps:'鱼雷',aim:'镜头/炮塔',labels:'舰名',first:'首见位置'};
+const LAYER_NAMES={tracks:'航迹',forecast:'预测',route:'航线',ranges:'射程圈',zones:'占领区',lastseen:'失联估计',torps:'鱼雷',aim:'镜头/炮塔',fire:'敌炮',labels:'舰名',first:'首见位置'};
 const canvas=$('board'),ctx=canvas.getContext('2d');
 const images=new Map();
 
@@ -348,6 +392,7 @@ function draw(){
   if(L.ranges&&ownShip)drawRanges(d,ownShip,g);
   const hits=[];
   if(L.aim&&ownShip)drawAimView(d,ownShip,g);
+  if(L.fire)drawEnemyFire(d,g,hits);
   if(L.torps)drawTorpedoes(d,g,hits);
   const target=(b.ships||[]).find(s=>String(s.id)===String(b.main_target_id));
   if(ownShip&&target){line([ownShip,target],'#f3c25a99',[2*dpr,4*dpr],1.4);const r=relKm(d,ownShip,target);if(r)pill(fmt(r.km,' km'),(X(ownShip.x)+X(target.x))/2,(Y(ownShip.y)+Y(target.y))/2,'#f3c25a')}
@@ -413,6 +458,146 @@ function draw(){
 }
 // Torpedo segments are {t,x,y,vx,vy}: position at clock t plus velocity per second (normalized map units).
 function torpedoAt(t,clock){if(t.vx==null||typeof clock!=='number')return {x:t.x,y:t.y};const dt=clock-t.t;return {x:t.x+t.vx*dt,y:t.y+t.vy*dt}}
+// Enemy fire is a read-only layer. Bilinear terrain contact, a candidate
+// ship volume and the open-water intersection have different meanings.
+const impactNames={terrain:'可能撞山',water:'预计落水',unverified:'地形未确认',hull_envelope:'可能接触本舰',ally_envelope:'可能接触友舰'};
+const shellKind=r=>r.role==='main'?'主炮':r.role==='secondary'?'副炮':'炮弹';
+const roundName=(r,roster)=>r.id!=null?shipName(roster.get(String(r.id))):'来源待确认';
+const watchDelay=(d,w)=>Math.max(0,(d.game_clock??w.game_clock)-w.game_clock);
+const fireReady=(d,w)=>w?.state==='observed'&&watchDelay(d,w)<=1.5;
+function drawEnemyFire(d,g,hits){
+  const w=d.fire_watch,{m,dpr,X,Y}=g;
+  if(!fireReady(d,w)||!m.width_km||!m.height_km)return;
+  const delay=watchDelay(d,w);
+  for(const e of w.batteries||[]){
+    const hint=e.aim,selected=String(e.id)===S.selected;
+    if(!e.visible||!hint||hint.age_s+delay>2.5)continue;
+    const origin=(sb(d).ships||[]).find(s=>s.team==='enemy'&&s.alive!==false&&String(s.id)===String(e.id));
+    if(!origin)continue;
+    const a=hint.bearing_deg*Math.PI/180,len=Math.min(hint.range_m/1000,selected?48:2.4);
+    const dest={x:origin.x+len*Math.sin(a)/m.width_km,y:origin.y-len*Math.cos(a)/m.height_km};
+    line([origin,dest],selected?'#ffda78':'#ffc076a6',[4*dpr,3*dpr],selected?1.8:1.35);
+    if(selected){
+      ctx.save();ctx.strokeStyle='#ffda78';ctx.lineWidth=dpr;
+      ctx.beginPath();ctx.arc(X(dest.x),Y(dest.y),6*dpr,0,2*Math.PI);ctx.stroke();ctx.restore();
+    }
+  }
+  if(!w.own_map||!w.own_native_m)return;
+  const point=p=>({x:w.own_map[0]+(p[0]-w.own_native_m[0])/(1000*m.width_km),
+                   y:w.own_map[1]-(p[2]-w.own_native_m[1])/(1000*m.height_km)});
+  for(const sh of w.nearby||[]){
+    if(!sh.position_m||!sh.point_m)continue;
+    const p=point(sh.position_m),end=point(sh.point_m);
+    const c=sh.kind==='hull_envelope'||sh.possible_exposure||Number.isFinite(sh.possible_wet_path_m)
+      ?'#ff8d75':sh.role==='main'?'#ffcb64':'#f9efc8';
+    if(sh.eta_s>=0)line([p,end],c+'9c',[],1.1);
+    if(sh.if_clear?.point_m)line([sh.eta_s>=0?end:p,point(sh.if_clear.point_m)],c+'bc',[3*dpr,4*dpr],1.1);
+    ctx.save();ctx.fillStyle=c;ctx.strokeStyle=c;ctx.lineWidth=1.3*dpr;
+    const x=X(p.x),y=Y(p.y),tx=X(end.x),ty=Y(end.y),a=3*dpr;
+    ctx.beginPath();ctx.arc(x,y,(sh.role==='main'?3:1.9)*dpr,0,2*Math.PI);ctx.fill();
+    if(sh.eta_s>=0){
+      ctx.beginPath();ctx.moveTo(tx-a,ty-a);ctx.lineTo(tx+a,ty+a);ctx.moveTo(tx+a,ty-a);ctx.lineTo(tx-a,ty+a);ctx.stroke();
+    }
+    ctx.restore();
+    hits.push({x,y,id:sh.id==null?null:String(sh.id),shot:sh});
+  }
+}
+function shellTip(sh,left,top){
+  const tip=$('tip'),roster=rosterIndex(S.frame),rows=el('dl',{class:'kv'});
+  const add=(key,value)=>rows.append(el('dt',{textContent:key}),el('dd',{textContent:value}));
+  add('来源',roundName(sh,roster));
+  add(sh.late?'首次观测仰角':'发射仰角',fmt(sh.raw_pitch_deg,'°',2));
+  add('水平航向',fmt(sh.bearing_deg,'°',2));
+  add('预计入射角',fmt(sh.arrival_deg,'°',2));
+  add('最近水平距离',fmt(sh.miss_m,' m',0));
+  add(impactNames[sh.kind]||'预计到达',sh.eta_s>=0?fmt(sh.eta_s,' s',2):'待核实');
+  if(sh.if_clear)add('若未受阻',fmt(sh.if_clear.eta_s,' s',2));
+  if(Number.isFinite(sh.possible_wet_path_m))add('入水后可能接近水线',fmt(sh.possible_wet_path_m,' m',0));
+  tip.replaceChildren(el('b',{textContent:shellKind(sh)+' · 弹号 '+sh.sid}),rows);
+  tip.hidden=false;
+  const r=$('map-wrap').getBoundingClientRect();
+  tip.style.left=clamp(left+15,4,r.width-tip.offsetWidth-5)+'px';
+  tip.style.top=clamp(top-tip.offsetHeight/2,5,r.height-tip.offsetHeight-5)+'px';
+}
+function renderEnemyFire(d,roster){
+  const w=d.fire_watch,card=$('fire-card');
+  const layer=$('layers').querySelector('[data-layer="fire"]');
+  if(layer)layer.hidden=!w;
+  card.hidden=!w;
+  if(!w)return;
+  const tag=$('fire-tag'),list=$('fire-list'),details=$('fire-trace'),help=$('fire-help');
+  const info=$('fire-selected');
+  info.hidden=true;info.replaceChildren();
+  list.replaceChildren();details.hidden=true;help.textContent='';
+  if(!fireReady(d,w)){
+    tag.textContent='';$('fire-state').textContent=w.state==='ended'?'观测结束':'等待本场新鲜的火炮记录';
+    return;
+  }
+  const lag=watchDelay(d,w),shots=w.nearby||[],guns=w.batteries||[];
+  const visible=guns.filter(e=>e.visible),onAim=visible.filter(e=>e.aim&&e.aim.age_s+lag<=2.5);
+  tag.textContent='观测帧 '+w.source_frame+' · 流延时约 '+fmt(w.lag_s,' s',2);
+  $('fire-state').textContent='可见 '+visible.length+' 艘  ·  有瞄向 '+onAim.length+' 艘  ·  '+
+    (w.motion_known?'预计经过 '+fmt(w.near_m/1000,' km')+' 内 '+shots.length+' 发':'正在确认本舰运动');
+  const focus=w.focus,pr=focus?.prediction;
+  if(focus?.path?.length>1&&pr){
+    details.hidden=false;
+    $('fire-title').textContent=roundName(focus,roster)+' · '+shellKind(focus)+' #'+focus.sid+'  '+
+      (pr.eta_s<0?'山体接触待核实':(impactNames[pr.kind]||'预计到达')+' '+fmt(pr.eta_s,' s',2));
+    $('fire-detail').textContent='方位 '+fmt(focus.bearing_deg,'°')+' · '+(focus.late?'首见':'出膛')+' '+fmt(focus.pitch_deg,'°')+' · 入射约 '+fmt(pr.arrival_deg,'°')+
+      (pr.if_clear?' · 若未受阻 '+fmt(pr.if_clear.eta_s,' s',2):'')+
+      (Number.isFinite(pr.possible_wet_path_m)?' · 近水线 AP':'');
+    const cv=$('fire-arc'),p=cv.getContext('2d'),dp=devicePixelRatio||1;
+    cv.width=Math.max(1,Math.round(cv.clientWidth*dp));cv.height=76*dp;p.scale(dp,dp);
+    const width=cv.width/dp-8,base=58,path=focus.path,peak=Math.max(1,...path.map(r=>r[2]));
+    const x=t=>4+width*t/focus.sea_s,y=v=>base-39*Math.max(0,v)/peak;
+    p.strokeStyle='#32576d';p.beginPath();p.moveTo(4,base);p.lineTo(4+width,base);p.stroke();
+    p.font='11px system-ui';p.fillStyle='#95adbd';p.fillText('峰高 '+Math.round(peak)+' m',4,12);
+    p.textAlign='right';p.fillText('无阻落水 '+fmt(focus.sea_s,' s',2),width+4,73);
+    p.strokeStyle='#ffcf72';p.lineWidth=1.6;p.beginPath();
+    for(const [t,,h]of path)p.lineTo(x(t),y(h));
+    p.stroke();
+    const age=w.clock-focus.clock;
+    const selected=shots.find(s=>s.vehicle===focus.vehicle&&s.sid===focus.sid);
+    if(selected){p.fillStyle='#fff';p.beginPath();p.arc(x(age),y(selected.position_m[1]),3.3,0,2*Math.PI);p.fill()}
+    if(pr.kind!=='water'){p.strokeStyle='#ff9179';p.setLineDash([3,3]);p.beginPath();p.moveTo(x(age+pr.eta_s),17);p.lineTo(x(age+pr.eta_s),base);p.stroke()}
+  }
+  for(const e of visible){
+    const times=(e.mounts||[]).map(m=>{
+      if(!m.nominal_left_s)return '·';
+      const [a,b]=m.nominal_left_s.map(x=>Math.max(0,x-lag));
+      if(!b)return '？';
+      const nominal=a===b?String(Math.ceil(a)):Math.floor(a)+'–'+Math.ceil(b);
+      return m.faster_cycle_seen?nominal+'*':nominal;
+    });
+    const aim=e.aim&&e.aim.age_s+lag<=2.5?fmt(e.aim.bearing_deg,'°',0):'—';
+    const name=shipName(roster.get(String(e.id))),line=el('button',{class:'fire-item','aria-pressed':String(S.selected===String(e.id)),
+      title:name+' · 瞄向 '+aim+' · 各炮塔基础装填估计，按编号排列'},
+      el('b',{textContent:name+' · '+aim}),el('span',{textContent:times.length?times.join(' / '):'无可靠炮组'}));
+    line.onclick=()=>select(String(e.id),false);list.append(line);
+    if(String(e.id)===S.selected){
+      const row=(key,val)=>info.append(el('div',{},el('span',{textContent:key}),el('span',{textContent:val})));
+      info.hidden=false;
+      row(name,'船首 '+fmt(e.heading_deg,'°'));
+      if(aim!=='—'){
+        row('瞄向估计',aim+' · '+fmt(e.aim.range_m/1000,' km',2)+' · '+fmt(e.aim.age_s+lag,' s 前'));
+        if(Number.isFinite(e.aim.last_change_deg))row('最近瞄向变化',fmt(e.aim.last_change_deg,'°'));
+      }else row('瞄向估计','缺少新鲜记录');
+      for(const m of e.mounts||[]){
+        const sync=m.sync;
+        const observed=Number.isFinite(sync?.bearing_deg)&&sync.age_s+lag<=1.5;
+        const fired=Number.isFinite(m.last_shot_deg);
+        const parts=[];
+        if(observed)parts.push('同步 '+fmt(sync.bearing_deg,'°')+' · '+fmt(sync.age_s+lag,'s 前'));
+        if(fired)parts.push('出膛 '+fmt(m.last_shot_deg,'°')+' · '+fmt(m.age_s+lag,'s 前'));
+        if(!parts.length&&Number.isFinite(m.age_s))parts.push('开火 '+fmt(m.age_s+lag,'s 前'));
+        if(m.faster_cycle_seen)parts.push('曾见短周期，可能提前就绪');
+        row('炮塔 '+(m.index+1),parts.join(' / ')||'暂无方向证据');
+      }
+    }
+  }
+  help.textContent='各炮塔基础装填估计（秒）。· 未观测，？可能就绪，* 曾见短周期。点舰名看方向证据，虚线保留可能越山的来弹。';
+  if(w.dropped_batches||w.dropped_events)help.textContent+=' 观测有缺口。';
+}
 function drawTorpedoes(d,g,hits){
   const{X,Y,k,ratio,dpr}=g;
   for(const[id,t]of Object.entries(sb(d).torpedoes||{})){
@@ -556,8 +741,74 @@ function tubeStatus(tube){
   const side=({port:'左舷',starboard:'右舷'})[tube.observed_side]||'舷侧待确认';
   return side+' · '+state+timer+' · 挂点局部范围 '+interval(tube.mount.horizontal_sector_deg)+' · 局部禁射区 '+tube.mount.dead_zones_deg.map(interval).join('、');
 }
+function renderReceipts(d,roster){
+  const program=d.tactical_program,action=d.short_maneuver;
+  const labels={restore_steerage:'准备机动',pace_and_fire:'调整距离并展开',evade_and_resume:'规避来弹后回位',
+    cover_before_discharge:'预判重炮 · 提前机动',carry_cover_through_arrival:'保持防护至弹群通过',
+    settle_after_salvo:'弹群通过 · 平缓回舵',balance_approach:'控距并准备机动',
+    open_salvo:'展开齐射角',reload_closed:'装填中收角',power_and_cover:'恢复航速并收角',
+    match_and_fire:'跟随目标航速输出',return_to_battery_range:'转回副炮圈',continue_checked_course:'继续回转'};
+  let line=labels[program?.phase]||'';
+  if(action?.selected&&['cover_before_discharge','carry_cover_through_arrival'].includes(action.reason)){
+    const source=roster.get(String(action.source)),review=program?.cover;
+    if(source)line+=' · '+shipName(source);
+    if(action.reason==='carry_cover_through_arrival'&&Number.isFinite(review?.earliestArrival))
+      line+=' · 余 '+fmt(review.earliestArrival,' 秒',1);
+    if(Number.isFinite(action.apBefore)&&Number.isFinite(action.apAfter))
+      line+=' · 预计受敌角 '+fmt(action.apBefore,'°',0)+' → '+fmt(action.apAfter,'°',0);
+    if(Number.isFinite(review?.powerChangeS)&&Number.isInteger(review.nextGear))
+      line+=' · 预计 '+fmt(review.powerChangeS,' 秒',1)+' 后调至 '+(['停车','一档','半速','三档','全速'][review.nextGear]??'待定');
+  }else if(action?.selected&&action.reason==='balance_approach'){
+    if(Number.isFinite(action.powerChangeS)&&Number.isInteger(action.nextGear))
+      line+=' · 预计 '+fmt(action.powerChangeS,' 秒',1)+' 后调至 '+(['停车','一档','半速','三档','全速'][action.nextGear]??'待定');
+    if(Number.isFinite(action.after?.coast))line+=' · 预计间距 '+fmt(action.after.coast,' 公里',1);
+  }else if(action?.selected&&action.reason==='settle_after_salvo'){
+    if(Number.isFinite(action.beforeShot)&&Number.isFinite(action.firstShot))
+      line+=' · 预计主炮等待 '+fmt(action.beforeShot,' 秒',1)+' → '+fmt(action.firstShot,' 秒',1);
+  }else if(action?.selected&&action.reason==='reduce_observed_salvo'){
+    line=action.effect==='reduce_ap_aspect'?'收角应对穿甲弹':
+      action.effect==='improve_plate_contact'?'调整穿甲弹预计接触部位':'变速转向规避来弹';
+    if(Number.isFinite(action.eta))line+=' · 预计 '+fmt(action.eta,' 秒',1)+' 后交会';
+    if(Number.isFinite(action.apBefore)&&Number.isFinite(action.apAfter))
+      line+=' · '+fmt(action.apBefore,'°',0)+' → '+fmt(action.apAfter,'°',0);
+  }
+  const exit=d.navigation_review?.torpedo_exit_review;
+  if(d.navigation_review?.evasion==='committed'&&exit?.reason==='recover_while_covering_wave'){
+    line='保持避雷 · 提前恢复机动';
+    if(Number.isFinite(exit.robustAfter))line+=' · 预计鱼雷净空 '+fmt(exit.robustAfter*1000,' 米',0);
+  }
+  $('program-status').textContent=line;
+  const stream=d.received_fire,card=$('received-card'),list=$('received-list');
+  const finished=d.state==='ended'&&stream?.summary;
+  const contacts=finished?stream.summary.impacts:stream?.recent||stream?.events?.filter(e=>e.event==='impact');
+  card.hidden=!contacts?.length;
+  if(card.hidden)return;
+  list.replaceChildren();
+  const groups=new Map();
+  for(const r of contacts){
+    const code={Artillery:r.battery==='main'?'主炮':r.battery==='secondary'?'副炮':'炮弹',
+      Torpedo:'鱼雷',Rocket:'火箭',Bomb:'航弹',SkipBomb:'跳弹轰炸',DepthCharge:'深弹'}[r.weapon]||'其他';
+    const ammo={HE:' HE',AP:' AP',CS:' SAP'}[r.ammo]||'';
+    const key=[r.source_vehicle,code,ammo].join('/');
+    const row=groups.get(key)||{r,label:code+ammo,count:0,hp:0};
+    row.count+=r.contacts??1;row.hp+=r.reported_damage??0;groups.set(key,row);
+  }
+  const ranked=[...groups.values()];
+  if(finished)ranked.sort((a,b)=>b.hp-a.hp);else ranked.reverse();
+  for(const {r,label,count,hp}of ranked){
+    const ship=roster.get(String(r.source_id));
+    const name=ship?shipName(ship):r.source_name||'未确认';
+    const key=r.source_id?' #'+r.source_id:r.source_vehicle?' · 载具 '+r.source_vehicle:'';
+    list.append(el('div',{class:'fire-item'},el('b',{textContent:name+key,title:name+key}),
+      el('small',{textContent:label+' ×'+count}),el('span',{textContent:Math.round(hp).toLocaleString('zh-CN')})));
+  }
+  $('received-tag').textContent=(finished?'全局 ':'最近 ')+ranked.reduce((n,c)=>n+c.count,0)+' 次接触';
+  $('received-note').textContent='按弹药接触回执汇总，含零伤害。与按来源统计的扣血有重叠。';
+}
 function renderPanels(d){
   const b=sb(d),roster=rosterIndex(d),o=own(d),t=d.tactic||{},ob=d.observed||{};
+  renderReceipts(d,roster);
+  renderEnemyFire(d,roster);
   // header
   $('map-title').textContent=(b.map?.name||'等待地图').replace(/^IDS_SPACES\//,'').replace(/^\d+_/,'').replaceAll('_',' ')+(d.capture_id?' · '+d.capture_id.replace('asymmetric-battle-',''):'');
   const start=S.captureStart;$('clock').textContent=start!=null&&typeof d.game_clock==='number'?mmss(d.game_clock-start):mmss(d.game_clock);
@@ -847,7 +1098,7 @@ async function listBattles(){
 /* ---------- interaction ---------- */
 function buildChrome(){
   const L=$('layers');
-  for(const[k,name]of Object.entries(LAYER_NAMES)){const b=el('button',{class:'chip',textContent:name,'aria-pressed':String(S.layers[k])});b.onclick=()=>{S.layers[k]=!S.layers[k];b.setAttribute('aria-pressed',String(S.layers[k]));draw()};L.append(b)}
+  for(const[k,name]of Object.entries(LAYER_NAMES)){const b=el('button',{class:'chip',textContent:name,'aria-pressed':String(S.layers[k])});b.dataset.layer=k;b.onclick=()=>{S.layers[k]=!S.layers[k];b.setAttribute('aria-pressed',String(S.layers[k]));draw()};L.append(b)}
   const lg=$('legend');
   for(const[k,v]of Object.entries(KIND))lg.insertAdjacentHTML('beforeend',`<span>${glyphHtml(k,'own',18)}${v.n}</span>`);
   lg.insertAdjacentHTML('beforeend',`<span style="color:${TEAM_COLOR.own}">● 本舰</span><span style="color:${TEAM_COLOR.ally}">● 友军</span><span style="color:${TEAM_COLOR.enemy}">● 敌军</span><span>${glyphHtml('Cruiser','enemy',18,{ghost:true})}失联</span><span>${glyphHtml('Cruiser','enemy',18,{dead:true})}沉没</span>`);
@@ -872,6 +1123,7 @@ function nearest(px,py){let best=null,bd=20*(devicePixelRatio||1);for(const h of
 function hover(px,py,cssX,cssY){
   const h=nearest(px,py),tip=$('tip');if(!h||!S.frame){tip.hidden=true;return}
   if(h.torp){torpedoTip(h.torp,cssX,cssY);return}
+  if(h.shot){shellTip(h.shot,cssX,cssY);return}
   const d=S.frame,roster=rosterIndex(d),s={...(roster.get(h.id)||{}),...(h.ship||{})},o=own(d),pos=h.ship||h.ghost||h.wreck,rel=o&&pos&&s.team!=='own'?relKm(d,o,pos):null;
   const color=s.team==='own'?TEAM_COLOR.own:TEAM_COLOR[s.team==='enemy'?'enemy':'ally'];
   tip.innerHTML='';const head=el('header');head.innerHTML=glyphHtml(s.kind,s.team==='own'?'own':s.team==='enemy'?'enemy':'ally',24,{ghost:!!h.ghost,dead:s.alive===false});

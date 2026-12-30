@@ -1,14 +1,18 @@
 'use strict';
 // A gun solution answers "can I shoot this contact?". It cannot also
 // authorize giving up water from which the next reload can be used.
-const {bearing,distance,signed,wrap,axis,K,canBear,opensFiringLine}=require('./sustained_tactics.js');
+const {bearing,distance,signed,wrap,axis,K,canBear,coverAngle,opensFiringLine,trainBank,readyMounts,crossingBearing,secondaryRangeOpportunity}=require('./sustained_tactics.js');
 const {incomingLine,cruiser,CRUISER_REVIEW_KM}=require('./incoming_fire.js');
-const {timeFactor}=require('./salvo_cycle.js');
-const {interruptsManeuver,courseSegmentBlocked}=require('./torpedo_course.js');
+const {timeFactor,impactExposure}=require('./salvo_cycle.js');
+const {prepareExchange,turnPass,protectedThrough,pauseFactor}=require('./exchange_clock.js');
+const {firingWindows}=require('./arrival_defense.js');
+const {interruptsManeuver,courseSegmentBlocked,clearForTurn,segmentConflict}=require('./torpedo_course.js');
+const {hullPairGap,hullBoundaryGap}=require('./platform_safety.js');
 const {possibleBeam}=require('./last_seen_battleships.js');
 const {firingPosition}=require('./firing_position.js');
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
 const rad=Math.PI/180,visible=e=>e.active&&e.visible!==false;
+const FOCUS_SPREAD_DEG=28;
 const big=e=>(e.kind||e.profile?.binding?.kind)==='Battleship'&&e.profile?.binding?.mainBatteryAvailable!==false;
 // If the normal outward samples all hit a bank, the next available
 // water can be between sample bearings. Look for an outer tangent
@@ -112,14 +116,255 @@ function approachInnerLane(own,anchor,index,line,router,model,obs){
       .4*clamp((room-margin)/(3*turn))-.15*shielding;
     choices.push({point,side,heading,score:cost,lane:index,kind:'inner_flank',orbit,room,openings});
   }
-  return choices.sort((a,b)=>a.score-b.score)[0]||
-    coveredEntry(own,anchor,index,line,router,r,turn,obs.lineOfFire);
+  const tangent=choices.sort((a,b)=>a.score-b.score)[0];
+  if(tangent){
+    // Do not cross a clear home axis just to reach a tangent on the
+    // opposite bank. Look for a firing station on the spawn side first.
+    const lateral=line.offset(own)-line.offset(anchor);
+    if(line.home&&Math.abs(lateral)>turn*2&&
+       lateral*(line.offset(tangent.point)-line.offset(anchor))<0){
+      const same=contactStation(own,anchor,index,line,router,r,turn,obs.lineOfFire,0,Math.sign(lateral));
+      if(same)return same;
+    }
+    return tangent;
+  }
+  const covered=coveredEntry(own,anchor,index,line,router,r,turn,obs.lineOfFire,
+    cruiser(obs)?CRUISER_REVIEW_KM:Math.max(r,14));
+  const station=covered||contactStation(own,anchor,index,line,router,r,turn,obs.lineOfFire);
+  return stagingFlank(own,anchor,index,line,router,r,turn,obs,station)||station;
+}
+
+// If the middle lane has no useful tangent, a navigable centreline can
+// still lead straight into a closing front. Sample the advancing water
+// on all three public lanes. Favour an oblique approach with guns on one
+// wing, screened from the other, and room to continue through the turn.
+// The sampling points never enter the target roster or bind a later leg.
+function stagingFlank(own,anchor,index,line,router,r,turn,obs,station){
+  const f=line.forward,a=line.across,edge=Math.max(router.margin,router.manoeuvreKm||0);
+  if(!router.field?.capsule||!obs.allies?.length||!obs.lineOfFire.arc||
+     station&&station.kind!=='covered_entry'||!a)return null;
+  const move=(p,h,d)=>({x:p.x+d*Math.sin(h*rad),n:p.n+d*Math.cos(h*rad)});
+  const roomAt=(p,h)=>Math.min(router.clearance(p),router.clearance(move(p,h,2*turn)));
+  const hasRoom=station&&(roomAt(station.point,station.heading)>turn+edge||
+     Math.abs(line.offset(station.point)-line.offset(own))>=3*turn);
+  const fire=obs.lineOfFire,water=[],length=Math.min(.8*r,distance(own,anchor)-2*turn);
+  if(length<turn*5)return null;
+  for(const side of [-1,0,1]){
+    const lane=line.lanes[index+side];
+    for(const offset of [-2*turn,0,2*turn])for(const z of [-.2,0,.22,.45]){
+      const p={x:lane.x+a.x*offset+f.x*r*z,n:lane.n+a.n*offset+f.n*r*z};
+      if(router.clearance(p)>edge)water.push({p,side});
+    }
+  }
+  const flank=side=>obs.allies.some(e=>e.active!==false&&
+    side*(line.offset(e)-line.offset(own))>3*turn);
+  // The side labels alone cannot tell whether the middle column and the
+  // near wing would pin the ship together. At each stage, count pairs of
+  // open approaches which cannot share either end of the hull. This is a
+  // geometrical comparison between stations, not a count of unseen ships.
+  const review=Math.max(r,cruiser(obs)?CRUISER_REVIEW_KM:14);
+  const survey=(p,h)=>{
+    let crossings=0,battery=0,pressing=0;
+    for(const at of [p,move(p,h,2*turn)]){
+      const bank=[];
+      for(const {p:aim,side}of water){
+        const d=distance(aim,at);
+        if(d>review)continue;
+        const b=bearing(at,aim);
+        if(d<=r&&axis(b-h)>=20&&fire.mainClear(at,aim)&&fire.secondaryClear(at,aim))battery++;
+        if(!fire.mainClear(aim,at))continue;
+        if(d<r*.6)pressing++;
+        const cover=coverAngle(obs,d,32);
+        for(const q of bank)if(side!==q.side&&Math.min(q.d,d)<=r&&axis(b-q.b)>cover+q.cover)crossings++;
+        bank.push({b,d,cover,side});
+      }
+    }
+    return {crossings,battery,pressing};
+  };
+  const baseline=hasRoom?survey(station.point,station.heading):null;
+  if(baseline&&!baseline.crossings)return null;
+  let best=null;
+  for(const side of [-1,1]){
+    if(!flank(side))continue;
+    const lane=line.lanes[index+side];
+    for(const angle of [35,45,55]){
+      const h=wrap(Math.atan2(f.x,f.n)/rad+side*angle*Math.sign(f.n*a.x-f.x*a.n));
+      if(Math.abs(signed(h-own.h))>65)continue;
+      const point=move(own,h,length),ahead=move(point,h,2*turn);
+      const room=roomAt(point,h);
+      if(room<turn+router.margin||!router.segment(own,ahead,edge)||
+         side*(line.offset(lane)-line.offset(point))< -turn)continue;
+      // Do not cut across a parallel attacker or block its spawn exit.
+      if(obs.allies.some(e=>e.active!==false&&side*(line.offset(e)-line.offset(own))>0&&
+         side*(line.offset(e)-line.offset(point))<2*turn&&
+         Math.abs((e.x-own.x)*f.x+(e.n-own.n)*f.n)<length))continue;
+      const exits=[-55,55].filter(d=>router.segment(point,move(point,h+d,4*turn),edge)).length;
+      if(!exits)continue;
+      let flankGuns=0,centre=0,exposed=0,near=0;
+      for(const at of [point,ahead])for(const q of water){
+        // The ship can already turn at the station. The straight
+        // continuation is a second opportunity, not a forced passage.
+        const d=distance(at,q.p),weight=at===point?1:.5;
+        if(q.side===-side){
+          if(d<=Math.max(r,cruiser(obs)?CRUISER_REVIEW_KM:14)&&fire.mainClear(q.p,at))exposed+=weight;
+          continue;
+        }
+        if(d>r||!fire.mainClear(at,q.p)||!fire.secondaryClear(at,q.p))continue;
+        if(d<4*turn)near++;
+        const guns=weight*(axis(bearing(at,q.p)-h)>=20?1:.25);
+        if(q.side)flankGuns+=guns;else centre+=guns;
+      }
+      if(near)continue;
+      let comparison=null;
+      if(baseline){
+        const trial=survey(point,h);
+        // Losing one possible battery position must remove more than a
+        // proportionate share of crossfire. Keep two of three sampled
+        // firing opportunities (rounded down on the finite lattice),
+        // and do not compete just by hiding behind an island.
+        if(trial.battery<Math.max(2,Math.floor(2*baseline.battery/3))||
+           trial.crossings>=baseline.crossings||
+           trial.pressing>Math.max(baseline.pressing,3)||
+           trial.crossings*baseline.battery>=baseline.crossings*trial.battery)continue;
+        comparison={baseline,trial};
+      }else if(flankGuns<2)continue;
+      // A second firing sector is a liability when it can catch a turn
+      // through the first. Compare protected opportunities, not the
+      // absolute number of ships visible from a broadside.
+      const score=comparison?comparison.trial.battery/(1+comparison.trial.crossings):
+        (flankGuns+.5*centre)/(1+exposed);
+      if(!best||score>best.score||score===best.score&&
+         (exits>best.exits||exits===best.exits&&room>best.room)){
+        best={kind:'staging_flank',lane:index,point,heading:h,score,room,
+          side:Math.sign(signed(bearing(point,anchor)-h)),flankGuns,centre,exposed,exits,
+          ...(comparison?{comparison}:{})};
+      }
+    }
+  }
+  return best;
+}
+
+// A clear route to the centre says nothing about our ability to leave it.
+// Look for a cross-lane firing station with a forward continuation. The
+// public lane is a sampling axis only; no invented target enters the roster.
+function contactStation(own,anchor,index,line,router,r,turn,fire,flank=0,preferred=0){
+  if(!router?.field?.capsule||!router.segment||!router.clearance||!(r>0&&turn>0)||
+     !fire?.secondaryClear||!fire.mainClear||index<=0||index>=line.lanes.length-1)return null;
+  const edge=Math.max(router.margin,router.manoeuvreKm||0);
+  const point=(along,side)=>({x:anchor.x+line.forward.x*along+line.across.x*side,
+    n:anchor.n+line.forward.n*along+line.across.n*side});
+  const lateral=line.offset(own)-line.offset(anchor);
+  const advance=(anchor.x-own.x)*line.forward.x+(anchor.n-own.n)*line.forward.n;
+  if(advance<turn*2)return null;
+  // A straight water lane can already be screened by an island chain.
+  // Compare the same side approaches from both stations before paying
+  // for a detour. These public water samples never become combat tracks.
+  const middle=point(-r*.52,0);
+  const direct=!flank&&!preferred&&router.segment(own,middle,edge)&&router.segment(middle,anchor,edge)&&
+    router.clearance(middle)>turn+edge&&fire.mainClear(middle,anchor)&&fire.secondaryClear(middle,anchor);
+  const neighbours=[];
+  if(direct)for(const lane of [line.lanes[index-1],line.lanes[index+1]]){
+    const step=line.offset(lane)-line.offset(anchor);
+    for(const scale of [.45,.68,.9]){
+      const q=point(2*turn,step*scale);
+      if(router.clearance(q)>edge)neighbours.push(q);
+    }
+  }
+  const lanesInSight=p=>neighbours.reduce((n,q)=>n+Number(fire.secondaryClear(p,q)&&fire.mainClear(p,q)),0);
+  const middleLines=lanesInSight(middle);
+  let best=null;
+  for(const sign of flank?[flank]:[-1,1]){
+    if(preferred&&preferred!==sign)continue;
+    const near=line.lanes[index+sign],far=line.lanes[index-sign];
+    const separation=Math.abs(line.offset(near)-line.offset(anchor));
+    const width=Math.min(r*(flank?1:.85),separation*(flank?.99:.88));
+    for(const ratio of [1,.86,.78,.70,.62,.54,.46,.38])for(const depth of [.68,.60,.52,.44,.36,.28,.20,.12,.04]){
+      const lateralKm=width*ratio;
+      if(flank&&(lateralKm<Math.max(.32*r,Math.abs(lateral)-turn)||depth*r>advance-turn*1.3))continue;
+      const p=point(-depth*r,sign*lateralKm);
+      const heading=bearing(own,p),delta=Math.abs(signed(heading-own.h));
+      if(delta>(flank?58:63)||distance(own,p)<turn*(flank?4:2.3))continue;
+      const exit={x:p.x+turn*2.2*Math.sin(heading*rad),n:p.n+turn*2.2*Math.cos(heading*rad)};
+      const room=Math.min(router.clearance(p),router.clearance(exit));
+      if(room<turn+edge||!router.segment(own,p,edge)||!router.segment(p,exit,edge))continue;
+      const sight=aim=>router.clearance(aim)>=router.margin&&distance(p,aim)<r&&
+        fire.secondaryClear(p,aim)&&fire.mainClear(p,aim);
+      const centreAt=flank?sign*Math.min(.34*r,.35*separation):0;
+      const front=[-1,0,1].map(i=>point(3*turn,centreAt+i*2*turn)).filter(sight).length;
+      const centre=[-1,0,1].map(i=>point(0,centreAt+i*2*turn)).filter(sight).length;
+      if(!front||!centre)continue;
+      const angle=signed(bearing(p,point(0,centreAt))-heading);
+      if(Math.abs(angle)<25||Math.abs(angle)>150)continue;
+      if(neighbours.length&&lanesInSight(p)>=middleLines)continue;
+      const mask=distance(p,far)>r||!fire.secondaryClear(p,far);
+      // Leave depth in front of the ship to see the first wave. Two
+      // independent approaches into the lane are preferable to a slit.
+      const cost=.32*delta/60+.30*Math.abs(Math.abs(angle)-60)/60+
+        .24*Math.abs(.7-ratio)+.35*Number(!mask)+.18*Number(sign*lateral<-turn)+
+        .55*Math.max(0,.48-depth)+.15*Number(front<2)+.35*Number(preferred&&lateralKm<turn*5)-
+        .06*(front+centre)-.35*clamp((room-edge)/(turn*3));
+      if(!best||cost<best.score)best={kind:'contact_station',point:p,side:Math.sign(angle),
+        heading,score:cost,lane:index,room,openings:centre,front,orbit:lateralKm};
+    }
+  }
+  return best;
+}
+
+// Before there are targets, sample navigable water on the public approach
+// axes. Compare several positions through the entrance, not the visibility
+// of one cap at one point. These samples must never enter the ship roster.
+function entryScreen(v,water,turn,r,review,fire,router){
+  const total={main:0,secondary:0,overlap:0,open:0,near:0};
+  for(const step of [-2,-1,0,1,1.5]){
+    const ship={x:v.point.x+turn*step*Math.sin(v.heading*rad),
+      n:v.point.n+turn*step*Math.cos(v.heading*rad)};
+    if(router.clearance(ship)<router.margin)return null;
+    let left=0,right=0;
+    for(const {p,side} of water){
+      const d=distance(ship,p);
+      if(!side){
+        if(d>r)continue;
+        if(fire.mainClear(ship,p))total.main++;
+        if(axis(bearing(ship,p)-v.heading)>=20&&fire.secondaryClear(ship,p))total.secondary++;
+      }else if(d<=review&&fire.mainClear(p,ship)){
+        // No identified shooter yet. Reciprocal main arcs are a proxy for
+        // potential exposure, not clearance to fire or a known enemy count.
+        total.open++;
+        if(d<=r)total.near++;
+        if(side<0)left++;else right++;
+      }
+    }
+    total.overlap+=Math.min(left,right);
+  }
+  return total;
+}
+
+function screenedEntry(candidates,water,turn,r,review,fire,router){
+  const first=candidates[0];
+  if(!first?.direct||candidates.length<2)return null;
+  const inspect=v=>entryScreen(v,water,turn,r,review,fire,router);
+  const ref=inspect(first);
+  if(!ref?.overlap||!ref.near||!ref.secondary||!ref.main)return null;
+  let best=null;
+  for(const v of candidates.slice(1)){
+    if(!v.direct||v.front<first.front||v.openings<first.openings-1)continue;
+    const trial=inspect(v);
+    if(!trial||!trial.main||!trial.secondary||trial.open>=ref.open||trial.near>=ref.near||
+       trial.overlap>=ref.overlap)continue;
+    // Preserve both kinds of firing opportunity. Demand a reduction in
+    // both close and intersecting directions greater than the access lost.
+    const retained=Math.min(1,trial.main/ref.main,trial.secondary/ref.secondary);
+    const gain=retained-Math.max(trial.near/ref.near,trial.overlap/ref.overlap);
+    if(retained<2/3||gain<=0||best&&best.screen.gain>=gain)continue;
+    best={...v,screen:{basis:'public_approach_water',reference:ref,trial,gain}};
+  }
+  return best;
 }
 
 // With an island across the public lane axis there need not be a
 // tangent. Compare staging water on the near side of the opening. Check
 // the lateral approaches as well as the centre (often a land pixel).
-function coveredEntry(own,anchor,index,line,router,r,turn,fire){
+function coveredEntry(own,anchor,index,line,router,r,turn,fire,review){
   const f=line.forward,a=line.across,edge=Math.max(router.margin,router.manoeuvreKm||0);
   const pointAt=(depth,across)=>({x:anchor.x+depth*f.x+across*a.x,n:anchor.n+depth*f.n+across*a.n});
   if(router.segment(pointAt(-r*.75,0),anchor,edge))return null;
@@ -162,7 +407,20 @@ function coveredEntry(own,anchor,index,line,router,r,turn,fire){
   }
   // Limit graph work at spawn. The normal route and swept controller
   // still verify the chosen leg before it reaches the helm.
-  for(const v of choices.sort((p,q)=>p.score-q.score).slice(0,3)){
+  choices.sort((p,q)=>p.score-q.score);
+  if(choices.length>1&&choices[0].direct){
+    const water=[];
+    for(const side of [-1,1]){
+      const spacing=line.offset(line.lanes[index+side])-line.offset(anchor);
+      for(const ratio of [.15,.42,.65,.88])for(const step of [1.5,3.5,5.5]){
+        const p=pointAt(step*turn,spacing*ratio);
+        if(router.clearance(p)>router.margin)water.push({p,side:ratio===.15?0:side});
+      }
+    }
+    const screened=screenedEntry(choices,water,turn,r,review,fire,router);
+    if(screened)return screened;
+  }
+  for(const v of choices.slice(0,3)){
     if(v.direct)return v;
     const path=router.route?.(own,v.point);
     if(!path?.reachable||path.clearanceRecovery||path.projectedDestination||!path.points.length||path.points.length>2)continue;
@@ -187,6 +445,215 @@ function travel(p,t){
   return {x:p.x+d*Math.sin(h),n:p.n+d*Math.cos(h)};
 }
 const headingOf=(own,c,e)=>c.mode==='track'&&e?wrap(bearing(own,e)-c.side*c.angle):c.heading;
+// A mobility nudge is useful if it restores fire. It must not undo a
+// powered, already productive approach to several closing batteries.
+// 'base' is the director's checked 16 s rollout of the actual order.
+function pacedApproach(obs,window,target,base){
+  if(obs.combatProfile?.solver!=='secondary_surface'||!window?.front||
+     window.target!==target.id||!(window.rivals?.length>=2)||!(window.pacedClosure>0)||
+     !obs.secondaryRangeKnown||!obs.lineOfFire?.secondaryClear||interruptsManeuver(obs))return null;
+  const c=base.combo,ship=base.terminalShip,r=window.sustainedSecondaryRangeKm;
+  if(!ship||!(r>0&&c.gear>=2&&c.gear<4&&c.gear>=window.match&&ship.speed>=window.cruise*.42)||
+     base.collision||base.torpedoRisk||base.nearTorpedo||base.flightExposure||base.maxDualRun||
+     base.freedom==='pinned'||base.freedom==='dead_end'||base.newTerrainCollision||base.minClear<.6)return null;
+  const seconds=16,foe={...target,...travel(target,seconds)};
+  if(distance(obs.own,target)>r||distance(ship,foe)>r||!obs.lineOfFire.secondaryClear(obs.own,target)||
+     !obs.lineOfFire.secondaryClear(ship,foe))return null;
+  const closing=[],azimuths=[];
+  let split=false;
+  for(const e of obs.enemies){
+    if(!visible(e)||!big(e)||!window.rivals.includes(e.id)||e.incomingBlocked||
+       (e.fireCycle?.guardIn||0)>seconds||distance(obs.own,e)>e.profile?.range)continue;
+    const point=travel(e,seconds),d=distance(ship,point);
+    // Include closure during the next measured helm/propulsion response.
+    const gain=distance(obs.own,e)-d;
+    if(!(gain>0&&d-gain*window.restore/seconds<=r&&incomingLine(obs,e,ship,point)))continue;
+    const az=bearing(ship,point);
+    if(azimuths.some(h=>axis(h-az)>FOCUS_SPREAD_DEG))split=true;
+    azimuths.push(az);closing.push(e.id);
+  }
+  return split?{reason:'keep_moving_inside_secondary_range',originalGear:c.gear,
+    closing,projectedRangeKm:distance(ship,foe),terminalSpeedKn:ship.speed}:null;
+}
+
+// A shot launched on the open side of a ridge can arrive after the
+// shooter has disappeared. Score the receiving hull, not its firing target.
+// The director provides 16 seconds of poses in half-second steps.
+function arrivalArc(obs,batteries,arc,hull,restoreSeconds=0){
+  if(obs.combatProfile?.solver!=='secondary_surface'||!arc?.incoming||
+     !obs.incomingReview?.checks||!obs.secondaryRangeKnown||!obs.executionFeedback?.mainShot||
+     !obs.bank?.some(b=>b.available!==false)||interruptsManeuver(obs))return null;
+  const salvos=obs.impacts?.size?[...obs.impacts].filter(([i])=>i>0&&i<=32):[];
+  // A ready but masked / still traversing mount cannot erase an actual
+  // arrival. Only speculative launches need an entirely free reload window.
+  const lead=Math.max(8,restoreSeconds);
+  if(obs.bank.some(b=>b.available!==false&&!Number.isFinite(b.readyAt)))return null;
+  const partial=obs.bank.some(b=>b.available!==false&&b.readyAt-obs.now<=lead);
+  if(partial&&!salvos.length)return null;
+  const rows=[];
+  for(const e of partial?[]:batteries){
+    const shot=obs.incomingReview.checks.find(o=>o.id===e.id);
+    if(!shot?.clear||!shot.reachable||!(shot.flight>0)||shot.km>obs.secondaryRangeKm+1)continue;
+    rows.push({e,travelTime:shot.flight,az:bearing(obs.own,e)});
+  }
+  const split=rows.some(a=>rows.some(b=>axis(a.az-b.az)>FOCUS_SPREAD_DEG));
+  if(!salvos.length&&!split)return null;
+  // Precompute launch positions once for every steering alternative.
+  // No discharge record means we cannot assume a protected interval.
+  const releases=[];
+  for(const {e,travelTime} of rows){
+    const first=Math.max(0,e.fireCycle?.guardIn||0);
+    for(let t=first;t+travelTime<16.25;t++){
+      const source={...e,...travel(e,t)};
+      releases.push({source,step:Math.round((t+travelTime)*2)});
+    }
+  }
+  if(!salvos.length&&!releases.length)return null;
+  return positions=>{
+    let peak=0;
+    for(const [i,salvo] of salvos){
+      const p=positions[i];
+      if(!p)continue;
+      const ship={x:p[0],n:p[1],h:p[2]};
+      for(const shell of salvo){
+        const angle=axis(Math.atan2(shell.ux,shell.un)/rad-ship.h);
+        if(angle>peak)peak=Math.max(peak,angle*impactExposure([shell],ship,hull));
+      }
+    }
+    for(const {source,step} of releases){
+      const p=positions[step];
+      if(!p)continue;
+      const end={x:p[0],n:p[1]};
+      const angle=axis(bearing(end,source)-p[2]);
+      if(angle>peak&&arc.incoming(source,end,null,true)?.clear!==false)peak=angle;
+    }
+    return peak;
+  };
+}
+
+// Earliest *usable* firing opportunity on a moving hull. A loaded rear
+// mount out of arc does not determine the opening time. Never advance the
+// real gun bank or issue a weapon command during this comparison.
+function batteryWindow(obs,model,target,poses){
+  if(!poses?.length||!target||!obs.bank?.length||obs.bank.length!==model.mounts?.length||
+     !obs.lineOfFire?.mainClear||!Number.isFinite(obs.now)||
+     obs.bank.some(v=>v.available!==false&&(!Number.isFinite(v.readyAt)||!Number.isFinite(v.yaw))))return null;
+  const bank=obs.bank.map(g=>({...g}));
+  const opportunities=[];
+  let first=null,count=0,best=0,at=null,previous;
+  for(let i=0;i<poses.length;i++){
+    const [x,n,h]=poses[i],own={x,n,h},t=i*.5;
+    const foe={...target,...travel(target,t)},d=distance(own,foe);
+    const flight=obs.lineOfFire.flightSeconds?.(d)??0;
+    const rel=crossingBearing(own,foe,flight);
+    // The bank spent this half-second following the previous bearing.
+    // Training against the endpoint first grants free yaw on a hard turn.
+    if(i)trainBank(model,bank,previous,.5);
+    previous=rel;
+    const ready=readyMounts(model,bank,rel,obs.now+t);
+    if(!ready.length||d>obs.mainRangeKm)continue;
+    const guns=ready.reduce((v,k)=>v+(model.mounts[k].barrels||1),0);
+    if(guns<=best)continue;
+    const end=travel(foe,flight);
+    if(!obs.lineOfFire.mainClear(own,end))continue;
+    if(first===null){first=t;count=guns;}
+    best=guns;at=t;
+    opportunities.push({t,guns});
+  }
+  return {first,count,best,at,opportunities};
+}
+function retainsWindow(before,after){
+  if(!before||before.first===null)return true;
+  if(!after||after.first===null||after.first>before.first+.5||
+     after.count<before.count||after.best<before.best)return false;
+  // Compare attainable barrels at the SAME deadline. An additional
+  // later full salvo must not invalidate an earlier equivalent shot.
+  return after.at<=before.at+.5||after.count>=before.best||
+    !!after.opportunities?.some(p=>p.t<=before.at+.5&&p.guns>=before.best);
+}
+
+// A covered staging point may be reachable from spawn while its straight
+// continuation funnels the hull into the middle of two island chains.
+// Before the first contact, look for a *second* navigable leg on the same
+// shoulder. Cap geometry supplies water samples, never an enemy or a lock.
+function coveredContinuation(obs,director,router,leg){
+  const {line,model,planner}=director;
+  if(!['covered_entry','inner_flank','contact_station'].includes(leg?.kind)||leg.completed||!line||leg.lane!==line.current||
+     !router?.field?.capsule||!planner?.advance||!router.segment||!router.clearance||
+     model?.combatProfile?.solver!=='secondary_surface'||line.seen?.size||line.sunk?.size||
+     line.cleared||line.visited||obs.enemies.some(e=>e.active)||obs.terminalDestination||
+     obs.terminalThreat||obs.offlineTransitGoal||obs.grounded||obs.own.obstructed||
+     interruptsManeuver(obs)||!obs.secondaryRangeKnown||!obs.lineOfFire?.secondaryClear||
+     !obs.lineOfFire.mainClear||obs.executionFeedback?.collision||director.clearanceRecovery)return null;
+  const own=obs.own,anchor=line.lanes[line.current],f=line.forward,a=line.across;
+  const dir=Math.sign(line.offset(leg.point)-line.offset(anchor)),outer=line.lanes[line.current+dir];
+  const r=model.motion.turning_radius_km,top=model.motion.propulsion.max_forward;
+  const range=Math.min(obs.secondaryRangeKm,obs.sustainedSecondaryRangeKm||Infinity);
+  const depth=(anchor.x-own.x)*f.x+(anchor.n-own.n)*f.n;
+  if(!outer||!dir||!(r>0&&top>0&&range>0&&depth>5*r&&depth<range))return null;
+  if(leg.kind==='inner_flank'||leg.kind==='contact_station'){
+    // Reaching the first tangent does not imply that the centre has
+    // become a good route. Recheck the same flank from the moving hull.
+    const station=contactStation(own,anchor,line.current,line,router,range,r,obs.lineOfFire,dir);
+    if(!station)return null;
+    const order={mode:'heading',heading:station.heading,gear:4};
+    const legClear=delay=>{
+      const applied={...obs.applied,navigationWait:Math.max(delay,obs.applied.navigationWait||0)};
+      let q=own;const poses=[[q.x,q.n,q.h]];
+      for(let j=0;j<32;j++){
+        q=planner.advance(q,applied,[],order,.5,planner.motion,obs.now+.5*j);
+        poses.push([q.x,q.n,q.h]);
+      }
+      return Math.min(...router.field.capsule(poses));
+    };
+    const gap=legClear(0),late=legClear(.5),edge=Math.max(router.margin,router.manoeuvreKm||0);
+    return gap>=edge&&late>=edge?
+      {...station,kind:'flank_follow',clearanceKm:gap,delayedClearanceKm:late}:null;
+  }
+  const at=(along,lateral)=>({x:anchor.x+f.x*along+a.x*lateral*dir,n:anchor.n+f.n*along+a.n*lateral*dir});
+  const edge=Math.max(router.margin,router.manoeuvreKm||0);
+  const extent=Math.min(range*.6,Math.abs(line.offset(outer)-line.offset(anchor))*.5-edge);
+  const minWidth=r+edge;
+  if(!(extent>minWidth*2)||router.segment(own,anchor,minWidth))return null;
+  const candidates=[];
+  for(let side=extent;side>2*r;side-=r*.4){
+    const point=at(-3*r,side),end=at(1.5*r,side);
+    const heading=bearing(own,point),change=Math.abs(signed(heading-own.h));
+    if(change>55||line.index(point)!==leg.lane||line.index(end)!==leg.lane||
+       !router.segment(own,point,edge)||!router.segment(point,end,minWidth))continue;
+    const aim=at(3*r,side),fire=obs.lineOfFire;
+    if(distance(point,aim)>range||router.clearance(aim)<router.margin||
+       !fire.mainClear(point,aim)||!fire.secondaryClear(point,aim))continue;
+    // Leave room to steer on the next engagement, then favour the least
+    // expensive change of course. Reject a one-way pocket, even if its
+    // entrance alone is clear.
+    const room=Math.min(router.clearance(point),router.clearance(end),router.clearance(at(0,side)));
+    candidates.push({kind:'covered_passage',point,end,heading,room,lane:leg.lane,side:leg.side,
+      score:Math.min(2,room/r)-change/90});
+  }
+  for(const c of candidates.sort((x,y)=>y.score-x.score)){
+    const trace=delay=>{
+      let ship=own,passed=false;
+      const controls={...obs.applied,navigationWait:Math.max(delay,obs.applied.navigationWait||0)};
+      const poses=[[own.x,own.n,own.h]];
+      const bound=Math.min(125,2*(depth+2*r)/(top*K));
+      for(let t=0;t<bound;t+=.5){
+        if(!passed&&distance(ship,c.point)<=1.5)passed=true;
+        const goal=passed?c.end:c.point;
+        ship=planner.advance(ship,controls,[],{mode:'heading',heading:bearing(ship,goal),gear:4},
+          .5,planner.motion,obs.now+t);
+        poses.push([ship.x,ship.n,ship.h]);
+        if(passed&&distance(ship,c.end)<=r*.5)return Math.min(...router.field.capsule(poses));
+      }
+      return -Infinity;
+    };
+    const gap=trace(0);
+    if(gap<edge)continue;
+    const late=trace(.5);
+    if(late>=edge)return {...c,clearanceKm:gap,delayedClearanceKm:late};
+  }
+  return null;
+}
 function fireContact(obs,enemy,seconds,radius){
   const own=obs.own,d=distance(own,enemy);
   const project=travel(enemy,seconds),future=distance(travel(own,seconds),project);
@@ -194,9 +661,20 @@ function fireContact(obs,enemy,seconds,radius){
   const bearingNow=bearing(own,enemy),rel=signed(bearingNow-own.h);
   return {enemy,d,project,future,rel,bearing:bearingNow,sight,inRange:d<=radius&&sight};
 }
+// An arc may stay open for every sample yet end so far out that the
+// following turn cannot preserve it. Compare radial motion over the
+// ship's turn and settling time. The nominated gun target does not own
+// this test: a second group closing into the same station can replace it.
+function leavingStation(productive,radius,reach,centre){
+  if(!productive.length||!(reach>centre&&radius>0))return false;
+  const best=Math.min(...productive.map(q=>q.d));
+  const next=Math.min(...productive.map(q=>q.future));
+  return best>=centre&&next>best+radius*.5&&next>=reach-2*radius&&
+    productive.some(q=>Math.abs(q.rel)>=90&&q.future>q.d+radius);
+}
 // Do not value a boost which will expire before we can swing back.
 // Full broadside and obstacles are checked along the actual turn below.
-function needCourse(obs,decision,model,previous){
+function needCourse(obs,decision,model,previous,reviewImpacts=false){
   const line=obs.engagementLine,c=decision.combo,s=decision.strategy,r=obs.secondaryRangeKm;
   if(!line||!obs.combatProfile||!obs.secondaryRangeKnown||!(r>0)||!obs.lineOfFire?.secondaryClear||
       !c||!s||obs.own.obstructed||obs.grounded||obs.torpedoViewTarget||interruptsManeuver(obs)||
@@ -204,7 +682,7 @@ function needCourse(obs,decision,model,previous){
       obs.executionFeedback?.ownConstraint?.collision||line.homeDefense?.returning||
       s.urgentContact||s.withholdMainForEmergency||s.crossfireCourse?.controlled||
       s.engagementWindow?.converging||s.engagementWindow?.reserved?.reason==='last_protected_exit'||
-      s.openingDeparture?.active||obs.openingDeparture?.active||obs.impacts?.size)return null;
+      s.openingDeparture?.active||obs.openingDeparture?.active||obs.impacts?.size&&!reviewImpacts)return null;
   const top=model.motion.propulsion.max_forward,radius=model.motion.turning_radius_km;
   if(!(radius>0&&top>0))return null;
   const own=obs.own,helm=1/Math.max(.01,model.motion.rudder_rate_per_second);
@@ -224,6 +702,14 @@ function needCourse(obs,decision,model,previous){
   if(held&&held.d<=subject.d+radius*2&&held.sight)subject=held;
   const clear=contacts.filter(q=>q.sight).sort((a,b)=>a.d-b.d);
   if(clear[0]&&(!subject.sight||clear[0].d+radius*2<subject.d))subject=clear[0];
+  const plan=line.nextEngagement;
+  // Only move the steering reference after a confirmed removal. A
+  // nearer productive group must still win when the flank changes.
+  const successor=plan?.phase==='handoff'&&contacts.find(q=>q.enemy.id===plan.to&&q.sight);
+  if(successor&&successor.d<=subject.d+2*radius)subject=successor;
+  const swinging=previous?.swing&&held?.sight&&held.d>sustained&&held.d<=subject.d+2*radius&&
+    !productive.length&&Math.abs(held.rel)>60;
+  if(swinging)subject=held;
   // Greece 366: a briefly unspotted group behind the headland
   // must not give a distant fallback target control of the bow.
   const nearMissing=obs.enemies.some(e=>e.active&&e.visible===false&&Number.isFinite(e.lastSeenAge)&&
@@ -243,16 +729,26 @@ function needCourse(obs,decision,model,previous){
   const riskShips=seen.filter(e=>big(e)&&distance(own,e)<=(cruiser(obs)?CRUISER_REVIEW_KM:16)+top*K*horizon);
   const recover=(stern||d>sustained&&Math.abs(rel)>60)&&opening&&future>=sustained-.2&&d>=sustained*.62;
   const driveOut=(losing||receding)&&d>=sustained*.82;
+  const centre=s.engagementWindow?.centre??sustained*.62;
+  const fading=obs.combatProfile.solver==='secondary_surface'&&c.gear>0&&stern&&
+    leavingStation(productive,radius,sustained,centre);
   const underway=previous&&previous.battle===obs.battleId&&previous.now<=obs.now&&
     previous.id===enemy.id&&Math.abs(rel)>58&&d>sustained*.8;
   const fork=riskShips.length>=2&&d>Math.max(7,sustained*.64)&&
     !working&&Math.abs(rel)<105&&d>=sustained*.85;
-  if(!screened&&!recover&&!driveOut&&!underway&&!fork)return null;
-  if(working&&!screened&&!driveOut)return null;
-  if(productive.some(q=>q.enemy.id!==enemy.id&&q.future<=sustained&&Math.abs(q.rel)<145))return null;
+  // A single outgoing contact can mask the loss of the rest of the
+  // engagement. Keep its guns and threat in the forecast while valuing
+  // a second usable line before that first ship disappears.
+  const link=obs.combatProfile.solver==='secondary_surface'&&stern&&productive.length>0&&
+    contacts.some(q=>q.sight&&Math.abs(q.rel)>95&&q.d<=sustained+radius&&
+      q.future>Math.max(sustained,q.d+.5*radius)&&productive.some(h=>h!==q));
+  if(!screened&&!recover&&!driveOut&&!underway&&!fork&&!link&&!fading)return null;
+  if(working&&!screened&&!driveOut&&!link&&!fading)return null;
+  if(!link&&!fading&&productive.some(q=>q.enemy.id!==enemy.id&&q.future<=sustained&&Math.abs(q.rel)<145))return null;
   // A fresh unmasked threat owns the approach if no timely turn out is possible.
-  const reason=screened?'open_secondary_route':recover||driveOut||underway?'return_to_battery_range':'isolate_flank';
-  return {reason,subject,contacts,ships:seen,top,horizon,helm,sustained,radius,riskShips,working,underway:!!underway};
+  const reason=screened?'open_secondary_route':recover||driveOut||underway||link||fading?'return_to_battery_range':'isolate_flank';
+  return {reason,subject,contacts,ships:seen,top,horizon,helm,sustained,radius,riskShips,working,link,fading,underway:!!underway,
+    detached:!productive.length&&subject.d>sustained&&subject.sight&&contacts.every(q=>q.d>sustained)};
 }
 
 function contactsAt(obs,intent,sec){
@@ -275,18 +771,37 @@ function flankExposure(obs,ship,rows,t){
     const d=distance(ship,e),limit=cruiser(obs)?CRUISER_REVIEW_KM:16;
     if(d>Math.min(limit,e.profile?.range??limit)||!incomingLine(obs,e,ship,e))continue;
     const w=timeFactor(e.fireCycle,t),closeness=clamp((limit+1-d)/(limit-9),.14,1);
-    const weight=w*closeness;
+    const weight=w*closeness*pauseFactor(e.exchangeClock,d,t);
     const h=bearing(ship,e),aspect=axis(h-ship.h);
-    const armed=(e.fireCycle?.guardIn||0)<=t+.5;
+    const armed=Math.max(e.fireCycle?.guardIn||0,protectedThrough(e.exchangeClock,d))<=t+.5;
     if(armed)live++;
     reach+=weight;
     if(armed&&aspect>=60&&d<=12)beam++;
     if(armed&&d<=12)near=Math.max(near,aspect);
     worst=Math.max(worst,weight*clamp((aspect-34)/30,0,1.4));
-    for(const q of bearings)focused=Math.max(focused,Math.min(weight,q.weight)*clamp((axis(q.h-h)-28)/35));
+    for(const q of bearings)focused=Math.max(focused,Math.min(weight,q.weight)*clamp((axis(q.h-h)-FOCUS_SPREAD_DEG)/35));
     bearings.push({weight,h});
   }
   return {worst,focused,beam,near,live,reach};
+}
+
+// Each physical secondary mount is assigned once, in the same order
+// used at execution. Two contacts on the same bearing do not create
+// another battery. Coverage for the next target is evaluated separately.
+function batteryOutput(planner,own,contacts,priority,clear,weight){
+  const a=planner.secondaryAllocator?.(own,contacts,priority,[],clear);
+  if(!a?.allocations||a.opportunityKnown===false)return null;
+  let total=0,weighted=0;
+  for(const row of a.allocations){
+    if(!(row.fraction>0&&Number.isFinite(row.fraction)))continue;
+    const t=contacts.length===1?contacts[0]:contacts.find(c=>String(c.id)===String(row.targetId));
+    if(!t&&row.targetId!=null)return null;
+    total+=row.fraction;
+    // A coverage-only model can report a fraction without its recipient.
+    // Do not assign that fraction the closest target's range bonus.
+    weighted+=row.fraction*(t?weight(t):Math.min(...contacts.map(weight)));
+  }
+  return {total,weighted};
 }
 
 // Inspect one fully moving hull. Samples of fire opportunity are sparse,
@@ -296,8 +811,13 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
   const start=obs.own,applied={...obs.applied},horizon=intent.horizon;
   const bank=director.model.mounts.filter((m,i)=>obs.bank?.[i]?.available!==false);
   const poses=[[start.x,start.n,start.h]];
+  const states=intent.exchange?[start]:null,steps=states?[[applied.gear,applied.rudder]]:null;
   let own=start,gun=0,sec=0,risk=0,excess=0,overlap=0,near=0,beam=0,stack=0;
-  let lateGun=0,lateSide=0,lateN=0,lateSpan=0,openRun=0;
+  let lateGun=0,lateSide=0,lateN=0,lateSpan=0,openRun=0,lateRange=null;
+  let backup=0,lateBackup=0,nextFire=0,currentFire=0,linkedFire=0;
+  let output=0,lateOutput=0;
+  const returning=intent.reason==='return_to_battery_range'&&obs.combatProfile?.solver==='secondary_surface';
+  const envelope=returning?{rangeKm:intent.sustained,responseSeconds:intent.helm+intent.radius/(K*intent.top)}:null;
   let minShip=Infinity,dead=false,count=0,first=null,firstGun=null,dist=intent.subject.d,unknown=false;
   const foe=intent.subject.enemy;
   const steer=combo.mode==='track'?obs.enemies.find(x=>x.id===combo.target&&visible(x)):null;
@@ -309,6 +829,7 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
     own=step.advance(own,applied,moving,order,.5,step.motion,obs.now+t-.5);
     if(!Number.isFinite(own.x+own.n+own.h))return null;
     poses.push([own.x,own.n,own.h]);
+    if(states){states.push(own);steps.push([applied.gear,applied.rudder]);}
     if(courseSegmentBlocked(obs.torpedoGuard,last,own,t-.5,.5))dead=true;
     if(tick%8&&tick<Math.ceil(horizon*2))continue;
     let enemies=samples.get(t);
@@ -323,7 +844,8 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
     risk+=h.worst;overlap+=h.focused;stack+=Math.max(0,h.reach-2);
     if(t<=Math.max(16,horizon*.65))excess=Math.max(excess,h.worst);
     near=Math.max(near,h.near);beam+=h.beam;
-    let available=0,side=0;
+    let available=0,side=0,second=0,quality=0;
+    const firing=returning&&step.secondaryAllocator?[]:null;
     for(const q of intent.contacts){
       const target=enemies.get(q.enemy.id),d=distance(own,target);
       minShip=Math.min(minShip,d);
@@ -332,19 +854,42 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
         // Use the current ship's real independent mounts when available.
         const a=step.secondaryAllocator?.(own,[target],target.id,[],obs.lineOfFire.secondaryClear);
         const use=a?.allocations?.reduce((s,x)=>s+x.fraction,0)??clamp((axis(angle)-10)/20);
+        if(intent.transition){
+          if(target.id===intent.transition.from)currentFire+=use;
+          if(target.id===intent.transition.to)nextFire+=use;
+          if(target.id===(t<intent.transition.seconds?intent.transition.from:intent.transition.to))
+            linkedFire+=use;
+        }
+        second=Math.max(second,Math.min(side,use));
         side=Math.max(side,use);
+        if(use>0&&firing)firing.push(target);
+        if(returning&&use>0){
+          // Use the same distance and exit-reserve discount as the
+          // primary rollout. Do not count one mount once per contact.
+          const effect=secondaryRangeOpportunity(own,target,envelope);
+          quality=Math.max(quality,use*effect.weight);
+        }
         if(use>.15&&first===null)first=t;
       }
       if(d<=(obs.mainRangeKm??16)&&obs.lineOfFire.mainClear(own,target))
         available=Math.max(available,bank.filter(m=>canBear(m,angle)).length/Math.max(1,bank.length));
     }
+    if(firing?.length>1){
+      const output=batteryOutput(step,own,firing,combo.target,obs.lineOfFire.secondaryClear,
+        e=>secondaryRangeOpportunity(own,e,envelope).weight);
+      if(output){
+        side=output.total;
+        quality=output.weighted;
+      }
+    }
     if(t>=horizon*.65){
-      lateGun+=available;lateSide+=side;lateN++;
+      if(lateRange===null)lateRange=dist;
+      lateGun+=available;lateSide+=side;lateBackup+=second;lateOutput+=quality;lateN++;
       openRun=available||side?openRun+1:0;
       lateSpan=Math.max(lateSpan,openRun);
     }
     if(available>0&&firstGun===null)firstGun=t;
-    gun+=available;sec+=side;count++;
+    gun+=available;sec+=side;backup+=second;output+=quality;count++;
   }
   const gap=Math.min(...field.capsule(poses)),margin=router.trackingKm??.3;
   const head=signed(bearing(own,travel(foe,horizon))-own.h);
@@ -355,10 +900,14 @@ function preview(obs,director,intent,router,combo,waypoint,samples,next=null){
   const steering=clamp((own.speed||0)/intent.top);
   const late=steering*Math.cos(head*rad);
   const cost=1.2*risk/count+1.05*excess+.75*overlap/count+.65*stack/count+.21*beam;
-  const score=.66*gun/count+1.25*sec/count+.29*clamp(gain,-3,3)+
+  const effective=returning?.5*(sec+output)/count:sec/count;
+  const score=.66*gun/count+1.25*effective+.29*clamp(gain,-3,3)+
     tail*(.52*late-.75*away)+.15*steering-cost;
-  return {combo,gap,margin,dead,unknown,minShip,poses:intent.inspectGuns?poses:null,gun:gun/count,sec:sec/count,first,firstGun,gain,dist,away,
-    lateGun:lateGun/lateN,lateSide:lateSide/lateN,lateSpan,
+  return {combo,gap,margin,dead,unknown,minShip,states,steps,poses:intent.inspectGuns?poses:null,gun:gun/count,sec:sec/count,first,firstGun,gain,dist,away,
+    lateGun:lateGun/lateN,lateSide:lateSide/lateN,lateSpan,backup:backup/count,lateBackup:lateBackup/lateN,closing:lateRange>dist,
+    nextFire:nextFire/count,currentFire:currentFire/count,linkedFire:linkedFire/count,
+    output:returning?output/count:undefined,lateOutput:returning?lateOutput/lateN:undefined,
+    finalRangeGain:lateRange-dist,
     stack:stack/count,overlap:overlap/count,risk:risk/count,peak:excess,beam,near,score,cost,
     end:{x:own.x,n:own.n,h:own.h,speed:own.speed}};
 }
@@ -372,47 +921,251 @@ function productiveIntercept(row,intent){
   return comparable(row)&&row.dist<=intent.sustained-.5*intent.radius&&row.gain>0&&
     row.lateSide>.15&&row.lateSpan>=2&&row.beam===0&&row.near<=45&&row.stack===0&&row.overlap<.20;
 }
-function permitted(candidate,ref,mode){
-  if(!comparable(candidate)||candidate.beam>ref.beam||candidate.near>Math.max(ref.near+1,45))return false;
+function courseLimit(v){
+  if(!v)return 'unavailable';
+  if(v.dead)return 'torpedo';
+  if(v.unknown)return 'unseen_battery';
+  if(v.gap<v.margin)return 'terrain';
+  if(v.minShip<=1)return 'ship';
+  return 'no_forecast';
+}
+function permitted(candidate,ref,mode,record=null){
+  const decline=reason=>{record?.(reason);return false;};
+  if(!comparable(candidate))return decline(courseLimit(candidate));
+  if(candidate.beam>ref.beam)return decline('broadside');
+  if(candidate.near>Math.max(ref.near+1,45))return decline('close_angle');
   // We can cross a distant firing fan once, with way on, when the
   // projected bearing closes again. Do not relax the close or simultaneous
   // exposure guards to gain a particular gun target.
   const passage=mode==='return_to_battery_range'&&candidate.beam===0&&
     candidate.near<=45&&!candidate.stack&&candidate.overlap<.15&&candidate.away<.16&&
     candidate.gain>ref.gain+.6&&candidate.end.speed>0;
-  if(candidate.peak>Math.max(passage?.78:.55,ref.peak+.10)||candidate.overlap>Math.max(.55,ref.overlap+.14))return false;
-  if(candidate.stack>ref.stack+.18)return false;
+  if(candidate.peak>Math.max(passage?.78:.55,ref.peak+.10))return decline('peak_fire');
+  if(candidate.overlap>Math.max(.55,ref.overlap+.14)||candidate.stack>ref.stack+.18)
+    return decline('crossfire');
   // No crossing a loaded broadside simply to gain ground. A distant
   // pass is weighed at its actual range; close exposure has its own veto.
   if(mode==='isolate_flank')return candidate.cost+.2<ref.cost&&candidate.gain>=ref.gain-.45&&
-    candidate.sec>=ref.sec-.1&&candidate.gun>=ref.gun-.25;
+    candidate.sec>=ref.sec-.1&&candidate.gun>=ref.gun-.25||decline('flank_gain');
   if(mode==='open_secondary_route')return candidate.first!==null&&
     (ref.first===null||candidate.first+3<ref.first)&&candidate.sec>ref.sec+.08||
-    candidate.waterGain>ref.waterGain+.35&&candidate.gun>=ref.gun-.2&&ref.first===null;
+    candidate.waterGain>ref.waterGain+.35&&candidate.gun>=ref.gun-.2&&ref.first===null||decline('no_opening');
   return (candidate.gain>ref.gain+.22||candidate.away+.35<ref.away||candidate.sec>ref.sec+.12)&&
-    candidate.sec>=ref.sec-.10;
+    candidate.sec>=ref.sec-.10||decline('no_reentry_gain');
 }
-function physical(path,baseline,mode,returning=false){
+function physicalHold(path,baseline,mode,returning=false,timed=null){
   const brief=returning&&mode==='return_to_battery_range'&&path?.closestArmedPass>12&&
     path.armedOverlap===0&&path.maxDualRun===0&&path.terminalSpeed>0;
-  if(!path||path.collision||path.torpedoRisk||path.newTerrainCollision||path.shipCollision||
-    path.freedom==='pinned'||path.freedom==='dead_end'||path.marginConflict||
-    path.maxDualRun>baseline.maxDualRun||path.maxDualRun>=2||
-    (!brief&&path.bbExposure>baseline.bbExposure+.04)||path.peakCloseAngle>Math.max(43,baseline.peakCloseAngle+1)||
-    path.flightExposure>baseline.flightExposure+.001)return false;
+  if(!path||!baseline)return 'missing_path';
+  if(path.newTerrainCollision)return 'terrain';
+  if(path.shipCollision)return 'ship';
+  if(path.torpedoRisk)return 'torpedo';
+  if(path.collision)return 'collision';
+  if(path.freedom==='pinned'||path.freedom==='dead_end')return path.freedom;
+  if(path.marginConflict)return 'clearance';
+  if(timed&&mode==='return_to_battery_range'&&path.flightExposure<=baseline.flightExposure+.001&&
+     path.nearTorpedo<=baseline.nearTorpedo&&path.terminalSpeed>0)return null;
+  if(path.maxDualRun>baseline.maxDualRun||path.maxDualRun>=2)return 'crossfire';
+  if(!brief&&path.bbExposure>baseline.bbExposure+.04)return 'broadside';
+  if(path.peakCloseAngle>Math.max(43,baseline.peakCloseAngle+1))return 'close_angle';
+  if(path.flightExposure>baseline.flightExposure+.001)return 'incoming';
   // Greece 458: maintaining a stationary bearing won on excess over
   // 30 degrees from distant batteries, even though the forward route
   // never exposed a broadside and kept the close BB below 22 degrees.
   if(mode==='regain_sea_room'&&path.peakCloseAngle<=40&&path.bbExposure<=baseline.bbExposure+.04&&
      !path.maxDualRun&&path.rangedExposure<=baseline.rangedExposure+.02&&
-     path.terminalSpeed>Math.max(0,baseline.terminalSpeed))return true;
-  return brief||path.exposedSeconds<=baseline.exposedSeconds+(mode==='return_to_battery_range'?4:1);
+     path.terminalSpeed>Math.max(0,baseline.terminalSpeed))return null;
+  const budget=mode==='return_to_battery_range'?4:1;
+  return (brief||path.exposedSeconds<=baseline.exposedSeconds+budget)?null:'exposure_time';
+}
+function physical(path,baseline,mode,returning=false){
+  return physicalHold(path,baseline,mode,returning)===null;
 }
 function summary(row){
   return {heading:row.combo.heading,gear:row.combo.gear,score:row.score,endRange:row.dist,rangeGained:row.gain,
-    firstSecondary:row.first,firstMain:row.firstGun,secondary:row.sec,main:row.gun,overlap:row.overlap,stack:row.stack,near:row.near,
-    beam:row.beam,turnPeak:row.peak,gap:row.gap,clear:comparable(row)};
+    firstSecondary:row.first,firstMain:row.firstGun,secondary:row.sec,main:row.gun,nextContact:row.backup,overlap:row.overlap,stack:row.stack,near:row.near,
+    beam:row.beam,turnPeak:row.peak,gap:row.gap,clear:comparable(row),timedTurn:row.timedTurn,
+    weightedSecondary:row.output,lateWeightedSecondary:row.lateOutput};
 }
+// Holding an exposed patch of water and reversing under cover with
+// both batteries working are very different starting points. Compare
+// the proposed exit to the actual order, not to an idle stationary hull.
+function productiveAstern(obs,c,current,base){
+  return obs.combatProfile?.solver==='secondary_surface'&&c?.gear<0&&!!c.target&&
+    comparable(current)&&current.sec>=.35&&current.gun>=.5&&current.lateSide>=.2&&
+    !current.beam&&current.near<=45&&current.minShip>=2.1&&
+    !!base&&!base.collision&&!base.shipCollision&&!base.newTerrainCollision&&
+    !base.marginConflict&&!base.torpedoRisk&&!base.nearTorpedo&&!base.maxDualRun&&
+    !base.flightExposure&&base.freedom!=='dead_end'&&base.freedom!=='pinned';
+}
+
+function improvesStation(current,v){
+  // A materially safer outlet may spend some fire, but merely reaching
+  // wider water must not break the exchange or open a close broadside.
+  if(v.beam>current.beam||v.near>Math.max(40,current.near+1))return false;
+  const safer=v.cost+.18<current.cost&&v.stack<=current.stack&&v.overlap<=current.overlap;
+  return safer||v.sec>=current.sec-.04&&v.gun>=current.gun-.04&&
+    v.lateSide>=current.lateSide-.08&&v.cost<=current.cost+.04;
+}
+// The independent helm guard covers the next 16 seconds. The entrance
+// to a turning pocket and the powered exit must BOTH be navigable.
+function coastalTraffic(obs,poses,map,margin,hull){
+  const width=map?.widthKm,height=map?.heightKm;
+  if(!(width>0&&height>0&&margin>0)||!poses?.length||!hull)return false;
+  const tracks=[];
+  for(const p of obs.torpedoes||[]){
+    const error=p?.uncertaintyKm??.05;
+    if(!p||![p.x,p.n,p.speed,p.h,error].every(Number.isFinite)||p.speed<0||p.speed>150||error<0)return false;
+    tracks.push({x:p.x,n:p.n,vx:p.speed*K*Math.sin(p.h*rad),vn:p.speed*K*Math.cos(p.h*rad),error,spread:0});
+  }
+  let prior;
+  for(let i=0;i<poses.length;i++){
+    const t=i*.5,[x,n,h]=poses[i];
+    if(!(hullBoundaryGap(x+width/2,n+height/2,h,width,height)>=margin))return false;
+    for(const a of obs.allies||[]){
+      const gap=hullPairGap(x,n,h,a.x+a.vx*t,a.n+a.vn*t,a.h)-.01*t;
+      if(!(gap>=margin))return false;
+    }
+    if(tracks.length){
+      const cur={x,n,h};
+      if(prior&&tracks.some(k=>segmentConflict(prior,cur,t-.5,.5,k,hull)))return false;
+      prior=cur;
+    }
+  }
+  return true;
+}
+// Compare a complete turn from rest, rather than repeatedly comparing a
+// stationary hull with a first forward leg that can only reach the bank.
+// A recorded leg is only a direction and a fixed reversal point in time.
+// The controller rechecks the rest of the path before issuing each order.
+function coastalTurn(obs,decision,director,router,waypoint){
+  const {own}=obs,{combo:c,strategy:s}=decision,model=director.model;
+  const previous=director.coastalTurn;
+  director.coastalTurn=null;
+  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.battleId||!obs.engagementLine||
+     !obs.secondaryRangeKnown||!obs.lineOfFire?.mainClear||!obs.lineOfFire?.secondaryClear||
+     !router?.field?.capsule||!router.clearance||!router.trackingKm||!waypoint||!c||
+     !['heading','route','track'].includes(c.mode)||obs.torpedoViewTarget||obs.grounded||
+     own.obstructed||obs.terminalDestination||obs.terminalThreat||obs.openingDeparture?.active||
+     director.clearanceRecovery||director.shoreRelease?.active?.length||obs.engagementLine.homeDefense?.returning||
+     s.urgentContact||s.crossfireCourse?.controlled||s.withholdMainForEmergency||s.torpedoPostureHull||
+     obs.executionFeedback?.collision||obs.executionFeedback?.ownConstraint?.collision||
+     obs.evasionCommitted||interruptsManeuver(obs)||obs.unresolvedTorpedoCount||!obs.bank?.length)return null;
+  const radius=model.motion.turning_radius_km,top=model.motion.propulsion.max_forward;
+  const rate=model.motion.rudder_rate_per_second,range=obs.sustainedSecondaryRangeKm||obs.secondaryRangeKm;
+  if(!(radius>0&&top>0&&rate>0&&range>0&&Number.isFinite(obs.now)))return null;
+  const prior=previous?.battle===obs.battleId&&obs.now>=previous.last&&obs.now-previous.last<=1.5&&
+    obs.now<previous.until&&distance(own,previous.start)<radius*3?previous:null;
+  // An interruption revokes the commanded manoeuvre. Bound a replan by
+  // the distance already backed, not time spent waiting for the engine.
+  const limit=director.backingLimit;
+  const samePocket=limit?.battle===obs.battleId&&obs.now>=limit.began&&
+    obs.now<limit.until&&distance(own,limit.start)<radius*3;
+  if(!prior&&(Math.abs(own.speed)>9.5||c.gear>1||s.gearFloorReason!=='low_speed_close_quarters'))return null;
+  const gap=router.clearance(own);
+  if(!Number.isFinite(gap)||gap>radius*1.65||gap<router.trackingKm||
+     prior&&gap>radius*1.35&&own.speed>.5*top)return null;
+  const ships=obs.enemies.filter(visible);
+  if(!ships.length||ships.some(e=>distance(own,e)<2*radius+3))return null;
+  const gun=ships.find(e=>e.id===c.target);
+  const focus=gun||ships.reduce((a,b)=>distance(own,a)<distance(own,b)?a:b);
+  const horizon=prior?Math.max(16,prior.until-obs.now):
+    clamp(Math.ceil(1/rate+4*radius/(top*K)+model.motion.propulsion.spool_forward),40,52);
+  const intent={top,radius,horizon,ships,subject:{enemy:focus,d:distance(own,focus)},
+    contacts:ships.map(enemy=>({enemy})),sustained:range,inspectGuns:true};
+  const cache=new Map();
+  const forecast=(order,next,lag=0)=>preview(lag?{...obs,applied:{...obs.applied,
+    navigationWait:Math.max(lag,obs.applied.navigationWait||0)}}:obs,director,intent,router,order,waypoint,cache,next);
+  const ref=forecast(c);
+  if(!ref)return null;
+  const baseline=director.navigationRollout(obs,c,waypoint,null,true);
+  if(!prior&&(productiveAstern(obs,c,ref,baseline)||ref.sec>=.45||
+     ref.end.speed>=.5*top&&comparable(ref)&&ref.gain>radius))return null;
+  const guard=obs.impacts?.size&&incomingPass(obs.impacts,ref.poses,director.planner.torpedoHull);
+  if(obs.impacts?.size&&!guard)return null;
+  // A reload just beyond the helm guard must already be considered
+  // when choosing the backing leg. Compare the next actual firing
+  // opportunity, not the best possible arc after an entire turn.
+  const guns=q=>{
+    if(!gun)return null;
+    const w=batteryWindow(obs,model,gun,q.poses);
+    if(!w||w.first===null)return w;
+    const available=w.opportunities.filter(p=>p.t<=w.first+1);
+    const best=available.at(-1);
+    return {...w,at:best.t,best:best.guns,opportunities:available};
+  };
+  const expected=guns(ref);
+  const until=prior?.until??obs.now+horizon,origin=prior?.start??{x:own.x,n:own.n};
+  const margin=router.trackingKm+.06;
+  const choices=[];
+  const oblique=(h,g)=>({mode:'heading',heading:wrap(h),gear:g,target:c.target,side:c.side});
+  function fits(v,held){
+    if(!comparable(v)||v.gap<margin||v.minShip<2*radius+.65||v.beam>ref.beam||
+       v.near>Math.max(ref.near,45)||v.peak>Math.max(.55,ref.peak+.06)||
+       v.overlap>ref.overlap+.1||v.stack>ref.stack+.1||v.end.speed<top*.48||
+       router.clearance(v.end)<(router.manoeuvreKm||.34)||
+       guard&&!passesIncoming(guard,incomingPass(obs.impacts,v.poses,director.planner.torpedoHull)))return false;
+    if(!held&&(v.gun<ref.gun-.15||v.sec<ref.sec-.10))return false;
+    return !expected||retainsWindow(expected,guns(v));
+  }
+  function consider(initial,exit,at,held){
+    const stern=at-obs.now;
+    if(stern>0&&(own.speed>9.5||s.gearFloorReason&&s.gearFloorReason!=='low_speed_close_quarters'||
+        !held&&s.gearFloor>=0))return;
+    const first=stern>0?oblique(initial,-1):oblique(exit,4);
+    const next=stern>0?{after:stern,combo:oblique(exit,4)}:null;
+    if(!opensFiringLine(obs.lineReview,first)||director.intentBlocked?.(first,obs.now))return;
+    const v=forecast(first,next);
+    if(!fits(v,held))return;
+    if(next&&samePocket&&!held){
+      const dx=Math.sin(limit.initial*rad),dn=Math.cos(limit.initial*rad);
+      for(let j=1;j<v.poses.length;j++){
+        const [x,n,h]=v.poses[j],[px,pn]=v.poses[j-1];
+        if(j*.5>stern&&(x-px)*Math.sin(h*rad)+(n-pn)*Math.cos(h*rad)>0)break;
+        if((limit.start.x-x)*dx+(limit.start.n-n)*dn>radius)return;
+      }
+    }
+    const advance=distance(own,waypoint)-distance(v.end,waypoint);
+    if(!held&&advance<radius*.55&&v.sec<ref.sec+.15)return;
+    const value=advance+Math.min(radius,v.gap)+v.sec+.5*v.gun-v.cost-.02*Math.max(0,stern);
+    choices.push({first,next,initial,exit,at,value,v});
+  }
+  if(prior)consider(prior.initial,prior.exit,prior.at,true);
+  else{
+    const exit=[-110,-70,-45,45,70,110].map(x=>wrap(own.h+x));
+    // Prefer a powered turn. Only if none of those exits are viable,
+    // search increasing back-off distances at the hull's own rudder rate.
+    for(const h of exit)consider(own.h,h,obs.now,false);
+    if(!choices.length){
+      const helm=clamp(1/rate,3,6);
+      for(const time of [2,3,4,5].map(q=>q*helm)){
+        if(time>horizon*.45)break;
+        for(const h of exit)consider(own.h,h,obs.now+time,false);
+        if(choices.length)break;
+      }
+    }
+  }
+  const pass=v=>coastalTraffic(obs,v.poses,director.map,router.trackingKm,director.planner.torpedoHull);
+  for(const x of choices.sort((a,b)=>b.value-a.value).slice(0,3)){
+    const {first,next,v,initial,exit,at}=x;
+    if(!pass(v))continue;
+    const n=director.navigationRollout(obs,first,waypoint,null,true,next);
+    if(!physical(n,baseline,'regain_sea_room')||n.nearTorpedo||n.minClear<router.trackingKm)continue;
+    const late=forecast(first,next&&{...next,after:next.after+.5},.5);
+    if(!fits(late,!!prior)||!pass(late))continue;
+    director.coastalTurn={battle:obs.battleId,start:origin,last:obs.now,until,at,initial,exit};
+    if(next&&!samePocket&&!prior)director.backingLimit={
+      battle:obs.battleId,start:origin,began:obs.now,until,initial};
+    s.engagementCourse={active:true,goal:'regain_sea_room',subject:focus.id,
+      reason:next?'make_turning_room':'leave_coastal_pocket',kept:!!prior,
+      horizon,reference:summary(ref),selected:summary(v),destination:{x:v.end.x,n:v.end.n},
+      continuationChecked:true,delayedClearanceKm:late.gap,
+      changeAt:at,exitHeading:exit,weaponReleaseAuthorized:false};
+    return first;
+  }
+  return null;
+}
+
 // A ship can stop clear of the bank but in a pocket with no speed left
 // to turn. Compare the entire acceleration through the mouth of the
 // pocket, rather than treating the next few metres of clearance as progress.
@@ -442,7 +1195,8 @@ function pocketExit(obs,decision,director,router,waypoint,last){
   const subject={enemy:focus,d:distance(own,focus)};
   const intent={top,radius,horizon:clamp(2*radius/(top*K)+1/model.motion.rudder_rate_per_second+
     model.motion.propulsion.spool_forward+2*radius/(top*K),40,52),ships:contacts,subject,
-    contacts:contacts.map(enemy=>({enemy})),sustained:obs.sustainedSecondaryRangeKm||obs.secondaryRangeKm};
+    contacts:contacts.map(enemy=>({enemy})),sustained:obs.sustainedSecondaryRangeKm||obs.secondaryRangeKm,
+    inspectGuns:c.gear<0};
   if(continuing)intent.horizon=Math.max(16,last.until-obs.now);
   const samples=new Map(),simulate=v=>preview(obs,director,intent,router,v,waypoint,samples);
   const current=simulate(c);
@@ -450,29 +1204,45 @@ function pocketExit(obs,decision,director,router,waypoint,last){
   const info=s.engagementCourse={active:false,goal:'regain_sea_room',subject:focus.id,rangeKm:subject.d,
     horizon:intent.horizon,reference:summary(current),reason:'no_protected_exit',weaponReleaseAuthorized:false};
   const base=director.navigationRollout(obs,c,waypoint,null,true);
+  const backing=productiveAstern(obs,c,current,base);
+  const gun=backing&&contacts.find(e=>e.id===c.target);
+  const expected=gun?batteryWindow(obs,model,gun,current.poses.slice(0,33)):null;
+  if(backing)info.productiveAstern=true;
+  const keepsFire=v=>!backing||improvesStation(current,v)&&
+    retainsWindow(expected,batteryWindow(obs,model,gun,v.poses.slice(0,33)));
   const offers=[],seen=[];
   const line=bearing(own,focus);
   const candidates=[own.h,own.h-20,own.h+20,own.h-30,own.h+30,own.h-40,own.h+40,own.h-65,own.h+65,
     line+director.planner.salvoPostures.stern,line-director.planner.salvoPostures.stern];
   if(continuing)candidates.unshift(last.heading);
-  for(const h of candidates){
-    if(seen.some(a=>Math.abs(signed(a-h))<3))continue;
-    seen.push(h);
-    const opt={target:c.target,side:c.side,gear:4,mode:'heading',heading:wrap(h)};
-    if(!opensFiringLine(obs.lineReview,opt)||director.intentBlocked(opt,obs.now))continue;
+  function evaluate(h,gear){
+    const opt={target:c.target,side:c.side,gear,mode:'heading',heading:wrap(h)};
+    if(!opensFiringLine(obs.lineReview,opt)||director.intentBlocked(opt,obs.now))return;
     const v=simulate(opt);
-    const held=continuing&&Math.abs(signed(last.heading-h))<3;
+    const held=continuing&&gear===last.gear&&Math.abs(signed(last.heading-h))<3;
     if(!comparable(v)||v.gap<router.trackingKm+.06||v.minShip<2.1||
        v.beam>current.beam||v.near>Math.max(current.near+2,44)||v.peak>Math.max(.6,current.peak+.08)||
-       v.end.speed<top*.48||v.dist>intent.sustained+radius&&v.sec===0||
+       v.end.speed<top*(gear===4?.48:.40)||v.dist>intent.sustained+radius&&v.sec===0||
        v.overlap>Math.max(current.overlap,held?last.overlap:0)+.15||
-       v.stack>Math.max(current.stack,held?last.stack:0)+.25||v.sec+v.gun<.5)continue;
+       v.stack>Math.max(current.stack,held?last.stack:0)+.25||v.sec+v.gun<.5)return;
     const clear=router.clearance(v.end);
-    if(!continuing&&clear<=relief+.10)continue;
-    if(continuing&&clear<=Math.min(router.manoeuvreKm||.34,relief))continue;
+    if(!continuing&&clear<=relief+.10)return;
+    if(continuing&&clear<=Math.min(router.manoeuvreKm||.34,relief))return;
+    if(!keepsFire(v))return;
     v.rank=.6*v.sec+.4*v.gun-v.cost+Math.min(1,(clear-relief)/radius)*.55+
       Math.min(1,v.gap/radius*.8)+Number(held)*.42;
     offers.push(v);
+  }
+  for(const h of candidates){
+    if(seen.some(a=>Math.abs(signed(a-h))<3))continue;
+    seen.push(h);
+    evaluate(h,4);
+  }
+  if(continuing&&last.gear<4)evaluate(last.heading,last.gear);
+  if(!offers.length&&!backing&&obs.combatProfile.solver==='secondary_surface'&&
+     !obs.impacts?.size&&!current.beam&&current.sec<.35&&!current.stack){
+    // Slower through the corner can be quicker to a new firing position.
+    for(const h of seen)for(const g of [3,2])evaluate(h,g);
   }
   info.eligible=offers.length;
   for(const v of offers.sort((a,b)=>b.rank-a.rank).slice(0,4)){
@@ -482,7 +1252,7 @@ function pocketExit(obs,decision,director,router,waypoint,last){
     // only threads the mouth assuming instant controls cannot own the helm.
     const late=preview({...obs,applied:{...obs.applied,navigationWait:.5}},director,intent,router,v.combo,waypoint,samples);
     if(!comparable(late)||late.gap<router.trackingKm+.06||late.beam>current.beam||
-      late.minShip<2.1||late.near>Math.max(45,current.near+2)||late.end.speed<top*.45||
+      late.minShip<2.1||late.near>Math.max(45,current.near+2)||late.end.speed<top*(v.combo.gear===4?.45:.4)||!keepsFire(late)||
       router.clearance(late.end)<Math.min(router.manoeuvreKm||.34,relief))continue;
     const heading=v.combo.heading;
     director.attackLeg={battle:obs.battleId,id:focus.id,origin:continuing?last.origin:{x:own.x,n:own.n},
@@ -494,6 +1264,7 @@ function pocketExit(obs,decision,director,router,waypoint,last){
       destination:{x:v.end.x,n:v.end.n}});
     return v.combo;
   }
+  if(backing)info.reason='sustain_protected_astern_fire';
   return null;
 }
 
@@ -507,7 +1278,9 @@ function returnTurn(obs,intent,prior){
   const bearingToTarget=signed(bearing(own,intent.subject.project)-own.h);
   const bodySign=Math.abs(own.yaw||0)>.45?Math.sign(own.yaw):
     Math.abs(own.rudder||0)>.25?Math.sign(own.rudder):Math.sign(applied.rudder||0);
-  const bias=prior?.direction||bodySign||Math.sign(bearingToTarget)||Math.sign(intent.subject.rel);
+  // A short counter-rudder to settle an angle is not a decision to
+  // circumnavigate the group on the other side. Keep both arcs in play.
+  const bias=(prior?.swing&&prior.direction)||bodySign||prior?.direction||Math.sign(bearingToTarget)||Math.sign(intent.subject.rel);
   const required=Math.abs(bearingToTarget);
   if(!bias||required<55)return null;
   // The first leg aims ahead of the rudder's residual swing. Addressing
@@ -766,6 +1539,344 @@ function roundHeadland(obs,decision,director,router,waypoint){
   return null;
 }
 
+// A fresh turn through the stern needs a path back. Allow a temporary
+// loss of range if the final part of the trajectory is closing fast enough
+// to recover it over one more interval of the same length.
+function futileReversal(v,ref,range,advance){
+  return advance>90&&!v.continuation&&v.dist>range&&v.sec<=ref.sec&&
+    v.gain+Math.max(0,v.finalRangeGain)<=0;
+}
+
+// A turn can pay back the distance it cost after the end of the sweep.
+// Count it only if it is already closing at the end, has a verified
+// crossing and preserves the guns while a receding reference does not
+// recover any battery station. Never grant this to a slower withdrawal.
+function closingExit(v,ref,intent){
+  if(!v.timedTurn||!intent.detached||!comparable(v)||!v.closing||
+     v.away>=.16||v.near>45||v.beam||v.stack||v.finalRangeGain<=0||
+     v.end.speed<intent.top*.58||v.lateGun<.5||ref.lateSide>.15||
+     v.gain<=ref.gain+intent.radius||ref.finalRangeGain>=0)return false;
+  const tail=intent.horizon-Math.ceil(.65*intent.horizon/4)*4;
+  const speed=v.finalRangeGain/Math.max(1,tail);
+  return speed>0&&(Math.max(0,-v.gain)/speed<=intent.horizon||
+    v.lateGun>ref.lateGun&&v.gun>ref.gun&&v.dist<intent.sustained+4*intent.radius);
+}
+
+// The three top final headings can all demand the same full helm
+// throughout the execution window. If none is safe, spend one more
+// review on the other quarter. Do not start a second withdrawal.
+function returnOptions(ranked,turn,range){
+  const checks=ranked.slice(0,3);
+  if(!turn||!checks.length)return checks;
+  const opposite=ranked.find(v=>v.direction&&!checks.some(c=>c.direction===v.direction)&&
+     (v.gain>0 || v.dist<=range&&v.lateSide>.15 || v.closing&&v.away<.16&&
+      v.gain+v.finalRangeGain>=0));
+  if(opposite)checks.push(opposite);
+  return checks;
+}
+
+// Compute the exposure of the same observed rays on the whole proposed
+// return. A remote salvo cannot freeze navigation; a displaced crossing
+// cannot trade a new near hit for a better end point.
+function incomingPass(impacts,poses,hull){
+  if(!impacts?.size)return null;
+  const rows=[];
+  let peak=0;
+  for(const [i,shells] of impacts){
+    if(!Number.isInteger(i)||i<=0||!poses[i]||!shells?.length)return null;
+    const [x,n,h]=poses[i];
+    for(const shell of shells){
+      if(![shell?.x,shell?.n,shell?.ux,shell?.un].every(Number.isFinite)||
+          Math.abs(Math.hypot(shell.ux,shell.un)-1)>.001)return null;
+      const risk=impactExposure([shell],{x,n,h},hull);
+      const exposed=axis(Math.atan2(shell.ux,shell.un)/rad-h)*risk;
+      rows.push({risk,exposed});
+      peak=Math.max(peak,exposed);
+    }
+  }
+  return {rows,peak};
+}
+function passesIncoming(base,next){
+  if(!base||!next||base.rows.length!==next.rows.length||next.peak>Math.min(45,base.peak+.1))return false;
+  return next.rows.every((r,i)=>r.risk<=base.rows[i].risk+.001&&r.exposed<=base.rows[i].exposed+.1);
+}
+
+// Compare keeping a working quarter against committing to a full return.
+// Credits are firing opportunities over the same forecast, never HP or
+// a hypothetical sinking. The second contact contributes only as a backup.
+function productiveQuarter(v,ref,intent){
+  if(v.recover&&(v.near>Math.max(40,ref.near)||v.peak>Math.max(.35,ref.peak)||v.beam||
+     v.stack||v.overlap>ref.overlap+.06||v.minShip<2*intent.radius+6||v.sec<=ref.sec+.05))return false;
+  if(!comparable(v)||v.end.speed<intent.top*(v.recover?.32:.4)||v.beam>ref.beam||
+     v.near>Math.max(45,ref.near)||v.overlap>ref.overlap+.10||v.stack>ref.stack+.1||
+     v.peak>Math.max(.38,ref.peak+.06)||v.cost>ref.cost+.24||
+     v.gun<ref.gun-(v.recover?.2:.06)||v.sec<ref.sec-.05)return false;
+  if(v.dist>intent.sustained&&v.gain<0&&v.lateSide<.15&&!(v.recover&&v.sec>ref.sec+.075))return false;
+  const more=v.sec-ref.sec+.5*(v.lateSide-ref.lateSide);
+  const support=intent.link?v.backup-ref.backup+.5*(v.lateBackup-ref.lateBackup):0;
+  return (more>(v.recover?.075:.12)||support>.18||v.lateSide>.35&&v.gun>ref.gun+.25)&&
+    v.gain>=ref.gain-.1*intent.radius;
+}
+
+// The trailing ship can slow down while another target still has the
+// main battery. Compare their radial progress independently of the target
+// being fired on. A low-power leg is available only as part of a checked
+// powered exit; its original recovery deadline cannot slide on replans.
+function sternPaceUntil(obs,strategy,intent,reference,prior){
+  const {own}=obs,{radius,top,sustained,subject,contacts}=intent;
+  if(Math.abs(subject.rel)<120||obs.destroyerScreen?.length||obs.impacts?.size||
+     strategy.gearFloor!==2||strategy.gearFloorReason||reference.sec>=.85||
+     !Number.isFinite(obs.now)||!(radius>0&&top>0))return null;
+  const fading=contacts.some(c=>c.inRange&&Math.abs(c.rel)>=115&&c.enemy.motionEstimate?.speedIsMeasured&&
+    distance(own,c.project)<c.d&&c.future>sustained&&c.d>=sustained-2*radius);
+  if(!fading)return null;
+  if(Number.isFinite(prior?.recoverAt))return prior.recoverAt>obs.now?prior.recoverAt:null;
+  if(own.speed<top*.4)return null;
+  return obs.now+Math.ceil((intent.helm+radius/(top*K))*2)*.5;
+}
+
+// Buy time on the next firing line by changing radial speed before the
+// current contact disappears. Compare the same command with and without a
+// short speed change. The old guns, all threats and the home defence order
+// remain live; a prediction alone can neither turn us away nor change aim.
+function transitionCourse(obs,decision,director,router,waypoint){
+  const {own,engagementLine:line}=obs,{strategy:s,combo:c}=decision;
+  const previous=director.paceLeg;
+  if(previous&&(previous.battle!==obs.battleId||previous.at>obs.now||previous.release+previous.rebuild<=obs.now))
+    director.paceLeg=null;
+  if(obs.combatProfile?.solver!=='secondary_surface'||!line||!obs.secondaryRangeKnown||
+     !obs.lineOfFire?.secondaryClear||!obs.lineOfFire.mainClear||!c?.target||
+     !['track','heading'].includes(c.mode)||c.gear<1||c.reloadHull||line.homeDefense?.returning||
+     !Number.isFinite(obs.now)||obs.terminalDestination||obs.terminalThreat||obs.torpedoViewTarget||
+     own.obstructed||obs.grounded||interruptsManeuver(obs)||s.urgentContact||s.withholdMainForEmergency||
+     s.crossfireCourse?.controlled||s.engagementWindow?.converging||s.engagementWindow?.reserved||
+     s.openingDeparture?.active||obs.openingDeparture?.active||obs.executionFeedback?.collision||
+     obs.executionFeedback?.ownConstraint?.collision)return null;
+  const plan=line.nextEngagement,seen=obs.enemies.filter(visible);
+  const shooter=seen.find(e=>e.id===c.target);
+  if(!shooter||obs.lineReview?.get(c.target)?.blocked)return null;
+  const single=line.account?.notConfirmedSunk===1&&seen.length===1;
+  const transfer=plan?.phase==='prepare'&&plan.from===c.target&&plan.direct;
+  if(!single&&!transfer)return null;
+  const next=transfer?seen.find(e=>e.id===plan.to):shooter;
+  const r=Math.min(obs.secondaryRangeKm,obs.sustainedSecondaryRangeKm||Infinity);
+  const {motion}=director.model,top=motion.propulsion.max_forward,radius=motion.turning_radius_km;
+  const helm=1/motion.rudder_rate_per_second;
+  if(!next||!(r>0&&top>0&&radius>0&&helm>0)||!next.motionEstimate?.speedIsMeasured)return null;
+  const rel=signed(bearing(own,next)-own.h),d=distance(own,next);
+  const last=director.paceLeg;
+  const prior=last&&last.from===c.target&&last.to===next.id?last:null;
+  if(prior&&obs.now>=prior.release)return null;
+  const halfPeriod=helm+radius/(top*K);
+  const reload=Math.max(0,...(obs.bank||[]).filter(x=>x.available!==false).map(x=>x.reloadSeconds||0));
+  const horizon=clamp(transfer?halfPeriod*2+plan.seconds:Math.max(halfPeriod*3,2*reload+helm),24,58);
+  const contact=fireContact(obs,next,horizon,r);
+  if(!contact.sight||Math.abs(rel)<105||d>r+radius||d<r*.55||
+     contact.future<=d+.2||!prior&&contact.future<r-.8*radius)return null;
+  const gear=transfer?2:1;
+  if(gear===1&&(s.gearFloor!==2||s.gearFloorReason||Math.abs(rel)<120||
+     obs.destroyerScreen?.length||obs.impacts?.size||distance(own,shooter)<Math.max(6,2*radius+4)||
+     !prior&&own.speed<top*.40))return null;
+  if(gear===2&&(c.gear<2||s.gearFloor>2||(!prior&&c.gear===2)))return null;
+  if(!transfer&&!prior&&obs.bank?.some(g=>g.available!==false&&g.readyAt<obs.now+halfPeriod))return null;
+  const release=prior?.release??obs.now+Math.min(halfPeriod,transfer?Math.max(helm,plan.seconds+helm):halfPeriod);
+  const baseSpeed=Math.max(2,c.gear);
+  const resume={...c,gear:baseSpeed};
+  const pace={...c,gear};
+  const restart={after:release-obs.now,combo:resume};
+  const transition=transfer?plan:{from:next.id,to:next.id,seconds:0};
+  const intent={contacts:seen.map(enemy=>({enemy})),ships:seen,subject:contact,transition,
+    horizon,top,radius,helm,sustained:r,inspectGuns:true};
+  const samples=new Map();
+  const ref=preview(obs,director,intent,router,resume,waypoint,samples);
+  const candidate=preview(obs,director,intent,router,pace,waypoint,samples,restart);
+  if(!ref||!candidate)return null;
+  const audit=s.continuity={from:transition.from,to:next.id,active:false,stage:transfer?'before_removal':'last_contact',
+    rangeKm:d,horizon,release,gear,expected:transition.seconds,reference:ref.linkedFire,proposed:candidate.linkedFire,
+    weaponReleaseAuthorized:false};
+  const fail=reason=>{audit.held=reason;return null;};
+  // The original threat is never assumed sunk, even after its estimated
+  // finish. Check the retained firing lane if it outlives the estimate.
+  const acceptable=v=>comparable(v)&&v.gap>=router.manoeuvreKm&&v.beam<=ref.beam&&
+      v.near<=Math.max(ref.near+1,44)&&v.stack<=ref.stack+.06&&v.overlap<=ref.overlap+.06&&
+      v.peak<=Math.max(.36,ref.peak+.035)&&v.cost<=ref.cost+.13&&v.gun>=ref.gun-.05&&
+      v.currentFire>=ref.currentFire-.055&&v.end.speed>=top*.34&&
+      v.minShip>=Math.min(ref.minShip-.05,2*radius+3);
+  if(!acceptable(candidate))return fail('defence_or_current_fire');
+  const useful=candidate.linkedFire>ref.linkedFire+.035||
+    candidate.nextFire>=ref.nextFire&&candidate.dist<=ref.dist-.25*radius&&candidate.dist<=r+radius;
+  if(!useful&&(!prior||candidate.linkedFire<ref.linkedFire-.01))return fail('no_extension');
+  const now=director.navigationRollout(obs,resume,waypoint,null,true);
+  const check=director.navigationRollout(obs,pace,waypoint,null,true,restart);
+  if(physicalHold(check,now,'linked_fire')||check.nearTorpedo||check.minClear<router.manoeuvreKm||
+    check.armedOverlap>now.armedOverlap||check.rangedExposure>now.rangedExposure+.02)return fail('short_safety');
+  const window=batteryWindow(obs,director.model,shooter,ref.poses.slice(0,33));
+  const flight=obs.impacts?.size?incomingPass(obs.impacts,ref.poses,director.planner.torpedoHull):null;
+  if(obs.impacts?.size&&!flight)return fail('unknown_incoming');
+  const releaseSafe=v=>retainsWindow(window,batteryWindow(obs,director.model,shooter,v.poses.slice(0,33)))&&
+    (!flight||passesIncoming(flight,incomingPass(obs.impacts,v.poses,director.planner.torpedoHull)));
+  if(!releaseSafe(candidate))return fail('imminent_shot');
+  const late=preview({...obs,applied:{...obs.applied,navigationWait:Math.max(.5,obs.applied.navigationWait||0)}},
+    director,intent,router,pace,waypoint,samples,restart);
+  if(!late||!acceptable(late)||!releaseSafe(late))return fail('late_response');
+  if(gear===1){
+    s.gearFloor=1;s.gearFloorReason='measured_pursuer_with_checked_exit';
+  }
+  director.paceLeg={from:c.target,to:next.id,release,at:obs.now,rebuild:halfPeriod,battle:obs.battleId};
+  audit.active=true;
+  s.engagementCourse={active:true,subject:next.id,goal:'retain_contact_through_reload',
+    reason:transfer?'prepare_next_engagement':'pace_departing_contact',horizon,
+    reference:summary(ref),selected:summary(candidate),continuity:audit,
+    resume:{after:restart.after,gear:resume.gear},delayedClearanceKm:late.gap,weaponReleaseAuthorized:false};
+  return pace;
+}
+
+// Keep an exit before a crossing becomes unavoidable. A productive
+// target in front is not proof that the water beyond it is usable.
+// A retained leg is only an approach direction. It is not a target,
+// input permit or a timer granting a stale turn on a changed battlefield.
+function shapeApproach(obs,decision,director,router,waypoint){
+  const {strategy:s,combo:c}=decision,own=obs.own;
+  const previous=director.approachLeg;
+  director.approachLeg=null;
+  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.battleId||!obs.salvoReview||
+      !obs.engagementLine||!obs.secondaryRangeKnown||!obs.incomingAtImpact||
+      !obs.lineOfFire?.mainClear||!obs.lineOfFire?.secondaryClear||!obs.bank?.length||
+      !c?.target||!['track','heading'].includes(c.mode)||!(c.gear>0)||c.reloadHull||
+      obs.terminalDestination||obs.terminalThreat||obs.engagementLine.homeDefense?.returning||
+      s.urgentContact||s.crossfireCourse?.controlled||s.withholdMainForEmergency||
+      s.engagementWindow?.reserved?.reason==='last_protected_exit'||s.openingDeparture?.active||
+      obs.torpedoViewTarget||obs.evasionCommitted||obs.grounded||own.obstructed||
+      interruptsManeuver(obs)||
+      obs.lastSeenBattleships?.length||obs.executionFeedback?.collision||obs.executionFeedback?.ownConstraint?.collision||
+      !(router.trackingKm>0&&own.speed>0))return null;
+  const contact=obs.enemies.filter(visible),victim=contact.find(e=>e.id===c.target);
+  if(!victim||obs.lineReview?.get(c.target)?.blocked)return null;
+  const model=director.model,top=model.motion.propulsion.max_forward,radius=model.motion.turning_radius_km;
+  const helm=1/model.motion.rudder_rate_per_second;
+  const r=Math.min(obs.secondaryRangeKm,obs.sustainedSecondaryRangeKm||obs.secondaryRangeKm);
+  if(!(r>0&&radius>0&&top>0&&helm>0&&Number.isFinite(helm)))return null;
+  const horizon=4*Math.ceil(clamp(helm+2.4*radius/(top*K*.7),24,40)/4);
+  if(!clearForTurn(obs,director.planner.torpedoHull,horizon))return null;
+  const plan=prepareExchange(obs,director.planner.torpedoHull,horizon);
+  if(!plan||plan.sources.length<2)return null;
+  const contacts=contact.map(e=>fireContact(obs,e,horizon,r));
+  const subject=contacts.find(q=>q.enemy===victim);
+  // Attack planning cannot take away an active withdrawal or a
+  // measured, timed turn back to the battle.
+  if(Math.abs(subject.rel)>=90||subject.d>r+3*radius||subject.d<2*radius+.65||
+      contacts.some(q=>q.d<2*radius+.65)||s.engagementWindow?.returnDue)return null;
+  const relevant=plan.sources.filter(q=>q.c.d<=r+4*radius);
+  if(relevant.length<2)return null;
+  // A convoy on a common bearing does not form an enclosing line.
+  const lane=relevant.map(q=>[bearing(own,q.e),bearing(travel(own,horizon),travel(q.e,horizon))]);
+  if(!lane.some((a,i)=>lane.slice(0,i).some(b=>
+      axis(a[0]-b[0])>FOCUS_SPREAD_DEG||axis(a[1]-b[1])>FOCUS_SPREAD_DEG)))return null;
+  const prior=previous&&previous.battle===obs.battleId&&obs.now>previous.at&&obs.now-previous.at<=1.5&&
+    obs.now<previous.until&&previous.sources.some(k=>relevant.some(t=>t.e.id===k))?previous:null;
+  const intent={top,radius,helm,horizon,sustained:r,subject,contacts,ships:contact,inspectGuns:true,exchange:plan};
+  const samples=new Map();
+  const simulate=(combo,delay=0)=>preview(delay?{...obs,applied:{...obs.applied,
+       navigationWait:Math.max(delay,obs.applied.navigationWait||0)}}:obs,director,intent,router,combo,waypoint,samples);
+  const reference=simulate(c);
+  if(!comparable(reference))return null;
+  const info=s.formationWindow={horizon,subject:c.target,originalGear:c.gear,proposed:0,checked:0,
+    relevant:relevant.map(x=>x.e.id),held:!!prior,rejected:{},weaponReleaseAuthorized:false};
+  const diagnose=v=>firingWindows(plan,v.states,radius,helm);
+  const clock=diagnose(reference);
+  const brief=z=>({value:z.value,peak:z.peak,high:z.high,dual:z.dual,first:z.firstConflict,
+    trapped:z.trapped,squeeze:z.squeeze,exposed:z.lines.reduce((n,a)=>n+a.critical,0)});
+  if(!clock)return null;
+  const baseline=info.before=brief(clock);
+  // Launch times and actual arrival positions drive admission, never
+  // battle count or a fixed distance from the nearest ship.
+  if(!prior&&!clock.trapped&&!clock.dual){info.reason='open_exit';return null;}
+  const base=director.navigationRollout(obs,c,waypoint,null,true);
+  const window=path=>batteryWindow(obs,model,victim,path.poses.slice(0,33));
+  const bank=window(reference);
+  const arrivals=path=>incomingPass(obs.impacts,path.poses,director.planner.torpedoHull);
+  const incoming=arrivals(reference);
+  if(!bank||obs.impacts?.size&&!incoming)return null;
+  const choices=[];
+  function offer(h,g,hold=false){
+    if(!Number.isFinite(h)||g<1||g>4)return;
+    h=wrap(h);
+    if(choices.some(a=>a.gear===g&&Math.abs(signed(a.heading-h))<3))return;
+    choices.push({mode:'heading',target:c.target,side:c.side,heading:h,gear:g,hold});
+  }
+  if(prior)offer(prior.heading,prior.gear,true);
+  const posture=director.planner.salvoPostures?.bow||35;
+  const closing=wrap(subject.bearing-c.side*posture);
+  const head=headingOf(own,c,victim);
+  const toward=wrap(bearing(own,subject.project));
+  // Include the two shoulders and the protected course that preserves
+  // pressure while the forward enemy continues toward our position.
+  for(const h of [head,own.h,closing,toward-posture,toward+posture]){
+    if(Math.abs(signed(h-own.h))>85)continue;
+    for(const g of [2,3,4])offer(h,g);
+  }
+  const suspects=[];
+  const decline=k=>{info.rejected[k]=(info.rejected[k]||0)+1;return false;};
+  const viable=(v,stem)=>{
+    if(!comparable(v))return decline(courseLimit(v));
+    if(v.minShip<Math.min(stem.minShip,radius*2+.65)||v.end.speed<Math.min(stem.end.speed,.46*top))return decline('space');
+    if(v.first==null&&stem.first!=null||v.first>stem.first+4&&stem.first!=null||
+       v.gun<stem.gun-.08||v.sec<stem.sec-.06||v.lateSide<stem.lateSide-.10||
+       v.dist>Math.max(r-radius*.4,stem.dist)&&v.gain<stem.gain)return decline('station');
+    return true;
+  };
+  const compare=(a,b)=>{
+    if(!b||b.dual>a.dual||b.peak>a.peak||b.high>a.high||b.total>a.total||
+       b.trapped>a.trapped||b.squeeze>a.squeeze||b.maximum>a.maximum)return false;
+    if(b.lines.some((p,i)=>p.stalled>a.lines[i].stalled||
+       p.aimed&&p.critical>a.lines[i].critical))return false;
+    return brief(b).exposed<=brief(a).exposed;
+  };
+  for(const {hold,...combo} of choices){
+    if(director.intentBlocked?.(combo,obs.now)||!opensFiringLine(obs.lineReview,combo))continue;
+    info.proposed++;
+    const v=simulate(combo);
+    if(!viable(v,reference))continue;
+    const b=diagnose(v);
+    if(!compare(clock,b)){decline('arrival');continue;}
+    const gain=clock.value-b.value;
+    if(!hold&&(b.dual>=clock.dual&&b.trapped>=clock.trapped&&b.squeeze>=clock.squeeze||
+       gain<.04*clock.value)){decline('minor');continue;}
+    if(!retainsWindow(bank,window(v))||incoming&&!passesIncoming(incoming,arrivals(v))){decline('gun');continue;}
+    const benefit=gain+1.3*(v.sec-reference.sec)+.6*(v.gun-reference.gun)
+        +.3*(v.lateSide-reference.lateSide)-.035*Math.abs(combo.gear-obs.applied.gear)
+        -.09*Math.abs(signed(combo.heading-own.h))/45;
+    if(benefit<=0&&!hold){decline('cost');continue;}
+    suspects.push({combo,v,b,hold,benefit:benefit+(hold?.12:0)});
+  }
+  let delayed,lateRisk,lateGun,lateHit;
+  for(const x of suspects.sort((a,b)=>b.benefit-a.benefit).slice(0,3)){
+    const {combo,v,b,hold}=x;
+    info.checked++;
+    const path=director.navigationRollout(obs,combo,waypoint,null,true);
+    if(physicalHold(path,base,'isolate_flank')||path.nearTorpedo||path.minClear<router.trackingKm){decline('clearance');continue;}
+    if(!delayed){
+      delayed=simulate(c,.5);
+      if(!comparable(delayed)||!(lateRisk=diagnose(delayed)))break;
+      lateGun=window(delayed);lateHit=arrivals(delayed);
+    }
+    const late=simulate(combo,.5);
+    if(!viable(late,delayed)||!compare(lateRisk,diagnose(late))||
+       !retainsWindow(lateGun,window(late))||obs.impacts?.size&&!passesIncoming(lateHit,arrivals(late))){
+      decline('delayed');continue;
+    }
+    const release=hold?prior.until:obs.now+Math.min(horizon/2,helm+radius/(top*K));
+    director.approachLeg={battle:obs.battleId,at:obs.now,until:release,heading:combo.heading,
+      gear:combo.gear,sources:info.relevant};
+    info.after=brief(b);info.reason='retain_fire_lane';info.retained=hold;
+    s.engagementCourse={active:true,goal:'isolate_flank',reason:info.reason,subject:c.target,
+      horizon,reference:summary(reference),selected:summary(v),shotWindows:info,weaponReleaseAuthorized:false};
+    return combo;
+  }
+  info.reason='keep_approach';
+  return null;
+}
+
 function reviewCourse(obs,decision,director,router,waypoint){
   const last=director.attackLeg;
   director.attackLeg=null;
@@ -783,16 +1894,25 @@ function reviewCourse(obs,decision,director,router,waypoint){
   if(decision.strategy.terrainBreak?.due&&last?.reason!=='regain_sea_room')return null;
   const exit=pocketExit(obs,decision,director,router,waypoint,last);
   if(exit)return exit;
+  if(decision.strategy.engagementCourse?.reason==='sustain_protected_astern_fire')return null;
   // A short defensive interruption keeps the selected outlet, never a stale order.
   if(last?.reason==='regain_sea_room'&&obs.now<last.until&&obs.now>=last.now&&last.battle===obs.battleId&&
      distance(last.origin,obs.own)<3*director.model.motion.turning_radius_km&&
      router.clearance(obs.own)<1.65*director.model.motion.turning_radius_km)director.attackLeg=last;
   if(decision.strategy.terrainBreak?.due)return null;
+  const paceOrder=transitionCourse(obs,decision,director,router,waypoint);
+  if(paceOrder)return paceOrder;
+  const screened=shapeApproach(obs,decision,director,router,waypoint);
+  if(screened)return screened;
   const approach=chaseCorridor(obs,decision,director,router,waypoint);
   if(approach)return approach;
   const turnIn=roundHeadland(obs,decision,director,router,waypoint);
   if(turnIn)return turnIn;
-  const intent=needCourse(obs,decision,director.model,last);
+  const checkedRays=obs.combatProfile?.solver==='secondary_surface'&&obs.impacts?.size>0&&
+    !!(last?.reason==='return_to_battery_range'||director.turnHint||obs.engagementLine?.nextEngagement||
+       decision.strategy.engagementWindow?.returnDue);
+  const swing=director.turnHint?.swing?director.turnHint:null;
+  const intent=needCourse(obs,decision,director.model,swing||last,checkedRays);
   if(!intent)return null;
   const {subject,reason,top,radius,sustained}=intent;
   const own=obs.own,id=subject.enemy.id,combo=decision.combo;
@@ -801,15 +1921,34 @@ function reviewCourse(obs,decision,director,router,waypoint){
     (id===last.id||distance(subject.enemy,last.sector)<radius*3)?last:null;
   const momentum=director.turnHint;
   const sameArc=momentum&&Math.abs(signed(momentum.bearing-subject.bearing))<=45;
-  const turn=returnTurn(obs,intent,prior||(sameArc?momentum:null));
+  const closeArc=(intent.detached||intent.fading||intent.underway)&&swing&&
+    (swing.id===id||Math.abs(signed(swing.bearing-subject.bearing))<75);
+  const turn=returnTurn(obs,intent,closeArc?swing:prior||(sameArc?momentum:null));
   if(turn)intent.horizon=returnHorizon(own,intent,turn,director.planner.salvoPostures?.bow||35);
+  const returning=reason==='return_to_battery_range'&&obs.combatProfile?.solver==='secondary_surface';
+  const acrossStern=returning&&intent.detached&&turn&&Math.abs(subject.rel)>95;
+  if(acrossStern){
+    // Include the first powered pursuit leg, not just the cross-over.
+    // The target may still be farther away at the end of the turn.
+    const closingLeg=radius/(top*K)+intent.helm;
+    intent.horizon=Math.min(64,Math.ceil((intent.horizon+closingLeg)/2)*2);
+  }
+  if(checkedRays&&!returning)return null;
+  intent.inspectGuns=returning;
+  if(returning&&turn&&!obs.lastSeenBattleships?.length&&router.trackingKm>0&&
+     clearForTurn(obs,director.planner.torpedoHull,intent.horizon)){
+    intent.exchange=prepareExchange(obs,director.planner.torpedoHull,intent.horizon,false,intent.detached);
+  }
   const samples=new Map(),simulate=c=>preview(obs,director,intent,router,c,waypoint,samples);
   const ref=simulate(combo);
   if(!ref)return null;
   const forecast=decision.strategy.engagementCourse={active:false,goal:reason,subject:id,horizon:intent.horizon,
     rangeKm:subject.d,straightKm:subject.future,reference:summary(ref),weaponReleaseAuthorized:false};
+  const flight=checkedRays?incomingPass(obs.impacts,ref.poses,director.planner.torpedoHull):null;
+  if(checkedRays&&!flight){forecast.reason='unknown_incoming_path';return null;}
+  if(flight)forecast.incomingPeak=flight.peak;
   const aiming=headingOf(own,combo,chosen);
-  if(reason==='return_to_battery_range'&&productiveIntercept(ref,intent)){
+  if(!intent.link&&reason==='return_to_battery_range'&&productiveIntercept(ref,intent)){
     forecast.reason='productive_intercept';return null;
   }
   if(reason==='return_to_battery_range'&&comparable(ref)&&ref.away<.08&&
@@ -848,20 +1987,59 @@ function reviewCourse(obs,decision,director,router,waypoint){
   const course=bearing(own,path.points[0]),line=bearing(own,path.aim);
   if(turn)forecast.turn=turn;
   const forward=director.planner.salvoPostures?.bow||35;
+  const thinning=returning&&intent.fading&&ref.gain<0&&ref.away>.15&&
+    (ref.lateOutput<ref.output||ref.dist>sustained-radius);
+  const linkOnly=intent.link&&intent.working&&!thinning&&ref.dist<=sustained&&ref.lateSide>.15;
+  if(thinning)forecast.leavingStation=true;
+  const expected=returning&&chosen?batteryWindow(obs,director.model,chosen,ref.poses.slice(0,33)):null;
+  const pace=returning&&turn&&subject.sight&&subject.d<=sustained+radius&&
+    (intent.link||ref.dist>sustained||ref.lateSide<.2)&&!obs.destroyerScreen?.some(e=>!e.openingStern);
+  if(pace)forecast.nextContact=true;
+  const recoverAt=pace?sternPaceUntil(obs,decision.strategy,intent,ref,prior):null;
   const wishes=[],options=[];
   const waterToward=exitPoint&&path.points[0];
   const progress=v=>waterToward?distance(own,waterToward)-distance(v.end,waterToward):0;
   ref.waterGain=progress(ref);
-  function add(h,g=4,continueLeg=false){
-    if(!Number.isFinite(h)||g<Math.max(2,decision.strategy.gearFloor||0))return;
+  function add(h,g=4,continueLeg=false,quarter=false){
+    const floor=quarter&&recoverAt!=null?1:Math.max(2,decision.strategy.gearFloor||0);
+    if(!Number.isFinite(h)||g<floor)return;
     h=wrap(h);
-    if(wishes.some(w=>w.g===g&&Math.abs(signed(w.h-h))<3))return;
-    wishes.push({h,g,continueLeg});
+    const match=wishes.find(w=>w.g===g&&Math.abs(signed(w.h-h))<3);
+    if(match){match.quarter||=quarter;return;}
+    wishes.push({h,g,continueLeg,quarter});
   }
-  if(prior)add(prior.heading,prior.gear,true);
-  if(turn){
+  if(prior)add(prior.heading,prior.gear,true,pace&&prior.quarter);
+  if(pace){
+    const side=Math.sign(subject.rel),aft=director.planner.salvoPostures.stern;
+    const heading=wrap(line-side*aft);
+    // A smaller radial velocity can be obtained with a course change,
+    // a change of power, or both. Evaluate them before the circle is lost.
+    for(const gear of [2,3,4]){
+      add(heading,gear,false,true);
+      add(own.h,gear,false,true);
+    }
+    add(bearing(own,subject.enemy)-side*aft,2,false,true);
+    if(recoverAt!=null){
+      add(heading,1,false,true);
+      add(bearing(own,subject.enemy)-side*aft,1,false,true);
+      add(own.h,1,false,true);
+    }
+    if(intent.link)for(const h of [own.h-10,own.h+10])add(h,3,false,true);
+  }
+  if(turn&&!linkOnly){
     add(turn.heading);add(turn.opposite);
     add(turn.heading,3);
+    if(acrossStern||thinning){
+      // A lower-power arc can preserve both the current shot and the
+      // receiving flank when the shortest full-speed turn cannot.
+      if(closeArc)add(swing.heading,swing.gear,true);
+      for(const sign of [turn.direction,-turn.direction]){
+        add(own.h+sign*155,2);
+        add(own.h+sign*135,3);
+        add(own.h+sign*155,4);
+        if(acrossStern&&intent.exchange)add(own.h+sign*165,4);
+      }
+    }
     // If the loaded enemy owns the short crossing, pace on the usable
     // quarter instead of maintaining an indefinite full-speed escape.
     if(ref.dist>sustained&&ref.gain<0){
@@ -870,15 +2048,17 @@ function reviewCourse(obs,decision,director,router,waypoint){
       add(line-side*stern,2);add(line-side*stern,3);
     }
   }
-  add(course);
-  add(line-forward);add(line+forward);
-  if(path.points.length>1||reason==='open_secondary_route'){
+  if(!linkOnly){
+    add(course);
+    add(line-forward);add(line+forward);
+  }
+  if(!linkOnly&&(path.points.length>1||reason==='open_secondary_route')){
     const corner=path.points[0],exit=path.points[1];
     if(exit&&distance(own,corner)<radius*2+top*K*8)add(bearing(corner,exit));
     add(course-18);add(course+18);
     add(course,3);
     if(Number.isFinite(aiming))add(aiming,3);
-  }else{
+  }else if(!linkOnly){
     add(line-56);add(line+56);
     if(intent.riskShips.length>1||subject.d<sustained){
       add(line-forward,3);add(line+forward,3);
@@ -886,49 +2066,203 @@ function reviewCourse(obs,decision,director,router,waypoint){
   }
   // Evaluate the motion of the vessel, not the current angular label:
   // once through the turn, do not let a target switch undo its progress.
+  // One first rejection per proposal. These counts precede checked[],
+  // the short execution reviews of the finalists in the replay.
+  const rejected=forecast.rejected={};
+  const decline=reason=>{rejected[reason]=(rejected[reason]||0)+1;};
+  forecast.linksContacts=!!intent.link;
+  forecast.sustainedRangeKm=sustained;
   for(const w of wishes){
-    if(!w.continueLeg&&combo.mode==='heading'&&combo.gear===w.g&&Math.abs(signed(w.h-combo.heading))<2)continue;
+    if(!w.continueLeg&&combo.mode==='heading'&&combo.gear===w.g&&Math.abs(signed(w.h-combo.heading))<2){
+      decline('same_course');continue;
+    }
     const c={mode:'heading',heading:w.h,gear:w.g,side:combo.side,target:combo.target};
-    if(!opensFiringLine(obs.lineReview,c)||director.intentBlocked?.(c,obs.now))continue;
-    const v=simulate(c);
-    if(!v)continue;
+    if(!opensFiringLine(obs.lineReview,c)){decline('firing_line');continue;}
+    if(director.intentBlocked?.(c,obs.now)){decline('execution');continue;}
+    const recover=w.g===1?{after:recoverAt-obs.now,combo:{...c,gear:2}}:null;
+    const v=recover?preview(obs,director,intent,router,c,waypoint,samples,recover):simulate(c);
+    if(!v){decline('unavailable');continue;}
     v.waterGain=progress(v);
-    if(!permitted(v,ref,reason))continue;
+    v.recover=recover;
+    const quarter=w.quarter&&productiveQuarter(v,ref,intent);
+    if(recover&&(!quarter||v.gap<router.manoeuvreKm)){
+      decline(comparable(v)?'power_and_exit':courseLimit(v));continue;
+    }
+    // A shorter water route alone cannot pay for a large swing through
+    // two active firing directions. Apply this only when there is still
+    // a gun line to keep and the swing recovers no secondary station.
+    if(intent.exchange&&comparable(v)&&!quarter&&!linkOnly&&!recover&&w.g>=3&&
+       v.gain>ref.gain+.35&&v.sec>=ref.sec-.05&&v.overlap<=ref.overlap+.17&&
+       v.stack<=ref.stack+.12&&v.away<.20&&v.closing&&
+       (v.peak>.42||v.beam>ref.beam||v.near>45||acrossStern&&v.gain<0)&&v.finalRangeGain>0){
+      v.timedTurn=turnPass(intent.exchange,v,director.model,director.planner.motion,router);
+    }
+    if(!v.timedTurn&&acrossStern&&ref.gun>0&&v.peak>Math.max(ref.peak+.12,.38)&&v.overlap>.08&&
+       v.first===null&&Math.abs(signed(w.h-own.h))>65){decline('uncovered_return');continue;}
+    if(!quarter&&linkOnly){decline(comparable(v)?'next_contact':courseLimit(v));continue;}
+    if(!quarter&&!v.timedTurn&&!permitted(v,ref,reason,decline))continue;
+    v.quarter=quarter;
     v.continuation=w.continueLeg;
     const advance=Math.abs(signed(w.h-own.h));
+    const exiting=returning&&closingExit(v,ref,intent);
+    if(returning&&!exiting&&futileReversal(v,ref,sustained,advance)){
+      decline('turn_still_opening');
+      forecast.skippedReversals=(forecast.skippedReversals||0)+1;
+      continue;
+    }
     const steering=prior?Math.abs(signed(w.h-prior.heading)):advance;
     const direction=Math.sign(signed(w.h-own.h));
     const reversal=!!turn?.established&&direction!==turn.direction&&advance>20;
+    if(returning&&turn&&advance>=70&&v.dist>sustained&&v.gain<0&&v.finalRangeGain<=0){
+      decline('turn_still_opening');continue;
+    }
+    if(reversal&&(v.dist>sustained&&v.gain<=0&&!exiting||flight)){decline('reverse_swing');continue;}
     const rotation=turn&&advance>20&&direction===turn.direction;
     const changePenalty=reversal?Math.min(.85,.25+Math.abs(own.yaw||0)*intent.helm*.04):0;
     v.direction=turn&&advance>20?direction:0;
     const waterValue=exitPoint?clamp((v.waterGain-ref.waterGain)/radius,-1,1):0;
     v.rank=v.score-.12*clamp(steering/85)+(w.continueLeg?.26:0)+waterValue-changePenalty;
+    if(exiting)v.recovering=true;
+    if(v.timedTurn){
+      // Replace the binary crossing penalty with time actually at risk.
+      v.rank+=.21*v.beam+.55*Math.max(0,v.peak-ref.peak)-
+        .7*v.timedTurn.openSamples/intent.horizon;
+    }
+    if(acrossStern&&closeArc&&v.direction===swing.direction&&v.finalRangeGain>0&&v.away<.16)
+      v.rank+=.4;
     if(rotation&&v.gain>=ref.gain-.05&&v.peak<=Math.max(.45,ref.peak+.05))v.rank+=.2;
+    // The exit is part of the return. Prefer an already protected arc
+    // that is moving back to useful range over another radial escape
+    // with the same instantaneous firing time. Preserve the live bank.
+    if(thinning&&v.closing&&v.away<.16&&v.lateOutput>ref.lateOutput)
+      v.rank+=Math.min(.7,v.lateOutput-ref.lateOutput);
+    // Compare the current and fallback firing stations separately.
+    // A viable return should still have a second target late in the turn.
+    if(quarter){
+      v.rank+=.6*(v.lateSide-ref.lateSide);
+      if(intent.link)v.rank+=.4*(v.sec-ref.sec)+1.6*(v.lateBackup-ref.lateBackup)+1.45*(v.backup-ref.backup);
+    }
     const productive=reason==='return_to_battery_range'&&ref.dist>sustained&&ref.away>.2&&
       v.gain>ref.gain+radius*.7&&v.peak<=Math.max(.35,ref.peak+.04)&&v.cost<=ref.cost+.4;
     if(v.rank>=ref.score+(prior?-.05:.05)||productive&&!reversal)options.push(v);
+    else decline('lower_yield');
   }
   forecast.examined=wishes.length;forecast.eligible=options.length;
   if(!options.length){forecast.reason='no_better_route';return null}
   options.sort((a,b)=>b.rank-a.rank);
   const base=director.navigationRollout(obs,combo,waypoint,null,true);
-  for(const best of options.slice(0,3)){
+  const candidates=returnOptions(options,returning&&turn,sustained);
+  if(acrossStern){
+    const closing=options.filter(v=>v.direction&&v.finalRangeGain>0&&v.away<.16);
+    // Retain a direction through transient changes in the nominated
+    // target, not a stale control. Every finalist is checked again.
+    for(const dir of [turn.direction,-turn.direction]){
+      const timed=closing.find(v=>v.direction===dir&&v.combo.gear===2);
+      if(timed&&!candidates.includes(timed))candidates.push(timed);
+    }
+    if(closeArc){
+      const same=closing.find(v=>v.direction===swing.direction&&v.rank>=options[0].rank-.4);
+      if(same&&candidates[0]!==same){
+        const k=candidates.indexOf(same);
+        if(k>=0)candidates.splice(k,1);
+        candidates.unshift(same);
+      }
+    }
+  }
+  const guarded=options.find(v=>v.quarter);
+  if(returning&&turn&&turn.established){
+    const same=options.filter(v=>v.direction===turn.direction&&(v.gain>0||v.closing&&v.lateSide>.15));
+    if(same.length&&candidates[0]?.direction!==turn.direction&&candidates[0]?.gain<0&&
+        candidates[0]?.dist>sustained&&!candidates.includes(same[0]))candidates.unshift(same[0]);
+  }
+  if(guarded&&!candidates.includes(guarded))candidates.push(guarded);
+  // The same flank may alternate between two nominated ships. Reversing
+  // a developed turn consumes a real rudder response on both sides.
+  // Prefer a checked continuation with comparable access; if it fails
+  // live checks its alternatives remain in the shortlist.
+  if(returning&&turn?.established&&Math.abs(subject.rel)>110&&candidates[0]?.direction!==turn.direction){
+    const lead=candidates[0];
+    const keep=options.find(q=>q.direction===turn.direction&&q.closing&&q.away<.16&&
+      q.lateSide>=lead.lateSide-.05&&q.sec>=lead.sec-.05&&q.lateGun>=lead.lateGun-.05&&
+      q.near<=Math.max(45,lead.near)&&q.beam<=lead.beam&&q.peak<=Math.max(.38,lead.peak)&&
+      q.overlap<=lead.overlap+.05&&q.dist<=lead.dist+radius);
+    if(keep){
+      const at=candidates.indexOf(keep);
+      if(at>=0)candidates.splice(at,1);
+      candidates.unshift(keep);forecast.keepDirection=turn.direction;
+    }
+  }
+  forecast.checked=[];
+  for(const best of candidates){
+    if(flight&&!passesIncoming(flight,incomingPass(obs.impacts,best.poses,director.planner.torpedoHull))){
+      forecast.incomingDeferrals=(forecast.incomingDeferrals||0)+1;
+      continue;
+    }
+    if(expected&&expected.first!==null&&(thinning||best.recover||expected.first<=intent.helm+1)&&
+       !retainsWindow(expected,batteryWindow(obs,director.model,chosen,best.poses.slice(0,33)))){
+      forecast.gunDeferrals=(forecast.gunDeferrals||0)+1;
+      continue;
+    }
     const n=director.navigationRollout(obs,best.combo,waypoint,null,true);
     const crossing=best.beam===0&&best.near<=45&&best.stack===0&&best.overlap<.15&&best.away<.16&&
       best.gain>ref.gain+.6&&best.end.speed>=.58*top&&n.terminalSpeed>=.50*top;
-    if(!physical(n,base,reason,crossing))continue;
+    const hold=physicalHold(n,base,reason,crossing,best.timedTurn),allowed=hold===null;
+    forecast.checked.push({heading:best.combo.heading,gear:best.combo.gear,direction:best.direction,
+      rangeGained:best.gain,finalRangeGain:best.finalRangeGain,allowed,hold,
+      armedOverlap:n.armedOverlap,closestArmedPass:n.closestArmedPass,
+      angleExposure:n.exposedSeconds,referenceExposure:base.exposedSeconds,
+      beam:n.bbExposure,dual:n.maxDualRun,near:n.peakCloseAngle,
+      collision:!!n.collision,torpedo:!!n.torpedoRisk,flight:n.flightExposure});
+    if(!allowed)continue;
+    if(best.recover){
+      const resume=director.navigationRollout(obs,best.combo,waypoint,null,true,best.recover);
+      if(!physical(resume,base,reason)||n.armedOverlap||n.closestArmedPass<=12||n.nearTorpedo||
+         n.minClear<router.manoeuvreKm||resume.minClear<router.manoeuvreKm||resume.nearTorpedo){
+        forecast.checked.at(-1).allowed=false;
+        forecast.checked.at(-1).hold='no_protected_acceleration';
+        continue;
+      }
+    }
+    if(best.recover||flight||best.gap<router.manoeuvreKm||best.timedTurn){
+      const delayed=preview({...obs,applied:{...obs.applied,navigationWait:Math.max(.5,obs.applied.navigationWait||0)}},
+        director,intent,router,best.combo,waypoint,samples,best.recover);
+      if(!comparable(delayed)||best.recovering&&(!delayed.closing||delayed.finalRangeGain<=0||delayed.away>=.16)||(best.timedTurn?
+         !turnPass(intent.exchange,delayed,director.model,director.planner.motion,router):
+         delayed.beam>ref.beam||delayed.near>Math.max(45,ref.near+1))||
+         flight&&!passesIncoming(flight,incomingPass(obs.impacts,delayed.poses,director.planner.torpedoHull))){
+        forecast.checked.at(-1).allowed=false;
+        forecast.checked.at(-1).hold='delayed_response';
+        continue;
+      }
+      forecast.delayedClearanceKm=delayed.gap;
+    }
     const goal={x:best.end.x,n:best.end.n};
+    if(best.recover){
+      forecast.resume={after:best.recover.after,gear:best.recover.combo.gear};
+      decision.strategy.gearFloor=1;
+      decision.strategy.gearFloorReason='measured_pursuer_with_checked_exit';
+    }
     const record={battle:obs.battleId,now:obs.now,id,heading:best.combo.heading,gear:best.combo.gear,
+      quarter:best.quarter,recoverAt:best.recover?recoverAt:null,
       sector:{x:subject.enemy.x,n:subject.enemy.n},point:goal,direction:best.direction,
       response:intent.helm+radius/(K*top),reason};
     director.attackLeg=record;
-    director.turnHint=best.direction?{direction:best.direction,bearing:subject.bearing,
-      at:obs.now,until:obs.now+record.response,battle:obs.battleId}:null;
+    const sustainedTurn=returning&&turn&&(acrossStern||intent.fading||intent.underway)&&best.direction&&best.finalRangeGain>0&&best.away<.16&&
+      Math.abs(signed(best.combo.heading-own.h))>=60;
+    if(sustainedTurn){
+      // Only an actual change of aspect can extend this short memory.
+      // A plan repeatedly interrupted on the same heading must expire.
+      const renew=!closeArc||swing.direction!==best.direction||
+        signed(own.h-swing.startHeading)*swing.direction>=30;
+      director.turnHint={...record,bearing:subject.bearing,at:obs.now,swing:true,
+        startHeading:renew?own.h:swing.startHeading,until:renew?obs.now+record.response:swing.until};
+    }else if(best.direction&&!closeArc)director.turnHint={direction:best.direction,bearing:subject.bearing,
+      at:obs.now,until:obs.now+record.response,battle:obs.battleId};
     Object.assign(forecast,{active:true,reason:best.continuation?'continue_checked_course':reason,
-      kept:best.continuation,selected:summary(best),destination:goal,direction:best.direction});
+      quarter:best.quarter,kept:best.continuation,selected:summary(best),destination:goal,direction:best.direction,
+      closingExit:!!best.recovering});
     return best.combo;
   }
   forecast.reason='short_term_safety';return null;
 }
-module.exports={chaseCorridor,pursuitTracks,productiveIntercept,outerPass,returnHorizon,roundHeadland,approachInnerLane,returnTurn,checkedRoute,pocketExit,reviewCourse,needCourse,flankExposure,permitted,physical};
+module.exports={batteryOutput,coastalTraffic,coastalTurn,shapeApproach,entryScreen,screenedEntry,productiveAstern,improvesStation,transitionCourse,sternPaceUntil,incomingPass,passesIncoming,arrivalArc,batteryWindow,retainsWindow,coveredContinuation,pacedApproach,physicalHold,futileReversal,returnOptions,chaseCorridor,pursuitTracks,productiveIntercept,outerPass,returnHorizon,roundHeadland,approachInnerLane,returnTurn,checkedRoute,pocketExit,reviewCourse,needCourse,flankExposure,permitted,physical};

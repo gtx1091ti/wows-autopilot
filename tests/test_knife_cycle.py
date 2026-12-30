@@ -20,7 +20,7 @@ from wows_autopilot.knife_observation import ContactHistory
 from wows_autopilot.knife_tracker import HullTracker
 from wows_autopilot.knife_view import KnifeView, fast_read
 from wows_autopilot.navigation_validation import hull_gap, validate_navigation
-from wows_autopilot.ship_identity import KLEBER, MARCEAU, LIBERTAD, SCHLIEFFEN
+from wows_autopilot.ship_identity import KLEBER_FAMILY, KLEBER_CLR, KLEBER_TE, KLEBER, MARCEAU, LIBERTAD, SCHLIEFFEN
 from wows_autopilot.training_execution import TrainingExecutionGate
 from wows_autopilot.training_profile import ASYMMETRIC
 from wows_autopilot.training_scope import BoundedTrainingScope
@@ -115,25 +115,31 @@ class ProbeTests(TestCase):
         path=ROOT/'sandbox/TelemetryProbe/Main.py'
         tree=ast.parse(path.read_text(encoding='utf-8-sig'))
         tree.body=[f for f in tree.body if isinstance(f,ast.FunctionDef) and
-                   f.name in ('fields','knife_snapshot','knife_source')]
+                   f.name in ('fields','knife_snapshot','knife_source') or
+                   isinstance(f,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='KNIFE_DUTY_IDS' for t in f.targets)]
         cls.probe=compile(tree,str(path),'exec')
 
     def setUp(self):
         self.model,self.kit,self.own=boat()
         self.targets=[contact(22)]
         self.data=lens(self.kit,self.own,self.targets,10.,20.,2,22,mounts(self.kit))
-        self.world,self.frame=full(self.kit,self.data,8,10.,info(False),self.targets)
+        self.world,self.frame=full(self.kit,self.data,8,10.,info(True),self.targets)
         self.g=dict(CAPTURE_LIMITS=[dict(purpose=ASYMMETRIC)],primitive=lambda x:x)
         exec(self.probe,self.g)
 
     def test_nearby_visible_ships_only_and_mode_cannot_leak(self):
         source=self.g['knife_source']
         frame=self.frame
-        self.assertEqual(source(frame),(1,MARCEAU,{22}))
-        frame['own_ship']['parameter_binding']['parameter_id']=KLEBER
-        self.assertIsNone(source(frame))
-        frame['components']['global']['battleInfo'][0]['data']=info(True)
-        self.assertEqual(source(frame),(1,KLEBER,{22}))
+        info_row=frame['components']['global']['battleInfo'][0]
+        own=frame['own_ship']['parameter_binding']
+        self.assertEqual(set(self.g['KNIFE_DUTY_IDS']),set(KLEBER_FAMILY))
+        for param in (*KLEBER_FAMILY,MARCEAU):
+            own['parameter_id']=param
+            info_row['data']=info(False)
+            self.assertIsNone(source(frame))
+            info_row['data']=info(True)
+            self.assertEqual(source(frame),None if param==MARCEAU else (1,param,{22}))
+        own['parameter_id']=KLEBER
         frame['components']['visible_entities']['22']['distance']['distanceToShip']=5.1
         self.assertIsNone(source(frame))
         frame['components']['visible_entities']['22']['distance']['distanceToShip']=1.1
@@ -183,7 +189,7 @@ class ProbeTests(TestCase):
     def test_only_committed_enemy_can_be_excluded_from_clearance(self):
         model=self.model
         state=replace(self.own,speed_knots=0.,engine_power=0.,engine_previous_gear=0)
-        mine=replace(nav.ship(),kind='Destroyer',parameter_id=MARCEAU)
+        mine=replace(nav.ship(),kind='Destroyer',parameter_id=KLEBER)
         target=replace(nav.ship(3,own=False,team=2,xy=(.5,.48),heading=180),parameter_id=LIBERTAD)
         ally=replace(target,entity_id=4,team_id=1,map_xy=(.5,.47))
         def check(*others,ram=None,me=mine):
@@ -221,8 +227,15 @@ def trace_lanes(kit,q,ship,cmd,tube,model):
         count=0
         for i in range(3):
             launch=timing(kit,tube,i)[0]+delay-.20
-            transverse=(.007,-.0005,-.008)[i]*tube.side
-            bearing=tube.yaw+(1-i)*tube.fan[0]/3*tube.side
+            # Independent order from the three 75 knot recordings.
+            # The first observed rail was on the clockwise side of the
+            # bore, including left mounts 1 and 3. Do not call the solver.
+            if kit.ammo==4282794832:
+                transverse=(.007, -.0005, -.008)[i]
+                bearing=tube.yaw+(1.2,0.,-1.2)[i]
+            else:
+                transverse=(.007,-.0005,-.008)[i]*tube.side
+                bearing=tube.yaw+(1-i)*tube.fan[0]/3*tube.side
             centre0=pivot+unit(bearing+90.)*transverse-q.at(launch)
             velocity=unit(bearing)*kit.speed-q.velocity
             low=kit.arm
@@ -242,10 +255,10 @@ def trace_lanes(kit,q,ship,cmd,tube,model):
 
 
 class DutyCycleTests(TestCase):
-    def exercise(self,pid,side,fast=False,opening=None):
+    def exercise(self,pid,side,fast=False,opening=None,third=False,duel=None):
         model,kit,state=boat(pid)
         family=NS(base=NS(equipment=[]),proof=dict(learned_skills=[]),for_world=lambda w:(model,None))
-        header=info(pid==KLEBER)
+        header=info(True)
         arena=dict(nav.arena(40.,40.),mapName=header['mapName'])
         director=KnifeDirector(ROOT,arena,motion_bundle=dict(identity=model.identity),
                                offline_terrain_report={'synthetic':True})
@@ -266,8 +279,18 @@ class DutyCycleTests(TestCase):
         cross,near,far=opening or (.91,4.,8.)
         incoming=(contact(22,side*cross,near,kn=kn,kind=kind,pid=opponent),
                   contact(33,-side*cross,far,kn=kn,kind=kind,pid=opponent))
+        scheduled=[]
+        if duel=='protected':
+            incoming=(contact(22,-side,3.5,kn=25.,pid=4276041424),)
+        if duel=='crossed':
+            incoming=(contact(22,side*.95,(16-.95**2)**.5,kn=25.),
+                      contact(33,-side*.3,-.91**.5,kn=25.))
+        shot_times=[]
         # Everyone stays alive even after the first salvo. This tests total misses.
-        retreating=contact(44,-1.7,-1.,angle=0.,kn=42.)
+        # This trailing ship is moving north, toward the same area. It is
+        # not retreating south. Keep that distinct three-ship scenario.
+        parallel=contact(44,-1.7,-1.,angle=0.,kn=42.)
+        next_battleship=contact(55,.3,12.)
         cmd=FULL
         cam=0.
         slot=0
@@ -275,6 +298,7 @@ class DutyCycleTests(TestCase):
         pending=None
         status={}
         fired=[]
+        coverage=[]
         avoiding=False
         tracker=[]
         yaw={m.key:state.heading_deg+m.side*45 for m in kit.weapons}
@@ -283,9 +307,16 @@ class DutyCycleTests(TestCase):
         dt=.04
         for tick in range(2700):
             t=tick*dt
+            if scheduled and scheduled[0][0]<=t:
+                cmd=scheduled.pop(0)[1]
+            if duel=='crossed' and len(status)==2:
+                break
             now=100.+t
             clock.now=max(clock.now,10.+t)
-            targets=[replace(q,pos=q.at(t)) for q in (*incoming,retreating)]
+            tracks=(*incoming,parallel) if third else incoming
+            if fast and t>=30.:
+                tracks=(*tracks,next_battleship)
+            targets=[replace(q,pos=q.at(t)) for q in tracks]
             if pending and t>=pending[0]:
                 status[pending[1]]=3
                 pending=None
@@ -304,6 +335,11 @@ class DutyCycleTests(TestCase):
             fresh=tick%12==0
             if fresh:
                 runtime.world,runtime.frame=full(kit,snap,1+tick//12,now,header,targets)
+                if duel:
+                    health=97200. if duel=='protected' else 72000.
+                    runtime.world=replace(runtime.world,ships=tuple(
+                        replace(u,hp=health,max_hp=health) if not u.own else u
+                        for u in runtime.world.ships))
                 gate.observe(runtime.world,runtime.frame,90.+clock.now+.001,clock.now)
                 strategy=director.observe(runtime.world,runtime.frame,state,cmd,None,OBJECTIVE,None)
                 selected=strategy['focus_id']
@@ -317,9 +353,13 @@ class DutyCycleTests(TestCase):
                     self.assertEqual(len(status),4)
                     self.assertIsNone(pending)
                     self.assertEqual(director.ram_target(decision,runtime.world),selected)
-                    if fast:
-                        self.assertEqual(selected,44)
+                    if duel=='protected':
                         break
+                    if fast:
+                        # Neither small ship is a deliberate ram target.
+                        # No large contact is visible before t = 30 s.
+                        self.assertGreaterEqual(t,30.)
+                        self.assertEqual(selected,55)
                     if opening:
                         self.assertTrue(avoiding)
                         break
@@ -329,8 +369,17 @@ class DutyCycleTests(TestCase):
                     if gap<=0:break
                 else:
                     self.assertIsNone(director.ram_target(decision,runtime.world))
-                    self.assertNotEqual(selected,44)
-                cmd=Controls(**strategy['suggested_controls'])
+                    if not opening and not third and duel!='protected' and len(status)<4:
+                        self.assertEqual(strategy['suggested_controls']['telegraph'],4)
+                desired=Controls(**strategy['suggested_controls'])
+                if duel:
+                    from wows_autopilot.knife_navigation import _detent
+                    self.assertGreater(state.speed_knots,0.)
+                    self.assertEqual(selected,22)
+                    scheduled.append((t+.24,Controls(_detent(cmd.telegraph,desired.telegraph),
+                                                       _detent(cmd.rudder,desired.rudder))))
+                else:
+                    cmd=desired
             runtime._motion_sample=NS(state=state)
             ok=view.observe(runtime,packet(snap,runtime.world,now,tick+1),fresh,WALL+timedelta(seconds=now))
             self.assertTrue(ok,(tick,runtime.events[-1:]))
@@ -342,11 +391,15 @@ class DutyCycleTests(TestCase):
                     self.assertIsNone(pending)
                     key=e['racks'][0]
                     self.assertNotIn(key,status)
-                    pending=t+.2,key
+                    pending=t+(.24 if duel else .2),key
                     q=next(q for q in targets if q.id==e['target'])
                     tube=next(r for r in tubes if r.key==key)
                     counts=trace_lanes(kit,q,state,cmd,tube,model)
                     self.assertGreaterEqual(min(counts),2 if fast else 3)
+                    coverage.append(counts[1])
+                    shot_times.append(t)
+                    if duel:
+                        self.assertGreater((q.pos-centre(state)).dot(unit(state.heading_deg)),0.)
                     fired.append((e['target'],director.salvos.layout[key]))
             for action in backend.events[last:]:
                 if action[0]=='move_relative':
@@ -362,23 +415,49 @@ class DutyCycleTests(TestCase):
             state=model.advance(state,cmd,dt)
         else:
             self.fail((pid,side,fast,fired,runtime.events[-4:]))
-        self.assertEqual(fired,[(22,side)]*2+[(33,-side)]*2)
+        if duel=='crossed':
+            self.assertEqual(fired,[(22,side)]*2)
+            self.assertLess(shot_times[0],11.)
+            self.assertFalse(director.salvos.snapshot().ram)
+            self.assertEqual(len(status),2)
+            return
+        second=22 if duel=='protected' else 44 if third else 33
+        self.assertEqual(fired,[(22,side)]*2+[(second,-side)]*2)
+        self.assertEqual(coverage,[3,3,3,3])
         self.assertEqual(tracker,['knife_release_pending','knife_reload_confirmed']*4+['knife_all_spent'])
         self.assertEqual(gate.scope.budget['reserved']['torpedo_clicks'],4)
         self.assertTrue(director.salvos.snapshot().ram)
         self.assertEqual(gate.scope.budget['reserved']['fire_events'],0)
         self.assertEqual(sum(e[0]=='mouse_down' for e in backend.events),4)
-        self.assertEqual(backend.events.count(('key_down','x')),1)
+        self.assertEqual(backend.events.count(('key_down','x')),0 if duel else 1)
 
-    def test_marceau_starboard_port_then_contact(self):
-        self.exercise(MARCEAU,1)
+    def test_protected_bow_two_banks_before_crossing(self):
+        self.exercise(KLEBER,-1,duel='protected')
+        self.exercise(KLEBER,1,duel='protected')
+
+    def test_no_time_wasted_turning_to_reload_passed_enemy(self):
+        self.exercise(KLEBER,1,duel='crossed')
+        self.exercise(KLEBER,-1,duel='crossed')
+
+    def test_kleber_variants_starboard_port_then_contact(self):
+        self.exercise(KLEBER_CLR,1)
+        self.exercise(KLEBER_TE,1)
 
     def test_kleber_port_starboard_then_contact(self):
         self.exercise(KLEBER,-1)
 
+    def test_opposite_bank_takes_the_cheaper_overtaking_pass(self):
+        self.exercise(KLEBER,1,third=True)
+
+    def test_mirrored_dual_bank_run_keeps_ship_moving(self):
+        self.exercise(KLEBER,1)
+        self.exercise(KLEBER_CLR,-1)
+
     def test_course_correction_does_not_blind_the_next_side(self):
-        self.exercise(MARCEAU,1,opening=(.30,2.,6.))
+        # At .30 km the two oriented capsules already have a safe
+        # natural passage. .18 km actually requires a course correction.
+        self.exercise(KLEBER_CLR,1,opening=(.18,2.,6.))
 
     def test_fast_targets_require_releasing_before_the_angular_limit(self):
-        self.exercise(MARCEAU,1,fast=True)
+        self.exercise(KLEBER_CLR,1,fast=True)
         self.exercise(KLEBER,-1,fast=True)

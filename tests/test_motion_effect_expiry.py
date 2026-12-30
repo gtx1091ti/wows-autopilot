@@ -218,9 +218,10 @@ class BoosterBindingTests(TestCase):
                 self.assertIsNotNone(bundle['after_boost'])
                 total+=1
         self.assertEqual(total,371)
-        from wows_autopilot.ship_identity import MARCEAU,KLEBER
-        self.assertEqual(len(PORT_SHIPS),8)
-        for parameter in (MARCEAU,KLEBER):
+        from wows_autopilot.ship_identity import KLEBER_CLR,KLEBER,KLEBER_TE
+        self.assertEqual(len(PORT_SHIPS),18)
+        self.assertEqual(next(iter(catalogue_by_id[str(KLEBER_TE)]["boosts"].values()))["boostCoeff"],.30)
+        for parameter in (KLEBER_CLR,KLEBER):
             self.assertIn('PCY015_SpeedBoosterPremium@FR_DD_8_10_PREM',
                           catalogue_by_id[str(parameter)]['boosts'])
 

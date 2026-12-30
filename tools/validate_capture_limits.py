@@ -14,6 +14,8 @@ from test_probe_feedback_events import ProbeFeedbackTests
 from test_marker_probe import MarkerProbeTests
 from test_carrier_search import AirMarkerTests
 from test_knife_cycle import ProbeTests as KnifeProbeTests
+from test_cruise_transition import CruiseTransitionTests
+from test_knife_depth import DepthProbeTests
 
 def main():
     names=[name for name in unittest.defaultTestLoader.getTestCaseNames(TelemetryProbeTests)
@@ -24,7 +26,8 @@ def main():
     suite.addTest(ProjectionProbeTests('test_fast_projection_does_not_resample_full_battle_and_honors_pause'))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(DirectMotionProbeTests))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FullBattleCaptureTests))
-    added_cases=(AsymmetricCaptureTests,JournalProbeTests,ProjectionMapProbeTests,OwnRangeProbeTests,ProbeFeedbackTests,MarkerProbeTests,AirMarkerTests,KnifeProbeTests)
+    added_cases=(AsymmetricCaptureTests,JournalProbeTests,ProjectionMapProbeTests,OwnRangeProbeTests,ProbeFeedbackTests,
+                 MarkerProbeTests,AirMarkerTests,KnifeProbeTests,CruiseTransitionTests,DepthProbeTests)
     for case in added_cases:suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(case))
     result=unittest.TextTestRunner(verbosity=1).run(suite)
     report={'source_sha256':hashlib.sha256((ROOT/'sandbox/TelemetryProbe/Main.py').read_bytes()).hexdigest(),

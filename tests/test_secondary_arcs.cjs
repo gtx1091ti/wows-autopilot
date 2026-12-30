@@ -17,10 +17,13 @@ function ridge(metres){
 }
 const own={x:-5,n:0,h:0},target={x:5,n:0,id:1,visible:true,active:true};
 test('every supported hull and variant binds each secondary projectile to its own curve',()=>{
-  assert.equal(Object.keys(weapons.ships).length,6);
-  for(const ship of Object.values(weapons.ships)){
-    const id=ship.parameter_id,clear=bindSecondary(ridge(0),30,id)();
-    for(const m of loadSecondaryBundle(undefined,id).bundle.mounts){
+  assert.equal(Object.keys(weapons.ships).length,18);
+  assert.deepEqual(Object.values(weapons.ships).filter(ship=>!ship.secondary.mounts.length)
+    .map(ship=>ship.parameter_id).sort((a,b)=>a-b),[3435018064,3445503824,4179507024]);
+  assert.equal(weapons.ships[4074649424],undefined);
+  for(const ship of Object.values(weapons.ships).filter(s=>s.secondary.mounts.length))for(const hull of Object.keys(ship.hulls??{A_Hull:{}})){
+    const id=ship.parameter_id,clear=bindSecondary(ridge(0),30,id,hull)();
+    for(const m of loadSecondaryBundle(undefined,id,hull).bundle.mounts){
       const c=profile(m.ammoName);
       assert.ok(c.maximum>=12.5&&seconds(c,10)>seconds(c,5));
       assert.ok(clear(own,target,m)&&clear.bitFor(m)>0);
@@ -93,9 +96,9 @@ test('binary clearance agrees with full interpolated surface on off-axis and bou
 });
 
 test('all duty hulls preserve the exact per-mount receivers under priority, two-sided fire and changing range',()=>{
-  for(const ship of Object.values(weapons.ships)){
-    const id=ship.parameter_id,bundle=loadSecondaryBundle(undefined,id).bundle;
-    const layer=loadBallisticLine('IDS_SPACES/54_FAROE',undefined,{widthKm:48,heightKm:48},ship.shells.HE.id,id);
+  for(const ship of Object.values(weapons.ships).filter(s=>s.secondary.mounts.length))for(const hull of Object.keys(ship.hulls??{A_Hull:{}})){
+    const id=ship.parameter_id,bundle=loadSecondaryBundle(undefined,id,hull).bundle;
+    const layer=loadBallisticLine('IDS_SPACES/54_FAROE',undefined,{widthKm:48,heightKm:48},ship.shells.HE.id,id,hull);
     const clear=layer.secondary(),worker=createSecondaryAllocation(bundle);
     worker.reset({secondaryRangeKm:12.5});
     const used=new Set();

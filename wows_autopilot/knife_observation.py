@@ -7,7 +7,7 @@ from math import degrees
 
 from .fleet_motion import catalogue, hull_capsule
 from .fleet_weapons import ROOT, BUILD, battery, own_id
-from .knife_geometry import KNOT, XY, difference, rack_heading
+from .knife_geometry import KNOT, XY, difference, rack_heading, unit
 from .knife_policy import Target, Rack
 from .ship_identity import KNIFE_SHIPS
 from .world_state import number
@@ -42,6 +42,9 @@ class Kit:
     speed: float
     reach: float
     arm: float
+    nominal_damage: int
+    alpha: float
+    splash: float
 
 
 def knife_kit(parameter, equipment, skills):
@@ -73,7 +76,9 @@ def knife_kit(parameter, equipment, skills):
                               rotation*mount['rotation'],tuple(mount['angles']),mount['interval_s']))
     if len(parts)!=4 or len({m.hud for m in parts})!=4:
         raise ValueError('ambiguous four-rack motion profile')
-    return Kit(parameter,projectile['id'],tuple(parts),velocity*KNOT,reach,projectile['armingTime'])
+    damage=int(projectile['alphaDamage']/3.+projectile['damage'])
+    return Kit(parameter,projectile['id'],tuple(parts),velocity*KNOT,reach,
+               projectile['armingTime'],damage,projectile['alphaDamage'],projectile['damage'])
 
 
 def _point(p):
@@ -147,7 +152,9 @@ def size(parameter):
 def visible_contacts(world, own):
     others=[]
     for s in world.ships:
-        if (s.own or not s.alive or s.team_id==own.team_id or s.hp==0 or
+        # A depth-charge candidate is independent of the surface sight,
+        # even if a future catalogue supplies its waterline dimensions.
+        if (s.own or not s.alive or s.kind=='Submarine' or s.team_id==own.team_id or s.hp==0 or
                 s.map_xy is None or s.heading_degrees is None):
             continue
         dims=size(s.parameter_id)
@@ -160,37 +167,59 @@ def visible_contacts(world, own):
             if v.norm()<.22:
                 velocity=v
         others.append(Target(s.entity_id,s.parameter_id,s.kind,pos,velocity or XY(0.,0.),
-                             s.heading_degrees,*dims,tracked=velocity is not None))
+                             s.heading_degrees,*dims,tracked=velocity is not None,hp=s.hp,max_hp=s.max_hp))
     return tuple(others)
 
 
 class ContactHistory:
     """Use only distinct public position updates. A visibility gap starts a new track."""
-    def __init__(self):
+    def __init__(self, *, navigation=False):
         self.points={}
+        self.last_seen={}
+        self.navigation=navigation
 
-    def update(self, now, contacts):
+    def update(self, now, contacts, *, rejected_fixes=()):
         current={}
         result=[]
         for entry in contacts:
+            # WorldBuilder already fit a continuous, low-rate map course.
+            # Preserve it for navigation rather than differentiating two
+            # adjacent changes again. The high-rate weapon sight is separate.
+            map_course=entry.velocity if self.navigation and entry.tracked else None
             ident=entry.id,entry.parameter
-            q=self.points.get(ident,deque(maxlen=80))
-            if q and (now<q[-1][0] or now-q[-1][0]>.85 or
+            q=self.points.get(ident,deque())
+            seen=self.last_seen.get(ident)
+            if q and (seen is None or now<seen or now-seen>.85 or
                       (entry.pos-q[-1][1]).norm()>.22*(now-q[-1][0])+.08):
                 q.clear()
-            if not q or now>q[-1][0]:
-                q.append((now,entry.pos,entry.heading))
-            while len(q)>1 and now-q[0][0]>1.65:
+            # The fast projection stream can repeat a single minimap fix
+            # for ~0.83 s. Never let a rolling frame count move the start of
+            # that plateau, or the apparent speed depends on camera FPS.
+            if not q:
+                q.append((now,entry.pos,entry.heading,False))
+            elif now>q[-1][0] and (entry.pos-q[-1][1]).norm()>.00005:
+                q.append((now,entry.pos,entry.heading,True))
+            horizon=1.65 if self.navigation else 2.
+            # A repeated marker contains no new motion information. Fit
+            # the last two seconds at the newest fix, then age that fit.
+            # An intermediate camera poll must not change the velocity.
+            fit_epoch=now if self.navigation else q[-1][0]
+            while len(q)>1 and fit_epoch-q[0][0]>horizon:
                 q.popleft()
             current[ident]=q
-            # A first plateau may have begun before the oldest retained frame.
-            fixes=[]
-            for t,p,h in q:
-                if not fixes or (p-fixes[-1][1]).norm()>.00005:
-                    fixes.append((t,p,h))
-            if len(fixes)>=4:
-                fixes=fixes[1:]
-            if len(fixes)>=2 and fixes[-1][0]-fixes[0][0]>.24 and now-fixes[-1][0]<.56:
+            # A first sighting can be part-way into a plateau. For a shot
+            # require two actual coordinate changes. The low-rate navigation
+            # path gets its speed from the common estimator, including
+            # a measured stop. Do not hot-start it with a one-frame jump.
+            fixes=[(t,p,h) for t,p,h,edge in q if self.navigation or edge]
+            if self.navigation and map_course is None:
+                result.append(entry)
+                continue
+            fresh=.56
+            if not self.navigation and len(fixes)>=2:
+                cadence=(fixes[-1][0]-fixes[0][0])/(len(fixes)-1)
+                fresh=max(fresh,min(.88,cadence+.04))
+            if len(fixes)>=2 and fixes[-1][0]-fixes[0][0]>.24 and now-fixes[-1][0]<fresh:
                 epoch=fixes[-1][0]
                 mean=sum(t-epoch for t,p,h in fixes)/len(fixes)
                 denom=sum((t-epoch-mean)**2 for t,p,h in fixes)
@@ -201,9 +230,39 @@ class ContactHistory:
                     n+=(p.north-entry.pos.north)*k
                     w+=difference(h,entry.heading)*k
                 v=XY(x,n)
-                if v.norm()<=.21 and abs(w)<20:
-                    entry=replace(entry,velocity=v,turn=w,tracked=True,
-                                  pos=entry.pos+v*(now-epoch),heading=(entry.heading+w*(now-epoch))%360)
+                if not self.navigation and len(fixes)>=3 and abs(w)<1.:
+                    # A slope is an average over the observation interval.
+                    # Recover the terminal longitudinal speed of a gently
+                    # accelerating hull. Do not extrapolate a rudder order.
+                    ta,a,_=fixes[0]
+                    tb,b,_=fixes[len(fixes)//2]
+                    tc,c,_=fixes[-1]
+                    if min(tb-ta,tc-tb)>.55:
+                        axis=unit(entry.heading)
+                        early=(b-a).dot(axis)/(tb-ta)
+                        late=(c-b).dot(axis)/(tc-tb)
+                        if early*late>0. and abs(late-early)<.15*abs(late):
+                            v=v+axis*((late-early)*.5)
+                if (map_course is not None or v.norm()<=.21) and abs(w)<20:
+                    if self.navigation:
+                        # Preserve the exact pose used by the traffic guard.
+                        # Only the sight has the timestamp of the real fix.
+                        entry=replace(entry,turn=w)
+                    else:
+                        entry=replace(entry,velocity=v,turn=w,tracked=True,
+                                      pos=entry.pos+v*(now-epoch),heading=(entry.heading+w*(now-epoch))%360)
             result.append(entry)
+        # Both sensors still see the same hull, but one marker changed
+        # before its range or full-frame partner. A rejected sample never
+        # updates the fit, extends its age, or contributes a visible aim.
+        # Any actual disappearance drops the track immediately.
+        stamps=dict.fromkeys(current,now)
+        if not self.navigation:
+            for ident in rejected_fixes:
+                stamp=self.last_seen.get(ident)
+                if ident not in current and stamp is not None and 0<now-stamp<=.85:
+                    current[ident]=self.points[ident]
+                    stamps[ident]=stamp
         self.points=current
+        self.last_seen=stamps
         return tuple(result)

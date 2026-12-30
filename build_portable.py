@@ -123,7 +123,7 @@ def build(destination):
     destination.mkdir(parents=True, exist_ok=False)
     root = destination/'WoWSAutopilot'
     deploy.stage(root)
-    (root/'version.txt').write_text('1.0.29',encoding='ascii')
+    (root/'version.txt').write_text('1.1.0',encoding='ascii')
     subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
                     deploy.ROOT/'installer/Build.ps1','-UpdaterOnly','-Output',root/'updater.bin'],check=True)
     (root/'Update.cmd').write_text(
@@ -177,6 +177,9 @@ def package(destination):
         for file in destination.rglob('*'):
             if file.is_file() and '__pycache__' not in file.parts:
                 archive.write(file, file.relative_to(destination))
+    # Publishing, not ZIP creation, owns the acceptance and retirement step.
+    from installer.release_cleanup import record_build
+    record_build(package_path)
     print(package_path, package_path.stat().st_size)
 
 

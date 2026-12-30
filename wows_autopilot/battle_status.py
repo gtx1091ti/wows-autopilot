@@ -32,6 +32,7 @@ REASONS={'seek_oncoming':'略过已错身或远离的目标，寻找迎面敌舰
     'incoming_launcher_available':'使用有射界的鱼雷管拦截迎面目标',
     'nearest_large_after_all_reloads':'两舷发射完毕，追撞最近的大型敌舰',
     'spent_seek_large':'两舷发射完毕，搜索大型目标',
+    'rearmed_during_pursuit':'鱼雷重新就绪，向追击中的大型目标投雷',
     'effective_intervention_remains_limited':'当前其他敌舰不足以破坏交战关系',
     'third_party_will_invalidate_duel':'其他敌舰将破坏当前交战关系',
     'projected_incoming_pressure_high':'预计来袭火力压力升高',
@@ -74,6 +75,8 @@ def navigation_review(proposal,decision,sequence):
                 evasion=avoid.get('state'),evasion_reason=avoid.get('reason'),
                 checked=plan.get('evaluated'),terrain_rejected=plan.get('terrainRejected'),
                 release=(nav.get('shore_release') or {}).get('reason'))
+    if plan.get('protectedRelease'):
+        result['torpedo_exit_review']=plan['protectedRelease']
     terrain=((proposal or {}).get('strategy') or {}).get('terrainModel') or {}
     if terrain:
         result['terrain']={k:terrain.get(k) for k in ('source','field_id','sequence')}
@@ -114,6 +117,9 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
     desired_angle=active_angle
     if isinstance(desired_angle,(int,float)) and tactical.get('side') in (-1,1):desired_angle*=tactical['side']
     else:desired_angle=None
+    if (strategy.get('engagementLine') or {}).get('fireOnCourse'):
+        # Comparing the gun subject's bearing to another hull's requested angle is invalid.
+        desired_angle=None
     return {'capture_id':capture_id,'updated_utc':datetime.now(timezone.utc).isoformat(),
         'state':'running','source_frame':world.sequence,'game_clock':world.game_clock,
         'combat_profile':(proposal.get('diagnostics') or {}).get('combatProfile'),
@@ -136,8 +142,11 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
         'battleship_trends':strategy.get('battleshipTrends',[]),
         'incoming_review':strategy.get('incomingReview'),
         'salvo_observation':strategy.get('salvoObservation'),
+        'short_maneuver':strategy.get('shortManeuver'),
+        'tactical_program':strategy.get('tacticalProgram'),
         'engagement_window':strategy.get('engagementWindow'),
         'engagement_course':strategy.get('engagementCourse'),
+        'formation_window':strategy.get('formationWindow'),
         'opening_flank':strategy.get('openingFlank'),
         'secondary_access':strategy.get('secondaryAccess'),
         'navigation_guard':strategy.get('navigationGuard'),

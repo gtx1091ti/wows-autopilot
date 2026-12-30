@@ -38,6 +38,7 @@ from wows_autopilot.weapon_ui import decode_main_ui
 from wows_autopilot.secondary_state import SecondaryShutdown,decode_secondary_state
 from wows_autopilot.training_terminal import classify_bound_battle_end,BattleEndTransitionGuard
 from wows_autopilot.sandbox_replay_codec import REPLAY_NAMES, SandboxReplayWriter
+from wows_autopilot.received_fire import ReceivedFire
 from wows_autopilot.battle_status import BattleSandbox,current_heading_forecast,publish_status
 from wows_autopilot.battle_archive import snapshot_sources,finalize_archive,collect_probe_journal,snapshot_installed_probe
 from wows_autopilot.archive_storage import compress_finished_battle
@@ -46,7 +47,18 @@ from wows_autopilot.navigation_map_binding import validate_navigation_map_bindin
 from wows_autopilot.auto_hud_readiness import classify_hud_readiness
 from wows_autopilot.consumable_budget import observed_consumable_budget
 from wows_autopilot.asymmetric_battle_plan import validate_bound_plan,validate_asymmetric_frame,initial_consumable_budget,bound_own_ship_destroyed
-from tools.run_moving_aim_lab import SOURCE, publish_projection_request, read
+from tools.run_moving_aim_lab import SOURCE, publish_projection_request, read as _read_json
+
+
+def read(path):
+    result = _read_json(path)
+    if result and path == SOURCE/'snapshot.json':
+        from wows_autopilot.auto_hud_readiness import fill_empty_health
+        fill_empty_health(result)
+    return result
+
+
+
 from wows_autopilot.runtime_paths import game_executable
 
 MAP_NAME = 'IDS_SPACES/00_CO_OCEAN'
@@ -86,6 +98,16 @@ SOURCES = (
     'assets/ui/13699633/gui/data/Components.xml',
     'assets/ui/13699633/gui/unbound2/pc/crosshair/crosshair_indicators.unbound',
 )
+
+
+def sandbox_motion_sample(runtime,world,display):
+    """The pre-step publication may have no seed until runtime.step returns."""
+    sample=getattr(runtime,'_motion_sample',None)
+    if (sample is None or sample.sequence!=world.sequence or sample.game_clock!=world.game_clock or
+            sample.session!=world.source_session or sample.battle_serial!=world.battle_serial):
+        return None,False
+    saved=display.get('motion_seed') or {}
+    return sample,(saved.get('sequence')!=sample.sequence or saved.get('clock')!=sample.game_clock)
 
 
 def report_runtime_failure(event, capture, accepted):
@@ -358,6 +380,8 @@ def guest_activation_guard():
     if os.environ.get('WOWS_AUTO_TASK')!='1' or AUTO_TASK_STOP.exists():return False
     status=read(SOURCE.parent/'AutoTask'/'auto-task.json') or {}
     stamp=status.get('at')
+    for key,variable in (('session','WOWS_FOCUS_SESSION'),('halt_token','WOWS_FOCUS_HALT'),('run_token','WOWS_FOCUS_RUN')):
+        if variable in os.environ and str(status.get(key))!=os.environ[variable]:return False
     return (status.get('guard') is True and status.get('in_battle') is True and
             type(stamp) in (float,int) and 0<=time.time()-stamp<=10)
 
@@ -732,6 +756,34 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             reservation=port_reservation_summary(folder,capture)
             if reservation:display_operations.append(reservation)
         pending_ui_receipts=[]
+        received_fire = ReceivedFire(capture)
+        def collect_fire_review(world, *, frame=None, final=False, reconcile=False):
+            # Passive evidence is consumed once, including the worker's
+            # final batch. Never copy these packets into a JS decision.
+            try:
+                if frame is not None:
+                    received_fire.observe(frame)
+                if reconcile:
+                    received_fire.finish(SOURCE/('journal-'+capture+'-full.jsonl'))
+                display_state['received_fire'] = received_fire.take(final)
+            except Exception as error:
+                display_state['received_fire'] = dict(state='unavailable',events=[],reason=type(error).__name__)
+            watch=getattr(provider,'fire_watch',None)
+            previous=display_state.pop('fire_watch',None)
+            problem=getattr(provider,'fire_watch_error',None)
+            if problem:
+                display_state['fire_watch']=dict(state='unavailable',reason=problem)
+            elif watch is not None and world is not None:
+                try:
+                    view=watch.take(world)
+                    if final:
+                        view=dict(view,state='ended',nearby=[])
+                    display_state['fire_watch']=view
+                except Exception as error:
+                    display_state['fire_watch']=dict(state='unavailable',reason=type(error).__name__)
+            elif previous and final:
+                display_state['fire_watch']=dict(state='ended',events=[])
+
         def record_sandbox(world,frame,*,force=False):
             decision=runtime.decision if runtime is not None and runtime.decision else {}
             proposal=(decision.get('foundation') or {}).get('proposal') or {}
@@ -749,17 +801,15 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             if sent_visible:preview_visible=False
             previous_sent=any(p.get('label')=='sent_rudder_step' for p in
                               (display_state.get('sandbox') or {}).get('predicted_paths',[]))
-            if (not force and display_state.get('source_frame')==world.sequence and not display_operations and
+            sample,new_seed=sandbox_motion_sample(runtime,world,display_state)
+            if (not force and not new_seed and display_state.get('source_frame')==world.sequence and not display_operations and
                     previous_visible==preview_visible and previous_hold==hold_visible and previous_sent==sent_visible and
                     (display_state.get('decision_source') or {}).get('sourceSequence')==proposal.get('sourceSequence')):return
             display_state.update(sandbox_display.update(capture,proposal,world,frame,decision,
                 reload_view=getattr(runtime,'reload_status',None),secondary_range_km=None if formal else 12.5))
             # Retain only the matching, pre-action sample for exact motion replay.
             # A final status can be published after the world has moved on.
-            sample=getattr(runtime,'_motion_sample',None)
-            if (sample is not None and sample.sequence==world.sequence and
-                    sample.game_clock==world.game_clock and sample.session==world.source_session and
-                    sample.battle_serial==world.battle_serial):
+            if sample is not None:
                 family=getattr(getattr(runtime,'controller',None),'fleet_models',None)
                 model=family.for_world(world)[0] if family is not None else None
                 recipe=getattr(model,'replay_recipe',None)
@@ -784,6 +834,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             display_state['operator_control']=operator_control.receipt() if operator_control is not None else None
             display_state['operations']=display_operations+pending_ui_receipts
             display_operations.clear();pending_ui_receipts.clear()
+            collect_fire_review(world,frame=frame)
             sandbox_log.write_frame(display_state)
             try:publish_status(ROOT/'output/live-battle-status.json',display_state)
             except OSError:pass
@@ -798,6 +849,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             if event.get('kind')=='viewport_projection_review':
                 display_operations.append(dict(event))
             if (event.get('kind') in ('scope_confirmation_gap','target_lock_deferred','scope_alignment','main_shell_status',
+                                      'main_shell_recovery','departure_activation','helm_activation',
                                       'operator_navigation_restored','operator_view_restored') or
                     (event.get('kind')=='acquisition' and event.get('route') in
                      ('scope_outside','wide_reacquire_centered','zoom_in_after_wide_trajectory',
@@ -821,7 +873,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     pending_ui_receipts.append(summary)
                     if len(pending_ui_receipts)>16:del pending_ui_receipts[:-16]
             elif event.get('kind') in ('knife_view','knife_release_pending','knife_reload_confirmed',
-                                       'knife_ack_unresolved','knife_all_spent','knife_rearmed',
+                                       'knife_ack_unresolved','knife_all_spent','knife_rearmed','depth_charge_ack',
+                                       'depth_charge_rejected',
                                        'consumable_binding_change','main_ready_without_reload'):
                 display_operations.append(dict(event))
             elif event.get('kind')=='scoped_input':
@@ -867,6 +920,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         updated_utc=datetime.now(timezone.utc).isoformat(),display_only=True)
                     display_state['operations']=display_operations+pending_ui_receipts
                     display_operations.clear();pending_ui_receipts.clear()
+                    collect_fire_review(getattr(runtime,'world',None),final=True,
+                                        reconcile=event['kind']=='director_training_finished' and
+                                        (bool(terminal_report) or event.get('completion')=='own_ship_destroyed'))
                     publish_status(ROOT/'output/live-battle-status.json',display_state)
                     sandbox_log.write_frame(display_state)
             except (OSError,ValueError,TypeError,AttributeError,StopIteration):
@@ -893,7 +949,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             if formal:
                 from wows_autopilot.asymmetric_battle_plan import BoundAsymmetricWeaponUI
                 formal_ui=BoundAsymmetricWeaponUI(plan)
-            if knife:
+            if knife and not args.shots:
                 weapons=actor=acquisition=None
             else:
                 weapons, actor, acquisition = load_main_pipeline(ROOT, max_shots=args.shots, max_engagement_range_km=main_range,
@@ -917,7 +973,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             provider = provider_type(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
                 offline_terrain_report=plan['public_map_report'] if formal else None)
             provider.fleet_models=fleet_models
-            if knife:provider.configure(fleet_models)
+            if knife:
+                provider.configure(fleet_models,support_fire=bool(args.shots))
+                if args.consumables and plan.get('ship_depth_charge_ammo'):
+                    provider.enable_depth_charges(plan['battle_binding'],plan['ship_depth_charge_ammo'])
             if formal and callable(getattr(provider,'observe_live_salvos',None)):
                 from wows_autopilot.runtime_paths import game_root
                 provider.observe_live_salvos(game_root()/'replays/temp.wowsreplay')
@@ -1088,6 +1147,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                             (('main_he',) if formal and args.shots and
                               plan.get('combat_profile',{}).get('main_ammunition')=='HE' else ()) +
                             (('torpedo_trial',) if args.torpedo_cycle_trial else ()) +
+                            (('depth_charge',) if knife and provider.depth is not None else ()) +
                             (('navigation',) if args.navigation else ()) + (('fire',) if args.shots else ()) +
                             (('secondary_lock',) if args.secondary else ())+(('consumable',) if args.consumables and any((actual_consumable_limits or {}).values()) else ()),
                         fire_modes=(args.fire_mode,) if args.shots else (), max_navigation_inputs=plan['max_navigation_inputs'],
@@ -1122,7 +1182,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                             'strategy_source_sequence': gate.lease.source_sequence if gate.lease else None},
                             fire_scope['maximum_events'], maximum_clicks=fire_scope['maximum_clicks'],capture_id=capture,profile=training_profile_name)
                     runtime = runtime_type(controller, acquisition, capture, publish_projection_request, reserve,
-                        reload_unit_validation=None if knife else (reload_validation(motion_profile['ship_parameter_id'],ROOT)
+                        reload_unit_validation=None if knife and not args.shots else (reload_validation(motion_profile['ship_parameter_id'],ROOT)
                             if formal
                             else read(ROOT/'assets/ui/13699633/schlieffen-reload-seconds.json')),
                         allow_navigation=args.navigation, allow_auxiliary=args.secondary or args.consumables, allow_fire=bool(args.shots), fire_mode=args.fire_mode,
@@ -1254,7 +1314,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                                 'focus_id': decision['focus_id'], 'proposal': proposal,
                                 'training_lease': decision['training_lease'],
                                 'execution_acceptance':decision.get('execution_acceptance')})
-                    if (formal or args.full_battle) and args.shots and len(actor.shots)>=args.shots and actor.active_shot is None:
+                    if not knife and (formal or args.full_battle) and args.shots and len(actor.shots)>=args.shots and actor.active_shot is None:
                         completion='asymmetric_fire_budget_exhausted_unfinished' if formal else 'full_battle_fire_budget_exhausted_unfinished'
                         emit({'kind':'full_battle_fire_budget_exhausted','reserved_fire_events':len(actor.shots),
                               'complete_fire_input_events':sum(bool(s.get('input_sequence_complete')) for s in actor.shots),
@@ -1366,6 +1426,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     reviews=list(evidence.drain())
                     for review in reviews:emit(review)
                     if reviews and display_state:
+                        collect_fire_review(getattr(runtime,'world',None),final=True)
                         sandbox_log.write_frame(dict(display_state,operations=reviews))
                 except Exception as error:
                     emit(dict(kind='viewport_review_failed',reason=str(error)[:160]))

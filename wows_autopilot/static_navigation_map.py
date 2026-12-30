@@ -130,7 +130,8 @@ def _children(node, rectangle, shape, width, height, padding):
             _node(node['points'][~selected], rectangle, shape, width, height, padding)]
 
 
-def cover_land(mask, rectangle, width, height, *, max_circles=64, target_radius_km=1.5, land_margin_km=.1):
+def cover_land(mask, rectangle, width, height, *, max_circles=64, target_radius_km=1.5, land_margin_km=.1,
+               resolve_origin=None):
     """Every occupied pixel rectangle belongs to one circumscribing circle."""
     labels, count = ndimage.label(mask, np.ones((3, 3), dtype=np.uint8))
     nodes, heap, serial = {}, [], 0
@@ -147,16 +148,21 @@ def cover_land(mask, rectangle, width, height, *, max_circles=64, target_radius_
             serial += 1
     def enqueue(identity):
         node = nodes[identity]
-        if node['circle']['radiusKm'] <= target_radius_km: return
+        c = node['circle']
+        # On a second pass prioritize the cells hiding the observed start.
+        # Repartition the original pixels, retaining padding and the same hard
+        # budget. Never punch a hole in a circle or remove a land component.
+        local = resolve_origin is not None and hypot(resolve_origin[0]-c['x'], resolve_origin[1]-c['n']) <= c['radiusKm'] + .3
+        if not local and c['radiusKm'] <= target_radius_km: return
         children = _children(node, rectangle, mask.shape, width, height, land_margin_km)
         if children is None: return
         # Summed circle areas are a bad split score because children overlap:
         # a square first becomes two rectangles before four tighter squares.
         # Split the largest coarse radius even if the intermediate sum grows.
-        heapq.heappush(heap, (-node['circle']['radiusKm'], identity, children))
+        heapq.heappush(heap, (not local, -c['radiusKm'], identity, children))
     for identity in nodes: enqueue(identity)
     while heap and len(nodes) < max_circles:
-        _, identity, children = heapq.heappop(heap)
+        _, _, identity, children = heapq.heappop(heap)
         if identity not in nodes: continue
         del nodes[identity]
         for child in children:
@@ -341,6 +347,20 @@ class StaticNavigationMapAdapter:
                 raise ValueError('current observed own position required for reachable search points')
             own_point = ((own[0].map_xy[0]-.5)*width, (.5-own[0].map_xy[1])*height)
             report['own_observed_position_centered_km'] = {'x':own_point[0],'n':own_point[1]}
+            overlap = max((c['radiusKm'] - hypot(own_point[0]-c['x'], own_point[1]-c['n'])
+                           for c in circles), default=-1.)
+            if overlap >= 0 and min(width/2-abs(own_point[0]),height/2-abs(own_point[1])) > self.options['route_clearance_km']:
+                # Same draw rectangle as _node, including maps with off-screen margins.
+                col = int((own[0].map_xy[0]-rectangle['x'])*cols/rectangle['width'])
+                row = int((own[0].map_xy[1]-rectangle['y'])*rows/rectangle['height'])
+                if 0 <= row < rows and 0 <= col < cols and not mask[row,col]:
+                    circles, _ = cover_land(mask, rectangle, width, height, resolve_origin=own_point,
+                        max_circles=self.options['max_circles'], target_radius_km=self.options['target_radius_km'],
+                        land_margin_km=self.options['land_margin_km'])
+                    coverage = verify_land_coverage(mask, rectangle, width, height, circles)
+                    if not coverage['all_land_pixel_rectangles_covered']: raise ValueError('origin cover audit failed')
+                    report.update(origin_refinement={'initial_overlap_km':overlap, 'source':'observed_water_pixel'},
+                                  obstacle_count=len(circles), coverage=coverage, conservative_obstacles=deepcopy(circles))
             search, connectivity = reachable_search_points(mask, rectangle, width, height, circles, own_point,
                 grid=self.options['grid'], clearance_km=self.options['route_clearance_km'],
                 land_margin_km=self.options['land_margin_km'], maximum=self.options['maximum_search_points'])

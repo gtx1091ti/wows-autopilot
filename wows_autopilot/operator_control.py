@@ -35,8 +35,15 @@ ART = Path(__file__).resolve().parents[1]/'assets/ui/13699633/gui/operator'
 REFERENCE_HEIGHT = 1080
 PANEL_LEFT, SLOT_BOTTOM, SLOT_SIZE = 704, 1052, 60
 GROUP_MARGIN, ATBA_WIDTH, HOTKEY_SIZE = 15, 26, 20
+ITEM_MARGIN, ANGLE_WIDTH, PANEL_BOTTOM = 5, 28 + 3, 8
+AUTO_WIDTH = 30
+ARTILLERY, ATBA, TORPEDO, DEPTH_CHARGES, AIR_SUPPORT = 0, 1, 2, 5, 12
+SURFACE_WEAPONS = frozenset((ARTILLERY, ATBA, TORPEDO, DEPTH_CHARGES, AIR_SUPPORT))
 SHOW_SECONDS, HIDE_SECONDS = .35, .5
 CANVAS = (96, 190)
+# Keep one dropped 0.5 s snapshot from flickering. Never retain geometry
+# across a confirmed size, stage, ship-life or battle change.
+HUD_MAX_AGE = 1.5
 
 GWL_EXSTYLE = -20
 WS_POPUP = 0x80000000
@@ -77,25 +84,82 @@ def indicator_state(visible, since, now):
     return {'alpha': min(max(1-e, 0), 1), 'scale': 1+e, 'hotkey_alpha': min(max(1-e, 0), 1), 'settled': t >= 1}
 
 
-def hud_layout(frame, binding):
-    """Compute native panel geometry from this ship's visible slot groups."""
-    mapping=validate_stage_client_mapping(frame,binding)
-    groups=frame['components']['global']
-    weapons={r['data']['type'] for r in groups.get('weapon',[]) if 'type' in r.get('data',{})}
-    slots={r['data']['index'] for r in groups.get('battleConsumable',[])
-           if r.get('data',{}).get('ownerSquadronId')==-1 and type(r['data'].get('index')) is int}
-    if not weapons.issubset({0,2,12}) or 0 not in weapons or not slots or len(slots)>6:
+def _weapon_slots(own, groups):
+    """Return rendered cells, group ends, angle toggles, rage and fire-mode cells."""
+    native = own.get('weapon_panel')
+    instruction = own.get('combat_instruction') or {}
+    meter = int(bool(instruction) and 'error' not in instruction)
+    if isinstance(native, dict):
+        types = native.get('slot_types')
+        ends = native.get('group_ends')
+        angles = native.get('angle_selectors')
+        rage = native.get('rage_count', meter)
+        fire = native.get('fire_count', 0)
+        if (isinstance(types, list) and 0 < len(types) <= 16
+                and all(type(t) is int and t >= 0 for t in types)
+                and ARTILLERY in types
+                and all(type(n) is int for n in (ends, angles, rage, fire))
+                and 0 <= ends <= len(types) and 0 <= angles <= types.count(TORPEDO)
+                and 0 <= rage <= 4 and 0 <= fire <= 1):
+            return len(types), ends, angles, rage, fire, 'weapon_slots'
+
+    # Older probes expose one row per weapon group, not per visible cell.
+    # Our current surface ships have HE/AP, and one cell for each other
+    # group. A manually aimed ATBA group and the P-off lamp are independent.
+    rows = groups.get('weapon')
+    if not isinstance(rows, list) or not rows:
         return None
-    # In this roster artillery has two ammunition icons. The angle selector
-    # adds 28+3 UI units, while the optional F slot has a separate group gap.
-    has_meter=bool((frame.get('own_ship') or {}).get('combat_instruction'))
-    tail=GROUP_MARGIN if mapping['stage_height_ui']>=900 else 5
-    panel=(1+len(weapons))*SLOT_SIZE+5+len(weapons)*tail
-    panel+=len(slots)*SLOT_SIZE+(len(slots)-1)*5
-    if 2 in weapons:panel+=31
-    if has_meter:panel+=SLOT_SIZE+GROUP_MARGIN
-    return layout(binding.height,binding.width,stage_scale=mapping['ui_to_client_scale'],
+    types = [r['data'].get('type') for r in rows]
+    if not all(type(t) is int and t in SURFACE_WEAPONS for t in types):
+        return None
+    kinds = set(types)
+    if ARTILLERY not in kinds:
+        return None
+    return 1 + len(kinds), len(kinds), int(TORPEDO in kinds), meter, 0, 'weapon_groups'
+
+
+def _consumable_width(rows):
+    """Common consumables and modifier controls are separate native HUD groups."""
+    if not isinstance(rows, list):
+        return None
+    common, modifiers = set(), set()
+    for row in rows:
+        item = row['data']
+        if item.get('ownerSquadronId') != -1:
+            continue
+        index = item.get('index')
+        if type(index) is not int or index < 0:
+            return None
+        (modifiers if item.get('modifierIndex') else common).add(index)
+    if not 0 < len(common) + len(modifiers) <= 16:
+        return None
+    return (len(common) * SLOT_SIZE + max(0, len(common) - 1) * ITEM_MARGIN
+            + (GROUP_MARGIN + len(modifiers) * SLOT_SIZE if modifiers else 0))
+
+
+def hud_layout(frame, binding):
+    """Follow ShipWeaponsPanel in logical stage units, then convert to physical pixels once."""
+    own = frame.get('own_ship') or {}
+    if frame.get('battle_started') in (0, False) or own.get('alive') in (0, False):
+        return None
+    mapping = validate_stage_client_mapping(frame, binding)
+    groups = frame['components']['global']
+    slots = _weapon_slots(own, groups)
+    consumables = _consumable_width(groups.get('battleConsumable'))
+    if slots is None or consumables is None:
+        return None
+    count, ends, angles, rage, fire, source = slots
+    tail = GROUP_MARGIN if mapping['stage_height_ui'] >= 900 else ITEM_MARGIN
+    panel = count * (SLOT_SIZE + ITEM_MARGIN) + ends * (tail - ITEM_MARGIN)
+    panel += angles * ANGLE_WIDTH + fire * (SLOT_SIZE + tail) + consumables
+    if rage:
+        panel += rage * SLOT_SIZE + (rage - 1) * ITEM_MARGIN + GROUP_MARGIN
+    rect = layout(binding.height, binding.width, stage_scale=mapping['ui_to_client_scale'],
                   panel_width=panel)
+    if rect is not None:
+        rect.update(source=source, weapon_cells=count, group_ends=ends, angle_selectors=angles,
+                    rage_cells=rage, fire_cells=fire, consumable_width_ui=consumables)
+    return rect
 
 
 def layout(client_height,client_width=None,*,stage_scale=None,panel_width=None):
@@ -105,12 +169,22 @@ def layout(client_height,client_width=None,*,stage_scale=None,panel_width=None):
         # its icon row. Do not apply Windows DPI scaling a second time.
         k=stage_scale
         left=round((client_width-panel_width*k)/2)
-        bottom=client_height-28*k
+        bottom=client_height-(PANEL_BOTTOM+HOTKEY_SIZE)*k
+        right=left-(ATBA_WIDTH+2*GROUP_MARGIN)*k
+        anchor='before_atba'
+        # Reserve space for the longest keycap and the initial 2x animation.
+        # If the row is flush left, move up one row instead of covering slot 1.
+        if right < (AUTO_WIDTH/2 + SLOT_SIZE/2)*k:
+            anchor='above_first'
+            right=max(0,left) + (SLOT_SIZE+AUTO_WIDTH)*k/2
+            bottom-=(SLOT_SIZE+GROUP_MARGIN+HOTKEY_SIZE)*k
+        if bottom < SLOT_SIZE*k or right + (SLOT_SIZE-AUTO_WIDTH)*k/2 > client_width:
+            return None
         return dict(scale=k,client_width=client_width,client_height=client_height,
                     panel_width_ui=panel_width,panel_left=left,
-                    icon_right=max(50*k,left-(ATBA_WIDTH+2*GROUP_MARGIN)*k),
+                    anchor=anchor,icon_right=right,
                     slot_top=bottom-SLOT_SIZE*k,slot_bottom=bottom)
-    # Legacy callers without stage data have only the original measurement.
+    # Offline reference for legacy calibration tools only. Never use for a live window.
     k = client_height/REFERENCE_HEIGHT
     icon_right = PANEL_LEFT-ATBA_WIDTH-GROUP_MARGIN-GROUP_MARGIN
     # The toolbar is anchored to the horizontal centre, not to the left edge.
@@ -322,8 +396,7 @@ class OperatorControl:
         self._manual = False
         self._manual_epoch = 0
         self._badge_hwnd = None
-        self._hud_layout = None
-        self._layout_source = None
+        self._hud_sample = None
         self._icon_visible = False
         self.history = []
         self.badge_state = 'not_started'
@@ -337,16 +410,35 @@ class OperatorControl:
 
     def observe_hud(self, frame, binding):
         """Only touch the overlay. A bad or incomplete UI frame cannot block the controller."""
+        previous = self._hud_sample
+        sample = None
         try:
-            key=(frame.get('session'),frame.get('battle_serial'),frame.get('sequence'),
-                 binding.width,binding.height)
-            if key==self._layout_source:return
-            geometry=hud_layout(frame,binding)
-            if geometry is not None:
-                self._hud_layout=geometry
-                self._layout_source=key
-        except (AttributeError,KeyError,TypeError,ValueError,OverflowError):
-            return
+            context = (frame.get('session'), frame.get('battle_serial'), binding.width,
+                       binding.height, binding.dpi, binding.coordinate_space)
+            groups = (frame.get('components') or {}).get('global') or {}
+            if frame.get('battle_started') == 0 or (frame.get('own_ship') or {}).get('alive') == 0:
+                sample = None
+            elif not groups.get('stage') and previous is not None:
+                # An abbreviated frame may omit the session and stage. It
+                # can't refresh the receipt's age or supply a new position.
+                if all(a == b or (i < 2 and a is None)
+                       for i, (a,b) in enumerate(zip(context,previous[0]))):
+                    sample = previous
+            else:
+                geometry = hud_layout(frame, binding)
+                if geometry is not None:
+                    sample = (context, self.clock(), geometry)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, IndexError):
+            pass
+        if sample is None or (previous and previous[2] != sample[2]):
+            self._icon_visible = False
+        self._hud_sample = sample
+
+    def _current_layout(self):
+        sample = self._hud_sample
+        if sample is not None and self.clock() - sample[1] <= HUD_MAX_AGE:
+            return sample[2]
+        return None
 
     def toggle(self, source):
         with self._lock:
@@ -424,7 +516,7 @@ class OperatorControl:
         rendered_vk = DEFAULT_VK
         window = _LayeredWindow(self._click)
         self._badge_hwnd = int(window.hwnd)
-        self.badge_state = 'shown'
+        self.badge_state = 'waiting_for_hud'
         visible, since = None, self.clock()
         last = None
         try:
@@ -443,33 +535,37 @@ class OperatorControl:
                     # Like the client's action="killAll": a toggle restarts the animation from its start.
                     visible, since = target, self.clock()
                 state = indicator_state(visible, since, self.clock())
+                geometry = self._current_layout()
+                rect, origin = W.RECT(), W.POINT()
+                if (not geometry or (not visible and state['settled'])
+                        or self.user.IsIconic(self.game_hwnd) or not self._foreground_ok()
+                        or not self.user.GetClientRect(self.game_hwnd, C.byref(rect))
+                        or not self.user.ClientToScreen(self.game_hwnd, C.byref(origin))
+                        or (geometry['client_width'], geometry['client_height']) !=
+                           (rect.right - rect.left, rect.bottom - rect.top)):
+                    self._icon_visible = False
+                    self.badge_state = 'hidden' if geometry else 'waiting_for_hud'
+                    window.show(False)
+                    last = None
+                    self._stop.wait(.03)
+                    continue
+                key = (round(state['alpha'], 3), round(state['scale'], 3), round(state['hotkey_alpha'], 3),
+                       origin.x, origin.y, geometry)
+                if key != last:
+                    frame = art.frame(state)
+                    k = geometry['scale']
+                    size = (max(1,round(frame.width*k)), max(1,round(frame.height*k)))
+                    if size != frame.size:
+                        frame = frame.resize(size, art.Image.BILINEAR)
+                    centre_x = origin.x + geometry['icon_right'] - art.icon.width*k/2
+                    centre_y = origin.y + (geometry['slot_top'] + geometry['slot_bottom'])/2
+                    window.draw(frame, round(centre_x-frame.width/2), round(centre_y-75*k))
+                    last = key
+                # The alpha mask is also the click area. Position before
+                # showing so no frame can intercept a click at the old slot.
+                window.show(True)
+                self.badge_state = 'shown'
                 self._icon_visible = visible and state['alpha'] > .5
-                on_screen = (not self.user.IsIconic(self.game_hwnd)) and self._foreground_ok()
-                window.show(on_screen)
-                if on_screen:
-                    rect, origin = W.RECT(), W.POINT(0, 0)
-                    self.user.GetClientRect(self.game_hwnd, C.byref(rect))
-                    self.user.ClientToScreen(self.game_hwnd, C.byref(origin))
-                    geometry = self._hud_layout
-                    if geometry is None:
-                        geometry = layout(rect.bottom-rect.top, rect.right-rect.left)
-                    elif (geometry['client_width'],geometry['client_height'])!=(rect.right-rect.left,rect.bottom-rect.top):
-                        window.show(False)
-                        self._stop.wait(.03)
-                        last=None
-                        continue
-                    key = (round(state['alpha'], 3), round(state['scale'], 3), round(state['hotkey_alpha'], 3),
-                           origin.x, origin.y, rect.right, rect.bottom, geometry)
-                    if key != last:
-                        frame = art.frame(state)
-                        k = geometry['scale']
-                        if (round(frame.width*k), round(frame.height*k)) != frame.size:
-                            frame = frame.resize((round(frame.width*k), round(frame.height*k)), art.Image.BILINEAR)
-                        icon_w = art.icon.width*k
-                        centre_x = origin.x+geometry['icon_right']-icon_w/2
-                        centre_y = origin.y+(geometry['slot_top']+geometry['slot_bottom'])/2
-                        window.draw(frame, centre_x-frame.width/2, centre_y-75*k)
-                        last = key
                 self._stop.wait(.012 if not state['settled'] else .03)
         finally:
             window.close()
@@ -477,5 +573,5 @@ class OperatorControl:
     def receipt(self):
         with self._lock:
             return {'manual': self._manual, 'toggles': list(self.history), 'badge': self.badge_state,
-                    'hud_layout': self._hud_layout,
+                    'hud_layout': self._current_layout(),
                     'toggle_key': name(self.toggle_vk)}

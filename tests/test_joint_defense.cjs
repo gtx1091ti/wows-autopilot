@@ -190,16 +190,19 @@ test('range reserve accounts for pursuit, heading, range and own response time',
   assert.equal(sternContact(fast.obs,fast.e,21),null);
   assert.ok(sternContact({...obs,secondaryRangeKm:10},e,21).inside<window.inside);
 });
-test('a widening channel permits speed control, a narrow passage or incoming torpedoes do not',()=>{
+test('shore geometry does not discard stern pursuit speeds, even during a separate evasion',()=>{
   const {e,obs}=chase(),p=new SustainedPlanner(model);
   obs.lineSearch={chosen:e.id,stern:sternContact(obs,e,21)};
   obs.terrainGap=s=>.7+s.n*.7;
   assert.equal(p.openWaterGearFloor(obs),2);
   const gears=p.candidates(obs,{}).filter(c=>c.angle===140&&c.side===1).map(c=>c.gear);
   for(const gear of [2,3,4])assert.ok(gears.includes(gear));
-  assert.equal(p.openWaterGearFloor({...obs,terrainGap:()=>.7}),4);
-  assert.equal(p.openWaterGearFloor({...obs,torpedoes:[{}]}),4);
-  assert.equal(p.openWaterGearFloor({...obs,lineSearch:null}),4);
+  assert.equal(p.openWaterGearFloor({...obs,terrainGap:()=>.7}),2);
+  assert.equal(p.openWaterGearFloor({...obs,torpedoes:[{}]}),2);
+  assert.equal(p.openWaterGearFloor({...obs,lineSearch:null}),2);
+  const fixed={...obs,terrainGap:()=>.7};
+  const choices=p.candidates(fixed,{}).filter(c=>c.angle===140&&c.side===1);
+  assert.deepEqual([...new Set(choices.map(c=>Math.max(c.gear,p.openWaterGearFloor(fixed))))].sort(),[2,3,4]);
 });
 test('a receding target already beyond secondary range reopens speed search',()=>{
   const lineLayout={spawn:own,teamOrigin:own,objectives:[],enemyRoster:['trailing']};

@@ -2,7 +2,7 @@
 from math import isfinite
 
 from .weapon_ui import observed_weapon_mode
-from .fleet_weapons import own_id, shell_type, battery
+from .fleet_weapons import own_id, shell_type, observed_torpedo_battery
 
 
 class TorpedoSlotExchange:
@@ -56,7 +56,7 @@ class TorpedoSlotExchange:
             return self.phase
         if self.phase == 'idle':
             kind=shell_type(own_id(frame),shell)
-            if mode!=0 or not kind or not battery(own_id(frame))['torpedo']:
+            if mode!=0 or not kind or not observed_torpedo_battery(frame):
                 return self.phase
             self.context, self.target, self.shell = identity, target, shell
             self.return_key='2' if kind=='AP' else '1'

@@ -7,6 +7,7 @@ import json,math,queue,shutil,subprocess,threading
 from collections import deque
 from pathlib import Path
 from .world_state import component_rows
+from .surface_course import SurfaceCourse
 from .torpedo_hud import torpedo_ui_snapshot
 from .combat_instruction import observe_meter
 from .surface_ship_facts import load_surface_catalog,surface_weapon_summary
@@ -47,6 +48,8 @@ class MapContactMotion:
     """Minimap continuity for route planning. Never promote a gap to measured motion."""
     def __init__(self):
         self.samples=deque()
+        self.course_velocity=SurfaceCourse()
+        self.track_identity=None
         self.last_measured=None
         self.gap_hint=None
         # Unwrapped heading history for a turn rate measured over a longer
@@ -154,7 +157,10 @@ class MapContactMotion:
             self.headings.clear()
             self.speeds.clear()
             self.positions.clear()
+            self.course_velocity.clear()
+        filtered=None
         if not samples or clock>samples[-1][0]:
+            filtered=self.course_velocity.observe(clock,x,n,heading)
             samples.append(current)
         while len(samples)>2 and clock-samples[1][0]>3:
             samples.popleft()
@@ -165,6 +171,13 @@ class MapContactMotion:
         vx=vn=rejected=None
         if span>=1.5:
             candidate,turn,east,north=difference(samples[0])
+            # The route and final helm check use the same causal estimate.
+            # Keep the original short-prefix, gap and rejection semantics.
+            if filtered is not None and len(self.course_velocity.samples)>=5:
+                east,north=filtered
+                ang=math.radians(heading)
+                candidate=math.copysign(math.hypot(east,north)/.0026854,
+                                        east*math.sin(ang)+north*math.cos(ang))
             self.gap_hint=None
             if abs(candidate)<=upper*1.2:
                 speed,yaw,vx,vn=candidate,turn,east,north
@@ -173,6 +186,7 @@ class MapContactMotion:
                 state='position_difference'
             else:
                 rejected=candidate
+                self.course_velocity.clear()
                 samples.clear()
                 samples.append(current)
                 span=0.
@@ -300,9 +314,11 @@ class FoundationReplayBridge:
             if not s.alive or s.hp==0:retired.append(str(s.entity_id));continue
             if s.map_xy is None or s.heading_degrees is None:continue
             x,n=s.map_xy[0]*width-width/2,(1-s.map_xy[1])*height-height/2
-            if s.entity_id not in self.history:
-                self.history[s.entity_id]=MapContactMotion()
-            track=self.history[s.entity_id]
+            key=(s.parameter_id,getattr(s,'replicated_entity_id',None),s.team_id,round(width,2),round(height,2))
+            track=self.history.get(s.entity_id)
+            if track is None or track.track_identity!=key:
+                track=self.history[s.entity_id]=MapContactMotion()
+                track.track_identity=key
             policy=self.profile_policy(s.parameter_id)
             speed,yaw,estimate=track.observe(clock,x,n,s.heading_degrees,policy['speedUpperKnots'],
                 self.catalog[str(s.parameter_id)]['base_speed_knots'],self.previous_map_clock)
@@ -318,8 +334,8 @@ class FoundationReplayBridge:
                 'observedAt':clock,'policy':policy,
                 'baseSpeedKnots':self.catalog[str(s.parameter_id)]['base_speed_knots']})
         self.history={k:v for k,v in self.history.items() if clock-v.samples[-1][0]<5}
-        # WP14: allies enter the director's envelope rollouts (exact hull gap); velocity by the same
-        # 1.5-3 s position difference as enemies, zero while warming.
+        # Use the same continuous ally estimate as the final navigation
+        # guard. Preserve the chord for legacy worlds without that signal.
         allies=[];ally_history=self.ally_history
         for s in world.ships:
             if s.own or s.team_id!=own.team_id or not s.alive or s.map_xy is None or s.heading_degrees is None:continue
@@ -333,13 +349,20 @@ class FoundationReplayBridge:
             elapsed=clock-history[0][0]
             vx,vn=((x-history[0][1])/elapsed,(n-history[0][2])/elapsed) if elapsed>=1.5 else (0.,0.)
             if math.hypot(vx,vn)>.0026854*45:vx=vn=0.   # outside any hull envelope: keep position only
+            course=getattr(s,'allied_course_km_s',None)
+            if course is not None and len(course)==2 and all(math.isfinite(v) for v in course):
+                vx,vn=course
             allies.append({'id':str(s.entity_id),'x':x,'n':n,'h':s.heading_degrees%360,'vx':vx,'vn':vn,'observedAt':clock})
         self.ally_history={k:v for k,v in ally_history.items() if clock-v[-1][0]<5}
         self.previous_map_clock=clock
         guns={g['index']:g for g in component_rows(frame,'gun') if g.get('type')==0 and type(g.get('index')) is int}
         from .fleet_weapons import battery
         from .ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF
-        reviewed=battery(own.parameter_id)['main']
+        from .fleet_loadout import fire_profile
+        armament=battery(own.parameter_id)
+        reviewed=armament['main']
+        proof=getattr(getattr(self,'fleet_models',None),'proof',None)
+        loadout=fire_profile(proof,frame)
         expected=set(range(len(reviewed)))
         if set(guns)!=expected:raise ValueError('complete own main gun observations required')
         # The legacy board stores HP3,HP4,HP2,HP1; extracted fleet
@@ -351,7 +374,7 @@ class FoundationReplayBridge:
             if ('x' in guns[index] and 'y' in guns[index] and
                     any(abs(a-b)>.001 for a,b in zip((guns[index]['x'],guns[index]['y']),m['position']))):
                 raise ValueError('main mount does not match own HUD slot')
-            delay=m['reload']
+            delay=loadout['mainPeriod'] if loadout else m['reload']
             g=guns[index];raw=g.get('yaw')
             if not isinstance(raw,(int,float)):raise ValueError('recorded gun yaw unavailable')
             yaw=signed(math.degrees(raw)-motion.heading_deg-m['base']);self.bank_audit['samples']+=1
@@ -381,20 +404,27 @@ class FoundationReplayBridge:
                 seed={'target':selected,'side':side,'source':'unique recorded target flag' if len(locks)==1 else 'closest visible target to recorded fore-turret direction'}
                 self.initial_sector=seed
         range_provenance=None;main_range=16.;secondary_range=12.5
+        fitted=armament.get('hulls',{}).get(loadout['hull']) if loadout else None
+        if fitted:
+            main_range=fitted['main_m']*.001*loadout['mainRangeScale']
+            secondary_range=fitted['secondary_m']*.001*loadout['secondaryRangeScale']
         if self.use_live_weapon_ranges:
             from .own_weapon_ranges import decode_own_weapon_ranges
             proof=decode_own_weapon_ranges(world,frame,clock+world.age_seconds)
             range_provenance={'sourceSequence':world.sequence,'mainKnown':proof.get('main_range_km') is not None,
                 'secondaryKnown':proof.get('secondary_range_km') is not None,'observation':proof,
                 'planningOnly':True,'releaseAuthority':False,'roles':{}}
-            for name,fallback in (('main',16.),('secondary',12.5)):
+            for name in ('main','secondary'):
                 value=proof.get(name+'_range_km')
                 if value is not None:
                     self._last_weapon_ranges[name]=value;role='fresh_observed_effective_range'
-                else:role='last_observed_planning_only' if name in self._last_weapon_ranges else 'explicit_legacy_planning_assumption'
+                else:role=('last_observed_planning_only' if name in self._last_weapon_ranges else
+                           'fitted_hull_planning_only' if fitted else 'explicit_legacy_planning_assumption')
                 range_provenance['roles'][name]=role
-            main_range=self._last_weapon_ranges.get('main',16.)
-            secondary_range=self._last_weapon_ranges.get('secondary',12.5)
+            main_range=self._last_weapon_ranges.get('main',main_range)
+            secondary_range=self._last_weapon_ranges.get('secondary',secondary_range)
+            if loadout and loadout['torpedo'] and proof.get('torpedo_range_km'):
+                loadout['torpedo']['rangeKm']=proof['torpedo_range_km']
         meter=observe_meter(frame)
         packet={'schema':1,'build':'13699633','ownParameterId':own.parameter_id,'units':'km_degrees_knots_game_seconds',
             'battleId':context,'sequence':world.sequence,'gameClock':clock,
@@ -407,7 +437,7 @@ class FoundationReplayBridge:
                 'boostRemainingS':getattr(motion,'boost_remaining_s',None),
                 'rebuilding':getattr(motion,'engine_rebuilding',False)},
             'healthFraction':own.hp/own.max_hp,'mainRangeKm':main_range,'secondaryRangeKm':secondary_range,
-            'ownWeaponRanges':range_provenance,'combatInstruction':meter,
+            'ownWeaponRanges':range_provenance,'combatInstruction':meter,'armament':loadout,
             'mainAmmo':frame.get('own_ship',{}).get('fire_control',{}).get('ammo_parameters',{}).get('main',{}).get('ammoType','unknown'),
             'bank':bank,'bankObservedAt':clock,
             'mainAmmoId':((frame['own_ship'].get('fire_control') or {}).get('selected_ammo_ids') or {}).get('main'),
@@ -463,6 +493,7 @@ class FoundationReplayBridge:
                         packet['torpedoAmmoId'],packet.get('torpedoViewTarget')) if close_battleships else None
         signature=(tuple(sorted(e['id'] for e in enemies)),tuple(sorted(retired)),tuple(sorted(nearby)),
             motion.obstructed,physical_contact,torpedo_status,
+            (loadout['auxiliaryActive'],loadout['rotationScale'],loadout['hull']) if loadout else None,
             (meter['active'],meter['ready']) if meter else None,
             main_range,secondary_range,range_provenance['mainKnown'] if range_provenance else None,
             range_provenance['secondaryKnown'] if range_provenance else None)
@@ -483,5 +514,5 @@ class FoundationReplayBridge:
             'observed_own':packet['own'],'observed_enemies':enemies,'confirmed_removed':retired,
             'initial_sector':self.initial_sector,'warming_enemy_motion_ids':warming,'bank_interpretation_verified':False,
             'enemy_motion_rejections':motion_rejections,
-            'own_weapon_ranges':range_provenance,
+            'own_weapon_ranges':range_provenance,'effective_armament':loadout,
             'recorded_mount_states':bank,'execute':False,'weapon_release_authorized':False}

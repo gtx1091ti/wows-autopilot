@@ -20,6 +20,91 @@ def vertical_prior_factor(range_native):
     low,high=VERTICAL_PRIOR_FACTOR_LIMITS
     return max(low,min(high,(range_native/VERTICAL_REFERENCE_RANGE_NATIVE)**VERTICAL_RANGE_EXPONENT))
 
+class _CloseVerticalResponse:
+    """Estimate excess vertical response only at the near limit of the range prior.
+
+    For each possible observation lag fit error = a + drift*t - gain*counts.
+    Center, then subtract the linear-in-time component of each signal. A target
+    translating on its own or a single monotone correction cannot authorize
+    this fit. Positions are cumulative *committed* input, never requested input.
+    """
+    LAGS=(0.,.016,.032,.048)
+
+    def __init__(self):
+        self.samples=deque(maxlen=32)
+        self.commands=deque(maxlen=96)
+        self.clear()
+
+    def clear(self):
+        self.samples.clear()
+        self.commands.clear()
+        self.sent=0
+        self.gain=None
+        self.distance=None
+
+    def committed(self,dy,now):
+        if self.samples and dy:
+            self.sent+=dy
+            self.commands.append((now,self.sent))
+
+    def observe(self,error,stamp,distance):
+        if self.samples and (not 0.<stamp-self.samples[-1][0]<=.20 or
+                not .5<=distance/self.distance<=1.4):
+            self.clear()
+        if not self.samples:
+            self.distance=distance
+        while self.samples and stamp-self.samples[0][0]>.75:
+            self.samples.popleft()
+        positions=tuple(next((s for t,s in reversed(self.commands) if t<=stamp-lag),0)
+                        for lag in self.LAGS)
+        self.samples.append((stamp,error,positions))
+
+    def resolve(self,base):
+        """Remove linear target drift. Require measurable movement both ways.
+
+        The lag is an observation parameter, never an extra control delay.
+        No in-flight endpoint is changed. Never increase movement authority.
+        """
+        n=len(self.samples)
+        if n<6 or self.samples[-1][0]-self.samples[0][0]<.18:
+            return self.gain
+        t0=sum(s[0] for s in self.samples)/n
+        e0=sum(s[1] for s in self.samples)/n
+        dt=[t-t0 for t,_,_ in self.samples]
+        de=[e-e0 for _,e,_ in self.samples]
+        tt=sum(t*t for t in dt)
+        te=sum(t*e for t,e in zip(dt,de))
+        ee=sum(e*e for e in de)-te*te/tt
+        if ee<=n*4.:
+            return self.gain
+        best=None
+        for j in range(len(self.LAGS)):
+            counts=[p[j] for _,_,p in self.samples]
+            up=down=0
+            for a,b in zip(counts,counts[1:]):
+                up+=max(0,b-a)
+                down+=max(0,a-b)
+            if min(up,down)<VERTICAL_MEASURE_MIN_COUNTS:
+                continue
+            avg=sum(counts)/n
+            c=[x-avg for x in counts]
+            tc=sum(t*x for t,x in zip(dt,c))
+            cc=sum(x*x for x in c)-tc*tc/tt
+            if cc<VERTICAL_MEASURE_MIN_COUNTS**2:continue
+            ce=sum(e*x for e,x in zip(de,c))-tc*te/tt
+            gain=-ce/cc
+            residual=ee-gain*gain*cc
+            if gain>0 and (best is None or residual<best[0]):
+                best=(residual,gain)
+        if best and best[0]<=.10*ee:
+            # A new, well-observed nominal response retires a previous fit.
+            if 1.30*base<best[1]<=3.*base:
+                self.gain=best[1]
+            elif .70*base<=best[1]<=1.15*base:
+                self.gain=None
+        return self.gain
+
+
 class CadencedAim:
     def __init__(self,interval=.8,tolerance_pixels=4):
         if not isfinite(interval) or not .8<=interval<=5:raise ValueError('invalid preaim interval')
@@ -27,6 +112,7 @@ class CadencedAim:
         self.interval=interval;self.tolerance=tolerance_pixels;self.trajectory=CameraTrajectory()
         self.key=None;self.generation=0;self.state='idle';self.next_review=0.;self.last_sequence=None
         self.decision_times=[]
+        self.near_vertical=_CloseVerticalResponse()
         self.close_drift=deque(maxlen=3)
         self.close_scale=None
         self.reference_scale=tuple(self.trajectory.scale);self.vertical_ratios=deque(maxlen=5);self.stroke=None
@@ -122,11 +208,17 @@ class CadencedAim:
                 captured_at-self.stroke.get('capture',captured_at)>.45):
             self.close_drift.clear()
             self.close_scale=None
-        if key!=self.key:
+        key_changed=key!=self.key
+        if key_changed:
             self.stroke=None
             self.trajectory.halt();self.key=key;self.state='holding';self.next_review=now;self.last_sequence=None
         if self.last_sequence is not None and sequence<=self.last_sequence:return {'state':'duplicate_observation'}
         self.last_sequence=sequence
+        prior=vertical_prior_factor(range_native)
+        if key_changed or not close_final or prior!=VERTICAL_PRIOR_FACTOR_LIMITS[1]:
+            self.near_vertical.clear()
+        if close_final and prior==VERTICAL_PRIOR_FACTOR_LIMITS[1]:
+            self.near_vertical.observe(error[1],captured_at,range_native)
         if self.state!='moving' and self.stroke and self.stroke.get('close') and close_final:
             if self.stroke['finished_at'] is not None and captured_at>=self.stroke['finished_at']:
                 self._observe_close_drift(self.stroke,error,captured_at)
@@ -138,7 +230,10 @@ class CadencedAim:
             # Never cancel on a sample taken before our last committed packet.
             if (close_final and self.trajectory.history and
                     captured_at>=self.trajectory.history[-1][0] and hypot(*error)<=self.tolerance and
-                    (not self.close_drift or captured_at>=self.trajectory.history[-1][0]+.03)):
+                    # A transient alignment during a measured oscillation
+                    # can vanish before the existing post-input shot check.
+                    ((not self.close_drift and self.near_vertical.gain is None) or
+                     captured_at>=self.trajectory.history[-1][0]+.03)):
                 self.trajectory.halt()
                 self.state='holding';self.stroke=None;self.next_review=now
                 return {'state':'observed_close_alignment','next_review_at':now}
@@ -152,8 +247,19 @@ class CadencedAim:
         self.next_review=now+self.interval
         if hypot(*error)<=self.tolerance:return {'state':'inside_deadband','next_review_at':self.next_review}
         self.generation+=1;self.state='moving';self.decision_times.append(now)
-        prior=vertical_prior_factor(range_native);ratio=self.vertical_ratio()
-        base=(self.reference_scale[0],self.reference_scale[1]*prior*ratio)
+        ratio=self.vertical_ratio()
+        vertical=self.reference_scale[1]*prior*ratio
+        calibrated=self.near_vertical.resolve(vertical) if self.near_vertical.samples else None
+        if calibrated and calibrated>vertical:
+            vertical=calibrated
+            # Earlier residuals conflate the gain error with target motion.
+            if self.close_scale:
+                if self.close_scale[1]<.7*vertical:
+                    self.close_drift=deque(((x,0.) for x,_ in self.close_drift),maxlen=3)
+                # Preserve horizontal tracking. The multi-stroke vertical fit
+                # separates lag and drift better than a single endpoint.
+                self.close_scale=(self.close_scale[0],vertical)
+        base=(self.reference_scale[0],vertical)
         self.trajectory.scale=(tuple(max(.7*g,min(1.3*g,q)) for g,q in zip(base,self.close_scale))
                                if close_final and self.close_scale else base)
         goal=self._close_goal(error,now-captured_at) if close_final else error
@@ -163,7 +269,8 @@ class CadencedAim:
         if close_final:result['drift_ui']=[g-e for g,e in zip(goal,error)]
         return dict(result,state='new_preaim_trajectory',generation=self.generation,next_review_at=self.next_review,
                     vertical_pixels_per_count=self.trajectory.scale[1],vertical_prior_factor=prior,
-                    vertical_measured_ratio=ratio,vertical_samples=len(self.vertical_ratios),range_native=range_native)
+                    vertical_measured_ratio=ratio,vertical_samples=len(self.vertical_ratios),range_native=range_native,
+                    close_response=calibrated)
 
     def step(self,now):
         if self.state!='moving':return None
@@ -180,10 +287,12 @@ class CadencedAim:
     def committed(self,delta,now):
         if self.state!='moving':raise ValueError('no active preaim trajectory')
         self.trajectory.committed(delta,now)
+        self.near_vertical.committed(delta[1],now)
         if self.stroke and self.stroke.get('close'):
             for i in (0,1):self.stroke['applied'][i]+=delta[i]
 
     def halt(self):
+        self.near_vertical.clear()
         self.close_drift.clear()
         self.close_scale=None
         self.trajectory.halt();self.key=None;self.state='idle';self.last_sequence=None;self.stroke=None

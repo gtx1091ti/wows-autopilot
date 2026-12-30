@@ -40,3 +40,27 @@ test('the fast terrain key retains the original four quantized coordinates witho
   const reversed=line.measure({x:0,n:10},{x:0,n:0});
   assert.notEqual(reversed,a);
 });
+
+test('turning and vanished contacts never inherit the shared pressure of a parallel, straight BB',()=>{
+  const reference=planner(false),fast=planner(true);
+  const base=scenarios().find(x=>x.id==='stable');
+  for(const index of [0,1]){
+    const enemies=publicEnemies(base.enemies);
+    const own=fast.motion.initial(base.own),now=320+index;
+    for(const [i,ship]of enemies.entries()){
+      ship.kind='Battleship';
+      ship.incomingReviewed=true;
+      ship.yaw=i===1?.75:0;
+      ship.active=true;
+      ship.parameterId=10+i;
+      ship.profile={...ship.profile,brawl:2,closeRange:8};
+    }
+    Object.assign(enemies[2],{visible:false,lastSeenAge:4,lastSpeed:18,uncertainty:.15});
+    const input={own,now,enemies,duelStrength:1,healthFraction:.7,
+      bank:seedBank(model,bearing(own,enemies[index])-own.h,now),applied:{gear:3,rudder:index},
+      bounds:24,commitment:{...base.initial,target:enemies[index].id},
+      incomingForecast:(enemy,pose)=>enemy.id==='A'?pose.n<.1:enemy.x+pose.x<3};
+    const expected=reference.decide(input),actual=fast.decide(input);
+    assert.deepEqual(actual,expected);
+  }
+});

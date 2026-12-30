@@ -41,25 +41,26 @@ def usable_paths(review):
 
 
 def posture_allows(frame, review):
+    from .ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF
+    from .fleet_weapons import observed_torpedo_battery,own_id
     own = frame.get('own_ship') or {}
     entities = frame['components']['visible_entities']
     marker = entities.get(str(own.get('uiId')), {}).get('mapPosition') or {}
     yaw = marker.get('yaw')
     if type(yaw) not in (float,int) or not isfinite(yaw):
         return False
+    ship=own_id(frame)
+    racks=observed_torpedo_battery(frame)
     for path in usable_paths(review):
         relative = (path['track']['mapBearingDeg']-degrees(yaw)+180)%360-180
         index = path['index']
         if (relative>0) != (index in (1,3)):
             continue
-        from .ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF,supported_ship
-        from .fleet_weapons import battery,own_id
-        ship=own_id(frame)
         if ship in (None,SCHLIEFFEN,VON_ZUCKERHOFF):
             near, far = (21,151) if index in (0,1) else (27,148)
         else:
-            if not supported_ship(ship) or not 0<=index<len(battery(ship)['torpedo']):continue
-            near, far=battery(ship)['torpedo'][index]['arc']
+            if not 0<=index<len(racks):continue
+            near, far=racks[index]['arc']
         if near < abs(relative) < far:
             return True
     return False

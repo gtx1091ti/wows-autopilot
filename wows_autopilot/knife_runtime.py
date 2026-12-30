@@ -1,10 +1,16 @@
-"""Torpedo-only duty. Reuse the original capture, input gate, worker and lifecycle."""
+"""Knife duty. Torpedo sight, helm and ship depth charges share one battle lease."""
 from dataclasses import replace
 import json
 from math import isfinite
 from .combat_runtime import CombatRuntime
 from .knife_director import KnifeDirector
 from .knife_view import KnifeView
+from .knife_gunnery import needs_torpedo_view
+from .knife_depth import submarines, drop_gap
+from .weapon_ui import observed_weapon_mode
+from .world_state import component_rows
+from .control_rollout import Controls
+from .windows_input import InputPreconditionRejected
 from .observation_expiry import ObservationExpired
 
 
@@ -14,26 +20,37 @@ class KnifeRuntime(CombatRuntime):
     def __init__(self, controller, acquisition, *args, **kwargs):
         gate=controller.training_gate
         provider=controller.decision_provider
+        armed=bool(kwargs.get('allow_fire'))
+        parts=(controller.main_executor,controller.weapons,acquisition)
         if (not isinstance(provider,KnifeDirector) or provider.kit is None or not gate
-                or not controller.independent_controls or controller.main_executor is not None
-                or controller.weapons is not None or acquisition is not None or kwargs.get('allow_fire')
+                or not controller.independent_controls or provider.support_fire!=armed
+                or any((part is not None)!=armed for part in parts)
                 or not {'camera','navigation','torpedo_trial','weapon_selection'}<=gate.scope.allowed_actions
-                or gate.scope.allowed_actions & {'fire','main_he','secondary_lock'}):
-            raise ValueError('knife runtime requires exclusive scoped torpedo duty')
+                or gate.scope.allowed_actions & {'fire','main_he','secondary_lock'}!=(
+                    {'fire','main_he'} if armed else set())):
+            raise ValueError('knife runtime requires torpedo duty and matching optional main battery')
         cal=json.loads((provider.root/'output/wide-camera-response-calibration.json').read_bytes())
         scale=cal['axes']['x']['radians_per_count']
         if cal['mode']!='wide' or str(cal['build'])!='13699633' or not isfinite(scale) or scale<=0:
             raise ValueError('invalid wide camera calibration')
         self.knife_view=KnifeView(provider,1./scale)
+        self.depth=provider.depth if 'depth_charge' in gate.scope.allowed_actions else None
+        self._view_bank=None
+        self._last_main_slot=None
         super().__init__(controller,acquisition,*args,**kwargs)
+        if armed:
+            gate.knife_main_check=self._can_fire_guns
 
     def _observe_camera_response(self,frame,mapping):
         # Wide yaw uses angular counts, not pixels. The shared viewport
         # contract still checks the actual stage and current client rectangle.
-        return None
+        if self.actor is not None:
+            return super()._observe_camera_response(frame,mapping)
 
     def suspend_inputs(self,io,reason):
         self.controller.decision_provider.salvos.interrupt()
+        self._view_bank=None
+        self._last_main_slot=None
         return super().suspend_inputs(io,reason)
 
     def resume_from_operator(self,sequence,manual_through):
@@ -48,17 +65,54 @@ class KnifeRuntime(CombatRuntime):
             return False
         knife=order['foundation']['proposal']['strategy']['knife']
         inv=self.controller.decision_provider.salvos.snapshot()
-        spent=knife['phase']=='ram' or knife['reason']=='spent_seek_large'
+        spent=knife.get('ramInventory',knife['phase']=='ram' or knife['reason']=='spent_seek_large')
         if inv.generation!=knife['generation']:
             return False
         if knife.get('measurementError') and not spent:
             return True
         return inv.ram==spent and (not spent or self.controller.decision_provider.salvos.last>=self.world.game_clock)
 
+    def _drop_depth(self,io):
+        gate=self.training_gate
+        depth=self.depth
+        intent=gate.accepted_depth
+        if (not intent or intent.get('state')!='drop' or depth.pending
+                or gate.depth_reserved==gate.lease.source_sequence
+                or self._operator_helm_only or self.input_handoff or not self.allow_auxiliary
+                or self.world.sequence!=intent['source'] or not self._current_sample('depth_charge')):
+            return
+        budget=gate.scope.budget
+        if budget['reserved']['depth_charge_keys']>=budget['limits']['depth_charge_keys']:
+            return
+        d=self.controller.decision_provider
+        w=self.world
+        if (d.field_binding.source!='field' or d.water is None or not self._motion_sample
+                or w.rudder_command is None or w.telegraph is None):
+            return
+        cmd=Controls(w.telegraph,w.rudder_command)
+        model=d.fleet_models.for_world(w)[0]
+        def check(now):
+            sub=next((s for s in submarines(w,self.frame) if s.uid==intent['submarine']
+                      and s.parameter==intent['parameter']),None)
+            return (not depth.pending and self.world is w and gate.current(self.decision)
+                    and gate.frame is self.frame and d.field_binding.source=='field' and sub is not None
+                    and drop_gap(depth.battery,sub,w,self._motion_sample.state,cmd,model,d.water,now) is not None)
+        try:
+            io.depth_charge(intent,check=check)
+        except InputPreconditionRejected as error:
+            self.events.append(dict(kind='depth_charge_rejected',reason=str(error)[:160]))
+            return
+        key=intent['binding']
+        depth.pending=((key['weapon'],key['mount']),intent['submarine'],gate.times()['now_game'],False)
+
     def drive_knife(self,io,packet,new_frame,now_utc):
         """One fresh decision per whole frame, continuous independent sight updates."""
         gate=self.training_gate
         now=gate.times()['now_game']
+        if new_frame and self.depth:
+            receipt=self.depth.receipt(self.world,self.frame)
+            if receipt:
+                self.events.append(receipt)
         fresh=self.knife_view.observe(self,packet,new_frame,now_utc)
         self._stage='knife_decision'
         try:
@@ -104,5 +158,93 @@ class KnifeRuntime(CombatRuntime):
                 return
             if self.worker.submit(self.frame,self.clock(),now_utc,self._motion_sample):
                 self.submitted_identity=self.identity
+        if self.actor is not None:
+            self._observe_main_feedback(new_frame,gate.times()['now_game'])
         if self._current_order(self.decision) and not self._waiting_for_new_lease:
+            if self.depth and result is not None:
+                self._drop_depth(io)
+            if self.actor is not None:
+                self._drive_weapon(io,packet,fresh,new_frame)
+            else:
+                self.knife_view.tick_view(self,io,fresh,new_frame)
+
+    def _wants_torpedoes(self,decision,now):
+        body=decision['foundation']['proposal']['strategy']['knife']
+        inventory=self.controller.decision_provider.salvos.snapshot()
+        return bool(inventory.pending or (self._torpedo_clicks_left() and
+            needs_torpedo_view(body,inventory,decision.get('focus_id'),now,held=self._view_bank)))
+
+    def _can_fire_guns(self,decision,now):
+        """Repeat the handoff check at each individual mouse-down."""
+        if (decision is not self.decision or not self.allow_fire or self._view_bank is not None or
+                self.input_handoff or self._operator_helm_only or self._waiting_for_new_lease or
+                not self._current_order(decision) or self._wants_torpedoes(decision,now)):
+            return False
+        body=decision['foundation']['proposal']['strategy']['knife']
+        return (body.get('mainTarget') is not None and body['mainTarget']==decision['focus_id']
+                and observed_weapon_mode(self.frame)==0)
+
+    def _yield_guns(self,now,reason):
+        self._select_observation(None,now,reason)
+        if self.mode is not None or self.actor.moving or self.actor.pending or self.actor.candidate:
+            self.actor.interrupt(reason)
+            self.acquisition.reset()
+        self.target_context=self.mode=self.exchange.pending=None
+        self._scope_gap=None
+        self._lock_retry_after=0.
+
+    def _drive_weapon(self,io,packet,fresh,new_frame):
+        """One view writer per tick. Steering and depth charges run first."""
+        if self._operator_helm_only or self.input_handoff or not self._current_sample('knife_camera'):
+            return
+        gate=self.training_gate
+        now=gate.times()['now_game']
+        decision=self.decision
+        body=decision['foundation']['proposal']['strategy']['knife']
+        camera=component_rows(self.frame,'camera')
+        if len(camera)!=1:return
+        camera=camera[0]
+        slot=observed_weapon_mode(self.frame)
+        want=self._wants_torpedoes(decision,now)
+        if want:
+            bank=(decision.get('focus_id'),body.get('side'))
+            if self._view_bank!=bank:
+                self.events.append(dict(kind='knife_view_owner',owner='torpedo',target=bank[0],
+                    side=bank[1],source_frame=self.world.sequence,game_clock=now))
+            self._view_bank=bank
+            self._yield_guns(now,'torpedo preparation')
+            if not self.acquisition.return_to_wide(camera,io,self.clock(),'knife_return_to_wide',self.world.sequence):
+                return
             self.knife_view.tick_view(self,io,fresh,new_frame)
+            return
+        if self._view_bank is not None:
+            self.events.append(dict(kind='knife_view_owner',owner='main',target=decision.get('focus_id'),
+                                    source_frame=self.world.sequence,game_clock=now))
+            self._view_bank=None
+            self.knife_view.clear_motion()
+        # Never interpret key delivery as a weapon switch. Wait for the
+        # original HUD and any fresher launcher packet to agree.
+        sight=self.knife_view.sight
+        if fresh and sight is not None and sight.slot!=slot:
+            return
+        if slot!=0:
+            self._yield_guns(now,'waiting for main battery')
+            if (slot!=2 or camera.get('isAnimating') is not False or camera.get('observing')
+                    or camera.get('isTactical') or self._last_main_slot is not None and
+                    (self.world.sequence==self._last_main_slot[0] or now-self._last_main_slot[1]<1.15)):
+                return
+            def check(stamp):
+                return (decision is self.decision and self._current_order(decision) and
+                        not self._wants_torpedoes(decision,stamp))
+            io.knife_restore_main(check=check)
+            self._last_main_slot=(self.world.sequence,now)
+            return
+        self._last_main_slot=None
+        if self.actor.max_shots==len(self.actor.shots) and self.actor.active_shot is None:
+            self._yield_guns(now,'main battery budget consumed')
+            self.acquisition.return_to_wide(camera,io,self.clock(),'knife_gun_budget_spent',self.world.sequence)
+            return
+        if now-self.knife_view.last_slot<.52:
+            return
+        self._stage='knife_support_fire'
+        self._drive_main_battery(io,packet,new_frame)
