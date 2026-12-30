@@ -1,0 +1,329 @@
+[
+  {
+    "case": "H",
+    "target": 4282267344,
+    "axis": 34.8046871612,
+    "offset": 0.67,
+    "chase": true,
+    "speed": 55.04,
+    "boost": true,
+    "events": [
+      {
+        "frame": 11226,
+        "time": 0.0,
+        "camera": 67.4823714526,
+        "motion": {
+          "heading_deg": 33.7477734437,
+          "speed_knots": 54.8488921211,
+          "rudder_fraction": 0.0,
+          "yaw_rate_deg_s": 0.0037378534,
+          "engine_power": 5.9002917936,
+          "engine_previous_gear": 4,
+          "course_slip_deg": 0.0007589918
+        },
+        "contact": {
+          "relative": [
+            0.646330416,
+            -0.2673389484
+          ],
+          "velocity": [
+            0.0629986572,
+            0.0905598327
+          ],
+          "yaw": 34.8046871612,
+          "turn": 0.0
+        },
+        "racks": [
+          {
+            "key": "HP_FGT_4",
+            "offset": [
+              0.0102479275,
+              -0.057636005
+            ],
+            "yaw": 65.5035836877,
+            "aligned": true,
+            "state": 1
+          },
+          {
+            "key": "HP_FGT_2",
+            "offset": [
+              0.0102299307,
+              -0.0027058976
+            ],
+            "yaw": 66.9159985062,
+            "aligned": true,
+            "state": 1
+          }
+        ],
+        "margin": 0.5690375527
+      },
+      {
+        "frame": 11239,
+        "time": 0.2178515987,
+        "camera": 68.1816667104,
+        "motion": {
+          "heading_deg": 33.7483813306,
+          "speed_knots": 54.8756160647,
+          "rudder_fraction": 0.0,
+          "yaw_rate_deg_s": 0.0034183052,
+          "engine_power": 5.9002917936,
+          "engine_previous_gear": 4,
+          "course_slip_deg": 0.0013140631
+        },
+        "contact": {
+          "relative": [
+            0.6419809289,
+            -0.2745732157
+          ],
+          "velocity": [
+            0.0627681199,
+            0.0903132102
+          ],
+          "yaw": 34.8046871612,
+          "turn": 0.0
+        },
+        "racks": [
+          {
+            "key": "HP_FGT_4",
+            "offset": [
+              0.0102479041,
+              -0.0576357699
+            ],
+            "yaw": 66.1798748684,
+            "aligned": true,
+            "state": 1
+          },
+          {
+            "key": "HP_FGT_2",
+            "offset": [
+              0.0102299594,
+              -0.002705789
+            ],
+            "yaw": 67.6192347832,
+            "aligned": true,
+            "state": 3
+          }
+        ],
+        "margin": 0.5834914059
+      }
+    ]
+  },
+  {
+    "case": "I",
+    "target": 4179507024,
+    "axis": 191.6,
+    "offset": 0.79,
+    "chase": false,
+    "speed": 46.2,
+    "boost": false,
+    "events": [
+      {
+        "frame": 9613,
+        "time": 0.0,
+        "camera": -35.3039056876,
+        "motion": {
+          "heading_deg": -166.2578419838,
+          "speed_knots": 38.6550434016,
+          "rudder_fraction": -0.0098773362,
+          "yaw_rate_deg_s": -2.4938728912,
+          "engine_power": 4.1571968589,
+          "engine_previous_gear": 4,
+          "course_slip_deg": -6.234043409
+        },
+        "contact": {
+          "relative": [
+            -0.9984458622,
+            -0.2239824694
+          ],
+          "velocity": [
+            0.0296472507,
+            0.1461611026
+          ],
+          "yaw": 11.4257812078,
+          "turn": 0.0
+        },
+        "racks": [
+          {
+            "key": "HP_FGT_4",
+            "offset": [
+              0.0102632303,
+              -0.0576382965
+            ],
+            "yaw": -37.5248134132,
+            "aligned": true,
+            "state": 1
+          },
+          {
+            "key": "HP_FGT_2",
+            "offset": [
+              0.0102572306,
+              -0.0027083357
+            ],
+            "yaw": -35.3418576337,
+            "aligned": true,
+            "state": 1
+          }
+        ],
+        "margin": 0.8137449827
+      },
+      {
+        "frame": 9623,
+        "time": 0.1661036005,
+        "camera": -30.9335818264,
+        "motion": {
+          "heading_deg": -166.2578419838,
+          "speed_knots": 38.647452958,
+          "rudder_fraction": 0.0,
+          "yaw_rate_deg_s": -1.4091383293,
+          "engine_power": 4.1571968589,
+          "engine_previous_gear": 4,
+          "course_slip_deg": -5.3243362794
+        },
+        "contact": {
+          "relative": [
+            -0.9877297874,
+            -0.1837230759
+          ],
+          "velocity": [
+            0.0296943478,
+            0.1461474516
+          ],
+          "yaw": 11.4257812078,
+          "turn": 0.0
+        },
+        "racks": [
+          {
+            "key": "HP_FGT_4",
+            "offset": [
+              0.0100823191,
+              -0.0576698151
+            ],
+            "yaw": -33.1274966445,
+            "aligned": true,
+            "state": 1
+          },
+          {
+            "key": "HP_FGT_2",
+            "offset": [
+              0.0102469088,
+              -0.0027400777
+            ],
+            "yaw": -31.0610502318,
+            "aligned": true,
+            "state": 3
+          }
+        ],
+        "margin": 0.1076338064
+      }
+    ]
+  },
+  {
+    "case": "J",
+    "target": 4284429648,
+    "axis": 27.4218759232,
+    "offset": 0.95,
+    "chase": true,
+    "speed": 55.04,
+    "boost": true,
+    "events": [
+      {
+        "frame": 13226,
+        "time": 0.0,
+        "camera": 75.940454249,
+        "motion": {
+          "heading_deg": 27.0561363686,
+          "speed_knots": 53.9900142279,
+          "rudder_fraction": 0.0,
+          "yaw_rate_deg_s": 0.0084928129,
+          "engine_power": 5.9002917936,
+          "engine_previous_gear": 4,
+          "course_slip_deg": -0.1732989879
+        },
+        "contact": {
+          "relative": [
+            0.942777071,
+            -0.2471106819
+          ],
+          "velocity": [
+            0.0370117148,
+            0.0712883767
+          ],
+          "yaw": 27.4218759232,
+          "turn": 0.0
+        },
+        "racks": [
+          {
+            "key": "HP_FGT_4",
+            "offset": [
+              0.0102479643,
+              -0.0576361989
+            ],
+            "yaw": 73.4858396481,
+            "aligned": true,
+            "state": 1
+          },
+          {
+            "key": "HP_FGT_2",
+            "offset": [
+              0.0102310215,
+              -0.0027061983
+            ],
+            "yaw": 75.4341169579,
+            "aligned": true,
+            "state": 1
+          }
+        ],
+        "margin": 1.5363638755
+      },
+      {
+        "frame": 13281,
+        "time": 0.9304577988,
+        "camera": 77.1360652028,
+        "motion": {
+          "heading_deg": 27.0624935672,
+          "speed_knots": 54.2337875993,
+          "rudder_fraction": 0.0,
+          "yaw_rate_deg_s": 0.0057218932,
+          "engine_power": 5.9002917936,
+          "engine_previous_gear": 4,
+          "course_slip_deg": -0.1004105455
+        },
+        "contact": {
+          "relative": [
+            0.9160460172,
+            -0.2998500425
+          ],
+          "velocity": [
+            0.0375799377,
+            0.0724231403
+          ],
+          "yaw": 27.4218759232,
+          "turn": 0.0
+        },
+        "racks": [
+          {
+            "key": "HP_FGT_4",
+            "offset": [
+              0.0102500656,
+              -0.057635713
+            ],
+            "yaw": 74.6527672225,
+            "aligned": true,
+            "state": 1
+          },
+          {
+            "key": "HP_FGT_2",
+            "offset": [
+              0.0102323542,
+              -0.0027060777
+            ],
+            "yaw": 76.6385081199,
+            "aligned": true,
+            "state": 3
+          }
+        ],
+        "margin": 3.0619827013
+      }
+    ]
+  }
+]

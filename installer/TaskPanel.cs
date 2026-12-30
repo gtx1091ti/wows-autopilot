@@ -9,6 +9,20 @@ using System.Windows.Forms;
 
 internal sealed class TaskPanel : Form {
     readonly string root, folder, config;
+    // Choice indices are persisted. All co-op-only hulls follow the surface roster.
+    static readonly string[] ShipNames={"自动选择",
+            "副炮战列舰 · X 施里芬","副炮战列舰 · X 冯·祖克霍夫","副炮战列舰 · X 自由",
+            "副炮战列舰 · IX 安第斯","副炮战列舰 · IX 鲁普雷希特亲王",
+            "副炮战列舰 · VIII 伊皮兰加","副炮战列舰 · VIII 齐滕","副炮战列舰 · VII 海因里希亲王",
+            "副炮巡洋舰 · X 那不勒斯","副炮巡洋舰 · X 那不勒斯B","副炮巡洋舰 · X 拉图什·特雷维尔",
+            "副炮巡洋舰 · X 阿达尔伯特亲王","副炮巡洋舰 · IX 曼陀菲尔","副炮巡洋舰 · VIII 克尼塞伯克","副炮巡洋舰 · VII 舍尔",
+            "刺刀驱逐舰 · X 克莱贝尔","刺刀驱逐舰 · X 克莱贝尔 炫彩","刺刀驱逐舰 · X 克莱贝尔 TE"};
+    static int ShipCount(int mode){ return mode==2 ? Choices.Length : Array.IndexOf(Choices,8); }
+    void ShipOptions(int selectedMode) {
+        if(ship.Items.Count==ShipCount(selectedMode))return;
+        ship.Items.Clear();
+        for(int x=0;x<ShipCount(selectedMode);x++)ship.Items.Add(ShipNames[x]);
+    }
     readonly Label mode, status;
     readonly Button toggle, save, start, stop;
     readonly NumericUpDown count;
@@ -21,9 +35,8 @@ internal sealed class TaskPanel : Form {
         public int count {get;set;}
     }
     readonly List<Card> plan=new List<Card>();
-    // Stored IDs are independent of the picker order. 7 and 8 are reserved
-    // for the separate destroyer build and must not select surface ships.
-    static readonly int[] Choices={0,1,2,3,10,17,9,16,15,4,5,6,14,13,12,11};
+    // Keep the retired choice 7 unassigned. The co-op family is the final group.
+    static readonly int[] Choices={0,1,2,3,10,17,9,16,15,4,5,6,14,13,12,11,8,18,19};
     static int ShipIndex(int choice) {
         int index=Array.IndexOf(Choices,choice);
         if(index<0)throw new InvalidDataException("当前版本不支持这张舰船卡，请重新设置值守计划。");
@@ -97,12 +110,7 @@ internal sealed class TaskPanel : Form {
         battle=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},22,299,144,32);
         battle.Items.AddRange(new object[]{"非对称战斗","联合作战"});
         ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},176,299,237,32);
-        ship.Items.AddRange(new object[]{"自动选择",
-            "副炮战列舰 · X 施里芬","副炮战列舰 · X 冯·祖克霍夫","副炮战列舰 · X 自由",
-            "副炮战列舰 · IX 安第斯","副炮战列舰 · IX 鲁普雷希特亲王",
-            "副炮战列舰 · VIII 伊皮兰加","副炮战列舰 · VIII 齐滕","副炮战列舰 · VII 海因里希亲王",
-            "副炮巡洋舰 · X 那不勒斯","副炮巡洋舰 · X 那不勒斯B","副炮巡洋舰 · X 拉图什·特雷维尔",
-            "副炮巡洋舰 · X 阿达尔伯特亲王","副炮巡洋舰 · IX 曼陀菲尔","副炮巡洋舰 · VIII 克尼塞伯克","副炮巡洋舰 · VII 舍尔"});
+        ShipOptions(1);
         ship.DropDownWidth=Math.Max(ship.Width,320);
         count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},423,299,105,32);
         Put(new Label{Text="基本设置",ForeColor=Color.FromArgb(15,36,56)},22,342,125,25);
@@ -126,6 +134,7 @@ internal sealed class TaskPanel : Form {
         save=Put(new Button{Text="保存设置"},22,546,152,42);
         start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},198,546,154,42);
         stop=Put(new Button{Text="停止任务"},376,546,152,42);
+        bool retired=false;
         if(File.Exists(config)){
             var s=Read(config);
             guard.Checked=(bool)s["guard"];
@@ -137,17 +146,36 @@ internal sealed class TaskPanel : Form {
             }
             if(s.ContainsKey("daily_plan")){
                 var cards=Json.Deserialize<Card[]>(Json.Serialize(s["daily_plan"]));
-                if(cards==null || cards.Length>2*Choices.Length)throw new InvalidDataException("值守计划无效");
+                if(cards==null || cards.Length>ShipCount(1)+ShipCount(2))throw new InvalidDataException("值守计划无效");
                 foreach(var c in cards){
-                    if(c==null || c.mode<1 || c.mode>2 || Array.IndexOf(Choices,c.ship_choice)<0 ||
+                    if(c!=null && c.ship_choice==7){retired=true;continue;}
+                    if(c==null || c.mode<1 || c.mode>2 || Array.IndexOf(Choices,c.ship_choice)<0 || ShipIndex(c.ship_choice)>=ShipCount(c.mode) ||
                        c.count<1 || c.count>999)throw new InvalidDataException("值守船卡无效");
                     plan.Add(c);
                 }
-            } else plan.Add(new Card{mode=1,ship_choice=s.ContainsKey("ship_choice")?Convert.ToInt32(s["ship_choice"]):0,
-                                      count=Math.Max(1,Convert.ToInt32(s["count"]))});
+            } else {
+                int preferred=s.ContainsKey("ship_choice")?Convert.ToInt32(s["ship_choice"]):0;
+                if(preferred==7)retired=true;
+                else if(ShipIndex(preferred)>=ShipCount(1))throw new InvalidDataException("旧计划的舰船不能用于非对称战斗");
+                else plan.Add(new Card{mode=1,ship_choice=preferred,count=Math.Max(1,Convert.ToInt32(s["count"]))});
+            }
+            if(retired)login.Checked=false;
         } else plan.Add(new Card{mode=1,ship_choice=0,count=1});
         queue.SelectedIndexChanged+=(s,e)=>LoadCard();
-        battle.SelectedIndexChanged+=(s,e)=>EditCard();
+        battle.SelectedIndexChanged+=(s,e)=>{
+            if(filling || battle.SelectedIndex<0)return;
+            int selected=ship.SelectedIndex;
+            // Do not silently turn a Kleber card into an arbitrary ship.
+            if(selected>=ShipCount(battle.SelectedIndex+1)){
+                filling=true;
+                try{battle.SelectedIndex=1;}finally{filling=false;}
+                status.Text="克莱贝尔及其变体仅限联合作战，请先更换舰船。";
+                return;
+            }
+            filling=true;
+            try{ShipOptions(battle.SelectedIndex+1);ship.SelectedIndex=selected;}finally{filling=false;}
+            EditCard();
+        };
         ship.SelectedIndexChanged+=(s,e)=>EditCard();
         count.ValueChanged+=(s,e)=>EditCard();
         up.Click+=(s,e)=>MoveCard(-1);
@@ -171,10 +199,13 @@ internal sealed class TaskPanel : Form {
         queue.Height=modeLabel.Top-queue.Top-Math.Max(6,modeLabel.Height/2);
         AutoScrollMinSize=new Size(stop.Right+queue.Left,stop.Bottom+queue.Left);
         timer.Start();
+        if(retired)Shown+=(s,e)=>MessageBox.Show(this,
+            "原计划包含已停用的舰船。面板已移除对应船卡并关闭登录自启，请确认其余船卡后重新保存。",
+            "检查值守计划",MessageBoxButtons.OK,MessageBoxIcon.Information);
     }
     string Describe(int i){
         var c=plan[i];
-        return String.Format("  {0:00}     {1}     ·     {2}    × {3}",i+1,battle.Items[c.mode-1],ship.Items[ShipIndex(c.ship_choice)],c.count);
+        return String.Format("  {0:00}     {1}     ·     {2}    × {3}",i+1,battle.Items[c.mode-1],ShipNames[ShipIndex(c.ship_choice)],c.count);
     }
     void ShowPlan(int i){
         filling=true;
@@ -192,6 +223,7 @@ internal sealed class TaskPanel : Form {
         filling=true;
         try{
             battle.SelectedIndex=i<0?-1:plan[i].mode-1;
+            ShipOptions(battle.SelectedIndex+1);
             ship.SelectedIndex=i<0?-1:ShipIndex(plan[i].ship_choice);
             count.Value=i<0?1:plan[i].count;
         }finally{filling=false;}
@@ -199,7 +231,7 @@ internal sealed class TaskPanel : Form {
     }
     void EditState(){
         int i=queue.SelectedIndex;
-        add.Enabled=external && plan.Count<2*Choices.Length;
+        add.Enabled=external && plan.Count<ShipCount(1)+ShipCount(2);
         remove.Enabled=battle.Enabled=ship.Enabled=count.Enabled=external && i>=0;
         up.Enabled=external && i>0;
         down.Enabled=external && i>=0 && i+1<plan.Count;
@@ -220,7 +252,7 @@ internal sealed class TaskPanel : Form {
         int current=Math.Max(0,battle.SelectedIndex);
         for(int offset=0;offset<2;offset++){
             int next=1+(current+offset)%2;
-            for(int i=0;i<ship.Items.Count;i++){
+            for(int i=0;i<ShipCount(next);i++){
                 int choice=Choices[i];
                 if(plan.Exists(c=>c.mode==next && c.ship_choice==choice))continue;
                 plan.Add(new Card{mode=next,ship_choice=choice,count=1});ShowPlan(plan.Count-1);return;

@@ -79,18 +79,22 @@ class NativeStartupTests(TestCase):
         from wows_autopilot.ship_identity import SHIP_CHOICES
         t=self.t
         t.ship(SCHLIEFFEN)
-        t.fields['inventory']['ships']=[dict(id=v,locked=False) for v in SHIP_CHOICES[1:]]
+        t.fields['inventory']['ships']=[dict(id=v,locked=False) for v in SHIP_CHOICES[1:] if v is not None]
         self.tick()
+        from wows_autopilot.duty_plan import ASYM,allowed_ship
         for position,param in enumerate(SHIP_CHOICES[3:],3):
             sample,row=t.flow.read()
             if param is None:
                 with self.assertRaises(RuntimeError):native_selection(sample,row,position)
                 continue
+            if not allowed_ship(param,ASYM):
+                with self.assertRaises(ValueError):native_selection(sample,row,position)
+                continue
             self.assertEqual(native_selection(sample,row,position),('native_ship',param))
             for v in sample['changes'][-1]['fields']['inventory']['ships']:
                 if v['id']==param:v['locked']=True
             self.assertEqual(native_selection(sample,row,position),('wait_for_ship',None))
-        with self.assertRaises(RuntimeError):native_selection(*t.flow.read(),7)
+        with self.assertRaises(RuntimeError):native_selection(*t.flow.read(),len(SHIP_CHOICES))
 
     def test_unknown_event_cannot_replace_asymmetric(self):
         t=self.t

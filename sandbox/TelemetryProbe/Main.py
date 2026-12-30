@@ -25,6 +25,7 @@ PROJECTION_MAP_POSITIONS_ENABLED = [False]
 PROJECTION_MAP_COMPONENTS = {}
 LAST_PROJECTION_TICK = [-1.0]
 PROJECTION_TICKS = [0]
+KNIFE_SOURCE = [None]
 LAST_PROJECTION_RESULT = [None]
 PROJECTION_IDS = []
 PROJECTION_REQUEST = [None]
@@ -1038,20 +1039,30 @@ def own_weapon_panel():
         return None
 
 
-def structured_components(visible_ids, instruction=None):
+def structured_components(visible_ids, instruction=None, depth_charges=False):
     result = {'global': {}, 'visible_entities': {}}
     for name, selected in GLOBAL_COMPONENTS.items():
         try:
             entities = entity_collection(name)
             result['global'][name] = [dict(entity_id=e.id, data=component_data(e, name, selected))
                                       for e in entities[:48]]
-            if name == 'battleConsumable':
-                commands = list(result['global'][name])
-                if instruction and instruction.get('cmd_name'):
-                    commands.append({'data': instruction})
-                bind_consumable_commands(commands)
         except Exception as error:
             result['global'][name] = {'error': str(error)[:180]}
+    # The ship-borne depth charge is an instant weapon command. The G in
+    # the command name is not the current binding. Resolve the whole group
+    # in one lookup after both collections, regardless of iteration order.
+    commands = result['global'].get('battleConsumable')
+    if isinstance(commands, list):
+        commands = list(commands)
+        if instruction and instruction.get('cmd_name'):
+            commands.append({'data': instruction})
+        weapons = result['global'].get('weapon')
+        if depth_charges and isinstance(weapons, list):
+            for row in weapons:
+                if row['data'].get('type') == 5:
+                    row['data']['cmd_name'] = 'CMD_AMMO_SLOT_G'
+                    commands.append(row)
+        bind_consumable_commands(commands)
     # Only read per-ship state for IDs provided by the visible-ship API or own ship.
     for name, selected in ENTITY_COMPONENTS.items():
         try:
@@ -1505,11 +1516,94 @@ def marker_tick(now):
         if state['errors']>=3:MARKER_FEEDBACK[0] = None
 
 
+KNIFE_DUTY_IDS = (4179507024, 3445503824, 3435018064)
+
+
+def knife_source(frame):
+    """Keep IDs only until the next full frame, never stale bearings or readiness."""
+    own=frame.get('own_ship') or {}
+    parameter=(own.get('parameter_binding') or {}).get('parameter_id')
+    if (parameter not in KNIFE_DUTY_IDS or not frame.get('battle_started')
+            or (CAPTURE_LIMITS[0] or {}).get('purpose')!='asymmetric_battle'):
+        return None
+    components=frame.get('components') or {}
+    rows=(components.get('global') or {}).get('battleInfo') or []
+    info=rows[0].get('data', {}) if len(rows)==1 else {}
+    mode=info.get('battleType')
+    coop=mode=='CooperativeBattle' and info.get('battleTypeGameParamsId')==0
+    if info.get('isReplayPlaying') is not False or not coop:
+        return None
+    ids=[]
+    entities=components.get('visible_entities') or {}
+    for item in frame.get('visible_ships', ()):
+        identity=item.get('uiId')
+        if identity==own.get('uiId') or item.get('teamId')==own.get('teamId') or not item.get('alive'):
+            continue
+        distance=((entities.get(str(identity)) or {}).get('distance') or {}).get('distanceToShip')
+        if isinstance(distance,(float,int)) and 0<distance<=5.:
+            ids.append(identity)
+    if not ids:
+        return None
+    return (own['uiId'],parameter,frozenset(ids))
+
+
+def knife_snapshot(source):
+    """Sub-frame own launcher state and fresh markers for nearby visible contacts."""
+    uid,parameter,allowed=source
+    cc=constants.UiComponents
+    def collection(name,limit=64):
+        values=list(dataHub.getEntityCollections(name) or ())
+        if len(values)>limit:
+            raise ValueError('oversized knife collection')
+        return values
+    owner=battle.getSelfPlayerShip()
+    controls=collection('selfVehicle',1)
+    if (owner is None or not owner.isAlive() or owner.uiId!=uid or len(controls)!=1
+            or controls[0].id!=uid):
+        return None
+    def pos(p):
+        return dict(x=float(p.x),z=float(p.z))
+    active=set(s.uiId for s in list(battle.getAllShips() or ())[:64]
+               if s.uiId in allowed and s.teamId!=owner.teamId and s.isAlive())
+    targets=[]
+    home=None
+    for e in collection('vehicle'):
+        if e.id==uid:
+            m=e[cc.mapPosition]
+            home=[float(m.position.x),float(m.position.y),float(m.yaw)]
+        elif e.id in active:
+            v=e[cc.vehicle]
+            if not v.visibilityFlags or v.appearing or not e[cc.health].isAlive:
+                continue
+            m=e[cc.mapPosition]
+            targets.append(dict(id=e.id,x=float(m.position.x),y=float(m.position.y),
+                heading=float(m.yaw),distance=e[cc.distance].distanceToShip,flags=e[cc.target].flags))
+    cams=collection('camera',1)
+    if home is None or len(cams)!=1:
+        return None
+    guns={}
+    for e in collection('gun'):
+        g=e[cc.gun]
+        if g.type==2:
+            guns[e.id]=fields(g, ['id','index','state','yaw','status','x','y','type'])
+    for e in collection('gunTarget'):
+        if e.id in guns:
+            guns[e.id]['marker']=fields(e[cc.gunTarget],['rotated','invalid','unreachable'])
+    modules=[dict(position=pos(m.position),currentHP=m.currentHP)
+             for m in list(owner.getTorpedoesModulesState() or ())[:8]]
+    return dict(owner=uid,parameter=parameter,targets=targets,home=home,
+        position=pos(owner.getPosition()),slot=controls[0][cc.weaponController].selectedWeapon,
+        ammo=battle.getSelectedAmmoId(2),modules=modules,guns=list(guns.values()),
+        camera=fields(cams[0][cc.camera],['observing','observedShipId','isAnimating','isTactical','isBinocular','yaw']),
+        controls=[fields(e[cc.cruise],['type','state','value','jammed']) for e in collection('cruise',8)])
+
+
 def fast_projection_tick(now):
     if TERMINAL_STARTED[0] is not None:return
     if not FAST_PROJECTION_ENABLED[0] or CAPTURE_STARTED[0] is None:
         return
-    if now >= LAST_PROJECTION_TICK[0] and now - LAST_PROJECTION_TICK[0] < .05:
+    interval = .014 if KNIFE_SOURCE[0] else .05
+    if now >= LAST_PROJECTION_TICK[0] and now - LAST_PROJECTION_TICK[0] < interval:
         return
     LAST_PROJECTION_TICK[0] = now
     if utils.isFile(ROOT + '/pause.json'):
@@ -1530,6 +1624,11 @@ def fast_projection_tick(now):
         'utc': str(utils.timeNowUTC()), 'projection': result, 'gameplay_inputs': False}
     if result.get('state') == 'projected_observations':
         packet['own_weapon'] = fast_own_weapon_snapshot(result, next_tick)
+    if KNIFE_SOURCE[0]:
+        try:
+            packet['knife'] = knife_snapshot(KNIFE_SOURCE[0])
+        except Exception as error:
+            packet['knife_error'] = str(error)[:120]
     # A slow read or encoding cannot extend the original capture. Keep the
     # packet game_clock as callback entry; own_weapon has independent clocks.
     encoded = utils.jsonEncode(packet)
@@ -1700,7 +1799,12 @@ def snapshot(helm_transition=False):
     instruction = own_combat_instruction(result.get('own_ship') or {}) if active_battle else None
     if instruction is not None:
         result['own_ship']['combat_instruction'] = instruction
-    result['components'] = structured_components(visible_ids, instruction)
+    own_parameter = ((result.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+    result['components'] = structured_components(visible_ids, instruction,
+            active_battle and own_parameter in KNIFE_DUTY_IDS)
+    KNIFE_SOURCE[0] = knife_source(result)
+    if KNIFE_SOURCE[0] and FAST_PROJECTION_ENABLED[0]:
+        result['probe_sampling']['projection_interval_game_seconds'] = .014
     if active_battle and result.get('own_ship'):
         panel = own_weapon_panel()
         if panel is not None:
@@ -2320,6 +2424,7 @@ def idle_fields():
 
 
 def reset_capture_state():
+    KNIFE_SOURCE[0] = None
     MARKER_FEEDBACK[0] = None
     HELM_SAMPLING[0] = None
     OWN_MOTION_ENABLED[0]=False

@@ -3,7 +3,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from .ship_identity import PORT_SHIPS,SCHLIEFFEN,MODULE_FLEET,supported_ship
+from .ship_identity import PORT_SHIPS,SCHLIEFFEN,MODULE_FLEET,KNIFE_SHIPS,supported_ship
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD='13699633'
@@ -102,7 +102,7 @@ def reload_validation(parameter,root=ROOT):
     if parameter in (SCHLIEFFEN,VON_ZUCKERHOFF):
         return json.loads((Path(root)/'assets/ui'/BUILD/'schlieffen-reload-seconds.json').read_bytes())
     proof=json.loads((Path(root)/'assets/fleet/reload.json').read_bytes()).get(str(parameter)) or {}
-    if not proof and parameter in MODULE_FLEET:
+    if not proof and (parameter in MODULE_FLEET or parameter in KNIFE_SHIPS):
         # The common reload display can use a same-entity progress fraction
         # and the fitted period for view scheduling only. Never claim a
         # verified seconds/unit scale before a real ready edge is measured.

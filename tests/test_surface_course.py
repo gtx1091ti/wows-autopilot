@@ -81,6 +81,45 @@ class SurfaceTests(TestCase):
         self.frame['visible_ships'] = [self.other]
         self.assertIsNone(self.build(287.5).map_velocity_xy)
 
+    def test_short_occlusion_requires_new_progress_and_never_grants_a_gun_track(self):
+        # A fresh jump and a held marker must not imply full speed then zero.
+        self.component['mapPosition']['yaw']=0.
+        for j in range(8):
+            s=self.build(100.+j*.5,0,j*.05)
+        self.assertAlmostEqual(-s.map_velocity_xy[1]*42.,.1)
+        self.frame['visible_ships']=[]
+        self.assertIsNone(self.build(104.))
+        self.frame['visible_ships']=[self.other]
+        self.assertIsNone(self.build(104.5,0,.35).reacquired_course_km_s)
+        s=self.build(105.,0,.5)
+        self.assertIsNone(s.map_velocity_xy)
+        self.assertAlmostEqual(s.reacquired_course_km_s[1],.1)
+        self.assertGreater(s.reacquired_uncertainty_km,0.)
+        self.assertIsNone(self.build(105.5,.15,.54).reacquired_course_km_s)
+
+    def test_no_collision_reference_after_reset_turn_identity_change_or_old_fix(self):
+        for reason in ('time','entity','parameter','turn','session','reverse','jump','second_loss'):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.component['mapPosition']['yaw']=0.
+                for j in range(8):
+                    self.build(100.+j*.5,0,j*.05)
+                self.frame['visible_ships']=[]
+                self.build(104.)
+                self.frame['visible_ships']=[self.other]
+                if reason=='entity':self.component['vehicle']['id']=22
+                if reason=='parameter':self.other['parameter_binding']['parameter_id']=4179507024
+                if reason=='turn':self.component['mapPosition']['yaw']=radians(100)
+                if reason=='session':self.frame['battle_serial']=2
+                if reason=='second_loss':
+                    self.build(104.1,0,.41)
+                    self.frame['visible_ships']=[]
+                    self.build(104.2)
+                    self.frame['visible_ships']=[self.other]
+                s=self.build(105.5 if reason=='time' else 104.5,
+                             .4 if reason=='jump' else 0,.26 if reason=='reverse' else .45)
+                self.assertIsNone(s.reacquired_course_km_s)
+
     def test_rudder_and_engine_still_accept_input_with_last_stand(self):
         self.build(1.)
         self.assertEqual(self.world.damaged_axes, {'telegraph','rudder'})

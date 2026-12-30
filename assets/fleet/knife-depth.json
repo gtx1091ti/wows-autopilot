@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "build": "13699633",
+  "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+  "ships": {
+    "3435018064": {
+      "parameter": 3435018064,
+      "ammo": 4288562000,
+      "packs": 2,
+      "reload": 40.0,
+      "pulses": 3,
+      "spacing": 1.0,
+      "mounts": 6,
+      "throw_native": 3.0,
+      "fuse": 7.0,
+      "fuse_error": 0.5,
+      "splash_native": 26.67
+    },
+    "3445503824": {
+      "parameter": 3445503824,
+      "ammo": 4288562000,
+      "packs": 2,
+      "reload": 40.0,
+      "pulses": 3,
+      "spacing": 1.0,
+      "mounts": 6,
+      "throw_native": 3.0,
+      "fuse": 7.0,
+      "fuse_error": 0.5,
+      "splash_native": 26.67
+    },
+    "4179507024": {
+      "parameter": 4179507024,
+      "ammo": 4288562000,
+      "packs": 2,
+      "reload": 40.0,
+      "pulses": 3,
+      "spacing": 1.0,
+      "mounts": 6,
+      "throw_native": 3.0,
+      "fuse": 7.0,
+      "fuse_error": 0.5,
+      "splash_native": 26.67
+    }
+  }
+}

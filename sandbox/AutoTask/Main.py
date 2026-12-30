@@ -11,16 +11,19 @@ SECTION = 'chatBoxWidth'
 HEARTBEAT = 2.0
 # Mirrors ship_identity.SHIP_CHOICES. Preserve the persisted 0/1/2 choices.
 SHIP_CHOICES = (None,4074714928,3319740208,4284429648,3760109296,3676223216,3539908432,
-                None,None,4276041040,4274992464,4277057328,4276008752,4274960176,4284397360,
-                4077860656,4076812080,4075763504)
+                None,4179507024,4276041040,4274992464,4277057328,4276008752,4274960176,4284397360,
+                4077860656,4076812080,4075763504,3445503824,3435018064)
 
 
 # Slot 3 has always meant "any". Ranks are per mode, not global.
-SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6, None, None, 9, 10, 11, 12, 13, 14, 15, 16, 17)
+SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6, None, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
+COOP_ONLY = (4179507024, 3445503824, 3435018064)
 
 
 def daily_schedule(section, choice, count):
     if 'gtxap_plan_first' not in section:
+        if type(choice) is not int or choice not in SLOT_CHOICES or SHIP_CHOICES[choice] in COOP_ONLY:
+            return []
         return [{'mode': 1, 'ship_choice': choice, 'count': count}]
     first = section['gtxap_plan_first']
     if type(first) not in (int, float) or first not in (1, 2):
@@ -38,7 +41,7 @@ def daily_schedule(section, choice, count):
                 return []
             if code:
                 rank, amount = divmod(int(code), 1000)
-                if not rank or not amount:
+                if not rank or not amount or (m != 2 and SHIP_CHOICES[ship] in COOP_ONLY):
                     return []
                 ordered.append((rank, ship, amount))
         for expected, item in enumerate(sorted(ordered), 1):
@@ -166,12 +169,16 @@ class AutoTask(object):
                 or any(type(settings.get(k)) is not bool for k in ('login_start','exit_when_done','guard'))):
             raise ValueError('invalid external settings')
         self.ship_choice = int(settings.get('ship_choice',0))
-        if self.ship_choice not in SLOT_CHOICES:
-            raise ValueError('invalid preferred ship')
         self.daily_plan = settings.get('daily_plan', [{'mode':1, 'ship_choice':self.ship_choice, 'count':max(1,count)}])
-        if (not isinstance(self.daily_plan,list) or len(self.daily_plan)>2*(len(SLOT_CHOICES)-SLOT_CHOICES.count(None))
-                or any(not isinstance(c,dict) or type(c.get('ship_choice')) is not int
-                       or c['ship_choice'] not in SLOT_CHOICES for c in self.daily_plan)):
+        # Do not turn an obsolete preferred ship into a wildcard. A stop
+        # request must still work when an old configuration is present.
+        if (self.ship_choice not in SLOT_CHOICES or not isinstance(self.daily_plan,list)
+                or len(self.daily_plan)>2*(len(SLOT_CHOICES)-SLOT_CHOICES.count(None))-len(COOP_ONLY)
+                or any(not isinstance(card,dict) or type(card.get('ship_choice')) is not int
+                       or card['ship_choice'] not in SLOT_CHOICES
+                       or type(card.get('mode')) is not int or card['mode'] not in (1,2)
+                       or (card['mode'] != 2 and SHIP_CHOICES[card['ship_choice']] in COOP_ONLY)
+                       for card in self.daily_plan)):
             self.daily_plan = []
         self.prefs_ready = True
         action = settings.get('action')
@@ -543,7 +550,7 @@ class AutoTask(object):
         else:
             choice = self.ship_choice
             mode = 1
-        if type(choice) is not int or choice not in SLOT_CHOICES or mode not in (1,2):
+        if type(choice) is not int or choice not in SLOT_CHOICES or mode not in (1,2) or (mode != 2 and SHIP_CHOICES[choice] in COOP_ONLY):
             return
         kind, param = ('CooperativeBattle',0) if mode==2 else ('EventBattle',4266503088)
         choices = [m for m in modes if m.type == kind and m.battleTypeGameParamId == param]
@@ -557,7 +564,7 @@ class AutoTask(object):
         if req.get('action') == 'ship':
             ship = req.get('ship')
             preferred = SHIP_CHOICES[choice]
-            if (not ship or ship not in SHIP_CHOICES[1:] or ship == current or
+            if (not ship or ship not in SHIP_CHOICES[1:] or ship == current or (ship in COOP_ONLY and mode != 2) or
                     (preferred and ship!=preferred) or (choices[0].selected is not True and not disabled)):
                 return
             for e in dataHub.getEntityCollections('ownShip'):

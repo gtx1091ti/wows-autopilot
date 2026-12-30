@@ -5,19 +5,20 @@ const fs = require('node:fs');
 const binding = JSON.parse(fs.readFileSync(0,'utf8'));
 const compile = expr => Function('scope', 'with (scope) { return ('+expr+'); }');
 const handlers = new Map(), fields = [], watches = [], writes = [];
-const reveal = new Map(), pickerExtents = [];
+const reveal = new Map(), canReveal = new Map(), pickerExtents = [];
 for (const [verb,src] of binding) {
   if (verb === 'var') { fields.push(compile(src));continue; }
   const [rawName,body,action] = src.split(';');
   const name = rawName.trim().slice(1,-1);
   if (verb === 'catch') handlers.set(name,compile(body));
-  if (verb === 'dispatch') reveal.set(name,compile(action));
+  if (verb === 'dispatch') {reveal.set(name,compile(action));canReveal.set(name,compile(body));}
   if (verb === 'style' && name==='height') pickerExtents.push(compile(body));
   if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext)/.test(name)) watches.push([name,compile(body)]);
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
-const fleet=[1,2,4,5,6,7,10,11,12,13,14,15,16,17,18];
-const groups=[[1,2,4,11,18,10,17,16],[5,6,7,15,14,13,12],[3]];
+const fleet=[1,2,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19,20];
+const coopOnly=[9,19,20];
+const groups=[[1,2,4,11,18,10,17,16],[5,6,7,15,14,13,12],[9,19,20],[3]];
 function modal(prefs={}, owned=[true,true]){
   const scope={stageWidth:1920,stageHeight:1080,apSection:prefs,apRunning:false,apOnline:true};
   fleet.forEach((slot,i)=>scope['apHas'+slot]=!!owned[i]);
@@ -38,16 +39,210 @@ function modal(prefs={}, owned=[true,true]){
   };
   return {scope,act};
 }
+
+// All 18 supported hulls are in the development catalogue; role tags
+// describe the task, not the equipment available on a particular ship.
+{
+ const all=fleet.map(()=>true);
+ const v=modal({},all);
+ const ids=()=>fleet.filter(k=>v.scope['pvShow'+k]);
+ const selection=(...events)=>{v.act(...events);return ids()};
+ const roles=new Map(groups.slice(0,3).flatMap((a,i)=>a.map(k=>[k,i])));
+ const tier=new Map([[16,7],[12,7],[10,8],[17,8],[13,8],[11,9],[14,9],[18,9]]);
+ for(const m of [1,2]){
+   const pool=fleet.filter(s=>m===2||!coopOnly.includes(s));
+   v.act('pvOpen'+m,'pvFilterReset');
+   assert.equal(v.scope.pvShow3,true);
+   assert.deepEqual(selection('pvToggleStyle1','pvToggleWeapon3'),m===1?[]:coopOnly);
+   assert.equal(v.scope.pvShow3,false);
+   assert.equal(v.scope.pvNStyle,1);
+   assert.equal(v.scope.pvNWeapon,1);
+   assert.deepEqual(selection('pvToggleClass2','pvToggleTier9'),m===1?[]:coopOnly);
+   assert.equal(v.scope.pvHas1,true);
+   assert.equal(v.scope.pvHas3,true);
+   assert.equal(v.scope.pvTotal,0);
+   assert.equal(canReveal.get('pvModify'+m+'1')(v.scope),'');
+   v.act('pvPick1','pvPick3');
+   assert.equal(v.scope.pvTotal,0,'hidden controls must not add a wildcard or a ship');
+   const picked=selection('pvClearStyle','pvClearClass','pvClearTier','pvToggleWeapon0');
+   assert.deepEqual(picked,pool);
+   assert.deepEqual(selection('pvToggleStyle0'),[]);
+   assert.equal(v.scope.pvPoolSize,0);
+   assert.equal(v.scope.pvOverflow,false);
+   assert.ok(v.scope.pvViewHeight>0);
+   v.act('pvFilterReset');
+   for(let j=0;j<11;j++){
+     assert.deepEqual(selection('pvToggleTier'+j),pool.filter(k=>(tier.get(k)||10)===j+1));
+     v.act('pvFilterReset');
+   }
+   for(let j=0;j<4;j++){
+     assert.deepEqual(selection('pvToggleClass'+j),pool.filter(k=>roles.get(k)===j));
+     v.act('pvFilterReset');
+   }
+   for(let j=0;j<4;j++){
+     assert.deepEqual(selection('pvToggleWeapon'+j),pool.filter(k=>(roles.get(k)===2?3:0)===j));
+     v.act('pvFilterReset');
+   }
+   assert.deepEqual(selection('pvToggleTier6','pvToggleTier7','pvToggleClass0','pvToggleClass1'),
+     pool.filter(k=>[7,8].includes(tier.get(k))));
+   assert.equal(v.scope.pvMatches,5);
+   assert.deepEqual(selection('pvFilterReset'),pool);
+ }
+ const settings={};
+ const {scope,act}=modal(settings,all);
+ act('pvOpen1','pvPick4',{pvInput:1},'pvToggleClass0','pvOpen2');
+ assert.equal(scope.pvFiltered,false);
+ act('pvPick7',{pvInput:2},'pvPick1',{pvInput:4},'pvToggleStyle1','pvToggleWeapon3');
+ assert.deepEqual([scope.pvMatches,scope.pvQty27,scope.pvQty21,scope.pvTotal],[3,2,4,7]);
+ assert.equal(scope.pvFocused,true);
+ act('pvIncrease','pvFilterToggle','apOptionsPage','apPlanPage');
+ assert.equal(scope.pvQty21,5);
+ assert.equal(scope.pvFilterOpen,true);
+ act('pvOpen1');
+ assert.equal(scope.pvShow1,true);
+ assert.equal(scope.pvShow7,false);
+ assert.equal(scope.pvNClass,1);
+ assert.equal(scope.pvNStyle,0);
+ act('pvOpen2','pvFilterToggle');
+ assert.equal(scope.pvMatches,3);
+ assert.equal(scope.pvInput,5);
+ assert.equal(scope.pvFocus,1);
+ assert.deepEqual(settings,{});
+ act('apSave');
+ assert.deepEqual([settings.gtxap_plan_c14,settings.gtxap_plan_c27,settings.gtxap_plan_c21],[1001,1002,2005]);
+ assert(!Object.keys(settings).some(k=>/mask|filter|gtxap_run/i.test(k)));
+ const reopened=modal(settings,all);
+ assert.equal(reopened.scope.pvTotal,8);
+ assert.equal(reopened.scope.pvFiltered,false);
+ // Selling a hull in one mode must not remove a filtered, still eligible hull.
+ reopened.act('pvOpen2','pvToggleWeapon3',{apHas9:false});
+ assert.deepEqual([reopened.scope.pvMatches,reopened.scope.pvTotal],[2,8]);
+}
+// Migrate all earlier three-tab layouts to the relative order of the
+// playable modes. A third, disabled selector is never a queue source.
+{
+ const all=fleet.map(()=>true);
+ const rows=s=>[s.pvLane1,s.pvLane2,s.pvShownTotal,s.pvStacked];
+ assert(!handlers.has('pvLift3'));
+ assert(!handlers.has('pvMove3To1'));
+ for(const code of [123,132,213,231,312,321]){
+   const first=String(code).replace('3','')[0]*1;
+   const other=3-first;
+   for(const source of [1,2]){
+     const prefs={gtxap_plan_first:first,gtxap_plan_order:code};
+     const e=modal(prefs,all),v=e.scope;
+     assert.deepEqual(rows(v),[0,0,0,false]);
+     e.act('pvMove1To2');
+     assert.equal(v.pvFirst,first);
+     e.act('pvOpen2','pvPick9',{pvInput:5},'pvApply');
+     assert.deepEqual(rows(v),[2,0,5,false]);
+     e.act('pvOpen1');
+     assert.deepEqual(rows(v),[1,0,0,false]);
+     e.act('pvPick1',{pvInput:4},'pvMove2To1');
+     assert.deepEqual(rows(v),[1,0,4,false]);
+     assert.equal(v.pvFirst,first);
+     e.act('pvApply');
+     assert.deepEqual(rows(v),[first,other,9,true]);
+     assert.equal(v.pvVisible1&&v.pvVisible2,true);
+     e.act('pvLift'+source,'pvEnd'+source,'pvMove'+source+'To'+(3-source));
+     assert.deepEqual(rows(v),[other,first,9,true]);
+     assert.equal(v.pvDrag,0);
+     assert.equal(prefs.gtxap_plan_order,code);
+     e.act('apOptionsPage');
+     assert.deepEqual(rows(v),[0,0,9,false]);
+     e.act('apPlanPage','pvOpen2');
+     assert.deepEqual(rows(v),[2,0,5,false]);
+     assert.equal(v.pvVisible1,false);
+     e.act('pvMove1To2','pvBack');
+     assert.deepEqual(rows(v),[other,first,9,true]);
+     e.act('pvRemoveMode2');
+     assert.deepEqual(rows(v),[1,0,4,false]);
+     e.act('pvMove1To2','pvRestoreMode2','apSave');
+     assert.equal(prefs.gtxap_plan_first,other);
+     assert.equal(prefs.gtxap_plan_order,other===1?123:213);
+     assert(!Object.hasOwn(prefs,'gtxap_run'));
+     const r=modal(prefs,all);
+     assert.deepEqual(rows(r.scope),[other,first,9,true]);
+     r.act('apStart');
+     assert.equal(prefs.gtxap_run,1);
+     assert.equal(prefs.gtxap_ship,other===1?1:8);
+     assert.equal(prefs.gtxap_count,other===1?4:5);
+     assert.equal(prefs.gtxap_plan_c29,1005);
+     assert.equal(prefs.gtxap_plan_c11,1004);
+   }
+ }
+ // The second visible row may not be pvEdit. Both have independent
+ // ordering and quantities even when the first one has been re-ordered.
+ const p={gtxap_plan_first:1,gtxap_plan_c11:1004,gtxap_plan_c14:2001,
+          gtxap_plan_c27:1002,gtxap_plan_c21:2005};
+ const r=modal(p,all),v=r.scope;
+ assert.deepEqual(rows(v),[1,2,12,true]);
+ r.act('pvMove21ToSeat1','pvMove14ToSeat1');
+ assert.deepEqual([v.pvLive11,v.pvLive14,v.pvLive27,v.pvLive21],[2004,1001,2002,1005]);
+ r.act('pvMove1To2','pvModify11');
+ assert.deepEqual(rows(v),[1,0,5,false]);
+ r.act('pvMove27ToSeat1','pvMove11ToSeat1');
+ assert.deepEqual([v.pvLive11,v.pvLive14,v.pvLive27,v.pvLive21],[1004,2001,2002,1005]);
+ r.act('pvBack');
+ assert.deepEqual([v.pvLive11,v.pvLive14,v.pvLive27,v.pvLive21],[2004,1001,2002,1005]);
+ assert.deepEqual(rows(v),[2,1,12,true]);
+ r.act('pvOpen2','pvMove27ToSeat1','pvApply','apSave');
+ assert.deepEqual([p.gtxap_plan_first,p.gtxap_plan_c14,p.gtxap_plan_c27,p.gtxap_plan_c21],[2,1001,1002,2005]);
+ assert.equal(modal({gtxap_plan_first:2,gtxap_plan_order:333}).scope.pvOrder,213);
+ r.act('pvRemoveMode2','pvOpen2','pvPick19');
+ assert.equal(v.pvRemoved2,false);
+ assert.equal(v.pvQty219,1);
+}
+// A cancelled edit restores that mode's amounts and order only. Choosing
+// another card or changing the filters never moves the checkpoint.
+{
+  const cfg={gtxap_plan_first:1,gtxap_plan_c11:1002,gtxap_plan_c14:2003,gtxap_plan_c27:1004};
+  const prior=JSON.stringify(cfg),e=modal(cfg,fleet.map(()=>true)),v=e.scope;
+  assert.deepEqual([v.pvEdit,v.pvExpanded,v.pvSheet,v.pvFilterOpen],[1,false,false,false]);
+  e.act('pvOpen1','pvModify11','pvIncrease','pvPick4',{pvInput:'44'},'pvMove14ToSeat1','pvToggleTier9');
+  assert.deepEqual([v.pvSheet,v.pvLive11,v.pvLive14],[true,2003,1044]);
+  e.act('pvMove2To1','pvBack');
+  assert.deepEqual([v.pvSheet,v.pvLive11,v.pvLive14,v.pvLive27,v.pvOrder],[false,1002,2003,1004,123]);
+  e.act('pvModify27','pvIncrease','pvApply');
+  assert.deepEqual([v.pvEdit,v.pvSheet,v.pvLive27],[2,false,1005]);
+  e.act('pvModify27','pvClear','pvBack');
+  assert.equal(v.pvLive27,1005);
+  e.act('pvOpen1','pvIncrease','pvOpen2','pvIncrease','pvBack');
+  assert.deepEqual([v.pvLive11,v.pvLive27,v.pvSheet],[1003,1005,false]);
+  e.act('pvRemoveMode1','pvOpen1','pvRestoreMode1','pvBack');
+  assert.deepEqual([v.pvSum1,v.pvRemoved1,v.pvLive27],[0,true,1005]);
+  e.act('pvRestoreMode1');
+  assert.deepEqual([v.pvLive11,v.pvLive14,v.pvRemoved1,v.pvLive27],[1003,2003,false,1005]);
+  assert.equal(JSON.stringify(cfg),prior);
+}
+// A player who owns only Kleber gets no event-battle wildcard. Editing
+// either mode must not erase the card already saved in the other one.
+{
+  const roster=Array(6).fill(false).concat(true);
+  const prefs={gtxap_plan_first:2};
+  const editor=modal(prefs,roster);
+  assert.equal(editor.act('pvOpen1').pvPoolSize,0);
+  const co=editor.act('pvOpen2');
+  assert.equal(co.pvHas9,true);
+  assert.equal(co.pvHas3,true);
+  assert.equal(co.pvPoolSize,2);
+  editor.act('pvPick9','pvOpen1');
+  assert.equal(editor.scope.pvHas9,false);
+  assert.equal(editor.scope.pvRank29,1000);
+  editor.act('apStart');
+  assert.equal(prefs.gtxap_plan_c29,1001);
+  assert.equal(prefs.gtxap_plan_c19,0);
+}
 const prefs={gtxap_guard:0,gtxap_count:6,gtxap_ship:2,gtxap_plan_first:1};
 // All inventory masks, including holes, locked variants and no playable ship.
 // Order 3 is the legacy "any ship" identifier and appears at the end.
-assert.equal(reveal.size,32);
-for(let mask=0;mask<(1<<fleet.length);++mask) {
+assert.equal(reveal.size,38);
+for(const mode of [1,2])for(let mask=0;mask<(1<<fleet.length);++mask) {
   const owned=fleet.map((_,i)=>!!(mask&(1<<i)));
-  const visible=fleet.filter((_,i)=>owned[i]);
+  const visible=fleet.filter((s,i)=>(mode===2||!coopOnly.includes(s))&&owned[i]);
   if(visible.length) visible.push(3);
   const ui=modal({},owned);
-  const state=ui.act('pvOpen1');
+  const state=ui.act('pvOpen'+mode);
   const locations=new Map();
   let rows=0;
   for(const group of groups){
@@ -57,44 +252,47 @@ for(let mask=0;mask<(1<<fleet.length);++mask) {
   }
   assert.equal(state.pvPoolSize,visible.length);
   assert.equal(state.pvPoolRows,rows);
-  const heights=[[480,1],[687,1],[688,2],[720,2],[767,2],[768,3],[864,3],[1080,3],[4320,3]];
-  for(const [h,limit] of (mask<64||mask===(1<<fleet.length)-1 ? heights:[heights[mask%heights.length]])) {
-    ui.act({stageHeight:h});
-    const shown=Math.max(1,Math.min(rows,limit));
-    assert.equal(state.pvRowsShown,shown);
-    assert.equal(state.pvOverflow,rows>shown);
-    assert.equal(state.pvSheetHeight,145+(shown-1)*68);
-    // Check the values the actual scroll area sees, including its clipping
-    // viewport and the separate caption / tile strips, not only model rows.
+  const heights=[384,480,687,688,720,735,736,767,768,812,855,856,864,1080,4320];
+  const sweep=mask<64||mask===(1<<fleet.length)-1;
+  for(const h of (sweep ? heights:[heights[mask%heights.length]])) {
+   for(const open of (sweep?[false,true]:[!!(mask%2)])){
+    ui.act({stageHeight:h,pvFilterOpen:open});
+    const limit=open?(h>=856?3:h>=768?2:1):(h>=736?3:h>=688?2:1);
+    assert.equal(state.pvRowsShown,limit);
+    assert.equal(state.pvViewHeight,limit*68);
+    assert.equal(state.pvOverflow,rows>limit);
     const extents=groups.flatMap(g=>{
       const height=Math.ceil(g.filter(s=>visible.includes(s)).length/3)*68;
       return [height,height];
     });
+    const view=limit*68;
     assert.deepEqual(pickerExtents.map(get=>get(state)),
-      [state.pvSheetHeight-7,shown*68,rows*68,...extents].map(h=>h+'px'));
-    assert.ok(14+shown*68<=85+state.pvPickExtra);
-    assert.ok(85+state.pvPickExtra+42<=state.pvSheetHeight-7);
-    assert.ok((400+state.pvSheetHeight)*state.pvScale+64<=h);
-    visible.forEach((slot,i)=>{
-      for(const mode of [1,2]) {
-        const row=reveal.get('pvModify'+mode+slot)(state);
-        assert.equal(row,locations.get(slot));
-        const start=Math.min(row,Math.max(0,rows-shown));
-        assert.ok(row>=start && row<start+shown);
-      }
+      [view+48,view,rows*68,...extents,view+48].map(h=>h+'px'));
+    const safeHeight=h<=720?h:Math.min(h,720+(h-720)*.75);
+    assert.equal(state.pvSheetHeight,7+42+(open?92:0)+view+48+48);
+    // Tab strip, horizontal mode cards, editor, heading, queue and footer.
+    const body=56+64+state.pvSheetHeight+48+76+8+64;
+    assert.ok(body*state.pvScale+64<=safeHeight,h);
+    visible.forEach(slot=>{
+      const row=reveal.get('pvModify'+mode+slot)(state);
+      assert.equal(row,locations.get(slot));
+      assert.equal(canReveal.get('pvModify'+mode+slot)(state),'pvFleetScrollToIndex');
+      const start=Math.min(row,Math.max(0,rows-limit));
+      assert.ok(row>=start && row+1<=start+limit);
     });
+   }
   }
 }
 // Port 13699633, 1920 x 1083 at 125% UI scale. All except the second
 // battleship were unlocked. Both sheets were blank despite a valid queue.
 for(const mode of [1,2]){
-  const sample=modal({gtxap_plan_first:1,gtxap_plan_c11:1001},fleet.map(s=>s!==2&&s<=15));
+  const sample=modal({gtxap_plan_first:1,gtxap_plan_c11:1001},fleet.map(s=>s!==2&&s!==8&&s!==9&&s<=15));
   const page=sample.act({stageWidth:1536,stageHeight:867},'pvOpen'+mode);
   assert.deepEqual([page.pvGroupSize1,page.pvGroupSize2,page.pvPoolRows,page.pvRowsShown],[4,7,6,3]);
   assert.equal(page.pvOverflow,true);
   assert.equal(page.pvHas3,true);
   assert.deepEqual(pickerExtents.map(get=>get(page)),[
-    '274px','204px','408px','136px','136px','204px','204px','68px','68px'
+    '252px','204px','408px','136px','136px','204px','204px','0px','0px','68px','68px','252px'
   ]);
   assert.equal(reveal.get('pvModify'+mode+'10')(page),1);
   assert.equal(reveal.get('pvModify'+mode+'12')(page),4);
@@ -122,37 +320,37 @@ for(const mode of [1,2]){
   assert.equal(v.pvTotal,3);
 }
 const changing=modal({},fleet.map(()=>true));
-changing.act({stageHeight:720},'pvOpen1','pvPick3','pvIncrease','pvApply','pvOpen2','pvPick1');
+changing.act({stageHeight:720},'pvOpen1','pvPick3','pvIncrease','pvOpen2','pvPick1');
 assert.equal(changing.scope.pvRowsShown,2);
 assert.equal(changing.scope.pvOverflow,true);
 changing.act({stageHeight:864});
 assert.equal(changing.scope.pvRowsShown,3);
 assert.equal(changing.scope.pvOverflow,true);
 changing.act(Object.fromEntries(fleet.slice(2).map(k=>['apHas'+k,false])));
-assert.equal(changing.scope.pvRowsShown,2);
+assert.equal(changing.scope.pvPoolRows,2);
 assert.equal(changing.scope.pvOverflow,false);
 assert.deepEqual([changing.scope.pvTotal,changing.scope.pvFocus,changing.scope.pvEdit],[3,1,2]);
 const {act,scope:s}=modal(prefs);
-act('apPlanPage','pvOpen1','pvPick1','pvIncrease','pvIncrease','pvPick3',{pvInput:'4'},'pvApply');
-assert.deepEqual([s.pvCode11,s.pvCode13,s.pvTotal],[1003,2004,7]);
-act('pvOpen2','pvPick3','pvIncrease','pvApply');
+act('apPlanPage','pvOpen1','pvPick1','pvIncrease','pvIncrease','pvPick3',{pvInput:'4'});
+assert.deepEqual([s.pvLive11,s.pvLive13,s.pvTotal],[1003,2004,7]);
+act('pvOpen2','pvPick3','pvIncrease');
 assert.deepEqual([s.pvQty23,s.pvTotal,s.pvRow1],[2,9,1]);
-act('pvLift2','pvEnd2','pvMove2To1');
+act('pvApply','pvLift2','pvEnd2','pvMove2To1');
 assert.deepEqual([s.pvRow1,s.pvTotal,s.pvDrag],[2,9,0]);
 act('pvLift13','pvMove13ToSeat1','pvEnd13');
 assert.deepEqual([s.pvLive11,s.pvLive13,s.pvLive23],[2003,1004,1002]);
 act('pvLift2','pvEnd2','pvLift11','pvEnd11');
 assert.deepEqual([s.pvRow1,s.pvTotal,s.pvDrag],[2,9,0]);
 assert(!handlers.has('pvMove11To23'));
-act('pvModify11',{pvInput:'888'},'pvModify13','pvClear','pvBack');
-assert.deepEqual([s.pvLive11,s.pvLive13,s.pvTotal],[2003,1004,9]);
-act('pvModify13','pvClear','pvApply');
+act('pvOpen1','pvModify11',{pvInput:'888'},'pvModify13');
+assert.deepEqual([s.pvLive11,s.pvLive13,s.pvTotal],[2888,1004,894]);
+act('pvModify11',{pvInput:'3'},'pvModify13','pvClear');
 assert.deepEqual([s.pvLive11,s.pvLive13,s.pvTotal],[1003,0,5]);
 act('pvOpen2','pvPick1',{pvInput:'0'},'pvDecrease');
 assert.equal(s.pvCount,1);
 act({pvInput:'999'},'pvIncrease');
 assert.equal(s.pvCount,999);
-act('pvBack','apOptionsPage','apTglLogin','apPlanPage','apSave');
+act('pvClear','apOptionsPage','apTglLogin','apPlanPage','apSave');
 assert.equal(s.apDLogin,true);
 assert.equal(s.apDGuard,false);
 assert.equal(s.apCanStart,true);
@@ -169,8 +367,9 @@ reload.act('pvRemoveMode1');
 assert.deepEqual([reload.scope.pvSum1,reload.scope.pvSum2,reload.scope.pvRow1],[0,2,2]);
 reload.act('pvRestoreMode1');
 assert.deepEqual([reload.scope.pvSum1,reload.scope.pvSum2,reload.scope.pvRow1],[3,2,2]);
-reload.act('pvModify11','pvIncrease','pvRemoveMode2','pvBack');
-assert.equal(reload.scope.pvTotal,3);
+reload.act('pvOpen1','pvModify11','pvIncrease','pvRemoveMode2');
+assert.equal(reload.scope.pvTotal,4);
+reload.act('pvDecrease');
 assert.equal(reload.scope.pvSum2,0);
 assert(reload.scope.apCanStart);
 reload.act('apSave');
@@ -231,8 +430,8 @@ for (const [width,height] of [[640,480],[854,480],[1024,768],[1280,720],[1440,90
   if (width>=1024 && height>=688) assert.equal(b.pvScale,1);
   d.act('pvModify12','pvEarlier','pvEarlier');
   assert.deepEqual([b.pvIndex,b.pvLive12,b.pvLive11,b.pvLive13],[1000,1005,2008,3002]);
-  d.act('pvLater','pvLater','pvLater','pvApply');
+  d.act('pvLater','pvLater','pvLater');
   assert.deepEqual([b.pvLive11,b.pvLive12,b.pvLive13,b.pvTotal],[1008,3005,2002,15]);
-  d.act('pvOpen2','pvPick3','pvApply','pvModify13','pvEarlier','pvBack');
+  d.act('pvOpen2','pvPick3','pvOpen1','pvModify13','pvEarlier','pvLater');
   assert.deepEqual([b.pvLive11,b.pvLive12,b.pvLive13,b.pvLive23],[1008,3005,2002,1001]);
 }

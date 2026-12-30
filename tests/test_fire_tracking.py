@@ -500,7 +500,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(Round.from_record(emitted),s)
 
     def test_same_build_profiles_cover_compatible_duty_boats_and_classify_no_main_battery(self):
-        from wows_autopilot.ship_identity import PORT_SHIPS
+        from wows_autopilot.ship_identity import KNIFE_SHIPS, PORT_SHIPS
         p=profiles()
         self.assertEqual(p['build'],'13699633')
         for pid in PORT_SHIPS:
@@ -508,7 +508,11 @@ class LedgerTests(unittest.TestCase):
             b=Battery(2,43,pid,rec['kind'],rec)
             self.assertTrue(b.guns)
             self.assertTrue(b.ammo['main'])
-            self.assertTrue(b.ammo['secondary'])
+            if pid in KNIFE_SHIPS:
+                self.assertEqual(rec['kind'],'Destroyer')
+                self.assertFalse(b.ammo['secondary'])
+            else:
+                self.assertTrue(b.ammo['secondary'])
         pid,rec=next((pid,rec) for pid,rec in p['ships'].items() if rec['kind']=='AirCarrier'
                      and rec['groups'] and not any(g['role']=='main' for g in rec['groups']))
         cv=Battery(8,52,int(pid),rec['kind'],rec)

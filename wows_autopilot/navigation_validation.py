@@ -5,7 +5,7 @@ It checks both a latched next pulse and the existing ACK-paced control sequence.
 Clearance envelopes and propagated motion are assumptions, not proven safety.
 """
 from dataclasses import asdict, replace
-from math import cos, hypot, isfinite, pi, radians, sin
+from math import cos, degrees, hypot, isfinite, pi, radians, sin
 
 from .control_rollout import Controls, MotionParameters, MotionState, rollout, step
 from .control_feedback import FORECAST_ACK_INTERVAL, available_controls
@@ -13,6 +13,8 @@ from .director_training_bridge import checked_public_map
 from .world_state import own_navigation_position
 from .swept_clearance import PathBounds
 from .fleet_motion import hull_capsule
+from .surface_course import collision_course
+from .helm_release import DELAYED_ACK, recover_release
 
 
 HORIZON_SECONDS = 16.
@@ -183,7 +185,7 @@ def steering_context(world,frame,motion,params,public_map,torpedoes,now_game):
     return context or None
 
 
-def validate_navigation(world, frame, motion, desired, params, public_map, torpedoes, now_game,*,dynamics=None,confirmed_contact=False,platform_context=None,context_only=False,terrain_binding=None,parallel_helm=None,torpedo_program=None):
+def validate_navigation(world, frame, motion, desired, params, public_map, torpedoes, now_game,*,dynamics=None,confirmed_contact=False,platform_context=None,context_only=False,terrain_binding=None,parallel_helm=None,torpedo_program=None,ram_target=None):
     """Return a passive 16-second validation, anchored to the latest world.
 
     ``motion`` supplies only inferred propulsion and yaw state. Observed pose,
@@ -246,8 +248,17 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 not finite(world.rudder_radians) or not finite(motion.engine_power) or
                 not finite(motion.yaw_rate_deg_s)):
             raise ValueError('latest own pose/control or inferred propulsion unavailable')
+        from .ship_identity import KNIFE_SHIPS
+        knife=getattr(own,'parameter_id',None) in KNIFE_SHIPS
+        if ram_target is not None and (not knife or type(ram_target) is not int or
+                not any(s.entity_id==ram_target and s.team_id!=own.team_id and s.alive and s.map_xy
+                        and s.kind in ('Battleship','AirCarrier','Cruiser') for s in world.ships)):
+            raise ValueError('invalid deliberate contact target')
+        # The measured 55 kt full-helm DD trace reached 10.27 deg/s.
+        yaw_limit=max(10.,degrees(params.propulsion.max_forward*params.km_per_second_per_knot/
+                                  params.turning_radius_km)*1.25) if knife and params.propulsion else 10.
         if not (-1 <= world.speed_knots/70 <= 1 and abs(world.rudder_radians) <= pi/6+.02 and
-                abs(motion.yaw_rate_deg_s) <= 10):
+                abs(motion.yaw_rate_deg_s) <= yaw_limit):
             raise ValueError('own motion outside declared navigation envelope')
         # Do not clamp a measured location into the playable rectangle. An
         # outside/boundary observation must remain visible to the validator.
@@ -307,14 +318,25 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             if ship.map_xy is None or len(ship.map_xy) != 2 or not all(finite(v) for v in ship.map_xy):
                 result['hazards'].append({'kind': 'visible_ship_position_unresolved', 'entity_id': ship.entity_id})
                 continue
-            velocity = ship.map_velocity_xy
-            known = velocity is not None and len(velocity) == 2 and all(finite(v) for v in velocity)
-            vx, vn = (velocity[0]*width, -velocity[1]*height) if known else (0., 0.)
+            if ram_target is not None and ship.entity_id==ram_target:
+                result['intentional_enemy_contact']=ram_target
+                continue
+            velocity,extra=collision_course(ship,width,height)
+            if extra and (terrain_binding is None or ship.team_id==own.team_id):
+                velocity,extra=None,0.
+            known=velocity is not None
+            vx,vn=velocity if known else (0.,0.)
             course = getattr(ship,'allied_course_km_s',None)
             if ship.team_id==own.team_id and course is not None and len(course)==2 and all(finite(v) for v in course):
                 vx,vn=course
                 known=True
-            contacts.append({'hull': hull_capsule(getattr(ship,'parameter_id',None)), 'id': ship.entity_id, 'x': ship.map_xy[0]*width,
+            axis,beam=hull_capsule(getattr(ship,'parameter_id',None))
+            if extra:
+                # This capsule is shared by the broad phase, scalar sweep and JS.
+                # Retain the residual in addition to normal velocity uncertainty.
+                result.setdefault('traffic_reacquired',[]).append(dict(id=ship.entity_id,
+                      velocity_km_s=(vx,vn),extra_radius_km=extra))
+            contacts.append({'hull': (axis,beam+extra), 'id': ship.entity_id, 'x': ship.map_xy[0]*width,
                 'n': (1-ship.map_xy[1])*height, 'vx': vx, 'vn': vn, 'known': known,
                 'h': ship.heading_degrees if finite(ship.heading_degrees) else None,
                 'team_relation': 'ally' if ship.team_id == own.team_id else 'enemy'})
@@ -374,7 +396,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 held=parallel_helm['steps']
                 from .navigation_receipts import after_key
                 schedules=[('parallel_together',[(0.,k) for k in held]),
-                           ('parallel_delayed',[(2.,k) for k in held]),
+                           ('parallel_delayed',[(DELAYED_ACK,k) for k in held]),
                            ('parallel_convergence',[(.5,k) for k in held])]
                 # A fresh cruise transition may arrive between regular
                 # samples. Check the fastest detent-by-detent closure as
@@ -385,7 +407,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 if len(held)==2:
                     for first,second in (held,held[::-1]):
                         schedules.append(('parallel_only_'+first,[(0.,first)]))
-                        schedules.append(('parallel_late_'+second,[(0.,first),(2.,second)]))
+                        schedules.append(('parallel_late_'+second,[(0.,first),(DELAYED_ACK,second)]))
                 for label,schedule in schedules:
                     target=current
                     for _,k in schedule:target=after_key(target,k)
@@ -627,6 +649,13 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                     after==Controls(current.telegraph-1,current.rudder) and not parallel_helm)
                 assess_field_branches(result,arena,terrain_binding,passive=evidence,
                                       lowering=relief_active and lowering,pinned_braking=pinned_braking)
+                if (result['hazards'] and not relief_active and not world.jammed_axes
+                        and not torpedo_program and ram_target is None and not platform_context):
+                    recover_release(result,current=current,desired=desired,group=parallel_helm,
+                        model=dynamics,start=actuation,binding=terrain_binding,contacts=contacts,
+                        tracks=tracks,scan=scan_path,horizon=HORIZON_SECONDS,
+                        ship_gap=ship_threshold,torpedo_gap=TORPEDO_GAP_KM,
+                        hold_minimum=hold_minimum,hold_torpedo_worst=hold_torpedo_worst)
         result['allowed'] = not result['hazards']
         result['status'] = 'no_forecast_hazard_in_declared_envelope' if result['allowed'] else 'navigation_recheck_hold'
         result['replan_required'] = not result['allowed']

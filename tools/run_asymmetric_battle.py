@@ -109,6 +109,7 @@ def main(argv=None):
         args.plan=bound['plan']
     plan=host.read(Path(args.plan))
     if not isinstance(plan,dict):raise ValueError('bound asymmetric plan unavailable')
+    knife=(plan.get('combat_profile') or {}).get('solver')=='knife_destroyer'
     modes=plan.get('authorized_fire_modes') or []
     if len(modes)!=1:raise ValueError('one explicit formal firing mode required')
     call=['--execute','--navigation','--seconds',str(args.seconds if args.seconds is not None else plan.get('training_seconds')),
@@ -117,7 +118,7 @@ def main(argv=None):
     if plan.get('secondary_lock_authorized') is True:call.append('--secondary')
     if plan.get('consumables_authorized') is True:call.append('--consumables')
     automatic=args.auto_queue or args.take_over
-    torpedoes=automatic if args.torpedoes is None else args.torpedoes
+    torpedoes=(automatic or knife) if args.torpedoes is None else args.torpedoes
     if torpedoes:
         from wows_autopilot.fleet_weapons import battery
         parameter=(plan.get('battle_identity') or {}).get('own_parameter_id')

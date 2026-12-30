@@ -5,6 +5,7 @@
 # secondary, camera or emergency-stop keys, or a chord containing modifiers.
 SLOT_COMMANDS = frozenset('CMD_CONSUMABLE_'+str(i) for i in range(6))
 INSTRUCTION_COMMAND = 'CMD_ACTIVATE_RAGE_MODE'
+DEPTH_COMMAND = 'CMD_AMMO_SLOT_G'
 CONSUMABLE_VK = {
     **{k: ord(k.upper()) for k in 'bfgijklnortuvyz056789'},
     **{'f%d'%i:111+i for i in range(1,12) if i!=4},
@@ -12,11 +13,13 @@ CONSUMABLE_VK = {
 }
 
 
-def _choices(data, *, instruction=False):
+def _choices(data, *, instruction=False, depth=False):
     command = data.get('command_binding')
     name = data.get('cmd_name')
+    names = (DEPTH_COMMAND,) if depth else (INSTRUCTION_COMMAND,) if instruction else SLOT_COMMANDS
+    context = 'ship' if depth else 'rageMode' if instruction else 'watercraft'
     if (not isinstance(command,dict) or command.get('state')!='observed'
-            or not isinstance(name,str) or (name!=INSTRUCTION_COMMAND if instruction else name not in SLOT_COMMANDS)
+            or not isinstance(name,str) or name not in names or (instruction and depth)
             or type(command.get('command_id')) is not int or command['command_id']<0
             or not isinstance(command.get('keys'),list) or len(command['keys'])>2):
         return []
@@ -27,7 +30,7 @@ def _choices(data, *, instruction=False):
                 or type(item.get('code')) is not int or item['code']<=0
                 or not isinstance(item.get('key'),str) or item['key'] not in CONSUMABLE_VK
                 or type(item.get('mods')) is not int or item['mods']!=0
-                or item.get('context')!=('rageMode' if instruction else 'watercraft')):
+                or item.get('context')!=context):
             continue
         choices.append(dict(command=name,command_id=command['command_id'],index=item['index'],
                             entity_id=item['entity_id'],key=item['key'],code=item['code'],
@@ -35,13 +38,14 @@ def _choices(data, *, instruction=False):
     return sorted(choices,key=lambda o:o['index'])
 
 
-def observed_control(ui, peers, *, instruction=False):
+def observed_control(ui, peers, *, instruction=False, depth=False):
     """Return the exact command & engine key identity for prepress and ACK."""
-    choices = _choices(ui, instruction=instruction)
+    choices = _choices(ui, instruction=instruction, depth=depth)
     if not choices:
         return None, 'no_supported_bound_consumable_key'
     occupied = [o for p in peers if p is not ui
-                for o in _choices(p, instruction=p.get('cmd_name')==INSTRUCTION_COMMAND)]
+                for o in _choices(p, instruction=p.get('cmd_name')==INSTRUCTION_COMMAND,
+                                  depth=p.get('cmd_name')==DEPTH_COMMAND)]
     for choice in choices:
         if (sum(o['index']==choice['index'] for o in choices)==1 and
                 not any(other[field]==choice[field] for other in occupied
@@ -58,6 +62,10 @@ def command_peers(frame):
     instruction = (frame.get('own_ship') or {}).get('combat_instruction')
     if isinstance(instruction,dict) and instruction.get('cmd_name')==INSTRUCTION_COMMAND:
         peers.append(instruction)
+    for item in ((frame.get('components') or {}).get('global') or {}).get('weapon') or ():
+        data=item.get('data') if isinstance(item,dict) else None
+        if isinstance(data,dict) and data.get('type')==5 and data.get('cmd_name')==DEPTH_COMMAND:
+            peers.append(data)
     return peers
 
 

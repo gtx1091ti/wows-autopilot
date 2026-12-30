@@ -22,7 +22,7 @@ def selected_shell(frame,parameter):
 class MainHESelection:
     """Two short slot-1 pulses, scheduled without waiting in the tactical loop.
 
-    Build 13699633 uses CMD_AMMO_SLOT_1 for HE on the reviewed cruisers.
+    Build 13699633 uses CMD_AMMO_SLOT_1 for HE on the registered HE roles.
     A single press may only queue a change. Verify a new observation of the
     selected shell separately from turret readiness and the fast shot lease.
     """

@@ -7,7 +7,7 @@ from .port_observation import _one, disconnect_since, inspect_port, inspect_cont
 from .port_button import solo_dock
 from .port_preparation import preparation_step, native_selection
 from .ship_identity import supported_ship, DUTY_CHOICES, desired_ship
-from .duty_plan import ASYM, MODE_LABELS, dock_matches, step_matches, validate_step
+from .duty_plan import ASYM, MODE_LABELS, dock_matches, step_matches, validate_step, allowed_ship
 
 
 WAIT = ('unknown', None)
@@ -272,7 +272,7 @@ class PortFlow:
             if step in self.prepared:return WAIT
             action=visual(step)
             if action[0]!=step or action[1] is None:return WAIT
-            if step=='choose_ship' and (len(action)!=3 or not supported_ship(action[2])):
+            if step=='choose_ship' and (len(action)!=3 or not allowed_ship(action[2],self.mode)):
                 return WAIT
         elif row['reason'] in ('surveyData','survey_unknown'):
             # A visible return button can belong to the page behind a survey.

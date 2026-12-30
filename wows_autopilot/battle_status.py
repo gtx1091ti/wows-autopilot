@@ -24,7 +24,16 @@ MODES['pursue_favorable_engagement']='利用有利关系持续追击'
 MODES['opening_engagement']='加速建立接敌姿态'
 MODES['strategic_transit']='向接敌线推进'
 POSTURES={'advance':'迎敌推进','kite':'拖刀','withdraw':'撤离','track':'维持交战角度'}
-REASONS={'effective_intervention_remains_limited':'当前其他敌舰不足以破坏交战关系',
+MODES.update(knife_search='寻找接敌航线',knife_approach='高速迎击',knife_pass='迎面投雷',knife_ram='追击冲撞')
+POSTURES.update(knife_search='向前搜索',knife_approach='高速接敌',knife_pass='错身投雷',knife_ram='拦截大型目标')
+REASONS={'seek_oncoming':'略过已错身或远离的目标，寻找迎面敌舰',
+    'forward_contact_gap':'前方目标暂时失去观测',
+    'initial_or_partial_reload':'接近迎面目标，等待可用鱼雷管',
+    'incoming_launcher_available':'使用有射界的鱼雷管拦截迎面目标',
+    'nearest_large_after_all_reloads':'两舷发射完毕，追撞最近的大型敌舰',
+    'spent_seek_large':'两舷发射完毕，搜索大型目标',
+    'rearmed_during_pursuit':'鱼雷重新就绪，向追击中的大型目标投雷',
+    'effective_intervention_remains_limited':'当前其他敌舰不足以破坏交战关系',
     'third_party_will_invalidate_duel':'其他敌舰将破坏当前交战关系',
     'projected_incoming_pressure_high':'预计来袭火力压力升高',
     'close_manoeuvre_or_torpedo_risk':'预计进入贴脸机动或鱼雷风险区',
@@ -114,6 +123,7 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
     return {'capture_id':capture_id,'updated_utc':datetime.now(timezone.utc).isoformat(),
         'state':'running','source_frame':world.sequence,'game_clock':world.game_clock,
         'combat_profile':(proposal.get('diagnostics') or {}).get('combatProfile'),
+        'knife_order':strategy.get('knife'),
         'engagement_line':strategy.get('engagementLine'),
         'visibility_model':strategy.get('visibilityModel'),
         'visibility_review':strategy.get('currentLineReview'),

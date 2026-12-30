@@ -1,30 +1,91 @@
 """Native port controls shared by the task window and the isolated UI preview.
 
-Use stable mode and ship identities, never slot numbers, for the drag payload.
+Use stable mode and ship identities, never slot numbers, for a local drag.
 The planner stores a ranked list for each mode. The daemon freezes it at start.
 """
 from __future__ import annotations
 
 from html import escape
 
+from wows_autopilot.duty_plan import allowed_ship
 from wows_autopilot.ship_identity import SCHLIEFFEN, VON_ZUCKERHOFF, PORT_SHIPS, SHIP_CHOICES
 from wows_autopilot.fleet_motion import catalogue
 from wows_autopilot.ship_roles import role_for
 
 MODES = {1:('非对称战斗', 'PCVE027'), 2:('联合作战', 'CooperativeBattle')}
+# Fixed selectors. Operations has no inventory or queue and cannot be sorted.
+TABS = {**MODES, 3:('行动', 'PVEBattle')}
+# Retain the order of playable modes from all six earlier top-tab layouts.
+LEGACY_ORDERS = {123:123, 132:123, 312:123, 213:213, 231:213, 321:213}
 # 13/23 are the persisted any-ship cells. They must not turn into Libertad.
 SLOTS = {1:SCHLIEFFEN, 2:VON_ZUCKERHOFF,
          **{n+1:ship for n,ship in enumerate(SHIP_CHOICES) if n>=3 and ship is not None}, 3:None}
-VISIBLE = 3  # Drag seats per queue row, independent of the ship picker.
-
+VISIBLE = 3  # Three visible ship cards per mode, with independent offsets.
+MODE_WIDTH, MODE_HEIGHT, MODE_GAP = 300, 64, 12
 PICK_COLUMNS = 3
-PICK_HEIGHT = 60
+PICK_WIDTH, PICK_HEIGHT = 222, 60
 PICK_GAP = 8
 PICK_STEP = PICK_HEIGHT + PICK_GAP
 PICK_SCROLL = 'pvFleet'
+# The stock thumb is centred four logical pixels in from its viewport's
+# right edge. The arrows share that x, above and below the viewport.
+ARROW_WIDTH, ARROW_HEIGHT = 28, 22
+RAIL_CENTRE = 904
+THUMB_INSET = 4
+RAIL_PAD = ARROW_HEIGHT + 2
+VIEW_LEFT = 16
+PICK_VIEW = RAIL_CENTRE + THUMB_INSET - VIEW_LEFT
 PICK_LEFT = 198
-ARROW_WIDTH, ARROW_HEIGHT = 38, 28
-TIERS=('', 'I','II','III','IV','V','VI','VII','VIII','IX','X','★')
+GRID_WIDTH = PICK_COLUMNS*(PICK_WIDTH + PICK_GAP) + 4
+# A single set of column positions and ship artwork for picker and queue.
+CARD_WIDTH, CARD_HEIGHT, STEP = PICK_WIDTH, PICK_HEIGHT, PICK_WIDTH + PICK_GAP
+QUEUE_LEFT, QUEUE_HEIGHT = PICK_LEFT, 76
+QUEUE_STEP = QUEUE_HEIGHT + 8
+FILTER_HEIGHT, FILTER_BAR = 92, 42
+# The native compiler rejects the isolated ASCII letter I as a reserved
+# constant. Use the Roman numeral glyph for the first tier.
+TIERS=('', 'Ⅰ','II','III','IV','V','VI','VII','VIII','IX','X','★')
+
+# The task weapon describes a role, not the shell currently in the guns or
+# every weapon installed on a ship. Unclassified styles match neither filter.
+FILTERS = {
+    'Tier': ('等级', TIERS[1:]),
+    'Class': ('舰种', ('战列舰','巡洋舰','驱逐舰','潜艇')),
+    'Weapon': ('武器类型', ('副炮','穿甲主炮','高爆主炮','鱼雷')),
+    'Style': ('战斗风格', ('阵地','公海')),
+}
+CLASS_TAGS = {'Battleship':'战列舰', 'Cruiser':'巡洋舰', 'Destroyer':'驱逐舰', 'Submarine':'潜艇'}
+TASK_TAGS = {
+    'secondary_battleship': ('副炮', None),
+    'secondary_cruiser': ('副炮', None),
+    'knife_destroyer': ('鱼雷', '公海'),
+}
+FILTER_ART = {
+    '筛选':'service_kit/unified_status_icons/filter.png',
+    '★':'service_kit/ship_classes/icon_tier_special.png',
+    **{title:'service_kit/ship_classes/ship_classes_big/icon_'+kind.lower()+'_big.png'
+       for kind,title in CLASS_TAGS.items()},
+    **{title:'ships_tree_features/main_features/'+key+'_small.png' for title,key in (
+        ('副炮','main_atbarangedamage'), ('穿甲主炮','main_appenetration'),
+        ('高爆主炮','main_hehighdamage'), ('鱼雷','class_torpedo'),
+        ('阵地','main_consumable_smokegenerator_timebased'), ('公海','main_consumable_speedboosterimp'))},
+}
+
+
+def picker_tags(parameter):
+    role = role_for(parameter)
+    hull = catalogue()['ships'][str(parameter)]
+    if hull['kind'] != role.ship_class or not 1 <= hull['level'] < len(TIERS):
+        raise ValueError('duty filter and hull identity disagree')
+    weapon, strategy = TASK_TAGS[role.role]
+    return dict(Tier=TIERS[hull['level']], Class=CLASS_TAGS[role.ship_class],
+                Weapon=weapon, Style=strategy)
+
+
+def verify_filter_art(resources):
+    for path in FILTER_ART.values():
+        if not resources.read('gui/'+path).startswith(b'\x89PNG\r\n\x1a\n'):
+            raise ValueError('missing native ship filter texture: '+path)
 
 
 def picker_groups():
@@ -115,12 +176,8 @@ def rect(w,h,x,y,color,visible=None):
 
 
 EASE = 'SC.Common.EASING_FUNCTIONS'
-STEP = 232
-ROW_STEP = 84
 WIDTH = 924
 ACTIVE = "0xFF72EAD8"
-TYPE_ROW = "apPlanMode"
-TYPE_SHIP = "apPlanFleet"
 
 
 def tween(when, initial, final, duration=0.16, delay=0, back=None):
@@ -180,65 +237,93 @@ def tab_tile():
     return block(body, style(width=174, height=44, backgroundColor='0xA3081D2A'), cls='AutoTaskTab')
 
 
+def centered(content, width, height, x=0, y=0):
+    """Size content in a native horizontal flow, accounting for font margins.
+
+    $TextDefaultNM and $TextDefaultBoldNM have negative marginText. An
+    assumed 18 px line box lifts their ink above the middle of an adjacent icon.
+    """
+    return block(content, style(position='absolute', left=x, top=y, width=width, height=height,
+                                align='center|middle', flow='horizontal', hitTest='false'))
+
+
+def mode_caption(asset, title, amount, height):
+    """One original horizontal icon / name / count layout in both locations."""
+    inset = (height - MODE_HEIGHT)//2
+    return (emblem(asset, 52, 16, 6+inset)
+            + label(title, 'TextDefaultBold19NM', position='absolute', top=11+inset, left=74)
+            + label(amount, 'TextDefault17NM', DIM, position='absolute', top=36+inset, left=74))
+
+
 def mode_tile():
-    body = interactive()
+    # The top row only selects an editor. Its native Remove button is a
+    # sibling, so pressing it cannot open the editor or move the mode.
+    w, h = MODE_WIDTH, MODE_HEIGHT
+    body = interactive(enabled='!_blocked && !_busy')
     body += bind('alpha', '_blocked ? 0.49 : 1')
-    body += shade(300, 64, '0xCF1C555B', '_active')
-    body += shade(300, 64, '0x303BABC7', 'rollOver && !_blocked')
-    body += shade(300, 64, '0x36041925', 'mouseDown')
-    body += rect(300, 1, 0, 0, '0x527EAFBD')
-    body += shade(300, 2, ACTIVE, '_active', y=62)
-    body += emblem('_asset', 52, 16, 6)
-    body += label('_title', 'TextDefaultBold19NM', position='absolute', top=11, left=74)
-    body += label("_blocked ? '待开放' : _qty > 0 ? _qty + ' 局' : '添加舰船'",
-                  'TextDefault17NM', DIM, position='absolute', top=36, left=74)
-    body += block(label("'＋'", 'TextDefaultBold21NM', DIM, position='absolute', top=21, right=18),
-                  style(position='absolute', width=300, height=64, hitTest='false'),
+    body += shade(w, h, '0xCF1C555B', '_active')
+    body += shade(w, h, '0x303BABC7', 'rollOver && !_blocked')
+    body += shade(w, h, '0x36041925', 'mouseDown')
+    body += rect(w, 1, 0, 0, '0x527EAFBD')
+    body += shade(w, 2, ACTIVE, '_active', y=h-2)
+    body += mode_caption('_asset','_title',
+        "_blocked ? '待开放' : _qty > 0 ? _qty + ' 局' : '添加舰船'",h)
+    body += block(label("'＋'",'TextDefaultBold21NM',DIM,position='absolute',top=21,right=18),
+                  style(position='absolute',width=w,height=h,hitTest='false'),
                   visible='!_blocked && !_removable')
-    return block(body, style(width=300, height=64, backgroundColor='0xDA0D263A'), cls='AutoTaskPlanMode')
+    return block(body,style(width=w,height=h,backgroundColor='0xDA0D263A'),cls='AutoTaskPlanMode')
 
 
-def accept_drop(target, guard='true'):
-    return bind('dispatch', f"'dropResult' + varChanged; dropResult == 'accept' && dropResultData && {guard} ? "
-               f"'pvMove' + dropResultData['origin'] + 'To' + {target} : ''; {{}}; {UP}")
+def reorder_bindings():
+    """Use the client's offset-preserving same-layer gesture.
+
+    In 13699633 'draggable' always pins its bitmap's top-left to the
+    cursor. The one-argument window gesture instead subtracts the actual
+    stage-space grab offset (and does not save a window position). Only
+    the transparent child inside a fixed seat is movable. Reset its local
+    translation on *all* stops; the outer rank animation owns the layout.
+    """
+    return (bind('var','{pvWasDrag: false}')
+            + bind('draggableWindow', "'this'")
+            + hook('mouseDown',dict(pvWasDrag='false'))
+            + bind('catch', "'dragging' + varChanged; {pvWasDrag: dragging || pvWasDrag}")
+            + bind('catchProperty', "'dragging' + varChanged; dragging ? null : {x: 0, y: 0}")
+            + bind('dispatch', f"'dragging' + varChanged; dragging ? 'pvLift' + _key : ''; {{}}; {UP}")
+            # The manager issues accept before stop. Let the receiver consume
+            # the gesture ID first, including on a release in the same tick.
+            + bind('dispatch', f"'dragging' + varChanged; !dragging && pvWasDrag ? 'pvEnd' + _key : ''; {{}}; {UP}; 0"))
 
 
-def reorder_bindings(group, *, is_row):
-    # The mode has its own rectangular receiver. The individual card is
-    # an animated source; its fixed receivers live in the row (below).
-    payload = '{origin: _key}' if is_row else '{origin: _key, lane: _lane}'
-    body = bind('draggable', f"_sortable ? 'this' : null; {group}; {payload}")
-    return (body
-            + bind('dispatch', f"'dragging' + varChanged; dragging ? 'pvLift' + _key : 'pvEnd' + _key; {{}}; {UP}")
-            + bind('var', '{pvWasDrag: false}')
-            + hook('mouseDown', dict(pvWasDrag='false'))
-            + bind('catch', "'dragging' + varChanged; {pvWasDrag: dragging || pvWasDrag}"))
+def drop_bindings(target, guard):
+    # Window drags carry no user payload or type. Only accept them while
+    # our own source is alive, and derive its lane from this panel's state.
+    kinds = "(_receiving ? [null] : [])"
+    body = bind('droppable',f"'this'; {kinds}; {kinds}; 'dropResult'")
+    body += bind('dispatch',f"'dropResult' + varChanged; dropResult == 'accept' && "
+                 f"dropResultData == null && _receiving && _origin > 0 && ({guard}) ? "
+                 f"'pvMove' + _origin + 'To' + {target} : ''; {{}}; {UP}")
+    return body+bind('style',"'hitTest'; _receiving")
 
 
 def mode_drop():
-    # First matching native rectangle wins, even when another child is
-    # painted above it. Never register the 924 px drag image as a target.
-    types = f"['{TYPE_ROW}']"
-    body = bind('droppable', f"'this'; {types}; {types}; 'dropResult'")
-    body += accept_drop('_key', "_pair && dropResultData['origin'] != _key")
-    body += bind('style', "'hitTest'; _receiving")
-    body += frame(216, 76, ACTIVE, "_receiving && dropResult == 'fadeIn'")
-    return block(body, style(width=216, height=76, backgroundColor='0x01000000'), cls='AutoTaskPlanHead')
+    body = drop_bindings('_key', '_pair && _key > 0 && _origin == 3 - _key')
+    return block(body,style(width=QUEUE_LEFT,height=QUEUE_HEIGHT,backgroundColor='0x01000000'),
+                 cls='AutoTaskPlanHead')
 
 
 def drop_zone():
-    # Drag manager bounds must stay stationary. Moving the outer ship
-    # surface with a tween cannot move the registered drop rectangle.
-    types = f"['{TYPE_SHIP}', '{TYPE_ROW}']"
+    # The same non-overlapping rectangles accept either the other mode
+    # or an occupied seat of THIS lane. Empty seats cannot move a ship.
     body = bind('controller', "'lesta.unbound.controls.UbInteractiveController'")
-    body += bind('droppable', f"'this'; {types}; {types}; 'dropResult'")
     end = "'Seat' + _seat" if len(SLOTS)>VISIBLE else '_key'
-    body += accept_drop(f"(dropResultData['origin'] < 10 ? _lane : {end})",
-        "(dropResultData['origin'] < 10 ? _pair && dropResultData['origin'] != _lane : "
-        "_key > 0 && dropResultData['lane'] == _lane && dropResultData['origin'] != _key)")
-    body += bind('style', "'hitTest'; _receiving")
-    body += frame(222, 60, ACTIVE, "_receiving && _key > 0 && (rollOver || dropResult == 'fadeIn')")
-    return block(body, style(width=222, height=60, backgroundColor='0x01000000'), cls='AutoTaskPlanDrop')
+    body += drop_bindings(f"(_origin < 10 ? _lane : {end})",
+        "_lane > 0 && (_origin < 10 ? _pair && _origin == 3 - _lane : "
+        "_shipDrag && _key > 0 && _origin != _key)")
+    cue = frame(CARD_WIDTH,CARD_HEIGHT,ACTIVE,
+                "_shipDrag && _receiving && _key > 0 && (rollOver || dropResult == 'fadeIn')")
+    body += block(cue,style(position='absolute',left=0,top=8,width=CARD_WIDTH,height=CARD_HEIGHT,hitTest='false'))
+    return block(body,style(width='100%',height=QUEUE_HEIGHT,backgroundColor='0x01000000'),
+                 cls='AutoTaskPlanDrop')
 
 
 def ship_face():
@@ -278,67 +363,69 @@ def face_props(s, qty):
                 _tier=quoted(tier))
 
 
-def ship_tile(*, drag):
+def ship_tile(*, drag, fixed=False):
+    face = instance('AutoTaskPlanFace', _param='_param', _title='_title', _any='_any', _qty='_qty',_tier='_tier')
+    css = style(width=CARD_WIDTH,height=CARD_HEIGHT,hitTest='false')
     if drag:
-        body = reorder_bindings(quoted(TYPE_SHIP), is_row=False)
-        body += interactive('!pvWasDrag && !dragging && !_busy ? _press : null')
-        active = "_active"
-        name = 'AutoTaskPlanCard'
+        name = 'AutoTaskPlanFixedCard' if fixed else 'AutoTaskPlanCard'
+        body = '' if fixed else reorder_bindings()
+        body += interactive("!_busy ? _press : ''" if fixed else
+                            "!pvWasDrag && !dragging && !_busy ? _press : ''")
+        # Keep hit surfaces transparent. All static faces live in the lower
+        # layer so no stationary neighbour obscures a card going past it.
+        if not fixed:
+            body += block(face,css,visible='dragging')
     else:
-        body = interactive()
-        active = '_active'
         name = 'AutoTaskPlanPick'
-    face = instance('AutoTaskPlanFace', _param='_param', _title='_title', _any='_any', _qty='_qty',
-                    _tier='_tier')
-    body += block(face, style(width=222, height=60, hitTest='false'))
-    body += shade(222, 60, '0x2F54CDD2', 'rollOver')
-    body += shade(222, 60, '0x1811504F', active)
-    body += frame(222, 60, '0xE7AFFFE8', 'rollOver || ('+active+')')
-    if drag:
-        body += shade(222, 60, '0xAD081B2B', 'dragging', duration=.08)
-    return block(body, style(width=222, height=60, backgroundColor='0x01000000'), cls=name)
+        body = interactive()+block(face,css)
+    body += shade(CARD_WIDTH,CARD_HEIGHT,'0x2F54CDD2','rollOver && !_busy' if drag else 'rollOver')
+    body += shade(CARD_WIDTH,CARD_HEIGHT,'0x1811504F','_active')
+    active = '(rollOver && !_busy) || _active' if drag else 'rollOver || _active'
+    if drag and not fixed:
+        active+=' || dragging'
+    body += frame(CARD_WIDTH,CARD_HEIGHT,'0xE7AFFFE8',active)
+    return block(body,style(width=CARD_WIDTH,height=CARD_HEIGHT,backgroundColor='0x01000000'),cls=name)
 
 
-def slot_position(rank, content, *, x=220, y=8):
-    """Each rank contributes a 232 px offset. Nested transitions add even for 1 → 3."""
-    for minimum in reversed(range(2, min(VISIBLE, len(SLOTS))+1)):
-        slide = tween(f'{rank} >= {minimum*1000}', dict(left=0), dict(left=STEP), .23)
-        content = block(slide + content, style(position='absolute', top=0, width=222, height=60))
-    return block(content, style(position='absolute', left=x, top=y, width=222, height=60))
+def slide(rank, content):
+    """One seat grid for the drag image and the live ship buttons."""
+    for place in range(VISIBLE,1,-1):
+        slide_by = tween(f'{rank} >= {place*1000}',dict(left=0),dict(left=STEP),.20)
+        content = block(slide_by + content,style(position='absolute',top=0,width=CARD_WIDTH,height=CARD_HEIGHT))
+    return content
 
 
 def mode_line():
-    # The drag manager renders the entire bound block into a cursor bitmap. Keep
-    # the mode + every card on that surface. Actual ship handles are its siblings
-    # (below in order_row), so they never compete with the row for mouseDown.
-    body = reorder_bindings(quoted(TYPE_ROW), is_row=True)
-    body += interactive('!pvWasDrag && !dragging && !_busy ? _press : null')
-    body += rect(WIDTH, 76, 0, 0, '0xCF102A3E')
-    body += rect(206, 60, 0, 8, '0xC2184052')
-    body += rect(WIDTH, 1, 0, 0, '0x4978AEBD')
-    body += shade(WIDTH, 76, '0x2A55CCD2', 'rollOver')
-    body += shade(206, 60, '0x3037CBC8', '_chosen', y=8)
-    for x in (11, 16):
-        for y in range(27, 50, 5):
-            body += rect(2, 2, x, y, '0xCEABC9D6')
-    body += label('_number', 'TextDefault17NM', DIM, position='absolute', left=28, top=29)
-    body += emblem('_asset', 46, 58, 15)
-    body += label('_title', 'TextDefaultBold17NM', position='absolute', left=111, top=18)
-    sub = "_qty + ' 局'"
-    if len(SLOTS) > VISIBLE:
-        sub = "_size > 3 ? (_offset+1) + '–' + (_offset+3) + '/' + _size : " + sub
-    body += label(sub, 'TextDefault17NM', DIM, position='absolute', left=111, top=43)
-    # The visual copy is kept in sync with the independent ship handles. No
-    # duplicate controllers, drop targets or UI actions are attached to it.
+    # Separate stationary and lifted artwork. A window drag moves in its
+    # original layer, so draw the stationary copies below ALL moving sources.
+    body = rect(WIDTH,1,0,0,'0x4978AEBD')
+    dots = ''.join(rect(3,3,x,y,'0xD6B7CED9') for x in (4,10) for y in (30,36,42))
+    body += block(bind('alpha','_sortable ? 1 : 0.42') + dots,
+                  style(position='absolute',left=0,top=0,width=16,height=QUEUE_HEIGHT,hitTest='false'),
+                  visible='_overview')
+    body += mode_caption('_asset','_title',"_qty + ' 局'",QUEUE_HEIGHT)
+    images = ''
+    props = {k:k for k in ('_title','_asset','_qty','_overview','_sortable','_receiving','_held')}
     for s in SLOTS:
         rank = f'_rank{s}'
-        image = instance('AutoTaskPlanFace', **face_props(s, f'_qty{s}'))
-        surface = block(fade(f'{rank} > 0') + image, style(width=222, height=60, hitTest='false'))
-        body += slot_position(rank, surface)
-    body += frame(WIDTH, 76, ACTIVE, "_receiving")
-    body += shade(WIDTH, 76, '0xAD061A28', 'dragging', duration=.08)
-    return block(body, style(width=WIDTH, height=76, backgroundColor='0x01000000'),
-                 cls='AutoTaskPlanRow')
+        qty = f'_qty{s}'
+        key = f'_id{s}'
+        props.update({rank:rank,qty:qty,key:key})
+        face = instance('AutoTaskPlanFace',**face_props(s,qty))
+        image = block(bind('alpha',f'_held == {key} ? 0.22 : 1')+face,
+                      style(width=CARD_WIDTH,height=CARD_HEIGHT,hitTest='false'),visible=f'{rank} > 0')
+        images += slide(rank,image)
+    body += block(images,style(position='absolute',left=QUEUE_LEFT,top=8,width=STEP*VISIBLE,
+                               height=CARD_HEIGHT,hitTest='false'))
+    body += frame(WIDTH,QUEUE_HEIGHT,ACTIVE,'_receiving')
+    face = block(body,style(width=WIDTH,height=QUEUE_HEIGHT,backgroundColor='0xCF102A3E',hitTest='false'),
+                 cls='AutoTaskPlanBand')
+    handle = (reorder_bindings() +
+              interactive("!pvWasDrag && !dragging && !_busy && _overview ? _press : ''") +
+              block(instance('AutoTaskPlanBand',**props),
+                    style(position='absolute',left=0,top=0,width=WIDTH,height=QUEUE_HEIGHT,hitTest='false'),
+                    visible='dragging'))
+    return face+block(handle,style(width=WIDTH,height=QUEUE_HEIGHT,backgroundColor='0x01000000'),cls='AutoTaskPlanRow')
 
 
 def choose(source, choices, default='0'):
@@ -354,39 +441,122 @@ def saved_cells():
     return {f'pvCode{c}': f'pvLive{c}' for c in CELLS}
 
 
-def picker_fields():
-    # Size by unlocked cards (including "any"), never by queue length. Keep
-    # room for both queue rows even when the second mode is still empty, so
-    # picking the first ship in that mode cannot move the card under the mouse.
-    count = ' + '.join(f'(pvHas{s} ? 1 : 0)' for s in SLOTS)
-    out = watch('pvPoolSize', count)
-    previous=[]
-    for i,(_,slots) in enumerate(picker_groups(),1):
-        out+=watch(f'pvGroupSize{i}',' + '.join(f'(pvHas{s} ? 1 : 0)' for s in slots))
-        n=f'(pvGroupSize{i} + {PICK_COLUMNS-1})'
-        out+=watch(f'pvGroupRows{i}',f'({n} - {n} % {PICK_COLUMNS}) / {PICK_COLUMNS}')
-        out+=watch(f'pvGroupStart{i}',' + '.join(previous) or '0')
-        previous.append(f'pvGroupRows{i}')
-    out += watch('pvPoolRows',' + '.join(previous))
-    # Logical stage units, as used by stageSize and the modal's own scaler.
-    # The full two-mode panel is 545, 613 or 681 px before the native header.
-    out += watch('pvRowLimit', 'stageHeight >= 768 ? 3 : stageHeight >= 688 ? 2 : 1')
-    out += watch('pvOverflow', 'pvPoolRows > pvRowLimit')
-    out += watch('pvRowsShown', 'pvOverflow ? pvRowLimit : pvPoolRows > 0 ? pvPoolRows : 1')
-    out += watch('pvPickExtra', f'(pvRowsShown - 1) * {PICK_STEP}')
-    out += watch('pvSheetHeight', '145 + pvPickExtra')
+def filter_key(group, index):
+    return f'pv{group}On{index}'
+
+
+def filter_fields():
+    """One mask per facet and mode. Selection never changes plan eligibility."""
+    out = ''
+    masks = []
+    for group, (_, labels) in FILTERS.items():
+        mask = 'pvMask' + group
+        masks.append(mask)
+        out += watch(mask, f'pvEdit == 1 ? {mask}1 : {mask}2')
+        chosen = []
+        for i, value in enumerate(labels):
+            key = filter_key(group, i)
+            chosen.append(key)
+            bit = 1 << i
+            out += watch(key, f'{mask} % {bit*2} >= {bit}')
+        out += watch('pvN'+group, ' + '.join(f'({k} ? 1 : 0)' for k in chosen))
+    out += watch('pvFiltered', ' || '.join(m+' > 0' for m in masks))
+    hulls = {s:picker_tags(ship) for s,ship in SLOTS.items() if ship is not None}
+    # OR within a facet, AND across facets. A hull without a style never
+    # masquerades as either open-water or stationary when a style is requested.
+    for s, tags in hulls.items():
+        criteria = []
+        for group, (_, labels) in FILTERS.items():
+            cond = 'pvMask'+group+' == 0'
+            if tags[group] is not None:
+                cond += ' || '+filter_key(group, labels.index(tags[group]))
+            criteria.append('('+cond+')')
+        out += watch(f'pvShow{s}',f'pvHas{s} && '+' && '.join(criteria))
+    # The unrestricted wildcard is not a saved filter query.
+    out += watch('pvShow3','pvHas3 && !pvFiltered')
+    out += watch('pvFleetTotal',' + '.join(f'(pvHas{s} ? 1 : 0)' for s in hulls))
+    out += watch('pvMatches',' + '.join(f'(pvShow{s} ? 1 : 0)' for s in hulls))
+    # Keep unsupported tiers and roles visible and let the user inspect the
+    # empty state. No fabricated ships or inventory data enter the panel.
+    for group, (_, labels) in FILTERS.items():
+        for i, value in enumerate(labels):
+            options = [f'pvHas{s}' for s,tags in hulls.items() if tags[group] == value]
+            out += watch(f'pvOffers{group}{i}', ' || '.join(options) or 'false')
     return out
+
+
+def picker_fields():
+    # The original left caption rail shares the first ship row of its group.
+    # One wheel step, one reveal index and one rendered row are always 68 px.
+    out = filter_fields() + watch('pvPoolSize', 'pvMatches + (pvShow3 ? 1 : 0)')
+    rows = []
+    for i, (_, slots) in enumerate(picker_groups(), 1):
+        size, row = f'pvGroupSize{i}', f'pvGroupRows{i}'
+        out += watch(size, ' + '.join(f'(pvShow{s} ? 1 : 0)' for s in slots))
+        n = f'({size} + {PICK_COLUMNS-1})'
+        out += watch(row, f'({n} - {n} % {PICK_COLUMNS}) / {PICK_COLUMNS}')
+        out += watch(f'pvGroupStart{i}', ' + '.join(rows) or '0')
+        rows.append(row)
+    out += watch('pvPoolRows', ' + '.join(rows))
+    # Keep filter targets stationary within a stage. Opening filters on
+    # short stages may use the space of one card row, never part of one.
+    out += watch('pvRowsShown', 'pvFilterOpen ? (stageHeight >= 856 ? 3 : stageHeight >= 768 ? 2 : 1) : '
+                 '(stageHeight >= 736 ? 3 : stageHeight >= 688 ? 2 : 1)')
+    out += watch('pvOverflow', 'pvPoolRows > pvRowsShown')
+    out += watch('pvViewHeight', f'pvRowsShown * {PICK_STEP}')
+    out += watch('pvPoolHeight', f'pvViewHeight + {2*RAIL_PAD}')
+    out += watch('pvSheetHeight', f'{7 + FILTER_BAR + 48} + pvPoolHeight + (pvFilterOpen ? {FILTER_HEIGHT} : 0)')
+    return out
+
+
+def starting_order():
+    legacy = f'{pref("first")} == 2 ? 213 : 123'
+    return choose(pref('order'),LEGACY_ORDERS,legacy)
+
+
+def queue_fields():
+    # Physical receivers are positioned by row, but always route a drop
+    # to the underlying mode. pvEdit identifies only the open editor.
+    out = watch('pvStacked','apPlan && !pvExpanded && pvSum1 > 0 && pvSum2 > 0')
+    out += watch('pvLane1','!apPlan ? 0 : pvExpanded ? pvEdit : pvTotal > 0 ? pvRow1 : 0')
+    out += watch('pvLane2','pvStacked ? 3 - pvRow1 : 0')
+    out += watch('pvShownTotal','pvSheet ? (pvEdit == 1 ? pvSum1 : pvSum2) : pvTotal')
+    for m in MODES:
+        out += watch(f'pvVisible{m}', f'pvLane1 == {m} || pvLane2 == {m}')
+        out += watch(f'pvDragging{m}', ' || '.join(f'pvDrag == {cell_id(m,s)}' for s in SLOTS))
+        prefix = 'pvSeat' if len(SLOTS) > VISIBLE else 'pvRank'
+        for i in range(1,VISIBLE+1):
+            seat = ''.join(f'{prefix}{m}{s} == {1000*i} ? {cell_id(m,s)} : ' for s in SLOTS)
+            out += watch(f'pvCard{m}_{i}', seat+'0')
+    return out
+
+
+def available_for_mode(slot, mode):
+    """An any-ship option needs at least one available hull in this mode."""
+    def eligible(pid):
+        # Unregistered preview cards can be rendered in the layout simulator.
+        # Only real SHIP_CHOICES are allowed to start a task (plan_fields).
+        return pid not in PORT_SHIPS or allowed_ship(pid,mode)
+    if SLOTS[slot] is None:
+        return '(' + ' || '.join(f'apHas{s}' for s,p in SLOTS.items()
+                                   if p is not None and eligible(p)) + ')'
+    return f'apHas{slot}' if eligible(SLOTS[slot]) else 'false'
 
 
 def plan_fields():
     # Stored cell = rank * 1000 + 1..999 matches. Absent = 0. rank is normalized
     # from owned, available cells on read, so losing a ship never leaves a gap.
-    data = dict(apPlan='true', apClosingNow='false', pvEdit=0, pvFocus=0, pvDrag=0,
-                pvInput=1, pvEditing='false', pvFirst=f'{pref("first")} == 2 ? 2 : 1',
-                pvWasFirst=1, pvJustSaved='false')
+    data = dict(apPlan='true', apClosingNow='false', pvEdit=f'{pref("first")} == 2 ? 2 : 1',
+                pvFocus=0, pvDrag=0, pvInput=1, pvEditing='false', pvOrder=starting_order(),
+                pvExpanded='false', pvFilterOpen='false', pvJustSaved='false')
     for m in MODES:
         data[f'pvRemoved{m}'] = 'false'
-        data[f'pvBinFirst{m}'] = 1
+        data[f'pvLast{m}'] = 0
+        data[f'pvSavedFocus{m}'] = 0
+        data[f'pvSavedRemoved{m}'] = 'false'
+        data[f'pvSavedOffset{m}'] = 0
+        for group in FILTERS:
+            data[f'pvMask{group}{m}'] = 0
         if len(SLOTS) > VISIBLE:
             data[f'pvScroll{m}'] = 0
     for c in CELLS:
@@ -406,16 +576,17 @@ def plan_fields():
         legacy = f'apSection && apSection.gtxap_{key} != null ? apSection.gtxap_{key} : {initial}'
         data['apD'+suffix] = f'{pref(key, legacy)} == 1'
     data['apDBox'] = choose(pref('box', 3), {i:i for i in BOX_TYPES}, 3)
-    out = bind('var', expr(data))
+    out = bind('var', expr(data)) + watch('pvFirst', 'pvOrder == 213 ? 2 : 1')
     out += watch('pvInputValid', 'Number(pvInput) >= 1 && Number(pvInput) <= 999 && Number(pvInput) % 1 == 0')
     out += watch('pvCount', 'pvInputValid ? Number(pvInput) : 1')
     for s in SLOTS:
-        out += watch(f'pvHas{s}', 'apHasFleet' if SLOTS[s] is None else f'apHas{s}')
+        a,b = (available_for_mode(s,m) for m in MODES)
+        out += watch(f'pvHas{s}', a if a == b else f'(pvEdit == 2 ? {b} : {a})')
     out += picker_fields()
     for m in MODES:
         for s in SLOTS:
             c = cell_id(m, s)
-            out += watch(f'pvRaw{c}', f'pvHas{s} && pvCode{c} >= 1001 && pvCode{c} < {(len(SLOTS)+1)*1000} && '
+            out += watch(f'pvRaw{c}', f'{available_for_mode(s,m)} && pvCode{c} >= 1001 && pvCode{c} < {(len(SLOTS)+1)*1000} && '
                          f'pvCode{c} % 1 == 0 && pvCode{c} % 1000 > 0 ? pvCode{c} - pvCode{c} % 1000 : 0')
         for s in SLOTS:
             c = cell_id(m, s)
@@ -440,12 +611,16 @@ def plan_fields():
                 out += watch(f'pvSeat{c}', f'{pos} >= 1000 && {pos} <= {VISIBLE*1000} ? {pos} : 0')
                 out += watch(f'pvSource{c}', f'pvSeat{c} > 0 ? pvRank{c} : 0')
         out += watch(f'pvSelected{m}', choose('pvFocus', {s:f'pvRank{m}{s}' for s in SLOTS}))
+        last = f'pvLast{m}'
+        live = choose(last, {s:f'pvRank{m}{s}' for s in SLOTS})
+        first = ''.join(f'pvRank{m}{s} == 1000 ? {s} : ' for s in SLOTS) + '0'
+        out += watch(f'pvResume{m}', f'{live} > 0 ? {last} : {first}')
     out += watch('pvTotal', 'pvSum1 + pvSum2')
-    out += watch('pvPair', 'pvSum1 > 0 && pvSum2 > 0')
-    out += watch('pvRow1', 'pvSum1 > 0 && (pvFirst == 1 || pvSum2 == 0) ? 1 : 2')
+    out += watch('pvRow1', 'pvSum1 == 0 && pvSum2 > 0 ? 2 : pvSum2 == 0 && pvSum1 > 0 ? 1 : pvFirst')
     out += watch('pvFocused', 'pvEdit > 0 && pvFocus > 0 && ' +
                  choose('pvFocus', {s:f'pvHas{s}' for s in SLOTS}, 'false'))
-    out += watch('pvSheet', 'apPlan && pvEdit > 0')
+    out += watch('pvSheet', 'apPlan && pvExpanded')
+    out += queue_fields()
     out += watch('pvIndex', 'pvEdit == 1 ? pvSelected1 : pvSelected2')
     out += watch('pvExtent', 'pvEdit == 1 ? pvSize1 : pvSize2')
     for s in SLOTS:
@@ -454,7 +629,7 @@ def plan_fields():
     # Older readers only understand a single card. Mirror the first card,
     # never the grand total, which can exceed a single-card limit.
     selectable = {s:SHIP_CHOICES.index(p) for s,p in SLOTS.items() if p in SHIP_CHOICES}
-    heads = [(m,s,v) for m in MODES for s,v in selectable.items()]
+    heads = [(m,s,v) for m in MODES for s,v in selectable.items() if not v or allowed_ship(SLOTS[s],m)]
     def head(field):
         return ''.join(f'pvRow1 == {m} && pvRank{m}{s} == 1000 ? {field(m,s,v)} : '
                        for m,s,v in heads) + '0'
@@ -489,16 +664,50 @@ def verify_box_art(resources):
             raise ValueError('incompatible daily reward texture: '+path)
 
 
-def enter_mode(m, slot=0):
+def focus_values(mode, slot=0):
+    """Commit the editor before switching. Look up identities, never grid indices."""
     state = saved_cells()
-    state.update(pvEdit=m, pvFocus=slot, pvInput=f'pvQty{m}{slot}' if slot else 1,
+    if slot:
+        focus, amount = slot, f'pvQty{mode}{slot}'
+        state[f'pvLast{mode}'] = slot
+    else:
+        focus = f'pvResume{mode}'
+        # A ship may have been sold or locked while another mode was open.
+        amount = choose(focus,{s:f'pvQty{mode}{s}' for s in SLOTS},'1')
+    # One checkpoint per visit. Switching cards within the open editor
+    # cannot replace the Cancel point. Mode order belongs to the top row.
+    same = f'pvExpanded && pvEdit == {mode}'
+    for s in SLOTS:
+        c = cell_id(mode,s)
+        state[f'pvWas{c}'] = f'{same} ? pvWas{c} : pvLive{c}'
+    for saved, current in [('Focus','Last'),('Removed','Removed'),('Offset','Offset')]:
+        if current == 'Offset' and len(SLOTS) <= VISIBLE:
+            continue
+        name = f'pvSaved{saved}{mode}'
+        state[name] = f'{same} ? {name} : pv{current}{mode}'
+    state.update(pvEdit=mode, pvExpanded='true', pvFocus=focus, pvInput=amount,
                  pvEditing='false', pvJustSaved='false')
-    for c in CELLS:
-        # Re-selecting another ship on the same row must not discard the
-        # original Cancel point. Switching modes commits that row to the draft.
-        state['pvWas'+str(c)] = f'pvEdit == {m} ? pvWas{c} : pvLive{c}'
-    state['pvWasFirst'] = f'pvEdit == {m} ? pvWasFirst : pvFirst'
     return state
+
+
+def filter_events():
+    """Filters are local to the open panel, independently per battle mode."""
+    out = hook('pvFilterToggle',dict(pvFilterOpen='!pvFilterOpen'))
+    reset = {}
+    for group, (_, labels) in FILTERS.items():
+        clear = {}
+        for mode in MODES:
+            key = f'pvMask{group}{mode}'
+            clear[key] = f'pvEdit == {mode} ? 0 : {key}'
+        reset.update(clear)
+        out += hook('pvClear'+group,clear)
+        for i in range(len(labels)):
+            bit = 1 << i
+            on = filter_key(group,i)
+            out += hook(f'pvToggle{group}{i}',{
+                key:f'pvEdit == {m} ? ({on} ? {key} - {bit} : {key} + {bit}) : {key}'
+                for m,key in zip(MODES,clear)})
+    return out + hook('pvFilterReset', reset)
 
 
 def advance_events():
@@ -541,11 +750,13 @@ def reorder_events():
     # from the drop receipt is the only authority, even if dragging already ended.
     out = ''
     for source in [*MODES, *CELLS]:
-        out += hook(f'pvLift{source}', dict(pvDrag=source))
-        out += hook(f'pvEnd{source}', dict(pvDrag=f'pvDrag == {source} ? 0 : pvDrag'))
+        out += hook(f'pvLift{source}',dict(pvDrag=source))
+        out += hook(f'pvEnd{source}',dict(pvDrag=f'pvDrag == {source} ? 0 : pvDrag'))
         if source in MODES:
-            out += hook(f'pvMove{source}To{3-source}',
-                        dict(pvFirst='pvPair ? 3 - pvRow1 : pvFirst', pvDrag=0, pvJustSaved='false'))
+            # Even a late accept must not reorder modes in an open editor.
+            out += hook(f'pvMove{source}To{3-source}',dict(
+                pvOrder='pvStacked && pvReady ? (pvFirst == 1 ? 213 : 123) : pvOrder',
+                pvDrag=0,pvJustSaved='pvStacked ? false : pvJustSaved'))
             continue
         m = CELLS[source][0]
         cells = [c for c, (owner, _) in CELLS.items() if owner == m]
@@ -560,32 +771,31 @@ def reorder_events():
             origin = f'pvRank{source}'
             if len(SLOTS) > VISIBLE:
                 origin = f'pvSource{source}'
-            state = {f'pvCode{c}': move_rank(c, origin, rank) for c in cells}
+            state = {f'pvCode{c}': (f'pvVisible{m} && pvReady ? '
+                                    f'({move_rank(c,origin,rank)}) : pvCode{c}') for c in cells}
             out += hook(f'pvMove{source}To{dest}', dict(state, pvDrag=0, pvJustSaved='false'))
     return out
 
 
 def mode_removal(m):
-    # Undo belongs to its mode. It must not roll back another row, its count or a
-    # later selection. Clear that row in any active editor's cancel snapshot too.
-    removing = {f'pvRemoved{m}': 'true', f'pvBinFirst{m}':'pvRow1',
-                'pvEdit': f'pvEdit == {m} ? 0 : pvEdit',
-                'pvFocus': f'pvEdit == {m} ? 0 : pvFocus',
+    # Undo is local: never revert the other mode or a later queue reorder.
+    removing = {f'pvRemoved{m}': 'true', 'pvFocus': f'pvEdit == {m} ? 0 : pvFocus',
+                'pvExpanded': f'pvEdit == {m} ? false : pvExpanded',
                 'pvEditing':'false', 'pvJustSaved':'false', 'pvDrag':0}
-    restoring = {f'pvRemoved{m}':'false', 'pvFirst':f'pvBinFirst{m}',
-                 'pvWasFirst':f'pvBinFirst{m}', 'pvJustSaved':'false'}
+    restoring = {f'pvRemoved{m}':'false','pvJustSaved':'false'}
     for s in SLOTS:
         c = cell_id(m, s)
         removing[f'pvBin{c}'] = f'pvLive{c}'
-        for prefix in ('pvCode', 'pvWas'):
-            removing[prefix+str(c)] = 0
-            restoring[prefix+str(c)] = f'pvBin{c}'
-    return hook(f'pvRemoveMode{m}', removing) + hook(f'pvRestoreMode{m}', restoring)
+        removing[f'pvCode{c}'] = 0
+        restoring[f'pvCode{c}'] = f'pvBin{c}'
+        # Cancelling an edit opened on the empty mode restores its Undo
+        # state as well. Keep the corresponding data until that checkpoint ends.
+        restoring[f'pvBin{c}'] = f'pvExpanded && pvEdit == {m} ? pvBin{c} : 0'
+    return hook(f'pvRemoveMode{m}',removing) + hook(f'pvRestoreMode{m}',restoring)
 
 
 def events():
-    end = dict(pvFocus=0, pvEdit=0, pvEditing='false', pvDrag=0)
-    done = dict(saved_cells(), **end)
+    done = dict(saved_cells(), pvEditing='false', pvExpanded='false', pvFocus=0, pvDrag=0)
     out = hook('apOptionsPage', dict(apPlan='false', pvEditing='false', pvDrag=0))
     out += hook('apPlanPage', dict(apPlan='true'))
     out += hook('startHide', dict(apClosingNow='true'))
@@ -595,31 +805,45 @@ def events():
     for kind in BOX_TYPES:
         out += hook('apBox'+str(kind), dict(apDBox=f'!apPlan && apDCollect ? {kind} : apDBox',
                     pvJustSaved='!apPlan && apDCollect ? false : pvJustSaved'))
-    out += hook('pvDecrease', dict(pvEditing='false', pvInput='pvCount > 1 ? pvCount - 1 : 1'))
-    out += hook('pvIncrease', dict(pvEditing='false', pvInput='pvCount < 999 ? pvCount + 1 : 999'))
-    out += hook('pvApply', dict(done, pvJustSaved='false'))
-    out += hook('pvBack', dict({f'pvCode{c}':f'pvWas{c}' for c in CELLS}, pvFirst='pvWasFirst', **end))
+    out += hook('pvDecrease', dict(pvEditing='false', pvInput='pvCount > 1 ? pvCount - 1 : 1', pvJustSaved='false'))
+    out += hook('pvIncrease', dict(pvEditing='false', pvInput='pvCount < 999 ? pvCount + 1 : 999', pvJustSaved='false'))
+    out += filter_events()
+    out += hook('pvApply',dict(done,pvJustSaved='false'))
+    revert = {f'pvCode{c}':f'pvEdit == {m} ? pvWas{c} : pvLive{c}' for c,(m,_) in CELLS.items()}
     for m in MODES:
-        out += hook(f'pvOpen{m}', enter_mode(m))
+        for key,saved in [('Last','Focus'),('Removed','Removed'),('Scroll','Offset')]:
+            if key == 'Scroll' and len(SLOTS) <= VISIBLE:
+                continue
+            name = f'pv{key}{m}'
+            revert[name] = f'pvEdit == {m} ? pvSaved{saved}{m} : {name}'
+    out += hook('pvBack',dict(revert,pvExpanded='false',pvFocus=0,pvDrag=0,
+                              pvEditing='false',pvJustSaved='false'))
+    for m in MODES:
+        out += hook(f'pvOpen{m}',focus_values(m))
         for s in SLOTS:
-            out += hook(f'pvModify{m}{s}', enter_mode(m, s))
+            out += hook(f'pvModify{m}{s}',focus_values(m,s))
     for s in SLOTS:
         values = saved_cells()
+        eligible = f'pvShow{s} && pvReady'
         for m in MODES:
-            key = f'{m}{s}'
-            values['pvCode'+key] = (f'pvEdit == {m} && pvHas{s} && pvQty{key} == 0 ? '
-                                    f'(pvSize{m}+1)*1000+1 : pvLive{key}')
+            key = cell_id(m,s)
+            accept = f'pvEdit == {m} && {eligible}'
+            values[f'pvCode{key}'] = (f'{accept} && pvQty{key} == 0 ? '
+                                      f'(pvSize{m}+1)*1000+1 : pvLive{key}')
+            values[f'pvLast{m}'] = f'{accept} ? {s} : pvLast{m}'
+            values[f'pvRemoved{m}'] = f'{accept} ? false : pvRemoved{m}'
             if len(SLOTS) > VISIBLE:
-                # Reveal the clicked ship. A newly added one appends to the tail.
                 pos = f'(pvRank{key} > 0 ? pvRank{key}/1000 : pvSize{m}+1)'
-                values[f'pvScroll{m}'] = (f'pvEdit != {m} ? pvOffset{m} : '
+                values[f'pvScroll{m}'] = (f'{accept} ? ('
                     f'{pos} <= pvOffset{m} ? {pos}-1 : {pos} > pvOffset{m}+{VISIBLE} ? '
-                    f'{pos}-{VISIBLE} : pvOffset{m}')
-        values.update(pvFocus=s, pvInput=f'pvPicker{s} > 0 ? pvPicker{s} : 1',
-                      pvFirst='pvTotal > 0 ? pvRow1 : pvEdit', pvEditing='false', pvJustSaved='false')
+                    f'{pos}-{VISIBLE} : pvOffset{m}) : pvOffset{m}')
+        values.update(pvFocus=f'{eligible} ? {s} : pvFocus',
+                      pvInput=f'{eligible} ? (pvPicker{s} > 0 ? pvPicker{s} : 1) : pvInput',
+                      pvEditing='false', pvJustSaved='false')
         out += hook('pvPick'+str(s), values)
-    removed = {f'pvCode{c}': f'pvEdit == {CELLS[c][0]} && pvFocus == {CELLS[c][1]} ? 0 : pvLive{c}' for c in CELLS}
-    out += hook('pvClear', dict(removed, pvFocus=0, pvEditing='false', pvJustSaved='false'))
+    removed = {f'pvCode{c}': f'pvEdit == {m} && pvFocus == {s} ? 0 : pvLive{c}'
+               for c,(m,s) in CELLS.items()}
+    out += hook('pvClear', dict(removed,pvFocus=0,pvEditing='false',pvJustSaved='false'))
     out += reorder_events() + advance_events()
     for m in MODES:
         out += mode_removal(m)
@@ -633,7 +857,7 @@ def user_write(event, key, value, gate=None):
 
 def task_actions(done):
     # Commit all ranks and quantities before publishing the run token.
-    draft = [('first', 'pvRow1')] + [(f'c{c}', f'pvLive{c}') for c in CELLS]
+    draft = [('first', 'pvRow1'), ('order', 'pvOrder')] + [(f'c{c}', f'pvLive{c}') for c in CELLS]
     # Only an explicit save replaces a plan left by the independent DD trial.
     draft += [(f'c{m}{s}', '0') for m in MODES for s in (8,9) if s not in SLOTS]
     draft += [('box', 'apDBox')]
@@ -679,45 +903,134 @@ def header():
 
 def mode_tabs():
     items = ''
-    for m, (title, asset) in {**MODES, 3: ('行动', 'PVEBattle')}.items():
-        available = f'pvSum{m} > 0 || pvRemoved{m}' if m in MODES else 'false'
-        args = dict(_title=quoted(title), _asset=quoted(asset), _removable=available,
-                    _blocked='true' if m == 3 else 'false',
-                    _press=f"pvEdit == {m} ? 'pvApply' : 'pvOpen{m}'" if m < 3 else "''",
-                    _active=f'pvEdit == {m}', _qty=f'pvSum{m}' if m < 3 else 0)
-        appear = tween('apPlan', dict(alpha=0, top=6), dict(alpha=1, top=0),
-                       .17, f'apPlan ? {m*.034:.3f} : 0')
-        tile = block(instance('AutoTaskPlanMode', **args), style(width=300, height=64))
-        if m in MODES:
-            # The remove button is a sibling of the mode hit surface, so the
-            # same click cannot also expand it or commit a partially edited row.
+    for m,(title,asset) in TABS.items():
+        available = m in MODES
+        removable = f'pvSum{m} > 0 || pvRemoved{m}' if available else 'false'
+        selected = f'pvSheet && pvEdit == {m}'
+        args = dict(_title=quoted(title), _asset=quoted(asset), _removable=removable,
+                    _blocked='false' if available else 'true',
+                    _press=f"{selected} ? 'pvApply' : 'pvOpen{m}'" if available else "''",
+                    _busy='pvDrag > 0 || !pvReady', _active=selected,
+                    _qty=f'pvSum{m}' if available else 0)
+        tile = block(instance('AutoTaskPlanMode',**args),style(width=MODE_WIDTH,height=MODE_HEIGHT))
+        if available:
             remove = instance('DefaultButton', _width="'68px'", _name=quoted(f'btn_remove_mode_{m}'),
-                              _enabled=available, _defaultFocused='false',
+                              _enabled='pvDrag == 0', _defaultFocused='false',
                               _label=f"pvSum{m} > 0 ? '移除' : '撤销'",
                               _dispatch=f"pvSum{m} > 0 ? 'pvRemoveMode{m}' : 'pvRestoreMode{m}'")
-            tile += block(remove, style(position='absolute', top=16, right=14, width=68), visible=available)
-        items += block(appear + tile, style(width=300, height=64, marginRight=12 if m != 3 else 0))
-    return block(items, style(width=WIDTH, height=64, flow='horizontal'))
+            tile += block(remove,style(position='absolute',top=16,right=14,width=68),visible=removable)
+        items += block(tile,style(width=MODE_WIDTH,height=MODE_HEIGHT,
+                                  marginRight=MODE_GAP if m!=3 else 0))
+    return block(items,style(width=WIDTH,height=MODE_HEIGHT,flow='horizontal'))
+
+
+# Caption x, choice x, button width, button height, horizontal gap.
+FILTER_LAYOUT = {'Tier':(14,60,36,34,4), 'Class':(518,566,83,34,4),
+                 'Weapon':(14,92,116,38,6), 'Style':(594,672,116,38,6)}
+
+
+def filter_tile(group):
+    _, _, w, h, _ = FILTER_LAYOUT[group]
+    body = interactive()
+    body += bind('alpha', '_available || _active || rollOver ? 1 : 0.57')
+    body += rect(w,1,0,0,'0x486A8D9C')
+    body += frame(w,h,'0x5B79A1B3','true',line=1)
+    body += shade(w,h,'0x3C4AB7CC','rollOver')
+    body += shade(w,h,'0xC8256765','_active')
+    body += shade(w,2,ACTIVE,'_active',y=h-2)
+    body += frame(w,h,'0xD185E6D6','_active || rollOver',line=1)
+    # Align the complete icon + caption, letting the native font determine
+    # its own advance. A two-glyph caption must not inherit a four-glyph gap.
+    dim = {'Tier':20,'Class':24,'Weapon':32,'Style':32}[group]
+    icon = bind('style',"'backgroundImage'; _image")
+    content = block(icon,style(width=dim,height=dim,backgroundSize='fill',hitTest='false',
+                               marginRight={'Tier':0,'Class':4,'Weapon':6,'Style':6}[group]),
+                    visible="_image != ''")
+    caption = label('_title','TextDefaultBoldNM' if group=='Tier' else 'TextDefaultNM')
+    content += block(caption,style(hitTest='false'),visible="_title != '★'")
+    body += centered(content,w,h)
+    return block(body,style(width=w,height=h,backgroundColor='0xF2102635'),cls='AutoTaskFilter'+group)
+
+
+def filter_choices():
+    body = ''
+    for group,(name,labels) in FILTERS.items():
+        lx, x, w, h, gap = FILTER_LAYOUT[group]
+        y = 7 if group in ('Tier','Class') else 47
+        body += block(label(quoted(name),'TextDefaultNM',DIM),
+                      style(position='absolute',left=lx,top=y,width=x-lx,height=h,
+                            align='left|middle',flow='horizontal',hitTest='false'))
+        for i,title in enumerate(labels):
+            icon = 'url:../'+FILTER_ART[title] if title in FILTER_ART else ''
+            tile = instance('AutoTaskFilter'+group,_title=quoted(title),_image=quoted(icon),
+                            _available=f'pvOffers{group}{i}',_active=filter_key(group,i),
+                            _blocked='!pvSheet || !pvFilterOpen || pvDrag > 0',
+                            _press=quoted(f'pvToggle{group}{i}'))
+            body += block(tile,style(position='absolute',left=x+i*(w+gap),top=y,width=w,height=h))
+    body += rect(1,28,505,10,'0x507891A0')+rect(1,30,582,51,'0x507891A0')
+    body += rect(WIDTH,1,0,FILTER_HEIGHT-1,'0x91799EAD')
+    return block(body,style(width=WIDTH,height=FILTER_HEIGHT,backgroundColor='0xEB132F41'))
+
+
+def filter_bar():
+    icon = block('',style(width=19,height=19,marginRight=6,backgroundSize='fill',
+                          backgroundImage='url:../'+FILTER_ART['筛选'],hitTest='false'))
+    toggle = interactive("'pvFilterToggle'",'pvDrag == 0')
+    toggle += shade(104,30,'0xB11A5D62','pvFilterOpen || rollOver')
+    toggle += frame(104,30,'0xB684CFCE','true',line=1)
+    chevron = ''
+    for x in range(-4,5):
+        chevron += rect(2,2,4+x,abs(x),'0xFF9EEADA','pvFilterOpen')
+        chevron += rect(2,2,4+x,4-abs(x),'0xFF9EEADA','!pvFilterOpen')
+    arrow = block(chevron,style(width=10,height=6,marginLeft=9,hitTest='false'))
+    toggle += centered(icon+label("'筛选'",'TextDefaultBoldNM')+arrow,104,30)
+    body = block(toggle,style(position='absolute',left=10,top=6,width=104,height=30,backgroundColor='0x99163744'))
+    summary = block(label("'全部舰船'",'TextDefaultNM',DIM),
+                    style(width=116,height=26,align='left|middle',flow='horizontal',hitTest='false'),
+                    visible='!pvFiltered')
+    for group,(name,labels) in FILTERS.items():
+        single = ''.join(f'{filter_key(group,i)} ? {quoted(v+(" 级" if group=="Tier" else ""))} : '
+                         for i,v in enumerate(labels)) + "''"
+        compact = f"pvN{group} > 1 ? '{name} ' + pvN{group} : {single}"
+        chip = interactive(quoted('pvClear'+group),'pvDrag == 0')
+        chip += shade(121,26,'0x364AB7CC','rollOver')
+        chip += frame(121,26,'0x705F99B0','true',line=1)
+        chip += centered(label(compact,'TextDefaultNM') +
+                         label("'×'",'TextDefaultBold17NM',DIM,marginLeft=10),121,26)
+        summary += block(chip,style(width=121,height=26,marginRight=6,backgroundColor='0xCB29505B'),
+                         visible=f'pvN{group} > 0')
+    body += block(summary,style(position='absolute',left=127,top=8,width=516,height=26,flow='horizontal'))
+    body += block(label("pvMatches + ' / ' + pvFleetTotal + ' 艘'",'TextDefaultBoldNM',TEAL),
+                  style(position='absolute',top=0,left=667,width=135,height=FILTER_BAR,flow='horizontal',
+                        align='right|middle',hitTest='false'))
+    body += rect(1,21,819,10,'0x8097ACB7')
+    reset = interactive("'pvFilterReset'",'pvFiltered && pvDrag == 0')
+    reset += bind('alpha','pvFiltered ? 1 : 0.58')
+    reset += shade(85,30,'0x364AB7CC','rollOver')
+    reset += centered(label("'重置'",'TextDefaultNM'),85,30)
+    body += block(reset,style(position='absolute',left=828,top=6,width=85,height=30,align='middle',
+                              backgroundColor='0x01000000'))
+    return block(body,style(width=WIDTH,height=FILTER_BAR,backgroundColor='0xF0183647'))
 
 
 def picker_navigation():
-    # One native scroll position for the wheel, thumb and the two buttons.
-    # The controller needs both a nonzero item size and a row count. One
-    # vertical step here means one complete line of the tiled child.
-    out = bind('scrollController', f"'{PICK_SCROLL}'; {PICK_STEP}; 1")
-    for m in MODES:
-        out += bind('dispatch', f"'pvOpen{m}'; '{PICK_SCROLL}ScrollToTop'; {{}}; {NONE}; 0")
-    # Opening a queued card should reveal it in inventory order, even if the
-    # player moved it to a different position in the queue. Normal card clicks
-    # must not reset a wheel/drag in progress.
+    # Titles share the first ship row. The arrows and the mouse wheel
+    # use the same native controller and the same visible-row index.
+    out = bind('scrollController',f"'{PICK_SCROLL}'; {PICK_STEP}; 1")
+    reset = [f'pvOpen{m}' for m in MODES] + ['pvFilterReset']
+    for group,(_,labels) in FILTERS.items():
+        reset += ['pvClear'+group] + [f'pvToggle{group}{i}' for i in range(len(labels))]
+    for event in reset:
+        out += bind('dispatch',f"'{event}'; '{PICK_SCROLL}ScrollToTop'; {{}}; {NONE}; 0")
     for group,(_,slots) in enumerate(picker_groups(),1):
         preceding = []
         for s in slots:
-            before = '(' + ' + '.join(preceding) + ')' if preceding else '0'
-            row = f'pvGroupStart{group} + ({before} - {before} % {PICK_COLUMNS}) / {PICK_COLUMNS}'
+            n = '('+' + '.join(preceding)+')' if preceding else '0'
+            row = f'pvGroupStart{group} + ({n} - {n} % {PICK_COLUMNS}) / {PICK_COLUMNS}'
             for m in MODES:
-                out += bind('dispatch', f"'pvModify{m}{s}'; '{PICK_SCROLL}ScrollToIndex'; {row}; {NONE}; 0")
-            preceding.append(f'(pvHas{s} ? 1 : 0)')
+                out += bind('dispatch',f"'pvModify{m}{s}'; pvShow{s} ? '{PICK_SCROLL}ScrollToIndex' : ''; "
+                            f"{row}; {NONE}; 0")
+            preceding.append(f'(pvShow{s} ? 1 : 0)')
     return out
 
 
@@ -733,162 +1046,182 @@ def picker_arrow(up):
     body += frame(w, h, ACTIVE, 'rollOver && !_blocked', line=1)
     body += rect(w, 1, 0, 0, '0x507EAFBD')
     for x in range(-6, 7):
-        y = 10 + abs(x) if up else 16 - abs(x)
+        y = h//2 - 1 + (abs(x)-3 if up else 3-abs(x))
         body += rect(2, 2, w//2 - 1 + x, y, '0xFFE3F7FA')
     return block(body, style(width=w, height=h, backgroundColor='0xA3184252'),
                  cls='AutoTaskPoolUp' if up else 'AutoTaskPoolDown')
 
 
 def picker_buttons():
-    # Fixed gutter between the caption and first card, outside the scroll
-    # clipping area. Both arrows together are exactly one card high.
+    # One vertical axis for all three controls, and no overlay on the thumb
+    # (even at its top/bottom stop or on the shortest supported viewport).
     controls = ''
-    for direction, step, top in [('Up', 'Prev', 0), ('Down', 'Next', PICK_HEIGHT - ARROW_HEIGHT)]:
-        action = instance('AutoTaskPool' + direction, _press=quoted(PICK_SCROLL + 'Scroll' + step),
+    for direction,step in [('Up','Prev'),('Down','Next')]:
+        action = instance('AutoTaskPool'+direction,_press=quoted(PICK_SCROLL+'Scroll'+step),
                           _blocked='!pvSheet || !pvOverflow || pvDrag > 0')
-        controls += block(action, style(position='absolute', left=0, top=top,
-                                        width=ARROW_WIDTH, height=ARROW_HEIGHT))
-    return block(controls, style(position='absolute', left=PICK_LEFT-10-ARROW_WIDTH, top=14,
-                                 width=ARROW_WIDTH, height=PICK_HEIGHT),
-                 visible='pvSheet && pvOverflow')
+        anchor = {'top':0} if direction=='Up' else {'bottom':0}
+        controls += block(action,style(position='absolute',left=RAIL_CENTRE-ARROW_WIDTH//2,
+                                      width=ARROW_WIDTH,height=ARROW_HEIGHT,**anchor),
+                          visible='pvSheet && pvOverflow')
+    return controls
 
 
 def picker_height(length):
-    # Like the port's stock reward lists, pass a CSS length to the scroll
-    # layout. Transitions and scrollController still take numeric row units.
+    # Unbound's scroll layout expects a CSS length, not a bare UI number.
     return bind('style', f"'height'; ({length}) + 'px'")
 
 
 def picker_group(index,role,slots):
-    cards=''
+    cards = ''
     for s in slots:
-        args = dict(**face_props(s, f'pvPicker{s}'), _blocked='false', _press=quoted(f'pvPick{s}'),
-                    _active=f'pvFocus == {s}')
-        entrance = tween('pvSheet', dict(alpha=0, top=7), dict(alpha=1, top=0),
-                         .17, f'pvSheet ? {min(s, VISIBLE)*.031:.3f} : 0')
-        cards += block(entrance + instance('AutoTaskPlanPick', **args),
-                       style(width=222, height=PICK_HEIGHT, marginRight=PICK_GAP,
-                             marginBottom=PICK_GAP), visible=f'pvHas{s}')
-    size=f'pvGroupSize{index}'
-    height=picker_height(f'pvGroupRows{index} * {PICK_STEP}')
-    color='0xFF72EAD8' if index==1 else '0xFF85CBED' if 3 not in slots else '0xFFEDC780'
-    caption=rect(3,42,0,9,color)
-    caption+=label(quoted(role),'TextDefaultBold17NM',position='absolute',left=11,top=9)
-    hint=f"{size} + ' 艘可用'" if 3 not in slots else "'任意已解锁舰船'"
-    caption+=label(hint,'TextDefault13NM',DIM,position='absolute',left=11,top=33)
-    rail=block(caption,style(position='absolute',left=0,top=0,width=126,height=60,hitTest='false'))
-    tiles=block(height+cards,style(position='absolute',left=PICK_LEFT-16,top=0,
-                                   width=PICK_COLUMNS*(222+PICK_GAP)+4,flow='htile',align='left'))
+        args = dict(**face_props(s,f'pvPicker{s}'),_blocked='!pvReady || pvDrag > 0 || !pvSheet',
+                    _press=quoted(f'pvPick{s}'),_active=f'pvFocused && pvFocus == {s}')
+        entrance = tween('pvSheet',dict(alpha=0,top=7),dict(alpha=1,top=0),
+                         .17,f'pvSheet ? {min(s,VISIBLE)*.031:.3f} : 0')
+        cards += block(entrance+instance('AutoTaskPlanPick',**args),
+                       style(width=PICK_WIDTH,height=PICK_HEIGHT,marginRight=PICK_GAP,
+                             marginBottom=PICK_GAP),visible=f'pvShow{s}')
+    size = f'pvGroupSize{index}'
+    height = picker_height(f'pvGroupRows{index} * {PICK_STEP}')
+    color = ACTIVE if index==1 else '0xFF85CBED' if 3 not in slots else '0xFFEDC780'
+    caption = rect(3,42,0,9,color)
+    caption += label(quoted(role),'TextDefaultBold17NM',position='absolute',left=11,top=9)
+    hint = f"{size} + ' 艘可用'" if 3 not in slots else "'任意已解锁舰船'"
+    caption += label(hint,'TextDefault13NM',DIM,position='absolute',left=11,top=33)
+    rail = block(caption,style(position='absolute',left=0,top=0,width=PICK_LEFT-VIEW_LEFT-8,
+                               height=PICK_HEIGHT,hitTest='false'))
+    tiles = block(height+cards,style(position='absolute',left=PICK_LEFT-VIEW_LEFT,top=0,
+                                     width=GRID_WIDTH,flow='htile',align='left'))
     return block(height+rail+tiles,style(width=880),visible=size+' > 0')
 
 
 def editor(ui):
-    # Match the stock port selector. An almost transparent background keeps
-    # the space between cards inside the wheel hit area. Account for the last
-    # gutter in both heights to avoid a spurious partial row at the bottom.
-    sections=''.join(picker_group(i,title,slots) for i,(title,slots) in enumerate(picker_groups(),1))
-    grid = block(picker_height(f'pvPoolRows * {PICK_STEP}') + sections,
-                 style(width=880, flow='vertical', align='left'))
+    groups = ''.join(picker_group(i,title,slots) for i,(title,slots) in enumerate(picker_groups(),1))
+    grid = block(picker_height(f'pvPoolRows * {PICK_STEP}')+groups,
+                 style(width=880,flow='vertical',align='left'))
     fleet = block('<styleClass value="$DefaultScrollBar"/>'
-                  + style(position='absolute', left=16, top=14, width=896,
-                          backgroundColor='0x01000000')
-                  + picker_height(f'pvRowsShown * {PICK_STEP}')
-                  + bind('style', "'hitTest'; pvSheet") + picker_navigation() + grid,
-                  visible='pvHas3')
-    none = label("'当前没有可用的受支持舰船'", 'TextDefault17NM', DIM,
-                 position='absolute', left=PICK_LEFT, top=35)
-    names = {s:quoted(PORT_SHIPS.get(param, '任意舰船')) for s, param in SLOTS.items()}
-    selected = label(choose('pvFocus', names, "''"), 'TextDefaultBold17NM', width=154)
-    selected += label("'值守局数'", 'TextDefault17NM', DIM, width=86)
+                  + style(position='absolute',left=VIEW_LEFT,top=RAIL_PAD,width=PICK_VIEW,backgroundColor='0x01000000')
+                  + picker_height('pvViewHeight')
+                  + bind('style',"'hitTest'; pvSheet && pvMatches > 0")
+                  + picker_navigation()+grid,visible='pvMatches > 0')
+    none = label("pvFleetTotal > 0 ? '当前筛选条件下没有匹配的舰船' : '当前没有可用的受支持舰船'",
+                 'TextDefault17NM',DIM,width=WIDTH,textAlign='center')
+    none = block(picker_height('pvPoolHeight')+none,
+                 style(position='absolute',left=0,top=0,width=WIDTH,align='middle',hitTest='false'),
+                 visible='pvMatches == 0')
+    pool = block(picker_height('pvPoolHeight')+fleet+picker_buttons()+none,
+                 style(width=WIDTH,backgroundColor='0xDC0C2434'))
+    names = {s:quoted(PORT_SHIPS.get(param,'任意舰船')) for s,param in SLOTS.items()}
+    selected = label(choose('pvFocus',names,"''"),'TextDefaultBold17NM',width=154)
+    selected += label("'值守局数'",'TextDefault17NM',DIM,width=86)
     selected += ui.count_control()
-    selected += button("'移除'", 'remove', 'pvClear', 72, marginLeft=12)
-    earlier = button("'前移'", 'earlier', 'pvEarlier', 68, enabled='pvReady && pvIndex > 1000')
-    later = button("'后移'", 'later', 'pvLater', 68, enabled='pvReady && pvIndex < pvExtent * 1000', marginLeft=8)
-    selected += block(earlier + later, style(width=144, marginLeft=12, flow='horizontal'), visible='pvExtent > 1')
-    selected = (tween('pvFocused', dict(alpha=0, left=9), dict(alpha=1, left=0), .16)
-                + bind('style', "'hitTest'; pvSheet && pvFocused") + selected)
-    selected = block(selected, style(position='absolute', top=0, width=616, height=42,
-                                     flow='horizontal', align='middle'))
-    prompt = block(fade('!pvFocused') +
-                   label("'点击上方船卡即可添加，再次点击可修改局数。'", 'TextDefault17NM', DIM),
-                   style(width=530, height=42, align='middle', hitTest='false'), visible='pvHas3')
-    actions = block(selected + prompt, style(width=638, height=42))
-    actions += button("'取消'", 'cancel', 'pvBack', 116, marginRight=12)
-    actions += button("'确定'", 'apply', 'pvApply', 124, enabled='!pvFocused || pvInputValid')
-    actions = block(bind('style', "'top'; 85 + pvPickExtra") + actions,
-                    style(position='absolute', left=16, width=896, height=42,
-                          flow='horizontal', align='middle'))
-    contents = fleet + picker_buttons() + block(none, visible='!pvHas3') + actions
-    inner = block(picker_height("pvSheetHeight - 7") + contents,
-                  style(width=WIDTH, marginTop=7, backgroundColor='0xDC0C2434'))
-    shell = (tween('pvSheet ? pvSheetHeight : 0', dict(height=0, alpha=0),
-                   dict(height='pvSheetHeight', alpha=1), .22)
-             + bind('style', "'hitTest'; pvSheet") + inner)
-    return block(shell, style(width=WIDTH, height=0, overflow='hidden'))
+    selected += button("'移除'",'remove','pvClear',72,marginLeft=12)
+    paging = button("'前移'",'earlier','pvEarlier',68,enabled='pvReady && pvIndex > 1000')
+    paging += button("'后移'",'later','pvLater',68,enabled='pvReady && pvIndex < pvExtent * 1000',marginLeft=8)
+    selected += block(paging,style(width=144,marginLeft=12,flow='horizontal'),visible=f'pvExtent > {VISIBLE}')
+    fields = block(selected,style(position='absolute',left=0,top=0,width=616,height=42,
+                                  flow='horizontal',align='middle'),visible='pvFocused')
+    hint = label("'点击上方船卡即可添加，再次点击可修改局数。'",'TextDefault17NM',DIM)
+    fields += block(hint,style(width=530,height=42,align='middle',hitTest='false'),
+                    visible='!pvFocused && pvMatches > 0')
+    actions = block(fields,style(width=638,height=42))
+    actions += button("'取消'",'cancel','pvBack',116,marginRight=12)
+    actions += button("'确定'",'apply','pvApply',124,enabled='pvReady')
+    edit = block(block(actions,style(position='absolute',top=0,left=16,width=896,height=42,
+                                    flow='horizontal',align='middle')),
+                 style(width=WIDTH,height=48,backgroundColor='0xDC0C2434'))
+    filters = (bind('style',"'hitTest'; pvSheet && pvFilterOpen")
+               + tween('pvFilterOpen',dict(height=0,alpha=0),dict(height=FILTER_HEIGHT,alpha=1),.14)
+               + filter_choices())
+    panel = filter_bar()+block(filters,style(width=WIDTH,height=0,overflow='hidden'))+pool+edit
+    inner = block(panel,style(width=WIDTH,flow='vertical',marginTop=7))
+    return block(tween('pvSheet ? pvSheetHeight : 0',dict(height=0,alpha=0),
+                       dict(height='pvSheetHeight',alpha=1),.20)
+                 + bind('style',"'hitTest'; pvSheet")+inner,
+                 style(width=WIDTH,height=0,overflow='hidden'))
 
 
-def order_row(m):
-    shown = f'pvSum{m} > 0'
-    bottom = f'pvRow1 != {m} && pvPair'
-    chosen = f'pvEdit == {m}'
-    sorter = dict(_title=quoted(MODES[m][0]), _number=f"pvRow1 == {m} ? '01' : '02'",
-                  _asset=quoted(MODES[m][1]), _qty=f'pvSum{m}', _key=m, _chosen=chosen,
-                  _press=f"{chosen} ? 'pvApply' : 'pvOpen{m}'", _busy='pvDrag > 0',
-                  _sortable='pvPair', _receiving=f'pvDrag == {3-m}', _blocked='false')
-    cards = ''
+def order_row(m,*,base=False):
+    """An anchored lower layer plus zero-origin movable hit surfaces."""
+    name,asset=MODES[m]
+    sorter=dict(_title=quoted(name),_asset=quoted(asset),_qty=f'pvSum{m}',_key=m,
+                _overview='!pvExpanded',_press=quoted(f'pvOpen{m}'),_blocked='false',
+                _busy='pvDrag > 0 || !pvReady',_sortable='pvStacked && pvReady',
+                _receiving=f'pvStacked && pvDrag == {3-m}',_held='pvDrag')
+    cards=''
     for s in SLOTS:
-        c = cell_id(m, s)
-        rank = f'pvSeat{c}' if len(SLOTS) > VISIBLE else f'pvRank{c}'
-        sorter['_qty'+str(s)] = f'pvQty{c}'
-        sorter['_rank'+str(s)] = rank
-        props = dict(**face_props(s, f'pvQty{c}'), _lane=m, _key=c, _blocked='false',
-                     _sortable=f'pvSize{m} > 1 && {rank} > 0', _busy='pvDrag > 0',
-                     _active=f'pvEdit == {m} && pvFocus == {s}', _press=quoted(f'pvModify{c}'))
-        # Ship controllers sit above the row snapshot, never inside another draggable.
-        tile = (bind('style', f"'hitTest'; {rank} > 0 && (pvDrag == 0 || pvDrag >= 10)")
-                + fade(f'{rank} > 0 && pvDrag != {m}')
-                + instance('AutoTaskPlanCard', **props))
-        cards += slot_position(rank, block(tile, style(width=222, height=60)))
-    head = instance('AutoTaskPlanHead', _key=m, _pair='pvPair', _receiving=f'pvPair && pvDrag == {3-m}')
-    cards += block(head, style(position='absolute', left=0, top=0, width=216, height=76))
-    same_mode = '(' + ' || '.join(f'pvDrag == {cell_id(m, s)}' for s in SLOTS) + ')'
-    for i in range(1, VISIBLE+1):
-        prefix = 'pvSeat' if len(SLOTS) > VISIBLE else 'pvRank'
-        key = '(' + ''.join(f'{prefix}{m}{s} == {i*1000} ? {cell_id(m,s)} : ' for s in SLOTS) + '0)'
-        zone = instance('AutoTaskPlanDrop', _key=key, _lane=m, _seat=i,
-                        _pair='pvPair', _receiving=f'pvDrag == {3-m} || {same_mode}')
-        cards += block(zone, style(position='absolute', left=220+(i-1)*STEP, top=8, width=222, height=60))
-    if len(SLOTS) > VISIBLE:
-        sorter.update(_size=f'pvSize{m}', _offset=f'pvOffset{m}')
-        # A one-ship step preserves two anchors with the previous view.
-        for key, x, glyph, enabled in [('Left', 207, '‹', f'pvOffset{m} > 0'),
-                                       ('Right', 907, '›', f'pvOffset{m} < pvMax{m}')]:
-            control = interactive(quoted('pv'+key+str(m)), 'pvDrag == 0', 'button_secondary')
-            control += label(quoted(glyph), 'TextDefaultBold21NM', WHITE, width=16, textAlign='center')
-            cards += block(control, style(position='absolute', left=x, top=8, width=16, height=60,
-                                           align='middle', backgroundColor='0x7C226579'), visible=enabled)
-    surface = block(bind('style', "'hitTest'; pvDrag < 10") + instance('AutoTaskPlanRow', **sorter),
-                    style(width=WIDTH, height=76))
-    body = (bind('style', f"'hitTest'; {shown}")
-            + tween(bottom, dict(top=0), dict(top=ROW_STEP), .24)
-            + fade(shown, .17) + surface + cards)
-    return block(body, style(position='absolute', left=0, width=WIDTH, height=76))
+        c=cell_id(m,s)
+        rank=f'pvSeat{c}' if len(SLOTS)>VISIBLE else f'pvRank{c}'
+        sorter.update({f'_id{s}':c,f'_qty{s}':f'pvQty{c}',f'_rank{s}':rank})
+        if base:
+            continue
+        props=dict(**face_props(s,f'pvQty{c}'),_key=c,_blocked='false',
+                   _busy='pvDrag > 0 || !pvReady',_active=f'pvSheet && pvEdit == {m} && pvFocus == {s}',
+                   _press=quoted(f'pvModify{c}'))
+        can_drag=f'pvReady && pvSize{m} > 1 && {rank} > 0'
+        tile=bind('instance', f"{can_drag} ? 'AutoTaskPlanCard' : 'AutoTaskPlanFixedCard'; "+expr(props))
+        # Never move the sliding parent. A zero-origin child can return
+        # to (0,0) independent of column, scrolling, UI scale and animation.
+        hit=bind('style',f"'hitTest'; pvVisible{m} && {rank} > 0 && (pvDrag == 0 || pvDrag == {c})")
+        card=block(hit+tile,style(position='absolute',top=0,left=0,width=CARD_WIDTH,height=CARD_HEIGHT),
+                   visible=f'{rank} > 0')
+        cards+=slide(rank,card)
+    if base:
+        body=bind('alpha',f'pvDrag == {m} ? 0.24 : 1')+instance('AutoTaskPlanBand',**sorter)
+    else:
+        layer=instance('AutoTaskPlanRow',**sorter)
+        body=block(layer,style(position='absolute',left=0,top=0,width=WIDTH,height=QUEUE_HEIGHT),
+                   visible='pvStacked && pvReady')
+        body+=block(cards,style(position='absolute',left=QUEUE_LEFT,top=8,width=STEP*VISIBLE,height=CARD_HEIGHT))
+        if len(SLOTS)>VISIBLE:
+            for key,x,glyph,test in [('Left',177,'‹',f'pvOffset{m} > 0'),
+                                     ('Right',RAIL_CENTRE-10,'›',f'pvOffset{m} < pvMax{m}')]:
+                control=interactive(quoted('pv'+key+str(m)),'pvDrag == 0')
+                control+=centered(label(quoted(glyph),'TextDefaultBold21NM'),20,CARD_HEIGHT)
+                body+=block(control,style(position='absolute',left=x,top=8,width=20,height=CARD_HEIGHT,
+                                           backgroundColor='0x7C226579'),visible=f'pvDrag == 0 && {test}')
+    motion=tween(f'pvLane2 == {m}',dict(top=0),dict(top=QUEUE_STEP),.20)
+    hit=bind('style',"'hitTest'; "+('false' if base else f'pvVisible{m}'))
+    return block(motion+hit+body,style(position='absolute',left=0,width=WIDTH,height=QUEUE_HEIGHT),
+                 visible=f'pvVisible{m}')
+
+
+def ship_receivers():
+    """Fixed, non-overlapping target areas independent of the animated sources."""
+    rows = ''
+    for row in (1,2):
+        lane = f'pvLane{row}'
+        other = f'pvStacked && pvDrag > 0 && pvDrag < 10 && pvDrag != {lane}'
+        head = instance('AutoTaskPlanHead',_key=lane,_pair='pvStacked',_receiving=other,_origin='pvDrag')
+        zones = block(head,style(position='absolute',left=0,top=0,width=QUEUE_LEFT,height=QUEUE_HEIGHT))
+        for i in range(1,VISIBLE+1):
+            key = f'({lane} == 1 ? pvCard1_{i} : {lane} == 2 ? pvCard2_{i} : 0)'
+            same = f'({lane} == 1 ? pvDragging1 : {lane} == 2 && pvDragging2)'
+            zone = instance('AutoTaskPlanDrop',_key=key,_lane=lane,_seat=i,
+                            _pair='pvStacked',_origin='pvDrag',_shipDrag=same,_receiving=f'({other}) || {same}')
+            left = QUEUE_LEFT+(i-1)*STEP
+            width = STEP if i<VISIBLE else WIDTH-left
+            zones += block(zone,style(position='absolute',left=left,top=0,width=width,height=QUEUE_HEIGHT))
+        rows += block(zones,style(position='absolute',left=0,top=(row-1)*QUEUE_STEP,
+                                  width=WIDTH,height=QUEUE_HEIGHT),visible=f'{lane} > 0')
+    return rows
 
 
 def timeline():
-    title = label("'出战顺序'", 'TextDefaultBold17NM', width=106)
-    title += label("pvTotal > 0 ? '上下拖动整行，左右拖动船卡' : ''",
-                   'TextDefault17NM', DIM, width=544)
-    title += label("pvTotal > 0 ? '共 ' + pvTotal + ' 局' : '尚未安排'",
-                   'TextDefaultBold19NM', GOLD, width=244, textAlign='right')
-    header_row = block(title, style(width=WIDTH, height=48, flow='horizontal', align='middle', marginLeft=14))
-    placeholder = label("'选择上方模式，再为舰船分配局数。'", 'TextDefault17NM', DIM, width=WIDTH, textAlign='center')
-    empty = block(fade('pvTotal == 0') + placeholder,
-                  style(position='absolute', left=0, top=0, width=WIDTH, height=76, align='middle',
-                        backgroundColor='0x99081A2D', hitTest='false'))
-    rows = (tween('pvPair', dict(height=76), dict(height=160), .22)
-            + empty + ''.join(order_row(m) for m in MODES))
-    return header_row + block(rows, style(width=WIDTH, height=76, overflow='hidden'))
+    title = label("'出航顺序'",'TextDefaultBold17NM',width=106)
+    title += label("pvStacked ? '上下拖动模式，左右拖动船卡' : "
+                   "pvShownTotal > 0 ? '左右拖动船卡调整顺序' : ''",
+                   'TextDefault17NM',DIM,width=544)
+    title += label("pvShownTotal > 0 ? '共 ' + pvShownTotal + ' 局' : '尚未安排'",
+                   'TextDefaultBold19NM',GOLD,width=244,textAlign='right')
+    summary = block(title,style(width=894,height=48,flow='horizontal',align='middle',marginLeft=14))
+    prompt = label("'选择上方模式，再为舰船分配局数。'",'TextDefault17NM',DIM)
+    empty = block(prompt,style(position='absolute',top=0,left=0,width=WIDTH,height=QUEUE_HEIGHT,
+                               align='center|middle',backgroundColor='0x99081A2D',hitTest='false'),
+                  visible='pvLane1 == 0')
+    height = tween('pvStacked',dict(height=QUEUE_HEIGHT),dict(height=QUEUE_HEIGHT+QUEUE_STEP),.20)
+    rows = ''.join(order_row(m,base=base) for base in (True,False) for m in MODES)
+    return summary+block(height+empty+rows+ship_receivers(),style(width=WIDTH,height=QUEUE_HEIGHT))
 
 
 def box_option():
@@ -956,23 +1289,17 @@ def options(ui):
 
 
 def pages(ui):
-    # The options pane reuses the plan's footprint, with a single clipped
-    # animated drawer. Both pages always point at the same draft.
+    # Only one page participates in layout. Settings and plan share the
+    # same draft, but never share click targets or reserve duplicate rows.
     settings = (bind('style', "'hitTest'; !apPlan") +
-                tween('!apPlan', dict(alpha=0, left=10), dict(alpha=1, left=0), .15,
-                      'apPlan ? 0 : 0.07') + options(ui))
-    settings = block(settings, style(position='absolute', top=0, width=WIDTH))
+                tween('!apPlan', dict(alpha=0, left=10), dict(alpha=1, left=0), .15)
+                + options(ui))
+    settings = block(settings,style(width=WIDTH,marginBottom=8),visible='!apPlan')
     plan = (bind('style', "'hitTest'; apPlan")
-            + tween('apPlan', dict(alpha=0, left=-10), dict(alpha=1, left=0), .16,
-                    'apPlan ? 0.06 : 0') + mode_tabs() + editor(ui) + timeline())
-    plan = block(plan, style(width=WIDTH, marginBottom=8))
-    # A one-row plan is 196 px high. Extend its footprint only when
-    # settings are visible, so the last control can never overlap the footer.
-    spacer = block(tween('!apPlan && !pvPair', dict(height=0), dict(height=66), .15),
-                   style(width=WIDTH, height=0, hitTest='false'))
-    spacer += block(tween('!apPlan && apDCollect', dict(height=0), dict(height=BOX_STRIP_HEIGHT), .18),
-                    style(width=WIDTH, height=0, hitTest='false'))
-    return reveal(settings + plan + spacer, 1.1, width=WIDTH)
+            + tween('apPlan',dict(alpha=0,left=-10),dict(alpha=1,left=0),.16)
+            + mode_tabs()+editor(ui)+timeline())
+    plan = block(plan,style(width=WIDTH,flow='vertical',marginBottom=8),visible='apPlan')
+    return reveal(settings+plan,1.1,width=WIDTH,flow='vertical')
 
 
 def footer(ui):
@@ -998,12 +1325,13 @@ def contents(ui):
     # transforms have to agree, otherwise small screens click the wrong card.
     viewport = ('<bind name="stageSize"/>\n'
                 + watch('pvWidthScale', 'stageWidth < 956 ? stageWidth / 956 : 1')
-                + watch('pvHeightScale', 'stageHeight < 688 ? stageHeight / 688 : 1')
+                + watch('pvHeightScale', 'stageHeight < 688 ? (stageHeight > 64 ? (stageHeight - 64) / 624 : stageHeight / 688) : 1')
                 + watch('pvScale', 'pvWidthScale < pvHeightScale ? pvWidthScale : pvHeightScale')
                 + ''.join(bind(prop, 'pvScale') for prop in ('scaleX','scaleY','ubScaleX','ubScaleY')))
     controls = (viewport + ui.ship_bindings() + plan_fields() + events()
                 + bind('style', "'hitTest'; !apClosingNow") + style(width=WIDTH, align='center')
                 + header() + pages(ui) + footer(ui))
     return (controls + '</block>\n' + tab_tile() + box_option() + mode_tile() + ship_face()
-            + picker_arrow(True) + picker_arrow(False)
-            + ship_tile(drag=False) + ship_tile(drag=True) + mode_line() + mode_drop() + drop_zone())
+            + ''.join(filter_tile(g) for g in FILTERS) + picker_arrow(True) + picker_arrow(False)
+            + ship_tile(drag=False) + ship_tile(drag=True) + ship_tile(drag=True,fixed=True)
+            + mode_line() + mode_drop() + drop_zone())

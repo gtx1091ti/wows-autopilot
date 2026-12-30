@@ -43,6 +43,8 @@ class TrainingExecutionGate:
         self.receipts = []
         self.input_events = []
         self.accepted_focus = self.accepted_controls = None
+        self.accepted_depth = self.depth_reserved = None
+        self.knife_main_check = None
         self.navigation_cutoff = None
         self.navigation_permit = None
         self.last_navigation_input = float('-inf')
@@ -109,6 +111,7 @@ class TrainingExecutionGate:
         self.lease, self.decision = lease, decision
         self.accepted_focus = focus
         self.accepted_controls = dict(control)
+        self.accepted_depth = deepcopy(((proposal.get('strategy') or {}).get('knife') or {}).get('depthCharge'))
         self.navigation_permit = None
         self.accepted_secondary_order = deepcopy(secondary[0]) if secondary else None
         self.secondary_permit = None
@@ -122,6 +125,7 @@ class TrainingExecutionGate:
         """Revoke old permits without losing acknowledgments of submitted inputs."""
         self.lease = self.decision = None
         self.accepted_focus = self.accepted_controls = self.accepted_secondary_order = None
+        self.accepted_depth = None
         self.navigation_permit = self.secondary_permit = self.consumable_permit = None
 
     def current(self, decision=None):
@@ -136,7 +140,7 @@ class TrainingExecutionGate:
             # Live battle 13 (11361.6 s): the lease was current when the step began and expired a few ms later at
             # commit_main; the plain ValueError ended the whole battle. A time-expired lease is recoverable for
             # every input kind: the runtime waits for the next order instead of exiting.
-            if (action in ('camera','navigation','fire','secondary_lock','consumable','main_he','weapon_selection') and self.lease is not None
+            if (action in ('camera','navigation','fire','secondary_lock','consumable','main_he','weapon_selection','torpedo_trial','depth_charge') and self.lease is not None
                     and (decision is None or decision is self.decision)):
                 stamp=self.times()
                 if (stamp['now_game']>self.lease.effective_expires_at or
@@ -163,11 +167,15 @@ class TrainingExecutionGate:
         if action == 'fire':
             if observed_weapon_mode(self.frame) != 0:
                 raise ObservationExpired('main weapon mode not confirmed on current HUD frame')
+            from .fleet_weapons import own_id
+            from .ship_identity import KNIFE_SHIPS
+            if own_id(self.frame) in KNIFE_SHIPS and (not self.knife_main_check or
+                    not self.knife_main_check(self.decision,self.times()['now_game'])):
+                raise ObservationExpired('knife support fire no longer owns this target or view')
             if 'main_he' in self.scope.allowed_actions:
                 from .main_ammunition import selected_shell
-                from .fleet_weapons import own_id
                 if selected_shell(self.frame,own_id(self.frame))!='HE':
-                    raise ObservationExpired('cruiser main HE selection not confirmed')
+                    raise ObservationExpired('main HE selection not confirmed')
             if (self.decision['navigation'].get('foundation_safety_override') or
                     self.decision['navigation'].get('execution_hold') and not maneuver_only_hold(self.decision['navigation'].get('latest_execution_validation'))):
                 raise ValueError('local safety maneuver holds strategic main fire')
@@ -627,6 +635,79 @@ class ScopedTrainingInput:
         receipt['input_confirmed']=True
         gate.recorded_input('main_he_key',key='1',press=index,selected_before='AP',
                             command='CMD_AMMO_SLOT_1',effect_verified=False)
+
+    def knife_restore_main(self, *, check):
+        """Return from an observed torpedo slot. Slot 1 is HE for both DD hulls."""
+        from .ship_identity import KNIFE_SHIPS
+        from .fleet_weapons import own_id
+        from .ship_roles import role_for
+        gate=self.gate
+        frame=gate.frame
+        order=gate.decision
+        def verify():
+            gate.require('weapon_selection',decision=order,io=self)
+            if (gate.frame is not frame or own_id(frame) not in KNIFE_SHIPS
+                    or role_for(own_id(frame)).main_ammunition!='HE'
+                    or not {'fire','main_he','torpedo_trial'}<=gate.scope.allowed_actions
+                    or observed_weapon_mode(frame)!=2
+                    or getattr(getattr(self.raw,'operator_control',None),'toggle_vk',None)==ord('1')
+                    or not check(gate.times()['now_game'])):
+                raise InputPreconditionRejected('knife return to HE no longer current')
+        verify()
+        self.raw.key_pulse('1',.06,before_press=verify)
+        gate.recorded_input('weapon_slot_key',key='1',target=gate.accepted_focus,
+                            reason='return_to_main_after_knife_pass')
+
+    def knife_select(self, target, *, check):
+        """A knife pass enters slot 2 once. A repeated '3' changes spread."""
+        from .ship_identity import KNIFE_SHIPS
+        from .fleet_weapons import own_id
+        gate=self.gate
+        frame=gate.frame
+        def verify():
+            gate.require('weapon_selection',io=self)
+            proposal=gate.decision['foundation']['proposal']
+            body=(proposal.get('strategy') or {}).get('knife') or {}
+            if (gate.frame is not frame or own_id(frame) not in KNIFE_SHIPS
+                    or 'torpedo_trial' not in gate.scope.allowed_actions
+                    or observed_weapon_mode(frame)!=0 or body.get('phase')!='pass'
+                    or gate.accepted_focus!=target or body.get('side')!=gate.lease.side
+                    or str(target)!=gate.lease.target_id or not check(gate.times()['now_game'])):
+                raise InputPreconditionRejected('knife slot evidence changed')
+        verify()
+        self.raw.key_pulse('3',.06,before_press=verify)
+        gate.recorded_input('weapon_slot_key',key='3',target=target)
+
+    def depth_charge(self, intent, *, check):
+        """An instantaneous, scoped weapon. Does not take the camera or change slot."""
+        from .fleet_weapons import own_id
+        from .knife_depth import equipped_for_coop, ready_key, submarines
+        gate=self.gate
+        frame=gate.frame
+        gate.require('depth_charge',io=self)
+        battery=equipped_for_coop(own_id(frame),gate.scope.battle_binding)
+        if gate.depth_reserved==gate.lease.source_sequence or not battery:
+            raise InputPreconditionRejected('depth charge already reserved or unavailable')
+        def verify():
+            gate.require('depth_charge',io=self)
+            proposal=gate.decision['foundation']['proposal']
+            order=((proposal.get('strategy') or {}).get('knife') or {}).get('depthCharge')
+            binding=ready_key(frame,battery)
+            if (not binding or gate.frame is not frame or intent!=gate.accepted_depth or order!=intent
+                    or not intent or intent.get('state')!='drop' or intent.get('binding')!=binding
+                    or gate.lease.source_sequence!=intent['source'] or gate.world.sequence!=intent['source']
+                    or not any(s.uid==intent['submarine'] and s.parameter==intent['parameter']
+                               for s in submarines(gate.world,frame))
+                    or not check(gate.times()['now_game'])):
+                raise InputPreconditionRejected('depth charge track, binding or footprint changed')
+        verify()
+        receipt=gate.reserve('depth_charge')
+        gate.depth_reserved=gate.lease.source_sequence
+        key=intent['binding']['key']
+        self.raw.key_pulse(key,.06,before_press=verify)
+        receipt['input_confirmed']=True
+        gate.recorded_input('depth_charge_key',submarine=intent['submarine'],key=key,
+                            ammo=battery.ammo,effect_verified=False)
 
     def training_torpedo_click(self, target, launchers, *, check):
         """One left click for one launcher. ``check(frame, proposal, now, world)`` re-validates the

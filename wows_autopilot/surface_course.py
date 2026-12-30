@@ -5,11 +5,57 @@ remain fixed while several independent HUD frames advance. Dividing the
 next jump by only the last frame interval alternates false stops and surges.
 """
 from collections import deque
+from dataclasses import dataclass
 from math import cos, hypot, isfinite, radians, sin
 
 
 def _number(x):
     return type(x) in (int, float) and isfinite(x)
+
+
+@dataclass(frozen=True)
+class CourseFix:
+    """Last independent velocity measurement. Never a visibility or firing fix."""
+    time: float
+    east: float
+    north: float
+    heading: float
+    velocity: tuple[float, float]
+
+    def corroborate(self, clock, east, north, heading):
+        # Do not differentiate two minimap steps. A marker may repeat for
+        # ~0.83 s. Require new progress, consistent bearing AND displacement.
+        age=clock-self.time
+        if not (0 < age <= 3. and _number(heading) and _number(self.heading)):
+            return None
+        turn=abs((heading-self.heading+180.)%360.-180.)
+        vx,vn=self.velocity
+        speed=hypot(vx,vn)
+        if turn>6. or not .003<speed<=.22:
+            return None
+        dx,dn=east-self.east,north-self.north
+        along=(dx*vx+dn*vn)/speed
+        cross=abs(dx*vn-dn*vx)/speed
+        error=hypot(dx-age*vx,dn-age*vn)
+        if (along<=0. or cross>.01+along*sin(radians(6.)) or
+                error>.01*age+speed*.85 or along<.5*speed*age):
+            return None
+        # Keep the mismatch as *additional* swept clearance. The old hull
+        # position is never substituted for the new observed position.
+        return self.velocity,error+.01*age
+
+
+def collision_course(ship, width, height):
+    """Current map velocity or corroborated recontact, east/north km/s."""
+    v=ship.map_velocity_xy
+    if v is not None and len(v)==2 and all(_number(a) for a in v):
+        return (v[0]*width,-v[1]*height),0.
+    fix=getattr(ship,'reacquired_course_km_s',None)
+    if fix is not None and len(fix)==2 and all(_number(a) for a in fix) and hypot(*fix)<=.22:
+        uncertainty=ship.reacquired_uncertainty_km
+        if _number(uncertainty) and uncertainty>=0:
+            return fix,uncertainty
+    return None,0.
 
 
 def _slope(rows):

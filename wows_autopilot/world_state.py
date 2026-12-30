@@ -9,7 +9,7 @@ from math import cos, degrees, hypot, isfinite, radians, sin
 from collections import deque
 from .map_scale import MapScaleEstimator
 from .sampled_speed import trace_rows
-from .surface_course import SurfaceCourse
+from .surface_course import CourseFix, SurfaceCourse
 
 
 def number(value):
@@ -87,6 +87,8 @@ class ShipState:
     parameter_id: int | None = None
     replicated_entity_id: int | None = None
     allied_course_km_s: tuple[float,float] | None = None
+    reacquired_course_km_s: tuple[float,float] | None = None
+    reacquired_uncertainty_km: float = 0.
 
 
 @dataclass(frozen=True)
@@ -247,6 +249,7 @@ class WorldBuilder:
         self.history={}
         self.map_history={}
         self.contact_courses={}
+        self.collision_fixes={}
         self.ally_samples={}
         self.map_scale=MapScaleEstimator()
         self.native_unit=None
@@ -276,6 +279,7 @@ class WorldBuilder:
             self.history.clear()
             self.map_history.clear()
             self.contact_courses.clear()
+            self.collision_fixes.clear()
             self.ally_samples.clear()
             raise ValueError('stale or future telemetry')
         battle_info=component_rows(frame,'battleInfo')
@@ -290,6 +294,7 @@ class WorldBuilder:
             self.history.clear()
             self.map_history.clear()
             self.contact_courses.clear()
+            self.collision_fixes.clear()
             self.ally_samples.clear()
             self.last_sequence=-1
             self.native_unit=None
@@ -305,6 +310,7 @@ class WorldBuilder:
             self.history.clear()
             self.map_history.clear()
             self.contact_courses.clear()
+            self.collision_fixes.clear()
             self.ally_samples.clear()
             raise ValueError('not in active battle')
         own=frame.get('own_ship') or {}
@@ -437,6 +443,12 @@ class WorldBuilder:
         from dataclasses import replace
         rebuilt=[]
         courses={}
+        # No phantom contacts. Keep only a short-lived velocity reference
+        # for exact identity matches when a marker becomes visible again.
+        visible_ids={s.entity_id for s in ships}
+        fixes={key:fix for key,fix in self.collision_fixes.items()
+               if key[0] not in visible_ids and 0<clock-fix.time<=min(1.5,self.max_age)
+               and (key not in self.contact_courses or self.contact_courses[key].samples[-1][0]==fix.time)}
         allied={}
         for ship in ships:
             metric=None;velocity=None
@@ -448,11 +460,29 @@ class WorldBuilder:
                     key=(ship.entity_id,ship.replicated_entity_id,ship.parameter_id,ship.team_id,
                          round(map_width,2),round(map_height,2))
                     track=courses[key]=self.contact_courses.get(key) or SurfaceCourse()
-                    measured=track.observe(clock,(ship.map_xy[0]-.5)*map_width,
-                                           (.5-ship.map_xy[1])*map_height,ship.heading_degrees,
+                    east=(ship.map_xy[0]-.5)*map_width
+                    north=(.5-ship.map_xy[1])*map_height
+                    measured=track.observe(clock,east,north,ship.heading_degrees,
                                            max_gap=min(self.max_age,1.5))
                     if measured is not None:
                         estimate=(measured[0]/map_width,-measured[1]/map_height)
+                        if number(ship.heading_degrees) and ship.replicated_entity_id and ship.parameter_id:
+                            fixes[key]=CourseFix(clock,east,north,ship.heading_degrees,measured)
+                    elif key in self.collision_fixes:
+                        previous=self.collision_fixes[key]
+                        # A fresh fit replacing a missing marker is distinct
+                        # from a live track reset by a jump or invalid velocity.
+                        start=track.samples[0][0] if track.samples else None
+                        if (start is not None and 0<start-previous.time<=min(self.max_age,1.5)
+                                and clock-previous.time<=3.):
+                            # A first point can still be on the previous HUD
+                            # tick. Keep the reference, never that point's
+                            # rejected estimate, until the new fit is ready.
+                            fixes[key]=previous
+                            match=previous.corroborate(clock,east,north,ship.heading_degrees)
+                            if match is not None:
+                                ship=replace(ship,reacquired_course_km_s=match[0],
+                                             reacquired_uncertainty_km=match[1])
                 ship=replace(ship,map_velocity_xy=estimate)
             if ship.native_xz and unit:
                 metric=(ship.native_xz[0]*unit,ship.native_xz[1]*unit)
@@ -474,6 +504,7 @@ class WorldBuilder:
                                    allied_course_km_s=course))
         self.ally_samples=allied
         self.contact_courses=courses
+        self.collision_fixes=fixes
         ships=rebuilt
         speed=telegraph=rudder_command=rudder=None
         for row in component_rows(frame,'cruise'):

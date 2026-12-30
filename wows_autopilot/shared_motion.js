@@ -170,7 +170,7 @@ function createDynamics(bundle){
   // Public callers retain observation metadata. Board rollouts copy metadata
   // from their own pose representation, so skip copying the native pose twice.
   function advance(s,c,dt,platform=null){return {...s,...integrate(s,c,dt,platform)};}
-  return {advance,integrate,yawRateLimit,parameters:p,kinematics:k,identity:data.identity};
+  return {advance,integrate,yawRateLimit,engineStep:propulsion,parameters:p,kinematics:k,identity:data.identity};
 }
 
 module.exports={createDynamics};

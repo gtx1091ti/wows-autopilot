@@ -67,7 +67,12 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
                            visibility=visibility)
     if formal_ui is not None:
         from .ship_roles import role_for
-        core.cruiser_he=role_for(parameter).role=='secondary_cruiser'
+        role=role_for(parameter)
+        core.cruiser_he=role.role=='secondary_cruiser'
+        core.destroyer_he=role.solver=='knife_destroyer'
+        if core.destroyer_he:
+            from .destroyer_he import profiles as he_profiles
+            he_profiles()  # Never decode the hull table during a shot or helm update.
         core.battery_parameter=parameter
         core.installed_battery=getattr(formal_ui,'armament',None)
         core.ammunition_profiles=profiles

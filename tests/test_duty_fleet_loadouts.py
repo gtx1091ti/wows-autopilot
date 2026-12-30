@@ -63,7 +63,7 @@ class FittingTests(unittest.TestCase):
         cs=(ROOT/'installer/TaskPanel.cs').read_text(encoding='utf8')
         codes=list(map(int,re.search(r'\bChoices=\{([0-9,]+)\}',cs).group(1).split(',')))
         self.assertEqual(codes,[0,*ids])
-        labels=re.findall(r'"(副炮[^"]+)"',cs)
+        labels=re.findall(r'"((?:副炮|刺刀)[^"]+)"',cs)
         self.assertEqual(len(labels),len(ids))
         for i,label in zip(ids,labels):
             pid=desired_ship(i)
@@ -88,12 +88,12 @@ class FittingTests(unittest.TestCase):
 
     def test_equipment_skills_and_ship_caps(self):
         self.assertEqual(set(PROFILES),MODULE_FLEET)
-        self.assertEqual(len(PORT_SHIPS),15)
+        self.assertEqual(len(PORT_SHIPS),18)
         self.assertEqual(effects()['source_sha256'],catalogue()['source_sha256'])
-        self.assertEqual(MAX_CARDS,32)
-        for reserved in (7,8,-1,18,True):
+        self.assertEqual(MAX_CARDS,35)
+        for reserved in (-1,7,20,True):
             with self.assertRaises(ValueError):desired_ship(reserved)
-        cards=[dict(mode=m,ship_choice=i,count=999) for m in (2,1) for i in sorted(DUTY_CHOICES,reverse=True)]
+        cards=[dict(mode=m,ship_choice=i,count=999) for m in (2,1) for i in sorted(DUTY_CHOICES,reverse=True) if m==2 or i not in (8,18,19)]
         self.assertEqual(freeze_plan(dict(daily_plan=cards)),cards)
         for pid,(tier,n,barrels,sec,range_m) in PROFILES.items():
             with self.subTest(ship=pid):

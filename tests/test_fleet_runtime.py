@@ -11,7 +11,7 @@ from tests import test_asymmetric_host as host
 from tests import test_director_training_bridge as director
 from tests.test_fleet_motion import frame,LIB,NAP,BLACK,LAT,SCH,STEER,HEAVY,ENGINE,FLAG
 from wows_autopilot import asymmetric_battle_plan as plans
-from wows_autopilot.ship_identity import SHIP_CHOICES,PORT_SHIPS
+from wows_autopilot.ship_identity import KNIFE_SHIPS,SHIP_CHOICES,PORT_SHIPS
 from wows_autopilot.fleet_motion import (bind_motion_profile, FleetModels, effective_config, resolve,
                                           observed_mobility, hull_capsule)
 from wows_autopilot.fleet_weapons import battery,gun_count,reload_validation
@@ -112,14 +112,17 @@ class FleetTests(unittest.TestCase):
 
     def test_both_trajectory_tables_cover_observed_projectile(self):
         for pid in PORT_SHIPS:
+            if pid in KNIFE_SHIPS:
+                self.assertEqual(battery(pid)['shell_table'],str(battery(pid)['shells']['AP']['id'])+'.json')
+                self.assertEqual(len(battery(pid)['torpedo']),4)
             for ammo in battery(pid)['shells'].values():
                 table=GameVisibility(ROOT,'13699633',ammo['id'])
-                self.assertGreaterEqual(max(table.ranges),20)
+                self.assertGreaterEqual(max(table.ranges),17 if pid in KNIFE_SHIPS else 20)
                 self.assertGreater(max(table.heights[-1]),0.)
         with self.assertRaises(ValueError):GameVisibility(ROOT,'13699633',99)
 
     def test_director_changed_skill_preserves_contact_and_helm(self):
-        for pid in PORT_SHIPS:
+        for pid in (p for p in PORT_SHIPS if p not in KNIFE_SHIPS):
             with self.subTest(ship=pid):
                 f=frame(pid,[])
                 layouts=battery(pid).get('hulls')

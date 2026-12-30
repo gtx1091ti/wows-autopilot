@@ -386,9 +386,10 @@ def main():
     parser.add_argument('--game', type=Path, default=Path('D:/Games/World_of_Warships'))
     args = parser.parse_args()
     from client_resources import Resources
-    from tools.auto_task_plan_ui import verify_box_art
+    from tools.auto_task_plan_ui import verify_box_art, verify_filter_art
     resources = Resources(args.game, args.build, 'gui')
     verify_box_art(resources)
+    verify_filter_art(resources)
     markup = resources.read('gui/unbound/markup.xml').decode('utf-8')
     data = build(markup).encode('utf-8')  # LF line endings, like the vanilla-derived mod files
     import xml.dom.minidom

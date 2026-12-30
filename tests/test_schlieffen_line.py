@@ -45,10 +45,10 @@ def launcher_frame(pid,hull):
 class SchlieffenLineTests(TestCase):
     def test_only_silver_members_are_added_with_stable_preferences(self):
         self.assertEqual(SCHLIEFFEN_LINE,(4077860656,4076812080,4075763504))
-        self.assertEqual(SHIP_CHOICES[15:],SCHLIEFFEN_LINE)
+        self.assertEqual(SHIP_CHOICES[15:18],SCHLIEFFEN_LINE)
         for p in (3752802096,3342808880,4078909232):
             self.assertFalse(supported_ship(p))
-        for k in (7,8,18):
+        for k in (-1,7,len(SHIP_CHOICES)):
             with self.assertRaises(ValueError):desired_ship(k)
         for p in SCHLIEFFEN_LINE:
             self.assertEqual(catalogue()['ships'][str(p)]['group'],'upgradeable')

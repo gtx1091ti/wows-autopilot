@@ -1,0 +1,230 @@
+{
+  "abilities": [],
+  "active": true,
+  "ammo": 4276503376,
+  "camera": {
+    "isAnimating": false,
+    "isBinocular": false,
+    "isTactical": false,
+    "observing": false,
+    "yaw": 2.538956642150879
+  },
+  "controls": [
+    {
+      "jammed": false,
+      "state": 0,
+      "type": 0,
+      "value": 0
+    },
+    {
+      "jammed": false,
+      "state": 0,
+      "type": 1,
+      "value": 0
+    },
+    {
+      "jammed": false,
+      "state": 0,
+      "type": 2,
+      "value": 0
+    }
+  ],
+  "equipment": [
+    [
+      {
+        "iconPath": "url:../modernization_icons/icon_modernization_PCM030_MainWeapon_Mod_I.png"
+      },
+      {
+        "iconPath": "url:../modernization_icons/icon_modernization_PCM036_SpeedBooster_Mod_I.png"
+      },
+      {
+        "iconPath": "url:../modernization_icons/icon_modernization_PCM033_Guidance_Mod_I.png"
+      },
+      {
+        "iconPath": "url:../modernization_icons/icon_modernization_PCM024_Engine_Mod_II.png"
+      },
+      {
+        "iconPath": "url:../modernization_icons/icon_modernization_PCM027_ConcealmentMeasures_Mod_I.png"
+      },
+      {
+        "iconPath": "url:../modernization_icons/icon_modernization_PCM013_MainGun_Mod_III.png"
+      }
+    ],
+    [
+      {
+        "iconPath": "url:../signal_flags/PCEF030_CK_SignalFlag.png",
+        "id": 4263342000
+      },
+      {
+        "iconPath": "url:../signal_flags/PCEF008_IY_SignalFlag.png",
+        "id": 4286410672
+      },
+      {
+        "iconPath": "url:../signal_flags/PCEF005_SM_SignalFlag.png",
+        "id": 4289556400
+      },
+      {
+        "iconPath": "url:../signal_flags/PCEF014_NF_SignalFlag.png",
+        "id": 4280119216
+      },
+      {
+        "iconPath": "url:../signal_flags/PCEF006_HY_SignalFlag.png",
+        "id": 4288507824
+      },
+      {
+        "iconPath": "url:../signal_flags/PCEF017_VL_SignalFlag.png",
+        "id": 4276973488
+      },
+      {
+        "iconPath": "url:../signal_flags/PCEF018_IX_SignalFlag.png",
+        "id": 4275924912
+      },
+      {}
+    ]
+  ],
+  "info": {
+    "battleType": "TrainingBattle",
+    "isReplayPlaying": false,
+    "mapName": "IDS_SPACES/00_CO_OCEAN",
+    "scenario": "ST_Test"
+  },
+  "lock": 0,
+  "modules": [
+    {
+      "hp": 1800.0,
+      "pos": [
+        26.302196502685547,
+        113.54827880859375
+      ],
+      "state": 0
+    },
+    {
+      "hp": 1800.0,
+      "pos": [
+        25.743532180786133,
+        113.1571044921875
+      ],
+      "state": 0
+    },
+    {
+      "hp": 1800.0,
+      "pos": [
+        25.252483367919922,
+        115.04849243164062
+      ],
+      "state": 0
+    },
+    {
+      "hp": 1800.0,
+      "pos": [
+        24.692834854125977,
+        114.65663146972656
+      ],
+      "state": 0
+    }
+  ],
+  "opponent": 2,
+  "panel": {
+    "maxSpeed": 46.2,
+    "rudderTime": 4.796934865900383
+  },
+  "poses": {
+    "1": {
+      "hp": 26700.0,
+      "parameter": 4074649424,
+      "pos": [
+        26.074600219726562,
+        113.27880096435547
+      ],
+      "yaw": 2.530735969543457
+    },
+    "2": {
+      "hp": 85500.0,
+      "parameter": 4284429648,
+      "pos": [
+        -35.48903465270996,
+        -217.09828901290894
+      ],
+      "yaw": -0.6105243563652039
+    }
+  },
+  "run": "lab",
+  "self": 1,
+  "seq": 1,
+  "session": "lab",
+  "slot": 2,
+  "swift": false,
+  "time": 0.0,
+  "torpedo_reload": false,
+  "torpedo_speed": false,
+  "tubes": [
+    {
+      "id": 2,
+      "index": 0,
+      "marker": {
+        "azimuth": 0.367713987827301,
+        "invalid": true,
+        "offset": 0.0017790794372558594,
+        "rotated": false,
+        "unreachable": false
+      },
+      "state": 1,
+      "status": 0,
+      "type": 2,
+      "x": 2.5,
+      "y": 2.0,
+      "yaw": 2.181670129299164
+    },
+    {
+      "id": 258,
+      "index": 1,
+      "marker": {
+        "azimuth": 0,
+        "invalid": true,
+        "offset": 0.0017790794372558594,
+        "rotated": false,
+        "unreachable": false
+      },
+      "state": 1,
+      "status": 0,
+      "type": 2,
+      "x": 2.5,
+      "y": 0,
+      "yaw": 2.5320401191711426
+    },
+    {
+      "id": 514,
+      "index": 2,
+      "marker": {
+        "azimuth": 0.38435202836990356,
+        "invalid": true,
+        "offset": 0.0017790794372558594,
+        "rotated": false,
+        "unreachable": false
+      },
+      "state": 1,
+      "status": 0,
+      "type": 2,
+      "x": 3.5,
+      "y": 2.0,
+      "yaw": 2.164216935634613
+    },
+    {
+      "id": 770,
+      "index": 3,
+      "marker": {
+        "azimuth": 0,
+        "invalid": true,
+        "offset": 0.0017790794372558594,
+        "rotated": false,
+        "unreachable": false
+      },
+      "state": 1,
+      "status": 0,
+      "type": 2,
+      "x": 3.5,
+      "y": 0,
+      "yaw": 2.5319674015045166
+    }
+  ]
+}

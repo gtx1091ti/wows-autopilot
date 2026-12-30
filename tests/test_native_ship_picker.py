@@ -24,7 +24,7 @@ class ShipPickerTests(TestCase):
         from wows_autopilot.ship_identity import PORT_SHIPS
         from wows_autopilot.fleet_motion import catalogue
         # Actual screen order is independent of persisted choices.
-        slots=[1,2,4,11,18,10,17,16,5,6,7,15,14,13,12]
+        slots=[1,2,4,11,18,10,17,16,5,6,7,15,14,13,12,9,19,20]
         self.assertIn("CC.ownShip; 'apOwnedShips'", self.bindings(self.panel,'collectionDH'))
         self.assertEqual(len(items),len(PORT_SHIPS)+1)
         for i,slot in enumerate(slots):
@@ -36,19 +36,23 @@ class ShipPickerTests(TestCase):
             self.assertIn('evUpdateLock',lock)
             self.assertIn('apOwnedShips.evAdded',lock)
             self.assertIn('apOwnedShips.evRemoved',lock)
-            self.assertIn(f"'pvHas{slot}'; apHas{slot}",self.bindings(self.panel,'watch'))
-            self.assertEqual(self.bindings(items[i],'visible'),[f'pvHas{slot}'])
+            expected=f'(pvEdit == 2 ? apHas{slot} : false)' if ship in (4179507024,3445503824,3435018064) else f'apHas{slot}'
+            self.assertIn(f"'pvHas{slot}'; {expected}",self.bindings(self.panel,'watch'))
+            self.assertEqual(self.bindings(items[i],'visible'),[f'pvShow{slot}'])
+            self.assertTrue(any(v.startswith(f"'pvShow{slot}'; pvHas{slot} &&") for v in self.bindings(self.panel,'watch')))
             item, = self.bindings(items[i],'instance')
             self.assertIn(f'_param: {ship}.0',item)
             tier=catalogue()['ships'][str(ship)]['level']
             self.assertIn("_tier: '"+{7:'VII',8:'VIII',9:'IX',10:'X'}[tier]+"'",item)
             self.assertNotIn("_role:",item)
             self.assertIn(f"_press: 'pvPick{slot}'",item)
-        self.assertIn("'pvHas3'; apHasFleet",self.bindings(self.panel,'watch'))
+        any_ship=next(q for q in self.bindings(self.panel,'watch') if q.startswith("'pvHas3';"))
+        self.assertIn("pvEdit == 2",any_ship)
+        self.assertEqual(any_ship.count("apHas9"),1)
         self.assertIn("_title: '任意舰船'",self.bindings(items[-1],'instance')[0])
 
     def test_role_captions_once_per_group_not_on_cards_or_queue(self):
-        for role in ('副炮战列舰','副炮巡洋舰'):
+        for role in ('副炮战列舰','副炮巡洋舰','刺刀驱逐舰'):
             self.assertEqual(self.bindings(self.panel, 'text').count(repr(role)),1)
         self.assertIn("_any ? '⇄' : _tier",self.bindings(self.views['AutoTaskPlanFace'], 'text'))
         for name in ('AutoTaskPlanFace','AutoTaskPlanCard','AutoTaskPlanPick','AutoTaskWindowContent'):
@@ -65,70 +69,125 @@ class ShipPickerTests(TestCase):
         self.assertEqual(len(saves),2)
         self.assertTrue(all('value: apDShip' in v and 'apCanStart' in v for v in saves))
 
-    def test_gutter_arrows_control_only_the_native_picker_scroller(self):
-        def px(node, attr):
-            return int(node.find('style/' + attr).get('value').removesuffix('px'))
-
+    def test_original_caption_rail_and_one_scroll_axis(self):
+        def px(node,attr):
+            return int(node.find('style/'+attr).get('value').removesuffix('px'))
         fleet, = [b for b in self.panel.iter('block')
                   if b.find("styleClass[@value='$DefaultScrollBar']") is not None]
-        self.assertEqual(self.bindings(fleet, 'scrollController'), ["'pvFleet'; 68; 1"])
-        self.assertIn("'height'; (pvRowsShown * 68) + 'px'", self.bindings(fleet, 'style'))
-        self.assertIn("'height'; (pvPoolRows * 68) + 'px'", self.bindings(fleet, 'style'))
-        self.assertIn("'hitTest'; pvSheet", self.bindings(fleet, 'style'))
-        grid, = fleet.findall('./block')
-        self.assertEqual(grid.find('style/flow').get('value'), 'vertical')
-        self.assertEqual(len(grid.findall('block')),3)
+        self.assertEqual(self.bindings(fleet,'scrollController'),["'pvFleet'; 68; 1"])
+        self.assertIn("'height'; (pvViewHeight) + 'px'",self.bindings(fleet,'style'))
+        self.assertIn("'height'; (pvPoolRows * 68) + 'px'",self.bindings(fleet,'style'))
+        self.assertIn("'hitTest'; pvSheet && pvMatches > 0",self.bindings(fleet,'style'))
+        grid,=fleet.findall('./block')
+        self.assertEqual(grid.find('style/flow').get('value'),'vertical')
+        self.assertEqual(len(grid.findall('block')),4)
         for i,group in enumerate(grid.findall('block'),1):
             self.assertEqual(group.find("bind[@name='visible']").get('value'),f'pvGroupSize{i} > 0')
             caption,tiles=group.findall('block')
+            self.assertEqual(caption.find('style/position').get('value'),'absolute')
+            self.assertEqual(px(caption,'height'),60)
+            self.assertGreaterEqual(px(tiles,'left')-px(caption,'width'),8)
             self.assertEqual(tiles.find('style/flow').get('value'),'htile')
             card=tiles.find('block')
-            self.assertEqual(px(card, 'height') + px(card, 'marginBottom'), 68)
-            self.assertEqual(px(tiles, 'width') // (px(card, 'width') + px(card, 'marginRight')), 3)
+            self.assertEqual([px(card,'width'),px(card,'height'),px(card,'marginRight'),px(card,'marginBottom')],
+                             [222,60,8,8])
+            self.assertEqual(px(tiles,'width')//230,3)
             self.assertLessEqual(px(tiles,'left')+px(tiles,'width'),px(grid,'width'))
             height=f"'height'; (pvGroupRows{i} * 68) + 'px'"
             self.assertIn(height,self.bindings(group,'style'))
             self.assertIn(height,self.bindings(tiles,'style'))
-        self.assertLess(px(grid, 'width'), px(fleet, 'width'))
-        self.assertFalse(any('AutoTaskPool' in x for x in self.bindings(fleet, 'instance')))
+        self.assertLess(px(grid,'width'),px(fleet,'width'))
+        self.assertFalse(any('AutoTaskPool' in x for x in self.bindings(fleet,'instance')))
+        parent=next(b for b in self.panel.iter('block') if fleet in list(b))
+        buttons=[b for b in parent.findall('block')
+                 if any(v.get('value')=='pvSheet && pvOverflow' for v in b.findall('bind'))]
+        self.assertEqual(len(buttons),2)
+        # Screenshot at 125%: the thumb centre is 4 logical pixels inside the
+        # stock viewport. At no scale may a button cover either track end.
+        center=px(fleet,'left')+px(fleet,'width')-4
+        self.assertEqual(center,904)
+        self.assertEqual(px(fleet,'top'),24)
+        self.assertIn("'height'; (pvPoolHeight) + 'px'",self.bindings(parent,'style'))
+        for target,name,step,anchor in zip(buttons,('AutoTaskPoolUp','AutoTaskPoolDown'),
+                                          ('Prev','Next'),('top','bottom')):
+            command,=self.bindings(target,'instance')
+            self.assertIn(name,command)
+            self.assertIn("_press: 'pvFleetScroll"+step+"'",command)
+            self.assertIn('!pvSheet || !pvOverflow || pvDrag > 0',command)
+            part=self.views[name]
+            self.assertEqual(px(part,'width'),px(target,'width'))
+            self.assertEqual(px(part,'height'),px(target,'height'))
+            self.assertTrue(self.bindings(part,'controller'))
+            click,=self.bindings(part,'dispatch')
+            self.assertIn("'click'; (!_blocked) ? _press",click)
+            self.assertFalse(self.bindings(part,'action'))
+            self.assertFalse(self.bindings(part,'draggable'))
+            self.assertLessEqual(px(target,'left')+px(target,'width'),924)
+            self.assertGreater(px(target,'left'),px(fleet,'left')+px(tiles,'left')+2*230+222)
+            for scale in (.67,.75,1.,1.25,1.5,1.75,2.,3.):
+                x=(px(target,'left')+px(target,'width')/2)*scale
+                self.assertEqual(x,center*scale)
+                self.assertLess((px(target,'height')+px(target,anchor))*scale,px(fleet,'top')*scale)
 
-        # 125% reference screenshot: the marked area starts at x=240 and
-        # the first ship at x=308. Neither target may overlap a ship card.
-        gutter, = [b for b in self.panel.iter('block')
-                   if any(v.get('value') == 'pvSheet && pvOverflow' for v in b.findall('bind'))]
-        left = px(gutter, 'left')
-        right = left + px(gutter, 'width')
-        self.assertGreaterEqual(60 + 1.25 * left, 240)
-        self.assertLessEqual(60 + 1.25 * right, 300)
-        self.assertGreaterEqual(px(fleet,'left')+px(tiles,'left') - right,8)
-        self.assertLessEqual(px(fleet,'left')+px(caption,'width'),left)
-        self.assertEqual(px(gutter, 'top'), px(fleet, 'top'))
-        up, down = gutter.findall('block')
-        self.assertLess(px(up, 'top') + px(up, 'height'), px(down, 'top'))
-        self.assertEqual(px(down, 'top') + px(down, 'height'), px(card, 'height'))
-        for target, name, step in [(up, 'AutoTaskPoolUp', 'Prev'), (down, 'AutoTaskPoolDown', 'Next')]:
-            command, = self.bindings(target, 'instance')
-            self.assertIn(name, command)
-            self.assertIn("_press: 'pvFleetScroll" + step + "'", command)
-            self.assertIn('!pvSheet || !pvOverflow || pvDrag > 0', command)
-            part = self.views[name]
-            self.assertEqual(px(part, 'width'), px(gutter, 'width'))
-            self.assertEqual(px(part, 'height'), px(target, 'height'))
-            self.assertTrue(self.bindings(part, 'controller'))
-            click, = self.bindings(part, 'dispatch')
-            self.assertIn("'click'; (!_blocked) ? _press", click)
-            self.assertFalse(self.bindings(part, 'action'))
-            self.assertFalse(self.bindings(part, 'draggable'))
+    def test_each_filter_centers_the_whole_row_and_never_offsets_the_type(self):
+        for key in ('Tier','Class','Weapon','Style'):
+            control=self.views['AutoTaskFilter'+key]
+            line,=[b for b in control.findall('block') if b.find("style/align[@value='center|middle']") is not None]
+            self.assertEqual(line.find('style/flow').get('value'),'horizontal')
+            for prop in ('width','height'):
+                self.assertEqual(control.find('style/'+prop).get('value'),line.find('style/'+prop).get('value'))
+            title,=line.findall(".//block[@type='text']")
+            self.assertEqual(self.bindings(title,'text'),['_title'])
+            self.assertIn(title.find('styleClass').get('value'),('$TextDefaultNM','$TextDefaultBoldNM'))
+            for prop in ('left','top','width','height','marginTop'):
+                self.assertIsNone(title.find('style/'+prop))
+            image=next(b for b in line.findall('block') if b.find('style/backgroundSize') is not None)
+            self.assertIsNone(image.find('style/position'))
+            self.assertIsNone(image.find('style/top'))
+            self.assertIsNone(image.find('style/left'))
+            self.assertNotIn('check',ElementTree.tostring(control,encoding='unicode').lower())
 
-    def test_picker_grows_with_editor_and_only_resets_on_open(self):
-        styles = self.bindings(self.panel, 'style')
-        self.assertIn("'top'; 85 + pvPickExtra", styles)
-        self.assertIn("'height'; (pvSheetHeight - 7) + 'px'", styles)
-        self.assertTrue(any('height: pvSheetHeight' in x for x in self.bindings(self.panel, 'transition')))
-        events = self.bindings(self.panel, 'dispatch')
-        self.assertEqual([x.split(';')[0] for x in events if 'pvFleetScrollToTop' in x],
-                         ["'pvOpen1'", "'pvOpen2'"])
+    def test_filter_and_mode_changes_reset_scroll_but_card_clicks_do_not(self):
+        events=self.bindings(self.panel,'dispatch')
+        resets=[x.split(';')[0] for x in events if 'pvFleetScrollToTop' in x]
+        self.assertEqual(len(resets),28)
+        self.assertIn("'pvOpen1'",resets)
+        self.assertIn("'pvOpen2'",resets)
+        self.assertIn("'pvToggleStyle1'",resets)
+        self.assertIn("'pvFilterReset'",resets)
         self.assertFalse(any('pvPick' in x and 'ScrollTo' in x for x in events))
+        self.assertTrue(all('pvShow' in x for x in events if 'pvFleetScrollToIndex' in x))
+
+    def test_native_filter_facets_and_knife_role(self):
+        from tools import auto_task_plan_ui as ui
+        from wows_autopilot.ship_identity import KNIFE_SHIPS,MARCEAU,PORT_SHIPS
+        self.assertNotIn(MARCEAU,PORT_SHIPS)
+        for ship in KNIFE_SHIPS:
+            self.assertEqual(ui.picker_tags(ship),dict(Tier='X',Class='驱逐舰',Weapon='鱼雷',Style='公海'))
+        # Torpedo tubes and HE shells on other hulls are not a duty role.
+        for ship in set(PORT_SHIPS)-KNIFE_SHIPS:
+            self.assertEqual(ui.picker_tags(ship)['Weapon'],'副炮')
+            self.assertIsNone(ui.picker_tags(ship)['Style'])
+        for key,size in [('Tier',11),('Class',4),('Weapon',4),('Style',2)]:
+            name='AutoTaskFilter'+key
+            view=self.views[name]
+            self.assertFalse(self.bindings(view,'action'))
+            self.assertFalse(self.bindings(view,'draggable'))
+            self.assertIn('_active',str(self.bindings(view,'transition')))
+            self.assertNotIn('check',ElementTree.tostring(view,encoding='unicode').lower())
+            items=[x for x in self.bindings(self.panel,'instance') if x.startswith(repr(name)+';')]
+            self.assertEqual(len(items),size)
+            for i,item in enumerate(items):
+                label=ui.FILTERS[key][1][i]
+                self.assertIn('_title: '+repr(label),item)
+                self.assertIn(f"_press: 'pvToggle{key}{i}'",item)
+                self.assertIn(f'_active: pv{key}On{i}',item)
+                if label in ui.FILTER_ART:
+                    self.assertIn('url:../'+ui.FILTER_ART[label],item)
+        self.assertNotIn('航母',str(ui.FILTERS))
+        self.assertEqual(ui.FILTERS['Style'][1],('阵地','公海'))
+        self.assertIn('潜艇',ui.FILTERS['Class'][1])
+        self.assertEqual(ui.FILTERS['Weapon'][1],('副炮','穿甲主炮','高爆主炮','鱼雷'))
 
     def test_count_input_and_buttons_share_one_numeric_preference(self):
         field, = self.panel.findall(".//block[@className='text_input_stepper']")

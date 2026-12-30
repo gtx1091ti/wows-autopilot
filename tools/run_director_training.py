@@ -47,7 +47,18 @@ from wows_autopilot.navigation_map_binding import validate_navigation_map_bindin
 from wows_autopilot.auto_hud_readiness import classify_hud_readiness
 from wows_autopilot.consumable_budget import observed_consumable_budget
 from wows_autopilot.asymmetric_battle_plan import validate_bound_plan,validate_asymmetric_frame,initial_consumable_budget,bound_own_ship_destroyed
-from tools.run_moving_aim_lab import SOURCE, publish_projection_request, read
+from tools.run_moving_aim_lab import SOURCE, publish_projection_request, read as _read_json
+
+
+def read(path):
+    result = _read_json(path)
+    if result and path == SOURCE/'snapshot.json':
+        from wows_autopilot.auto_hud_readiness import fill_empty_health
+        fill_empty_health(result)
+    return result
+
+
+
 from wows_autopilot.runtime_paths import game_executable
 
 MAP_NAME = 'IDS_SPACES/00_CO_OCEAN'
@@ -588,6 +599,10 @@ def combat_stack(plan,formal):
     parameter=plan['battle_identity']['own_parameter_id']
     profile=plan.get('combat_profile',combat_profile(parameter))
     role=validate_combat_profile(parameter,profile)
+    if role.solver=='knife_destroyer':
+        from wows_autopilot.knife_director import KnifeDirector
+        from wows_autopilot.knife_runtime import KnifeRuntime
+        return KnifeDirector, CombatLoop, KnifeRuntime
     choices={'secondary_surface':surface}
     if role.solver not in choices:raise ValueError('unsupported combat solver')
     return choices[role.solver]
@@ -632,6 +647,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     plan_path = Path(plan_path) if plan_path is not None else ROOT/('output/asymmetric-battle-live-plan.json' if formal else 'output/fire-control-live-trial-plan.json')
     plan = read(plan_path)
     fire_scope, hashes = validate_asymmetric_plan(plan,args) if formal else validate_plan(plan, args)
+    knife=formal and (plan.get('combat_profile') or {}).get('solver')=='knife_destroyer'
+    if knife and not args.torpedo_cycle_trial:
+        raise ValueError('knife duty requires enabled torpedo control')
     plan_hash = sha(plan_path)
     map_data = validate_bound_plan(plan,args) if formal else ocean_public_map()
     if formal and args.torpedo_cycle_trial:
@@ -854,7 +872,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                 if summary is not None:
                     pending_ui_receipts.append(summary)
                     if len(pending_ui_receipts)>16:del pending_ui_receipts[:-16]
-            elif event.get('kind') in ('consumable_binding_change','main_ready_without_reload'):
+            elif event.get('kind') in ('knife_view','knife_release_pending','knife_reload_confirmed',
+                                       'knife_ack_unresolved','knife_all_spent','knife_rearmed','depth_charge_ack',
+                                       'depth_charge_rejected',
+                                       'consumable_binding_change','main_ready_without_reload'):
                 display_operations.append(dict(event))
             elif event.get('kind')=='scoped_input':
                 receipt=event.get('receipt') or {}
@@ -928,18 +949,19 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             if formal:
                 from wows_autopilot.asymmetric_battle_plan import BoundAsymmetricWeaponUI
                 formal_ui=BoundAsymmetricWeaponUI(plan)
-            weapons, actor, acquisition = load_main_pipeline(ROOT, max_shots=args.shots, max_engagement_range_km=main_range,
-                minimum_ready_guns=plan['minimum_ready_guns'], minimum_shot_gap=0, require_fast_weapon=True,
-                # Observed switch + settle can take 1.25 s, followed by 4.5 s
-                # of motion history, final placement and a full-frame tick.
-                # Only the camera starts early; release still requires live UI.
-                reload_preaim_seconds=7. if formal else 5.,
-                exclusive_main_view=True,formal_ui=formal_ui)
+            if knife and not args.shots:
+                weapons=actor=acquisition=None
+            else:
+                weapons, actor, acquisition = load_main_pipeline(ROOT, max_shots=args.shots, max_engagement_range_km=main_range,
+                    minimum_ready_guns=plan['minimum_ready_guns'], minimum_shot_gap=0, require_fast_weapon=True,
+                    # Only the camera starts early; release still requires live UI.
+                    reload_preaim_seconds=7. if formal else 5.,
+                    exclusive_main_view=True,formal_ui=formal_ui)
             fleet_models=None
             if formal:
-                from wows_autopilot.fleet_motion import FleetModels
+                from wows_autopilot.fleet_motion import FleetModels, KnifeModels
                 from wows_autopilot.fleet_weapons import reload_validation
-                fleet_models=FleetModels(plan['motion_loadout'],ROOT)
+                fleet_models=(KnifeModels if knife else FleetModels)(plan['motion_loadout'],ROOT)
                 motion_profile=fleet_models.profile()
                 shared_motion,motion_bundle=fleet_models.for_world(None)
             else:
@@ -951,6 +973,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             provider = provider_type(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
                 offline_terrain_report=plan['public_map_report'] if formal else None)
             provider.fleet_models=fleet_models
+            if knife:
+                provider.configure(fleet_models,support_fire=bool(args.shots))
+                if args.consumables and plan.get('ship_depth_charge_ammo'):
+                    provider.enable_depth_charges(plan['battle_binding'],plan['ship_depth_charge_ammo'])
             if formal and callable(getattr(provider,'observe_live_salvos',None)):
                 from wows_autopilot.runtime_paths import game_root
                 provider.observe_live_salvos(game_root()/'replays/temp.wowsreplay')
@@ -1093,7 +1119,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         continue
                     restore_secondary=formal and args.secondary and marker.get('secondary_restore_pending') is True
                     expected_secondary=args.secondary and not restore_secondary
-                    if marker.get('secondary_on_observed' if expected_secondary else 'secondary_off_observed') is not True:
+                    if knife and marker.get('secondary_not_applicable') is not True:
+                        raise ValueError('missing knife HUD role')
+                    if not knife and marker.get('secondary_on_observed' if expected_secondary else 'secondary_off_observed') is not True:
                         raise ValueError('observed initial secondary state required')
                     if args.secondary:
                         initial_secondary=decode_secondary_state(frame)
@@ -1119,6 +1147,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                             (('main_he',) if formal and args.shots and
                               plan.get('combat_profile',{}).get('main_ammunition')=='HE' else ()) +
                             (('torpedo_trial',) if args.torpedo_cycle_trial else ()) +
+                            (('depth_charge',) if knife and provider.depth is not None else ()) +
                             (('navigation',) if args.navigation else ()) + (('fire',) if args.shots else ()) +
                             (('secondary_lock',) if args.secondary else ())+(('consumable',) if args.consumables and any((actual_consumable_limits or {}).values()) else ()),
                         fire_modes=(args.fire_mode,) if args.shots else (), max_navigation_inputs=plan['max_navigation_inputs'],
@@ -1131,10 +1160,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         gate.navigation_cutoff = active_start + args.seconds - .5
                     io = gate.wrap(raw_io)
                     arena = {'build': '13699633', 'map': map_name, 'scenario': scenario, 'width_km': map_data['widthKm'], 'height_km': map_data['heightKm']}
-                    def navigation_validator(world, current_frame, motion, desired, torpedoes, now_game,*,confirmed_contact=False,parallel_helm=None,torpedo_program=None):
+                    def navigation_validator(world, current_frame, motion, desired, torpedoes, now_game,*,confirmed_contact=False,parallel_helm=None,torpedo_program=None,ram_target=None):
                         current_model=fleet_models.for_world(world)[0] if fleet_models else shared_motion
                         return validate_navigation(world,current_frame,motion,desired,current_model.parameters,map_data,torpedoes,now_game,dynamics=current_model,confirmed_contact=confirmed_contact,parallel_helm=parallel_helm,
-                            terrain_binding=getattr(provider,'field_binding',None),torpedo_program=torpedo_program)
+                            terrain_binding=getattr(provider,'field_binding',None),torpedo_program=torpedo_program,ram_target=ram_target)
                     def navigation_map_validator(world,current_frame):
                         return validate_navigation_map_binding(plan['public_map_report'],world,current_frame,
                             public_map=map_data,assets=sandbox_display.map_assets)
@@ -1153,7 +1182,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                             'strategy_source_sequence': gate.lease.source_sequence if gate.lease else None},
                             fire_scope['maximum_events'], maximum_clicks=fire_scope['maximum_clicks'],capture_id=capture,profile=training_profile_name)
                     runtime = runtime_type(controller, acquisition, capture, publish_projection_request, reserve,
-                        reload_unit_validation=(reload_validation(motion_profile['ship_parameter_id'],ROOT)
+                        reload_unit_validation=None if knife and not args.shots else (reload_validation(motion_profile['ship_parameter_id'],ROOT)
                             if formal
                             else read(ROOT/'assets/ui/13699633/schlieffen-reload-seconds.json')),
                         allow_navigation=args.navigation, allow_auxiliary=args.secondary or args.consumables, allow_fire=bool(args.shots), fire_mode=args.fire_mode,
@@ -1285,7 +1314,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                                 'focus_id': decision['focus_id'], 'proposal': proposal,
                                 'training_lease': decision['training_lease'],
                                 'execution_acceptance':decision.get('execution_acceptance')})
-                    if (formal or args.full_battle) and args.shots and len(actor.shots)>=args.shots and actor.active_shot is None:
+                    if not knife and (formal or args.full_battle) and args.shots and len(actor.shots)>=args.shots and actor.active_shot is None:
                         completion='asymmetric_fire_budget_exhausted_unfinished' if formal else 'full_battle_fire_budget_exhausted_unfinished'
                         emit({'kind':'full_battle_fire_budget_exhausted','reserved_fire_events':len(actor.shots),
                               'complete_fire_input_events':sum(bool(s.get('input_sequence_complete')) for s in actor.shots),
