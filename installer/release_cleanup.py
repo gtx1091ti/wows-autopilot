@@ -263,6 +263,28 @@ def finish(package, verified_sha256, *, dual=False):
     official = {verified_sha256}
     commit = None
     build = None
+    routing = None
+    plan_path = folder / 'onedrive-plan.json'
+    if plan_path.is_file():
+        plan = read(plan_path)
+        proof = read(folder / 'channel-readback.json')
+        require(proof['verified'] is True and proof['version'] == plan['version'] == ver
+                and proof['plan'] == digest(plan_path) and proof['catalog'] == digest(folder / 'latest.json')
+                and plan['assets'][BUNDLE]['sha256'] == verified_sha256,
+                'unverified OneDrive grouping')
+        routing = {}
+        for base, name in plan['routes'].items():
+            require(re.fullmatch(r'(?:shared-[0-9a-f]{64}|delta-\d+\.\d+\.\d+-to-' +
+                                 re.escape(ver) + r')\.zip', name), 'unexpected shared delta name')
+            artifact = plan['assets'][name]
+            if artifact['sha256'] not in official:
+                path = folder / name
+                require(path.resolve(strict=True) == path and digest(path) == artifact['sha256'],
+                        'shared payload changed')
+                official.add(artifact['sha256'])
+            routing[base] = artifact['sha256']
+        require(len(set(routing.values())) <= 4 and len(routing) == proof['routes'],
+                'unexpected shared upgrade count')
     if dual or (folder / 'build-info.json').exists() or (folder / 'github-published.json').exists():
         info = read(folder / 'build-info.json')
         github = read(folder / 'github-published.json')
@@ -270,9 +292,11 @@ def finish(package, verified_sha256, *, dual=False):
         commit = info['commit']
         build = info['build']
         consumer = read(folder / 'consumer-verified.json')
+        if routing is None:
+            routing = {v: info['files'][f'delta-{v}-to-{ver}.zip']['sha256'] for v in checked}
         require(consumer['version'] == ver and consumer['commit'] == commit
-                and consumer['sha256'] == verified_sha256 and consumer['from'] in checked
-                and consumer['delta'] == info['files'][f"delta-{consumer['from']}-to-{ver}.zip"]['sha256'],
+                and consumer['sha256'] == verified_sha256 and set(routing) == set(checked)
+                and consumer['from'] in checked and consumer['delta'] == routing[consumer['from']],
                 'no verified consumer download')
         require(re.fullmatch(r'[0-9a-f]{40}', commit) and info['version'] == ver
                 and github['commit'] == commit and github['tag'] == 'v' + ver

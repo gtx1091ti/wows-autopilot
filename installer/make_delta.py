@@ -34,19 +34,25 @@ def build(previous, current, folder):
     with zipfile.ZipFile(current) as target:
         new = version(target)
         files = inventory(target)
+        changes = {}
         for path in previous:
             with zipfile.ZipFile(path) as base:
                 old = version(base)
                 if tuple(map(int, old.split('.'))) >= tuple(map(int, new.split('.'))):
                     raise ValueError('Base must be older')
                 before = inventory(base)
+            # Two production builds can share a version number. The updater
+            # selects only by version, so cover both installed inventories.
+            changes.setdefault(old, set()).update(name for name, digest in files.items()
+                                                  if before.get(name) != digest)
+        for old, required in changes.items():
             delta = folder / f'delta-{old}-to-{new}.zip'
             changed = 0
             with zipfile.ZipFile(delta,'x',zipfile.ZIP_DEFLATED,compresslevel=6) as patch:
                 index = []
                 for name, digest in sorted(files.items()):
                     index.append(digest+'\t'+name+'\n')
-                    if before.get(name) != digest:
+                    if name in required:
                         patch.writestr(name,target.read(name))
                         changed += 1
                 patch.writestr('files.sha256',''.join(index))

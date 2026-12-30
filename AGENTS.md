@@ -3,7 +3,10 @@
 ## 发布完成与回收
 
 - 正式版本通过 `build_portable.py` 在 `output/release-<版本号>/WoWS-Autopilot-Win64` 构建。保留同层的完整 ZIP、安装器、更新器、各版增量、签名清单、版本信息和验收记录。所有历史增量基线必须继续可用。
-- 双通道发布时先核对 GitHub 正式版及附件，完成 OneDrive 签名清单发布后，使用 `installer/Confirm-Release.ps1` 完成旧客户端实下载验收。传入 `-Package`、`-PreviousUpdater`、从前版发布记录取得的 `-PreviousUpdaterSha256` 和 `-BaseVersion`。此步骤取代一次性 client-readback 脚本，成功后自动调用回收程序。单通道使用 `installer/Publish.ps1`，在线回读通过后自动回收。
+- 每次发布后，GitHub 只保留最新正式 Release 和三个附件，保留 Git 标签和本地历史增量基线。验证新版本的三个公开下载及 OneDrive 更新通道后，再移除旧 Release。
+- 每次 OneDrive 更新只保留最新版的签名清单、小型更新器、**一份完整安装器 EXE**、供老更新器首次安装和修复的完整 ZIP，以及最多四份共享增量。通常共八个文件。最近两个版本各留小增量，更早版本分两档，按变更文件并集制作，内容相同时共用。全部历史升级入口必须保留。禁止将全套逐版差分或历史安装器作为长期云端副本。
+- 双通道发布先核对 GitHub 正式版及附件。用 `installer/Publish.ps1` 生成并发布共享清单，传入 `-Package`、`-Version`、`-Build` 和专用通道参数 `-Rclone -Config -Remote`。已有验收通过的逐版差分时直接使用，否则用 `-BasePackages` 传入全部历史 ZIP，包含同版本的不同基线。仅发布 OneDrive 时也遵守同一存储规则。
+- `Publish.ps1` 自动读取上个正式版本及更新器摘要，调用 `installer/Confirm-Release.ps1` 实下载核对各档、验收新文件，再按发布前清单预览并回收旧对象。验收中断时可用相同的 `-Package -Rclone -Config -Remote`、`-PreviousUpdater`、从前版发布记录取得的 `-PreviousUpdaterSha256` 和上个正式版本的 `-BaseVersion` 单独重跑确认脚本。确认脚本的 `-PreviewOnly` 只预览，不做清理。核对 `onedrive-verified.json` 的版本、路径数、文件数与字节数，重复或多余文件必须为零。若发现未知文件、版本变化、验收失败或路径不符，保留现场并查明原因，不清空目录。
 - 回收仅限本次构建中有可验证来源的解包、增量还原、回读和验收副本。检查 `cleanup-*.jsonl`。验收失败、版本不符、存在独有文件或目录链接时保留现场。不要按通配符清空 output。
 
 ## 每次修改或优化前，先定位根因和影响范围
