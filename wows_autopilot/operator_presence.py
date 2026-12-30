@@ -1,6 +1,6 @@
 """The operator's own mouse clicks, told apart from ours (user 2026-12-13).
 
-Outside a battle, any mouse click of the operator -- "leave battle", or any other interactive place --
+Before queue submission or after a battle, any mouse click of the operator --
 interrupts the automatic task; key presses, the wheel and pointer movement do not (the configured hotkey has a separate task stop role outside combat). Every mouse click goes through SendInput,
 which the system marks as injected (LLMHF_INJECTED in the low-level hook data); the operator's input
 (local, or through the Hyper-V console) carries no such mark.
@@ -47,16 +47,19 @@ class TaskStopKeys:
         self.signal=threading.Event()
         self.reason=None
 
-    def poll(self,user,active,outside):
+    def poll(self,user,active,outside,*,battle_edge=None):
         if not active and not self.binding.down:
             return
         edge=self.binding.pressed(user)
-        if not active or self.signal.is_set():return
+        if not active:return
         if user.GetAsyncKeyState(F12_VK) & 0x8000:
             self.reason='F12'
         elif edge:
             in_menu=outside()
             if in_menu is None:return
+            if not in_menu and battle_edge is not None:
+                battle_edge()
+            if self.signal.is_set():return
             self.key_name=name(self.binding.vk)
             self.reason=self.key_name if in_menu else 'battle_toggle'
         else:

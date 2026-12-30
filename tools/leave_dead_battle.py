@@ -246,9 +246,17 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
             if point is not None:return 'return',point
         return visual(phase)
 
+    def close_verified_window(before_press):
+        # Close by the client's own menu key only after two matching
+        # heartbeats and one final state check. Do not activate a guessed
+        # default button; on results that could be another enrollment.
+        check()
+        io.key_pulse('escape',duration=.06,before_press=before_press)
+
     # PortFlow dismisses surveys without a rating, then checks the port
     # through two fresh observations. No enrollment arguments are supplied.
     process_port(None,None,io,backend,check,observe,flow=flow,return_only=True,
+                 close_results=close_verified_window,
                  timeout=max(.1,timeout-(clock()-start)),settle_port=2.)
     return dict(verified_port=True,queue_clicks=0,battle_serial=serial)
 
@@ -276,7 +284,13 @@ def main():
             engine=RapidOCR(use_angle_cls=False)
         return engine(image)
     steps = []
-    flow = PortFlow.installed(probe_directory())
+    def observe_port(detail):
+        if len(steps)<40:
+            steps.append(dict(step='port_transition',detail=detail[:160]))
+        if os.environ.get('WOWS_AUTO_TASK')=='1':
+            from wows_autopilot.error_log import startup
+            startup(ROOT,'port_transition',detail=detail[:160])
+    flow = PortFlow.installed(probe_directory(),report=observe_port)
     def verify_reentry():
         if os.environ.get('WOWS_AUTO_TASK')=='1':
             digest=hashlib.sha256((ROOT/'sandbox/TelemetryProbe/Main.py').read_bytes()).hexdigest()
@@ -315,8 +329,12 @@ def main():
 
     def measure(snapshot):
         modal=snapshot.get('in_battle') is True
-        locate=measure_solo_exit if modal else measure_solo_result
-        point=locate(grab,snapshot,backend.binding,now=time.time(),build=flow.build)
+        if modal:
+            point=measure_solo_exit(grab,snapshot,backend.binding,now=time.time(),build=flow.build,full_row=True)
+            if point is None:
+                point=measure_solo_exit(grab,snapshot,backend.binding,now=time.time(),build=flow.build)
+        else:
+            point=measure_solo_result(grab,snapshot,backend.binding,now=time.time(),build=flow.build)
         steps.append(dict(step='exit_geometry' if modal else 'result_geometry',
                           matched=point is not None,seq=snapshot['seq']))
         return point

@@ -191,7 +191,7 @@ def port_reservation_summary(folder,capture):
     """Keep the detector and any automatically selected ship, never a click receipt."""
     data=read(folder/'port-queue-attempt.json')
     if (not isinstance(data,dict) or data.get('capture_id')!=capture or data.get('state')!='reserved'
-            or data.get('detector') not in ('solo_header','ocr') or type(data.get('ocr_loaded')) is not bool):
+            or data.get('detector') not in ('solo_header','native_dock','ocr') or type(data.get('ocr_loaded')) is not bool):
         return None
     result=dict(kind='port_queue_reservation',detector=data['detector'],ocr_loaded=data['ocr_loaded'])
     if 'selected_ship_id' in data:
@@ -374,6 +374,17 @@ def validate_frame(frame, capture, context=None, *, require_stopped=True):
 # In a full match OperatorControl owns the takeover key. F12 and the daemon's stop
 # file still stop and release input. Standalone calibration keeps its own keys.
 AUTO_TASK_STOP = ROOT/'output/auto-task-stop.json'
+
+
+def departure_feedback(runtime):
+    """Summarize HUD receipts, not the number of inserted key packets."""
+    feedback=getattr(getattr(runtime,'controller',None),'feedback',None)
+    misses=getattr(feedback,'departure_misses',None)
+    opened=getattr(feedback,'departure_open',None)
+    if type(misses) is not int or type(opened) is not bool:
+        return None
+    return dict(neutral_since_start=opened,unanswered_steps=misses,
+                reactivation_tried=getattr(runtime,'_activation_tried',False) is True)
 
 
 def guest_activation_guard():
@@ -1471,6 +1482,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         'camera_mouse_packets_all_owners': sum(e['kind']=='camera_mouse' for e in gate.input_events) if gate else 0,
         'camera_key_pulses': sum(e['kind']=='camera_key' for e in gate.input_events) if gate else 0,
         'input_handoff':getattr(runtime,'input_handoff',None),
+        'departure_feedback':departure_feedback(runtime),
         'operator_control':operator_control.receipt() if operator_control is not None else None,
         'checks': actor.checks if actor else [], 'source_hashes': hashes,
         'source_hashes_unchanged': source_hashes() == hashes, 'probe_pause_requested': pause_written,

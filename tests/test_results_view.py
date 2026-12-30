@@ -248,6 +248,47 @@ class ResultButtonTests(TestCase):
         fields['surveyData']=dict(state='observed',count=1)
         self.assertIsNone(review(row))
 
+    def test_full_spectator_row_for_variable_aspect_rounded_ui_and_independent_dpi(self):
+        from wows_autopilot.results_view import measure_spectator_return
+        s=self.sample
+        s['in_battle']=True
+        f=s['changes'][-1]['fields']
+        f.update(preBattle='empty',battle=True,ended=False,own=dict(alive=False,respawn=0))
+        f['windowManager']['rows'][0]['windows']['top']='ConfirmExitBattleModalWindow'
+        stage=f['stage']['rows'][0]
+        row=Image.new('RGB',(472,64))
+        for cx in (83,236,389):
+            accent=cx==389
+            row.paste((180,60,0) if accent else (50,99,99),(cx-64,16,cx+65,47))
+            for dx in (range(-37,27,12) if accent else [-6,-1,4]):
+                row.paste('white',(cx+dx,25,cx+dx+(4 if accent else 2),38))
+        for w,h,scale,dpi in [(854,480,1.,96),(1280,960,1.,144),(1600,1000,1.25,96),
+                           (1920,1083,1.25,144),(2400,1350,1.25,120),(2560,1440,1.5,96),
+                           (3440,1440,1.5,120),(3840,2160,2.,144),(7680,4320,3.,192)]:
+            with self.subTest(size=(w,h),ui=scale,dpi=dpi):
+                self.binding.width,self.binding.height,self.binding.dpi=w,h,dpi
+                stage.update(width=round(w/scale),height=round(h/scale),
+                             widthNotScaled=w,heightNotScaled=h,scale=scale)
+                def detect(img,again):
+                    func=measure_solo_exit if again else measure_spectator_return
+                    return func(lambda r:img.resize((r.width,r.height),Image.Resampling.NEAREST),
+                                s,self.binding,now=s['at'],build='13699633',
+                                **({'full_row':True} if again else {}))
+                back=detect(row,False)
+                again=detect(row,True)
+                self.assertIsNotNone(back)
+                self.assertIsNotNone(again)
+                self.assertLess(back[0],w/2)
+                self.assertGreater(again[0],w/2)
+                self.assertEqual(back[1],again[1])
+                partial=row.copy()
+                partial.paste('black',(0,0,156,64))
+                self.assertIsNone(detect(partial,True))
+                f['own']['respawn']=1
+                self.assertIsNone(detect(row,True))
+                self.assertIsNone(detect(row,False))
+                f['own']['respawn']=0
+
     @skipUnless(find_spec('cv2'),'packaged vision environment')
     def test_solo_spectator_needs_exact_modal_and_title_not_just_width(self):
         # Geometry from cycle 19 samples 722/723. Synthetic fill and title.

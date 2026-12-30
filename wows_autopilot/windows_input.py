@@ -330,6 +330,24 @@ class Win32Backend:
         before=self.keyboard_focus()
         if not before.get('available') or before.get('menu') or before.get('caret'):
             return dict(before=before,attempted=False)
+        from .duty_ime import recover_after_missed_input
+        ime=recover_after_missed_input(b)
+        if ime=='closed':
+            # Do not cycle an activated window after changing its input mode.
+            # The next step still needs a new HUD or result observation.
+            return dict(before=before,attempted=True,minimized=False,restored=True,
+                        after=self.keyboard_focus(),ime=ime)
+        from .duty_handoff import DutyHandoff
+        owner=DutyHandoff.attached()
+        try:
+            if owner:owner.set_reactivating(True)
+            return dict(self._refresh_bound_game(b,before),ime=ime)
+        finally:
+            if owner:
+                owner.set_reactivating(False)
+                owner.close()
+
+    def _refresh_bound_game(self,b,before):
         if not self.user.ShowWindowAsync(b.hwnd,6):  # SW_MINIMIZE
             return dict(before=before,attempted=False)
         def wait_iconic(expected):
@@ -340,6 +358,18 @@ class Win32Backend:
             return False
         try:
             minimized=wait_iconic(True)
+            # IsIconic alone may flip twice between client input pumps. Let
+            # the game actually lose activation before asking it to resume.
+            # Never send a key or click during this transition.
+            lost=False
+            if minimized:
+                deadline=time.monotonic()+.55
+                while time.monotonic()<deadline:
+                    if self.user.GetForegroundWindow()!=b.hwnd:
+                        lost=True
+                        time.sleep(.25)
+                        break
+                    time.sleep(.015)
         finally:
             pid=DWORD()
             self.user.GetWindowThreadProcessId(b.hwnd,C.byref(pid))
@@ -347,7 +377,8 @@ class Win32Backend:
             self.user.ShowWindowAsync(b.hwnd,9)  # SW_RESTORE
         restored=wait_iconic(False)
         if restored and self.user.GetForegroundWindow()!=b.hwnd:self.user.SetForegroundWindow(b.hwnd)
-        return dict(attempted=True,minimized=minimized,restored=restored,before=before,after=self.keyboard_focus())
+        return dict(attempted=True,minimized=minimized,deactivated=lost,restored=restored,
+                    before=before,after=self.keyboard_focus())
 
     def cursor_at_client_point(self, position, *, require_owner=False):
         """Sample once in physical coordinates. Never record desktop coordinates."""

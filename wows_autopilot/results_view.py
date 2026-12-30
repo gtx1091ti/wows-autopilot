@@ -91,13 +91,16 @@ def _exit_shape(grab,snapshot,binding):
     return rect,img,candidates[0]
 
 
-def measure_solo_exit(grab,snapshot,binding,*,now,build):
+def measure_solo_exit(grab,snapshot,binding,*,now,build,full_row=False):
     """Observed modal on 13699633. Only a sunk, non-respawning solo ship."""
     from .continuation import review_terminal
     from .port_observation import inspect_continuation
-    m=_measured_stage(snapshot,binding,in_battle=True)
-    if (not m or (m['stage_width_ui'],m['stage_height_ui']) not in _MEASURED_MODAL_CLIENTS
-            or m['ui_to_client_scale']==1 and binding.dpi!=96):
+    # A verified full row does not need a resolution whitelist or equality
+    # between Windows DPI and UI scale. The single-tile fallback still does.
+    m=(_layout(snapshot,binding,in_battle=True) if full_row else
+       _measured_stage(snapshot,binding,in_battle=True))
+    if not m or (not full_row and ((m['stage_width_ui'],m['stage_height_ui']) not in _MEASURED_MODAL_CLIENTS
+            or m['ui_to_client_scale']==1 and binding.dpi!=96)):
         return None
     fields=snapshot['changes'][-1]['fields']
     if fields.get('preBattle')!='empty' or fields.get('ended') is not False:
@@ -106,7 +109,7 @@ def measure_solo_exit(grab,snapshot,binding,*,now,build):
     if view.get('phase')!='sunk' or not review_terminal(
             (snapshot,view),serial=snapshot.get('battle_serial'),now=now,build=build):
         return None
-    if m['ui_to_client_scale']!=1:
+    if full_row or m['ui_to_client_scale']!=1:
         # Require the complete three-button row on scaled displays, in
         # addition to the stricter requeue authorization above.
         return _spectator_button(grab,binding,m,again=True)

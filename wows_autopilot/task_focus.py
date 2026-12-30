@@ -10,6 +10,7 @@ from pathlib import Path
 import time
 
 from .windows_input import ForegroundUnavailable, MenuInput, ViewportChanged
+from .duty_handoff import DutyHandoff
 
 
 class MenuFocus:
@@ -67,6 +68,8 @@ class DutyMenuInput(MenuInput):
         super().__init__(backend, **kwargs)
         self.focus = focus
         self.presses = 0
+        self.handoff = DutyHandoff.attached()
+        self.queue_press = False
         self.before_continuation = None
         self.click_origin = None
 
@@ -88,9 +91,11 @@ class DutyMenuInput(MenuInput):
     def click(self, position, **kwargs):
         origin=getattr(self.backend,'menu_origin',None)
         self.click_origin=origin() if callable(origin) else None
+        self.queue_press = self.before_continuation is not None or kwargs.get('reserve_press') is not None
         try:
             return super().click(position, **kwargs)
         finally:
+            self.queue_press = False
             self.click_origin=None
 
     def post_continuation(self, point, check, reserve):
@@ -113,6 +118,8 @@ class DutyMenuInput(MenuInput):
                 # infer non-delivery from a window switch during this call.
                 raise RuntimeError('menu down transport outcome unknown') from error
             raise
+        if event=='mouse_down' and self.queue_press and self.handoff is not None:
+            self.handoff.mark_submitted()
         if event in ('key_down','mouse_down'):
             self.presses += 1
             self.click_origin=None

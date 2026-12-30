@@ -1273,8 +1273,8 @@ def options(ui):
     hints = [
         ('Login', '登录后自动值守', '登录并进入港口后，自动开始可执行的每日计划。'),
         ('Exit', '完成后退出游戏', '完成全部局数并返回港口后，自动退出游戏。'),
-        ('Guard', '前台守护', "保持游戏窗口在前台。局外按 ' + (apData != null &amp;&amp; apData.toggleKey ? "
-         "apData.toggleKey : 'Insert') + ' 可停止任务。"),
+        ('Guard', '前台守护', "保持游戏在前台。按 ' + (apData != null &amp;&amp; apData.toggleKey ? "
+         "apData.toggleKey : 'Insert') + ' 停止任务，匹配和战斗中切换接管。"),
         ('Collect', '自动收集补给箱', '计划完成回港后领取，不自动开箱。'),
     ]
     body = ''

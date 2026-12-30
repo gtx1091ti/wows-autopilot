@@ -22,6 +22,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 
 from .operator_keys import Binding, DEFAULT_VK, cap, name
+from .duty_handoff import DutyHandoff
 from .viewport_contract import validate_stage_client_mapping
 
 TOGGLE_VK = DEFAULT_VK
@@ -399,6 +400,13 @@ class OperatorControl:
         self._hud_sample = None
         self._icon_visible = False
         self.history = []
+        self._handoff = DutyHandoff.attached()
+        self._edges = 0
+        if self._handoff is not None and self._handoff.submitted is not None:
+            self._manual = self._handoff.badge_parity
+            self._consume_edges()
+        else:
+            self._handoff = None
         self.badge_state = 'not_started'
         self._stop = threading.Event()
         self._thread = None
@@ -443,6 +451,8 @@ class OperatorControl:
     def toggle(self, source):
         with self._lock:
             self._manual = not self._manual
+            if source=='badge_click' and self._handoff is not None:
+                self._handoff.badge_toggle()
             if self._manual:
                 self._manual_epoch += 1
             self.history.append({'manual': self._manual, 'source': source, 'at': self.clock(),
@@ -475,10 +485,23 @@ class OperatorControl:
 
     def poll_hotkey(self):
         """Edge-triggered toggle; ignored while another application has the foreground."""
+        if self._handoff is not None:
+            self.binding.refresh()
+            return self._consume_edges()
         if self.binding.pressed(self.user) and self._foreground_ok():
             self.toggle('hotkey')
             return True
         return False
+
+    def _consume_edges(self):
+        # One source throughout queue, loading and combat avoids a second
+        # rising edge when the same key is held across HUD initialization.
+        count=self._handoff.edges
+        delta=(count-self._edges)%256
+        for _ in range(delta):
+            self.toggle('hotkey')
+        self._edges=count
+        return delta>0
 
     def start(self):
         if self._thread is None:
@@ -490,6 +513,9 @@ class OperatorControl:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
+        if self._handoff is not None:
+            self._handoff.close()
+            self._handoff=None
 
     def _run(self):
         if self.show_badge and not (self.game_hwnd and self.user.IsWindow(self.game_hwnd)):

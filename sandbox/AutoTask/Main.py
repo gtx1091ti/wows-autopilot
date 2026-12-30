@@ -97,6 +97,7 @@ class AutoTask(object):
         self.prefs_ready = False
         self.selection_clear = False
         self.selection_entity = None
+        self.queue_receipt = None
         self.next_request = self.last_request = 0
         self.request = None
         self.external_run = 0
@@ -403,20 +404,66 @@ class AutoTask(object):
                     and type(issued) in (float, int) and 0 <= epoch()-issued <= 2
                     and issued > self.last_request):
                 self.last_request = issued
+                if req.get('action') == 'queue':
+                    self.submit_battle(req)
+                    return
                 op = self.allowed_selection(req)
-        if op is None and self.selection_clear:
+        if (op is None and self.selection_clear and self.selection_entity is not None
+                and ui.hasComponent(self.selection_entity, self.cc.mods_DataComponent)):
             return
         self.post_selection(op or {'shipId': 0, 'modeId': 0})
         self.selection_clear = not op
 
     def post_selection(self, data):
         self.selection_clear = False
+        # Add UI defaults to a copy. The daily command is also our
+        # idempotence key and must remain byte-for-byte comparable.
+        data = dict(data)
         data.setdefault('openDaily', 0)
+        data.setdefault('joinBattle', 0)
         if self.selection_entity is None or not ui.hasComponent(self.selection_entity, self.cc.mods_DataComponent):
             self.selection_entity = ui.createUiElement()
             ui.addDataComponentWithId(self.selection_entity, 'autotask.selection', data)
         else:
             ui.updateUiElementData(self.selection_entity, data)
+
+    def submit_battle(self, req):
+        # This channel has exactly one fixed action. Never pass the caller's
+        # action string or arbitrary parameters to the game UI.
+        ticket = req.get('ticket')
+        if (not isinstance(ticket, (str, type(u''))) or len(ticket) != 24
+                or self.queue_receipt and self.queue_receipt.get('ticket') == ticket):
+            return
+        now = epoch()
+        daemon = self.read_daemon()
+        lease = (daemon or {}).get('dock_start')
+        if (req.get('action') != 'queue' or type(req.get('at')) not in (int, float)
+                or not 0 <= now-req['at'] <= 2
+                or not isinstance(lease, dict) or lease.get('ticket') != ticket
+                or daemon.get('session') != self.session or daemon.get('running') is not True
+                or not 0 <= now-daemon['at'] <= 3 or self.in_battle
+                or not self.prefs_ready or not self.prefs
+                or lease.get('serial') != self.battle_seq or req.get('serial') != self.battle_seq
+                or req.get('session') != self.session or lease.get('run') != self.prefs[4]
+                or lease.get('halt') != self.prefs[5] or not isinstance(req.get('step'), dict)
+                or lease.get('step') != req['step']):
+            return
+        # Once this ticket is consumed, neither a retained data component
+        # nor a replayed file can start another battle.
+        self.queue_receipt = {'ticket': ticket, 'state': 'rejected'}
+        try:
+            if (self.panel_requested or self.deadline or self.wait_release is not None
+                    or self.selection_entity is None
+                    or not ui.hasComponent(self.selection_entity, self.cc.mods_DataComponent)):
+                return
+            op = self.allowed_selection(req)
+            if op is None:
+                return
+            self.queue_receipt['state'] = 'uncertain'
+            self.post_selection(op)
+            self.queue_receipt['state'] = 'dispatched'
+        finally:
+            self.write()
 
     def daily_command(self):
         daemon = self.read_daemon()
@@ -559,6 +606,23 @@ class AutoTask(object):
         # An unsupported dock ship can itself disable the mode. Allow only the
         # planned ship to replace it; every other request needs an open mode.
         disabled = choices[0].status != 0
+        if req.get('action') == 'queue':
+            login = part('loginProgress')
+            active = choices[0]
+            if (login.isConnected is not True or login.doneLoading is not True
+                    or disabled or active.selected is not True or len(active.fightButtonReasons)
+                    or part('shipSelection').isFitForBattleType is not True
+                    or current not in SHIP_CHOICES[1:] or (current in COOP_ONLY and mode != 2)
+                    or (choice and SHIP_CHOICES[choice] != current)):
+                return
+            owners = [e[cc.ownShip] for e in dataHub.getEntityCollections('ownShip')
+                      if e[cc.ship].id == current]
+            if (len(owners) != 1 or owners[0].isLocked is not False
+                    or getattr(owners[0], 'isReady', None) is False):
+                return
+            # The UI additionally checks the same account transaction lock
+            # as StartBattleButtonBig at the time it receives this pulse.
+            return {'shipId': 0, 'modeId': 0, 'joinBattle': 1}
         if disabled and (req.get('action') != 'ship' or current and current in SHIP_CHOICES[1:]):
             return
         if req.get('action') == 'ship':
@@ -680,6 +744,7 @@ class AutoTask(object):
                  'toggle_vk': self.saved, 'key_capture': bool(self.deadline) or self.wait_release is not None,
                  'control_mode': 'external' if self.external else 'internal',
                  'prefs_ready': self.prefs_ready, 'ship_choice': self.ship_choice, 'native_selection': 1,
+                 'native_queue': 1, 'queue_receipt': self.queue_receipt,
                  'panel_seq': self.panel_seq, 'panel_open': self.panel_requested,
                  'collect_containers': self.collect_containers, 'container_type': self.container_type,
                  'daily_bridge': int(self.daily_bridge),

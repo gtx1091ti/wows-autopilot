@@ -70,6 +70,11 @@
 	<bind name="watch" value="'apShipId'; apSelection ? apSelection.shipId : 0"/>
 	<bind name="watch" value="'apModeId'; apSelection ? apSelection.modeId : 0"/>
 	<bind name="watch" value="'apBarge'; apSelection ? apSelection.openDaily : 0"/>
+	<bind name="firstEntityDH" value="'apResources'; CC.accountResource"/>
+	<bind name="watchDH" value="'apLocked'; ['apResources.accountResource.evOperationsLockChanged']; !apResources || apResources.accountResource.operationsLocked"/>
+	<bind name="watch" value="'apJoin'; apSelection ? apSelection.joinBattle : 0"/>
+	<bind name="changeDispatch" value="apJoin; 'apJoinReady'"/>
+	<bind name="action" value="'apJoinReady'; apJoin == 1 &amp;&amp; !apLocked ? 'onBattleButtonClick' : null; {}"/>
 	<bind name="changeDispatch" value="apBarge; 'apBargeReady'"/>
 	<bind name="action" value="'apBargeReady'; apBarge == 1 ? 'navigateTo' : null; {route: SC.Ui_windows.ROUTE.BARGE}"/>
 	<bind name="changeDispatch" value="apShipId; 'apSelectReady'"/>
@@ -1200,7 +1205,7 @@
                 <styleClass value="$TextDefault13NM"/>
                 <style><width value="100%"/><marginTop value="9px"/><fontSize value="14"/><multiline value="true"/></style>
                 <bind name="class" value="'$FontColorStrongBlueish'"/>
-                <bind name="text" value="'保持游戏窗口在前台。局外按 ' + (apData != null &amp;&amp; apData.toggleKey ? apData.toggleKey : 'Insert') + ' 可停止任务。'"/>
+                <bind name="text" value="'保持游戏在前台。按 ' + (apData != null &amp;&amp; apData.toggleKey ? apData.toggleKey : 'Insert') + ' 停止任务，匹配和战斗中切换接管。'"/>
             </block>
         </block>
 

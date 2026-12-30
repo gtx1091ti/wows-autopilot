@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 import json
 import time
 
-from .port_observation import _one, disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt, verified_routes, known_survey
+from .port_observation import (_one, disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt,
+                               verified_routes, known_survey, result_route)
 from .port_button import solo_dock
 from .port_preparation import preparation_step, native_selection
 from .ship_identity import supported_ship, DUTY_CHOICES, desired_ship
@@ -18,8 +19,11 @@ class PortPreparationBlocked(RuntimeError):
 
 
 class PortFlow:
-    def __init__(self, source, *, clock=time.time, report=None, prepare=False, native=False, duty_step=None):
+    def __init__(self, source, *, clock=time.time, report=None, prepare=False, native=False, duty_step=None,
+                 dock_ticket=None):
         self.sent_request = None
+        self.dock_ticket=dock_ticket
+        self.native_queue=False
         self.path = source.parent/'PortObserver'/'port-observation.json'
         self.task = source.parent/'AutoTask'/'auto-task.json'
         self.clock = clock
@@ -81,6 +85,22 @@ class PortFlow:
             self.report(reason)
         self.last_report = reason
 
+    def dock_permitted(self, task, now):
+        # The worker may start before the resident owner has published its
+        # card. Wait for both sides to agree instead of spending a ticket
+        # during that gap or dropping down to a header click.
+        try:
+            with self.task.with_name('auto-task-daemon.json').open('rb') as handle:
+                card=json.loads(handle.read(65536))
+            lease=card.get('dock_start') if isinstance(card,dict) else None
+            return (isinstance(lease,dict) and card.get('session')==task['session']
+                    and card.get('running') is True and 0<=now-card['at']<=3
+                    and lease.get('ticket')==self.dock_ticket
+                    and lease.get('serial')==task['battle_seq'] and lease.get('step')==self.duty_step
+                    and lease.get('run')==task['run_token'] and lease.get('halt')==task['halt_token'])
+        except (OSError,ValueError,KeyError,TypeError,OverflowError):
+            return False
+
     def read(self, *, terminal=False, return_only=False):
         # The game publishes by replacing the contents in place. A torn read
         # is an unavailable sample, never permission to fall back to a click.
@@ -125,6 +145,11 @@ class PortFlow:
                 if self.choice is None:self.choice=choice
                 if self.choice!=choice:raise RuntimeError('preferred ship changed during preparation')
                 self.owner=task['session']
+                self.native_queue=bool(self.dock_ticket and self.duty_step and task.get('native_queue')==1)
+                if self.native_queue and (task.get('panel_open') is not False or task.get('key_capture') is not False
+                                          or not self.dock_permitted(task,now)):
+                    self.report_once('waiting for matching dock authorization')
+                    return None
             self.session = session
             self.last_seq = sample['seq']
             if terminal:
@@ -136,6 +161,28 @@ class PortFlow:
     @staticmethod
     def signature(row):
         return tuple(row.get(k) for k in ('phase','reason','change_seq','ship_id','active_ship','mode_id','mode_type','top'))
+
+    def unchanged_results(self):
+        """Only an unacknowledged dismissal of the identical result layer.
+
+        A new result, overlay or even a transient route invalidates the
+        original change sequence. Keep the original receipt deadline.
+        """
+        pending=self.pending
+        if (not isinstance(pending,PortReturnReceipt) or pending.origin!='results'
+                or pending.first is not None or pending.result is not None or not self.returned
+                or not 3.<=self.clock()-pending.issued_at<9.):
+            return None
+        current=self.read(return_only=True)
+        if not current:return None
+        sample,row=current
+        if (sample.get('battle_serial')!=pending.serial or sample.get('session')!=pending.session
+                or sample['seq']<=pending.before['seq'] or sample['at']<pending.issued_at+3.
+                or self.signature(pending.before)!=self.signature(row)
+                or disconnect_since(sample,pending.before['seq'])
+                or not self.can_close_results(sample,now=self.clock(),build=self.build)):
+            return None
+        return sample['seq'],sample['at']
 
     def observe(self, visual, *, return_only=False, idle_close=False, staged_return=False, header=None):
         self.accepted = None
@@ -291,6 +338,9 @@ class PortFlow:
             # The return-only owner cannot queue. Two independent matching
             # heartbeats suffice to end observation without instantiating OCR.
             action = ('port_verified',None)
+        elif phase=='port_candidate' and staged_return and self.native_queue:
+            if not solo_dock(sample):return WAIT
+            action=('native_queue',None)
         else:
             point=None
             if phase=='port_candidate' and staged_return and header is not None and solo_dock(sample):
@@ -313,6 +363,20 @@ class PortFlow:
         self.accepted = signature,action
         return action
 
+    @staticmethod
+    def can_close_results(sample,*,now,build):
+        """Only the live results window of a completed match.
+
+        The game can retain the result entity after closing the window.
+        The current window, route, matching ship and quit are all required.
+        No assumption about a screen position or the focused control.
+        """
+        if not isinstance(sample,dict) or sample.get('in_battle') is not False:return False
+        view=inspect_continuation(sample,session=sample.get('session'),now=now,build=build)
+        return (view.get('phase')=='results' and view.get('top')=='ResultsScreen'
+                and view.get('warning_mask')==0 and result_route(sample)
+                and type(sample['changes'][-1]['fields'].get('active_ship')) is int)
+
     def _can_return(self,sample,phase):
         if phase=='daily_rewards':
             top=_one(sample['changes'][-1]['fields'],'windowManager').get('windows',{}).get('top')
@@ -321,21 +385,22 @@ class PortFlow:
             # shortcut when matchmaking or a preview route is uncertain.
             return (type(sample.get('battle_serial')) is int and sample['battle_serial']>=0
                     and (verified_routes(sample,port=True) or verified_routes(sample,port=False)))
-        if phase=='results' and verified_routes(sample,port=False):
-            view=inspect_continuation(sample,session=self.session,now=self.clock(),build=self.build)
-            return view.get('phase')=='results' and view.get('warning_mask')==0
+        if phase=='results':
+            return self.can_close_results(sample,now=self.clock(),build=self.build)
         return False
 
     def recheck(self, action):
         current = self.read(return_only=action[0] in ('port_verified','close_results','close_daily','dismiss_survey','return'))
         if current is None:raise RuntimeError('port state changed before action')
         signature=self.signature(current[1]),current[0].get('battle_serial')
-        if self.native and action[0] in ('native_ship','native_mode','queue_header'):
+        if self.native and action[0] in ('native_ship','native_mode','queue_header','native_queue'):
             selection=native_selection(*current,self.choice,self.mode)
             if selection:signature+=(selection,)
-            if action[0]=='queue_header' and selection is not None:
-                raise RuntimeError('port no longer ready')
-            if action[0]!='queue_header' and selection!=action:
+            if action[0] in ('queue_header','native_queue'):
+                if (selection is not None or (action[0]=='native_queue')!=self.native_queue
+                        or not solo_dock(current[0]) or current[1]['phase']!='port_candidate'):
+                    raise RuntimeError('port no longer ready')
+            elif selection!=action:
                 raise RuntimeError('port selection changed')
         if action[0] in ('open_modes','choose_asymmetric','choose_ship'):
             step=preparation_step(*current,self.opened_modes)
@@ -355,6 +420,55 @@ class PortFlow:
         if action[0]=='queue_header' and not solo_dock(current[0]):
             raise RuntimeError('dock route or division changed before queue')
         return current
+
+    def queue_request(self, action, check, reserve, submitted):
+        """Use the dock's bound action exactly once. Never mix with a pointer click."""
+        if (action!=('native_queue',None) or not self.native_queue or not self.duty_step
+                or not self.dock_ticket or 'native_queue' in self.prepared):
+            raise RuntimeError('unbound or repeated native entry')
+        check()
+        sample,row=self.recheck(action)
+        req=dict(session=self.owner,serial=sample['battle_serial'],at=self.clock(),
+                 ticket=self.dock_ticket,action='queue',step=self.duty_step,
+                 from_ship=row['ship_id'],from_mode=row['mode_id'],from_type=row['mode_type'])
+        if row.get('closed_survey_retained') is True:req['closed_survey']=True
+        path=self.task.with_name('port-request.json')
+        tmp=path.with_suffix('.tmp')
+        raw=json.dumps(req).encode('ascii')
+        tmp.write_bytes(raw)
+        try:
+            revoke=reserve()
+            try:
+                check()
+                self.recheck(action)
+            except BaseException:
+                revoke()
+                raise
+            # After publishing, a late receipt can never justify a second
+            # send. The client consumes the ticket only once, within 2s.
+            tmp.replace(path)
+            self.sent_request=(path,raw)
+            self.prepared.add('native_queue')
+            submitted()
+        finally:
+            tmp.unlink(missing_ok=True)
+        for _ in range(50):
+            try:
+                status=json.loads(self.task.read_bytes())
+                receipt=status.get('queue_receipt') if isinstance(status,dict) else None
+                if (isinstance(receipt,dict) and status.get('session')==self.owner
+                        and receipt.get('ticket')==self.dock_ticket):
+                    if receipt.get('state')=='rejected':
+                        revoke()
+                        raise PortPreparationBlocked('native_start_rejected')
+                    if receipt.get('state')=='dispatched':return 'dispatched'
+                    break
+            except (ValueError,OSError):
+                pass
+            time.sleep(.05)
+        # The worker still needs to bind an actual new HUD. An interrupted
+        # status write must not abandon a battle that could already be loading.
+        return 'unconfirmed'
 
     def send_selection(self,action,check):
         if not self.native or action[0] not in ('native_ship','native_mode') or action[0] in self.prepared:

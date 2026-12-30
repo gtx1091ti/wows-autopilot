@@ -364,7 +364,9 @@ def run(capture,source):
 
 
 def prepare_dock(source,io,backend,check,stage,*,capture=None,receipt=None,duty_step=None):
-    flow=PortFlow.installed(source,report=stage,prepare=True,native=True,duty_step=duty_step)
+    ticket=(os.environ.get('WOWS_DOCK_TICKET') if capture and isinstance(io,DutyMenuInput)
+            and io.handoff is not None else None)
+    flow=PortFlow.installed(source,report=stage,prepare=True,native=True,duty_step=duty_step,dock_ticket=ticket)
     if flow is None:raise RuntimeError('PortObserver is required for OCR-free startup')
     def header(sample):
         rect=header_region(sample,backend.binding,now=time.time(),build=flow.build,duty_mode=flow.mode)
@@ -440,6 +442,32 @@ def reserve_queue_press(receipt, reservation):
     return revoke
 
 
+def recover_results_focus(flow,io,backend,check,observed,deadline):
+    """One guarded recovery for an unchanged result, never a second join."""
+    check()
+    if not io.focus.require_task() or flow.unchanged_results()!=observed:return
+    refreshed=backend.refresh_game_activation()
+    if not refreshed.get('restored'):return
+    after=flow.clock()
+    flow.report_once('results focus restored, verifying fresh window, ime='+str(refreshed.get('ime')))
+    until=min(time.monotonic()+2.5,deadline)
+    while time.monotonic()<until:
+        time.sleep(.1)
+        check()
+        sample=flow.unchanged_results()
+        if sample is None:return
+        if sample[0]<=observed[0] or sample[1]<=after:continue
+        def confirm():
+            check()
+            latest=flow.unchanged_results()
+            if (not latest or latest[0]<sample[0] or latest[1]<sample[1]
+                    or time.monotonic()>=deadline or not io.focus.require_task()):
+                raise RuntimeError('result changed during activation recovery')
+        io.key_pulse('escape',duration=.12,before_press=confirm)
+        flow.report_once('close_results sent after focus recovery, awaiting port')
+        return
+
+
 def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,timeout=30,flow=None,
                  close_results=None,staged_return=False,header=None,settle_port=0,preview=False):
     if not 0<timeout<=90:raise ValueError('bounded port wait required')
@@ -449,6 +477,8 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
         raise ValueError('staged return requires a bound queue owner')
     stable_since=None
     cursor_misses=0
+    recovery_seen=None
+    recovery_spent=False
     previous=None;returned=False;hover_cleared=False;survey_closed=False;deadline=time.monotonic()+timeout
     try:
         while time.monotonic()<deadline:
@@ -458,6 +488,16 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     check()
                     action=flow.observe(observe,return_only=return_only,idle_close=close_results is not None,
                                         staged_return=staged_return,header=header)
+                    if (returned and not recovery_spent and isinstance(io,DutyMenuInput)
+                            and getattr(io.focus,'owner',None) and action==('unknown',None)):
+                        observed=flow.unchanged_results()
+                        if (observed and recovery_seen and observed[0]>recovery_seen[0]
+                                and observed[1]>recovery_seen[1]):
+                            recovery_spent=True
+                            recover_results_focus(flow,io,backend,check,observed,deadline)
+                            previous=None
+                            continue
+                        recovery_seen=observed
                     if action is None:
                         time.sleep(.1)
                         continue
@@ -492,6 +532,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     if kind=='close_survey':
                         if flow is None:raise RuntimeError('missing survey confirmation')
                         io.key_pulse('escape',duration=.06,before_press=before_press)
+                        flow.report_once('closed verified survey via Escape')
                         previous=None;time.sleep(.5);continue
                     if kind in ('open_modes','choose_asymmetric','choose_ship'):
                         if not staged_return or flow is None:raise RuntimeError('unbound port preparation')
@@ -506,6 +547,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                             close_results(before_press)
                         else:
                             raise RuntimeError('missing port return owner')
+                        flow.report_once(kind+' sent via Escape')
                         returned=True;previous=None;time.sleep(.5);continue
                     elif kind=='clear_hover':
                         if not hover_cleared:
@@ -522,11 +564,15 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                     elif kind=='daily_return' and flow is not None:
                         io.click(point,before_press=before_press)
                         previous=None;time.sleep(.5);continue
-                    elif kind in ('queue','queue_header'):
+                    elif kind in ('queue','queue_header','native_queue'):
                         if return_only:
                             if settle_port:raise RuntimeError('final return requires verified port heartbeat')
                             check()
                             return
+                        if kind=='native_queue' and not (staged_return and flow and flow.native
+                                and isinstance(io,DutyMenuInput) and io.handoff is not None
+                                and capture and receipt and not preview):
+                            raise RuntimeError('unbound native battle request')
                         if kind=='queue_header' and not (staged_return and flow and header):
                             raise RuntimeError('unbound header observation')
                         if preview:
@@ -537,7 +583,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                                         queue_clicks=0,ocr_loaded='rapidocr_onnxruntime' in sys.modules)
                         # Reserve before mouse-down: an ambiguous click cannot be repeated on retry.
                         reservation=dict(capture_id=capture,point=point,state='reserved',
-                                         detector='solo_header' if kind=='queue_header' else 'ocr',
+                                         detector={'queue_header':'solo_header','native_queue':'native_dock'}.get(kind,'ocr'),
                                          ocr_loaded='rapidocr_onnxruntime' in sys.modules)
                         if flow is not None:
                             reservation['origin']=queue_origin(origin,time.time())
@@ -549,6 +595,13 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                                 reservation['selected_ship_id']=flow.requested_ship[0]
                         if receipt.exists():
                             raise FileExistsError('queue attempt already reserved')
+                        if kind=='native_queue':
+                            confirmation=flow.queue_request(action,check,
+                                lambda:reserve_queue_press(receipt,reservation),io.handoff.mark_submitted)
+                            from wows_autopilot.error_log import startup
+                            startup(ROOT,'native_queue_request',capture=capture,
+                                    ship=reservation['selected_ship_id'],result=confirmation)
+                            return
                         io.click(point, before_press=before_press,
                                  reserve_press=lambda: reserve_queue_press(receipt, reservation))
                         if os.environ.get('WOWS_AUTO_TASK')=='1':
@@ -588,6 +641,8 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                 continue
         if flow is not None and flow.native:
             raise PortPreparationBlocked('port_not_verified')
+        if return_only:
+            raise TimeoutError('return to port unconfirmed; last observation: '+str(getattr(flow,'last_report',None)))
         raise TimeoutError('verified supported-ship asymmetric port button was not observed')
     finally:
         io.release_all()

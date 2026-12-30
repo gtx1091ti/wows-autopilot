@@ -35,6 +35,11 @@ SELECTION = '''<bind name="primaryEntityDH" value="'apSelectionSource'; CC.mods_
 	<bind name="watch" value="'apShipId'; apSelection ? apSelection.shipId : 0"/>
 	<bind name="watch" value="'apModeId'; apSelection ? apSelection.modeId : 0"/>
 	<bind name="watch" value="'apBarge'; apSelection ? apSelection.openDaily : 0"/>
+	<bind name="firstEntityDH" value="'apResources'; CC.accountResource"/>
+	<bind name="watchDH" value="'apLocked'; ['apResources.accountResource.evOperationsLockChanged']; !apResources || apResources.accountResource.operationsLocked"/>
+	<bind name="watch" value="'apJoin'; apSelection ? apSelection.joinBattle : 0"/>
+	<bind name="changeDispatch" value="apJoin; 'apJoinReady'"/>
+	<bind name="action" value="'apJoinReady'; apJoin == 1 &amp;&amp; !apLocked ? 'onBattleButtonClick' : null; {}"/>
 	<bind name="changeDispatch" value="apBarge; 'apBargeReady'"/>
 	<bind name="action" value="'apBargeReady'; apBarge == 1 ? 'navigateTo' : null; {route: SC.Ui_windows.ROUTE.BARGE}"/>
 	<bind name="changeDispatch" value="apShipId; 'apSelectReady'"/>

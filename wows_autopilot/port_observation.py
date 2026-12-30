@@ -506,6 +506,22 @@ def verified_routes(snapshot, *, port):
                                                 'default_ship_preview','collection_preview')))
 
 
+def result_route(snapshot):
+    """A closed dock or a complete idle main dock behind ResultsScreen.
+
+    Only the bound window can authorize dismissal. In neither layout is
+    this a verified return or permission to queue.
+    """
+    if verified_routes(snapshot,port=False):
+        return True
+    if not verified_routes(snapshot,port=True):
+        return False
+    fields=snapshot['changes'][-1]['fields']
+    flags=fields['port_routes']['flags']
+    return (flags.get('main') is True and chooser_hidden(flags) and
+            (_one(fields,'windowManager').get('windows') or {}).get('top')=='ResultsScreen')
+
+
 class PortReturnReceipt:
     """Observe one dismissal, never request or repeat a key.
 
@@ -516,7 +532,7 @@ class PortReturnReceipt:
         before=inspect_port(snapshot, session=session, now=issued_at, build=build,duty_mode=None)
         if origin not in ('daily_rewards','results') or before['phase']!=origin or 'active_ship' not in before:
             raise ValueError('confirmed port screen and two matching ship sources required')
-        if origin=='results' and not verified_routes(snapshot,port=False):
+        if origin=='results' and not result_route(snapshot):
             raise ValueError('result routes unavailable')
         self.origin=origin
         self.require_routes=require_routes or origin=='results'
