@@ -20,7 +20,7 @@ from wows_autopilot.duty_plan import (allowed_ship,
     ASYM, COOP, COOP_SOURCE, MODE_IDS, MODE_TYPES, freeze_plan, step_at,
     requires_switch, task_step, validate_step, step_matches)
 from wows_autopilot.port_flow import PortFlow, PortPreparationBlocked
-from wows_autopilot.ship_identity import SHIP_CHOICES,DUTY_CHOICES,KNIFE_SHIPS
+from wows_autopilot.ship_identity import SHIP_CHOICES,DUTY_CHOICES,KNIFE_SHIPS,DUTY_DESTROYERS
 from wows_autopilot.training_scope import validate_asymmetric_battle_binding
 
 
@@ -96,7 +96,8 @@ class PlanTests(TestCase):
         names = re.findall(r'"([^"]+)"',panel.split('ShipNames={',1)[1].split('};',1)[0])
         self.assertEqual(len(names),len(choices))
         self.assertEqual(set(choices),DUTY_CHOICES)
-        self.assertNotIn(MARCEAU,PORT_SHIPS)
+        self.assertEqual(desired_ship(20),MARCEAU)
+        self.assertNotIn(7,DUTY_CHOICES)
         self.assertEqual([desired_ship(n) for n in choices[choices.index(8):]],list(KLEBER_FAMILY))
         for choice,label in zip(choices[1:],names[1:]):
             self.assertTrue(label.endswith(' '+PORT_SHIPS[desired_ship(choice)]))
@@ -188,7 +189,7 @@ class PlanTests(TestCase):
 
     def test_full_capacity_is_not_clipped_to_one_card(self):
         plan=[card(m,s,999) for m in (2,1) for s in sorted(DUTY_CHOICES) if s==0 or allowed_ship(SHIP_CHOICES[s],m)]
-        self.assertEqual(len(plan),35)  # 15 surface ships, three co-op-only DD, plus both wildcards
+        self.assertEqual(len(plan),43)  # 19 for both modes, three co-op only and two wildcards
         self.assertLess(len(json.dumps(dict(daily_plan=plan))),3000)
         self.assertEqual(step_at(freeze_plan(dict(daily_plan=plan)),len(plan)*999-1)['offset'],998)
 
@@ -315,7 +316,7 @@ class BindingTests(TestCase):
         from wows_autopilot.ship_roles import role_for
         from wows_autopilot.fleet_weapons import battery
         from wows_autopilot.fleet_motion import catalogue
-        from wows_autopilot.ship_identity import unlimited_damage_control
+        from wows_autopilot.ship_identity import unlimited_damage_control,KHABAROVSK
         own['subtype']=role_for(pid).ship_class
         if battery(pid).get('hulls'):
             ids=catalogue()['ships'][str(pid)]['hull']['A_Hull']['units']
@@ -329,11 +330,13 @@ class BindingTests(TestCase):
             ui_rows=f.frame['components']['global']['battleConsumable']
             for c in ui_rows:
                 if c['data']['type']==0:c['data'].update(ident='consumable_PCY009_CrashCrewPremium',currentCharge=-1)
+                if c['data']['type']==8 and pid==KHABAROVSK:
+                    c['data'].update(ident='consumable_PCY010_RegenCrew_Eheal_Premium',workTime=20.)
             if choice!=6:
                 own['consumables']=[c for c in own['consumables'] if 'Sonar' not in c['icon']]
                 ui_rows[:]=[c for c in ui_rows if c['data']['type']!=10]
         f.world=replace(f.world,ships=tuple(replace(s,parameter_id=pid) if s.own else s for s in f.world.ships))
-        if pid in KNIFE_SHIPS:
+        if pid in DUTY_DESTROYERS:
             f.frame['components']['global'].pop('shipATBA',None)
             f.hud['secondary_not_applicable']=True
         return h,f
@@ -401,8 +404,9 @@ class BindingTests(TestCase):
             obs=plan['initial_consumable_observations']['engine_boost']
             self.assertEqual(obs['key'],'u')
             self.assertTrue(obs['eligible'])
-            f.world=replace(f.world,telegraph=0)
-            self.assertFalse(h.bind(f)['initial_consumable_observations']['engine_boost']['eligible'])
+            for gear in (0,-1,2):
+                f.world=replace(f.world,telegraph=gear,speed_knots=0.)
+                self.assertTrue(h.bind(f)['initial_consumable_observations']['engine_boost']['eligible'])
 
     def test_both_modes_bind_all_registered_real_ids(self):
         from wows_autopilot.ship_identity import DUTY_CHOICES
@@ -413,7 +417,9 @@ class BindingTests(TestCase):
                     ready=staged_hud(f.stage,f.frame,f.window,f.now)
                     self.assertTrue(ready['ready'],ready)
                     plan=h.bind(f)
-                    battle.validate_bound_plan(plan,h.args())
+                    args=h.args()
+                    args.secondary=SHIP_CHOICES[choice] not in DUTY_DESTROYERS
+                    battle.validate_bound_plan(plan,args)
                     self.assertEqual(plan['battle_identity']['own_parameter_id'],SHIP_CHOICES[choice])
                     self.assertEqual(plan['duty_step'],f.stage['duty_step'])
                     self.assertEqual(plan['battle_binding']['source']==COOP_SOURCE,kind==COOP)

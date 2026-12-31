@@ -11,7 +11,7 @@ from tests import test_asymmetric_host as host
 from tests import test_director_training_bridge as director
 from tests.test_fleet_motion import frame,LIB,NAP,BLACK,LAT,SCH,STEER,HEAVY,ENGINE,FLAG
 from wows_autopilot import asymmetric_battle_plan as plans
-from wows_autopilot.ship_identity import KNIFE_SHIPS,SHIP_CHOICES,PORT_SHIPS
+from wows_autopilot.ship_identity import KNIFE_SHIPS,SHIP_CHOICES,PORT_SHIPS,GUNBOATS
 from wows_autopilot.fleet_motion import (bind_motion_profile, FleetModels, effective_config, resolve,
                                           observed_mobility, hull_capsule)
 from wows_autopilot.fleet_weapons import battery,gun_count,reload_validation
@@ -28,11 +28,11 @@ ROOT=Path(__file__).resolve().parents[1]
 SCHEMA=json.loads((ROOT/'assets/ui/13699633/weapon-ui-schema.json').read_bytes())
 
 
-def armed(f,parameter,kind='AP'):
+def armed(f,parameter,kind=None):
     own=f['own_ship']
     own['parameter_binding']={'parameter_id':parameter}
     record=battery(parameter)
-    ammo=record['shells'][kind]
+    ammo=record['shells'][kind or ('CS' if 'CS' in record['shells'] else 'AP')]
     torps=record['torpedo']
     own['fire_control']=dict(selected_ammo_ids=dict(main=ammo['id'],
         torpedoes=torps[0]['projectile']['id'] if torps else None),ammo_parameters=dict(main=ammo))
@@ -117,7 +117,8 @@ class FleetTests(unittest.TestCase):
                 self.assertEqual(len(battery(pid)['torpedo']),4)
             for ammo in battery(pid)['shells'].values():
                 table=GameVisibility(ROOT,'13699633',ammo['id'])
-                self.assertGreaterEqual(max(table.ranges),17 if pid in KNIFE_SHIPS else 20)
+                expected=battery(pid)['main_range_m']/1000 if pid in GUNBOATS else 17 if pid in KNIFE_SHIPS else 20
+                self.assertGreaterEqual(max(table.ranges),expected)
                 self.assertGreater(max(table.heights[-1]),0.)
         with self.assertRaises(ValueError):GameVisibility(ROOT,'13699633',99)
 

@@ -25,9 +25,10 @@ class Profiles(unittest.TestCase):
     def test_only_kleber_family_is_eligible_for_knife_duty(self):
         self.assertIs(audited()['offline_only'], True)
         roles = json.loads((ROOT / 'assets/fleet/roles.json').read_bytes())['roles']
-        self.assertEqual({e['solver'] for e in roles.values()}, {'secondary_surface','knife_destroyer'})
+        self.assertEqual({e['solver'] for e in roles.values()}, {'secondary_surface','knife_destroyer','open_water_gunnery'})
         self.assertEqual(set(roles['knife_destroyer']['ships']),set(KLEBER_FAMILY))
-        self.assertFalse({n for item in roles.values() for n in item['ships']} & {HARUGUMO,MARCEAU})
+        self.assertIn(MARCEAU,roles['open_water_destroyer']['ships'])
+        self.assertFalse({n for item in roles.values() for n in item['ships']} & {HARUGUMO})
 
     def test_roles_not_named_tactical_branches(self):
         self.assertEqual(profile(KLEBER).role, profile(MARCEAU).role)

@@ -25,7 +25,10 @@ def stage(destination):
     for folder in ('wows_autopilot','tools','schemas','assets/ballistics','assets/fleet','sandbox/AutoTask','sandbox/TelemetryProbe','sandbox/PortObserver'):
         for p in sorted((ROOT/folder).rglob('*')):
             if folder=='sandbox/PortObserver' and p.name!='Main.py':continue
-            if p.is_file() and '__pycache__' not in p.parts and p.suffix in ('.py','.js','.cjs','.json','.xml','.swf'):
+            plate_data=(p.parent in (ROOT/'assets/fleet/plate-views',ROOT/'assets/fleet/aim-policies')
+                        and p.name in {k+'.bin' for k in (*'0123456789abcdef','panels')})
+            if p.is_file() and '__pycache__' not in p.parts and (plate_data or
+                    p.suffix in ('.py','.js','.cjs','.json','.xml','.swf')):
                 put(p.relative_to(ROOT).as_posix(),p.read_bytes())
     for name in ('assets/battle-status.html','assets/sustained_lessons.json','requirements-runtime-vm.txt',
                  'requirements-vision-lock.txt','requirements-vision.txt','README.md','FLEET_MOTION.md','FIRE_TRACKING.md','THIRD_PARTY_NOTICES.md',

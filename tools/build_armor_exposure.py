@@ -30,21 +30,22 @@ FALL = (0, 3, 5, 7, 9, 12, 16, 21, 27, 34)
 UNKNOWN = 7 << 13
 
 
-@njit
-def first_faces(tri, normal, codes, bearing, descent, port, nx, ny):
+@njit(nogil=True)
+def first_faces(tri, normal, codes, bearing, descent, port, nx, ny, dx=DX, dy=DY, behind=None, part_ids=None, hits=None, freeboard=0., length=0., hit_depth=None):
     """Project triangles perpendicular to a descending ray. Retain nearest face."""
     a = math.radians(bearing)
     b = math.radians(descent)
     sa, ca, sb, cb = math.sin(a), math.cos(a), math.sin(b), math.cos(b)
     depth = np.full((ny*2+1,nx*2+1),-1.e9)
+    rear_depth = np.zeros_like(depth) if behind is not None else None
     image = np.zeros(depth.shape, np.uint16)
     uvw = np.empty((3,3))
     for n in range(len(tri)):
         for j in range(3):
             x, y, z = tri[n,j,0]*port, tri[n,j,1], tri[n,j,2]
             toward = x*sa+z*ca
-            uvw[j,0] = (x*ca-z*sa)/DX
-            uvw[j,1] = (y*cb-toward*sb)/DY
+            uvw[j,0] = (x*ca-z*sa)/dx
+            uvw[j,1] = (y*cb-toward*sb)/dy
             uvw[j,2] = y*sb+toward*cb
         u, v, w = uvw[0]
         du1,dv1 = uvw[1,0]-u,uvw[1,1]-v
@@ -62,20 +63,55 @@ def first_faces(tri, normal, codes, bearing, descent, port, nx, ny):
                 if r< -1e-8 or s< -1e-8 or r+s>1+1e-8:
                     continue
                 d = w+r*(uvw[1,2]-w)+s*(uvw[2,2]-w)
-                if d*sb+row*DY*cb < 0:
+                if d*sb+row*dy*cb < 0:
                     continue
                 ii,jj = row+ny,col+nx
                 if ii<0 or jj<0 or ii>=depth.shape[0] or jj>=depth.shape[1]:
                     raise ValueError('screen bounds')
+                part=0
+                if hits is not None and codes[n]:
+                    part=part_ids[n]&15
+                    top=d*sb+row*dy*cb
+                    if part==1 or part==7:
+                        # Invert this same ray to recover the local
+                        # fore/aft coordinate of its first contact.
+                        z=(d*cb-row*dy*sb)*ca-col*dx*sa
+                        if abs(z)>.18*length:
+                            part=0
+                        elif top<=min(.21*freeboard,2.1):
+                            part=7
+                        elif part==7 or top<.60*freeboard or top>1.12*freeboard:
+                            part=0
+                    elif (part==2 or part==3) and top<.25*freeboard:
+                        part=0
+                    part=part|(int(part_ids[n])&240)
                 if d>depth[ii,jj]+1e-5:
+                    if behind is not None and depth[ii,jj]>0:
+                        behind[ii,jj]=image[ii,jj]
+                        rear_depth[ii,jj]=depth[ii,jj]
                     image[ii,jj]=word
                     depth[ii,jj]=d
+                    if hits is not None:
+                        # The projected weather deck and side share a
+                        # silhouette. Record only the foremost material.
+                        hits[ii,jj]=part
                 elif abs(d-depth[ii,jj])<=1e-5:
                     prev=int(image[ii,jj])
                     if (prev & 0xe03f)!=(word & 0xe03f):
                         image[ii,jj]=UNKNOWN
+                        if hits is not None:hits[ii,jj]=0
                     else:
                         image[ii,jj]=min(prev,word)
+                        if hits is not None and hits[ii,jj]!=part:hits[ii,jj]=0
+                elif behind is not None and d>rear_depth[ii,jj]+1.e-5:
+                    # Nearest distinct contact on the exposed half of the
+                    # same ray. A far-side exit must not count as backing.
+                    behind[ii,jj]=word
+                    rear_depth[ii,jj]=d
+                elif behind is not None and d>0. and abs(d-rear_depth[ii,jj])<=1.e-5:
+                    if (int(behind[ii,jj])&0xe03f)!=(word&0xe03f):
+                        behind[ii,jj]=UNKNOWN
+    if hit_depth is not None:hit_depth[:,:]=depth
     return image
 
 

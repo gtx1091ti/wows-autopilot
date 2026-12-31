@@ -30,13 +30,15 @@ from wows_autopilot.static_map_dimensions import load_default_static_maps
 from wows_autopilot.static_navigation_map import build_public_navigation_map
 
 
-def make_stage(capture,*,seconds=1800,shots=200,fire_mode='salvo',secondary=True,consumables=True):
+def make_stage(capture,*,seconds=1800,shots=200,fire_mode='salvo',secondary=True,consumables=True,role_default=False):
     caps=training_profile_limits(ASYMMETRIC)
     if (not isinstance(capture,str) or not capture or len(capture)>80 or
         any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for c in capture) or
         type(seconds) is not int or not 20<=seconds<=caps['max_duration_seconds'] or
         type(shots) is not int or not 0<=shots<=caps['max_fire_events'] or fire_mode not in ('single','salvo')):
         raise ValueError('explicit bounded asymmetric stage required')
+    from wows_autopilot.training_profile import gunboat_budget
+    per_hull=gunboat_budget(seconds) if role_default and shots==200 and fire_mode=='salvo' else 0
     return dict(experiment=EXPERIMENT,stage='capture_staged',capture_id=capture,build=BUILD,
         training_profile=ASYMMETRIC,full_battle_training_authorized=False,director_asymmetric_authorized=False,
         capture_limits={'id':capture,'purpose':ASYMMETRIC,'wall_seconds':2100,'samples':4200,'start_when':'battle_active'},
@@ -49,6 +51,7 @@ def make_stage(capture,*,seconds=1800,shots=200,fire_mode='salvo',secondary=True
         secondary_lock_authorized=bool(secondary),max_secondary_locks=60 if secondary else 0,
         secondary_disabled_confirmed=not secondary,secondary_shutdown_authorized=False,secondary_shutdown_seconds=0,
         consumables_authorized=bool(consumables),consumable_limits=None,
+        open_water_default_events=per_hull,allow_sap_mode=bool(shots and fire_mode=='salvo'),
         firing_allowed=bool(shots),max_main_fire_events=shots,max_main_fire_clicks=shots*(2 if fire_mode=='salvo' else 1),
         authorized_fire_modes=[fire_mode],structured_fire_validation_authorized=bool(shots),
         minimum_ready_guns=4 if shots and fire_mode=='salvo' else 1,
@@ -57,10 +60,15 @@ def make_stage(capture,*,seconds=1800,shots=200,fire_mode='salvo',secondary=True
         unfinished_cleanup_policy='halt and release input owner; never stop ship or toggle secondary fire under enemy fire')
 
 
-def stage(args):
+def stage(args, *, requested_step=None):
     capture='asymmetric-battle-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     plan=make_stage(capture,seconds=args.seconds,shots=args.shots,fire_mode=args.fire_mode,
-                    secondary=not args.no_secondary,consumables=not args.no_consumables)
+                    secondary=not args.no_secondary,consumables=not args.no_consumables,
+                    role_default=getattr(args,'role_default',False))
+    if requested_step is not None:
+        if os.environ.get('WOWS_AUTO_TASK')=='1' or getattr(args,'auto_queue',False) or getattr(args,'take_over',False):
+            raise ValueError('an operator-selected step requires a manual queue')
+        plan['duty_step']=validate_step(requested_step)
     if os.environ.get('WOWS_AUTO_TASK')=='1' and (getattr(args,'auto_queue',False) or getattr(args,'take_over',False)):
         step=os.environ.get('WOWS_DUTY_STEP')
         if step is not None:
@@ -73,6 +81,11 @@ def stage(args):
         paused=check_live_rearm(host.SOURCE,host.sha(ROOT/'sandbox/TelemetryProbe/Main.py'))
     else:
         paused=host.read(host.SOURCE/'paused-status.json') or {}
+    if args.deploy:
+        from wows_autopilot.battle_keys import preflight,read_port
+        state=read_port(host.SOURCE)
+        card=plan.get('duty_step') or dict(mode=1,ship_choice=0)
+        plan['control_preflight']=preflight(state,[card])
     if getattr(args,'take_over',False):fields.update(host.current_battle_fields(paused,capture))
     else:fields.update(host.next_battle_fields(paused,capture))
     # Preserve capacity for the ordinary half-second stream plus the

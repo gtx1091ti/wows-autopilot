@@ -1,7 +1,8 @@
 'use strict';
 // A water route has a steering reference. Its label alone says nothing
 // about which loaded guns can bear during the next firing opportunity.
-const {bearing,distance,signed,wrap,axis,trainBank,salvoReadiness}=require('./sustained_tactics.js');
+const {bearing,distance,signed,wrap,axis,trainBank,salvoReadiness,RolloutMemo}=require('./sustained_tactics.js');
+const {searchPrograms,forecast,pulseOrder,effort,remainingResponse,remember}=require('./short_maneuver');
 const {FiringLineReview}=require('./firing_position.js');
 const {impactExposure}=require('./salvo_cycle.js');
 const {interruptsManeuver,unresolvedNearby}=require('./torpedo_course.js');
@@ -187,6 +188,7 @@ function sectionExposure(gap,sigma){
 // infer a guaranteed ricochet, a target lock, or a hit from a reference point.
 function salvoRisk(rounds,points,hull){
   let total=0,peak=0;
+  let clear=true;
   const bySource=new Map(),hits=[],contact=[],aspects=[],arrivals=[],plates=[];
   for(const p of rounds){
     const scale=(p.profile?.alpha||10000)/10000;
@@ -194,6 +196,7 @@ function salvoRisk(rounds,points,hull){
     for(const dt of [-.25,0,.25]){
       const crossing=p.descending?sweepRay(p,points,hull,dt):null;
       if(!dt)hit=crossing;
+      if(!crossing||!(crossing.gap>0))clear=false;
       const ship=poseAt(points,Math.max(0,(crossing?.time??p.eta)+dt));
       if(!ship)return null;
       const aspect=axis(Math.atan2(p.ux,p.un)*180/Math.PI-ship.h);
@@ -220,7 +223,7 @@ function salvoRisk(rounds,points,hull){
     contact.push(gap==null?null:gap>0?0:p.profile?.type==='AP'&&angle>=60?2:1);
     bySource.set(p.source,(bySource.get(p.source)||0)+risk);
   }
-  return {total,peak,bySource,hits,contact,aspects,arrivals,plates};
+  return {total,peak,bySource,hits,contact,aspects,arrivals,plates,clear};
 }
 
 // A hit is not an all-or-nothing cost. Estimate the change in presented
@@ -428,6 +431,52 @@ function measuredRelief(rounds,before,after){
     heavySaving:saved,otherCost:cost,weightedPass:true};
 }
 
+
+// Only a few candidates need the full armor, terrain, future battery,
+// torpedo and gunnery audit. Rank the reachable poses first, using the
+// same short programs and the current hull that gunnery destroyers use.
+function physicalPrograms(planner,obs,base,normal,rounds,shape,remaining){
+  if(!planner.motion?.step||typeof planner.advance!=='function'||!obs.battleId||
+      !rounds.some(s=>s.descending)||!Number.isFinite(planner.model.motion.rudder_rate_per_second))return [];
+  const length=Math.ceil(2*Math.max(...rounds.map(s=>s.eta)))*.5+.5;
+  const env={response:Math.max(1,1/planner.model.motion.rudder_rate_per_second)};
+  if(!(env.response>0&&Number.isFinite(env.response)))return [];
+  const memo=new RolloutMemo(.5);
+  const options=[];
+  const signatures=new Set();
+  const maximum=Math.min(remaining??Infinity,Math.max(.5,Math.floor(2*(16-env.response))*.5),length);
+  const inspect=phase=>{
+    if(phase.duration>maximum)return;
+    const path=forecast(planner,obs,base,phase,length,memo);
+    let risk=0;
+    for(const p of rounds){
+      const gap=passingGap(p,path,shape);
+      const scale=(p.profile?.alpha||10000)/10000;
+      const sigma=Math.min(shape.beam,.006+.002*p.eta);
+      risk+=scale*(gap==null?1:sectionExposure(gap,sigma));
+    }
+    const at=poseAt(path,phase.duration);
+    const key=[phase.gear,phase.rudder,Math.round(at.h*2),Math.round(at.speed||0),
+        Math.round(at.x*500),Math.round(at.n*500)].join('/');
+    if(signatures.has(key))return;
+    signatures.add(key);
+    options.push({phase,rank:risk+.04*effort(phase,normal),heading:at.h});
+  };
+  searchPrograms(obs,env,normal,rounds,inspect,{maximum});
+  options.sort((a,b)=>a.rank-b.rank);
+  const shortlist=[],sectors=new Set();
+  for(const q of options){
+    const a=q.phase;
+    const side=[Math.sign(a.rudder-obs.applied.rudder),Math.sign(a.gear-obs.applied.gear),
+      Math.sign((a.change?.rudder??a.rudder)-a.rudder)].join('/');
+    if(shortlist.length>=3&&sectors.has(side))continue;
+    sectors.add(side);
+    shortlist.push(q);
+    if(shortlist.length===10)break;
+  }
+  return shortlist;
+}
+
 function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=null){
   if(obs.combatProfile?.solver!=='secondary_surface'||!obs.impacts?.size||
      obs.own.obstructed||obs.grounded||obs.evasionCommitted||interruptsManeuver(obs)||
@@ -509,13 +558,20 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
       }
     }
   }
-  const carried=continuing&&previous.action?.mode==='heading'?
+  const remnant=continuing&&remainingResponse(previous?.pulse,obs,rounds);
+  const carried=remnant?pulseOrder(base,remnant,obs.own.h):
+    previous?.pulse?null:continuing&&previous.action?.mode==='heading'?
     {...previous.action,target:base.target,side:base.side}:
     continuing&&previous.action?{...base,gear:previous.action.gear}:null;
   if(carried)orders.unshift(carried);
   const steer={...base,gear:obs.applied.gear};
   if(obs.applied.gear!==base.gear&&obs.applied.gear>0)orders.push(steer);
-  const seen=new Set(),candidates=orders.map(action=>({action,until:after}));
+  const seen=new Set(),candidates=orders.map(action=>action===carried&&remnant?
+    {action,until:remnant.duration,phase:remnant}:{action,until:after});
+  const combinations=physicalPrograms(planner,obs,base,present,rounds,shape,continuing?after:null);
+  note.poseCandidates=combinations.length;
+  for(const {phase,heading} of combinations)
+    candidates.push({action:pulseOrder(base,phase,heading),until:phase.duration,phase});
   if(!continuing&&ap.some(p=>!p.light&&p.descending)&&eta>=1.5){
     const through=Math.min(6,Math.ceil(eta*2)/2),short=Math.min(5,Math.max(1,Math.floor(eta)/2));
     // Include a short pulse and holding through arrival when returning
@@ -526,17 +582,24 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
       candidates.push({action,until:short},{action,until:through});
     }
   }
-  for(const {action,until} of candidates){
+  for(const {action,until,phase} of candidates){
     if(denied(action))continue;
-    const signature=[action.mode,action.gear,action.heading,action.angle,until].join('/');
+    const signature=phase?['pulse',phase.gear,phase.rudder,until,phase.change?.after,
+      phase.change?.gear,phase.change?.rudder].join('/'):
+      [action.mode,action.gear,action.heading,action.angle,until].join('/');
     if(seen.has(signature))continue;
     seen.add(signature);
     const now=issue(action);
     const same=action===carried;
-    if(!same&&['gear','rudder'].every(k=>
+    if(!same&&!phase&&['gear','rudder'].every(k=>
       Math.sign(now[k]-obs.applied[k])===Math.sign(present[k]-obs.applied[k])))continue;
     note.checked++;
-    const pass=until===after?resume:{...resume,after:until};
+    const pass={...resume,after:until};
+    if(phase?.change){
+      const second=pulseOrder(base,phase.change,action.heading);
+      if(denied(second))continue;
+      pass.shift={at:phase.change.after,combo:second};
+    }
     const v=rollout(action,pass,0);
     if(v.collision||v.minClear<room||v.torpedoRisk||v.marginConflict){reject('navigation');continue;}
     const risk=salvoRisk(rounds,v.points,shape);
@@ -593,8 +656,10 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
       Math.max(0,(v.batteryCost?.value??0)-(ref.batteryCost?.value??0));
     const gain=saved-handling;
     if(gain<=.025&&!(stable&&delayedStable)){reject('marginal');continue;}
-    const option={action,gain,points:v.points,upper:Math.max(hazard.total-risk.total,delayedRisk.total-alternative.total)-handling,
+    const clear=!!(risk.clear&&alternative.clear);
+    const option={action,gain,clear,phase,points:v.points,upper:Math.max(hazard.total-risk.total,delayedRisk.total-alternative.total)-handling,
       note:{...note,selected:true,reason:'reduce_observed_salvo',after:risk.total,...change,
+      clearInTimingSamples:clear,...(phase?{input:phase}:{}),
       effect:change.retainedOnly?'continue_pass':change.corrected?'contact_or_beam':
         change.shieldGain>.15?'improve_plate_contact':'reduce_ap_aspect',delayedAP:lateChange?.apAfter,
       ...(hazard.plates[driver]||risk.plates[driver]?{plate:{source:rounds[driver].source,
@@ -606,17 +671,18 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
       heading:action.heading,gear:action.gear,angle:action.angle,originalTarget:base.target,
       originalMode:base.mode,originalGear:base.gear,courseErrorKm:distance(v.terminalPosition,ref.terminalPosition),
       clearKm:v.minClear,helmErrorDeg:signed(v.terminalHeading-ref.terminalHeading),nextShot:fire?.wait??null}};
-    if(gain>(choice?.gain??0))choice=option;
+    if(!choice||(!choice.clear&&clear)||choice.clear===clear&&gain>choice.gain)choice=option;
     if(same)held=option;
   }
   if(!choice)return fail('no_robust_gain');
   // A different command must dominate the previous one across the two
   // input timings. A newly unsafe command was already filtered out.
-  if(held&&held.upper>=choice.gain)choice=held;
+  if(held&&(!choice.clear||held.clear)&&held.upper>=choice.gain)choice=held;
   choice.note.checked=note.checked;
   choice.note.retained=choice===held;
   choice.program={at:obs.now,waves:continuing?previous.waves:waves,target:base.target,side:base.side,action:choice.action,
     arrivals:continuing?previous.arrivals:primary.map(p=>({id:p.source,at:obs.now+p.eta})),
+    pulse:choice.phase?remember(choice.phase,obs,rounds):null,
     release:obs.now+choice.note.plannedReturnS};
   return choice;
 }

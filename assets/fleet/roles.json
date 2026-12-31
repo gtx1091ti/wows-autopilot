@@ -33,6 +33,18 @@
     4277057328
    ]
   },
+  "open_water_destroyer": {
+   "label": "公海火炮驱逐舰",
+   "ship_class": "Destroyer",
+   "main_ammunition": "fixed_penetration",
+   "solver": "open_water_gunnery",
+   "ships": [
+    4074649424,
+    3550361328,
+    4179506640,
+    3864933840
+   ]
+  },
   "knife_destroyer": {
    "label": "刺刀驱逐舰",
    "ship_class": "Destroyer",

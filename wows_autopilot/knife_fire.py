@@ -20,6 +20,10 @@ def tube_pattern(kit,rack,lane):
     Do not mirror its time sequence with the deck installation. Keep the
     prior convention for other weapons without two-bank evidence.
     """
+    if rack.barrels!=3:
+        # Nominal narrow fan. The order of the five physical rails is
+        # not measured. timing() covers either end launching first.
+        return ((rack.barrels-1)/2-lane)*rack.fan[0]/rack.barrels*rack.side,0.
     order=1 if kit.ammo==4282794832 else rack.side
     return (1-lane)*rack.fan[0]/3.*order,(.007,-.0005,-.008)[lane]*order
 
@@ -73,6 +77,10 @@ def _path_blocker(water,pivot,angle,span,reach,speed,friends,delay,full_range,*,
 def timing(kit, rack, i):
     # 60 kt: measured. Other projectiles: enclose both a fixed duration and
     # a fixed distance after the inter-tube delay, without marking them measured.
+    if rack.barrels!=3:
+        half=.5*(rack.barrels-1)*rack.interval
+        first=PIVOT+(.64-PIVOT)*(60.*KNOT/kit.speed)
+        return first+half,half+.08+abs(first-.64)
     delay=(.64,.78,1.075)[i]
     rail=PIVOT+i*rack.interval
     projected=rail+(delay-rail)*(60.*KNOT/kit.speed)
@@ -82,7 +90,7 @@ def timing(kit, rack, i):
 def _lane_bands(kit, rack, pivot, target, yaw_bias, reference, centres=None):
     """Intervals for the camera axis which would put a lane on the waterline."""
     results=[]
-    for lane in range(3):
+    for lane in range(rack.barrels):
         at,error=timing(kit,rack,lane)
         ray=contact_ray(target,pivot,at,kit.speed)
         if not ray:
@@ -160,18 +168,19 @@ def _window(kit,ready,pose,target,biases,bearing):
     if not best:
         return None
     (common,total,_,_),aim,low,high=best
-    if common==3:
-        return Window(aim,low,high,bands,3,(3,3,3,total))
+    count=ready[0].barrels
+    if common==count:
+        return Window(aim,low,high,bands,count,(count,count,count,total))
     independent=(common if len(bands)==1 else
                  min(_best_overlap([group])[0][0] for group in bands))
-    if len(centres)==3*len(bands):
+    if len(centres)==count*len(bands):
         left=max(a for a,_ in centres)
         right=min(b for _,b in centres)
         if left<right:
             mid=(left+right)/2
             guarded=[sum(a<=mid<=b for a,b in group) for group in bands]
             if min(guarded)>0:
-                return Window(mid,left,right,bands,3,(3,independent,min(guarded),sum(guarded)))
+                return Window(mid,left,right,bands,count,(count,independent,min(guarded),sum(guarded)))
     return Window(aim,low,high,bands,common,(common,independent,common,total))
 
 
@@ -196,7 +205,7 @@ def _finishing_damage(kit,ready,pose,target,lanes):
     excludes a possible miss and only begins on a real reload receipt.
     """
     if (not lanes or not target.hp or not target.max_hp
-            or not 0.<target.hp<=min(target.max_hp,3*kit.nominal_damage)):
+            or not 0.<target.hp<=min(target.max_hp,ready[0].barrels*kit.nominal_damage)):
         return 0.
     floor=float('inf')
     for rack in ready:
@@ -210,12 +219,12 @@ def _finishing_damage(kit,ready,pose,target,lanes):
 def _ready_pattern_covers_hp(kit, own, target, ready, forecast):
     """Do not spend a closing pass waiting for redundant nominal hits.
 
-    Require three centreline contacts from *each* possible launcher and
+    Require a complete centreline pattern from *each* possible launcher and
     lethal conditional damage at the timing and aim bounds. This only
     compares now with waiting. It never books a kill or in-flight credit.
     """
     if (not forecast or not ready or not target.hp or not target.max_hp
-            or not 0.<target.hp<=min(target.max_hp,3*kit.nominal_damage)
+            or not 0.<target.hp<=min(target.max_hp,ready[0].barrels*kit.nominal_damage)
             or target.velocity.dot(target.pos-centre(own))>=0.):
         return False
     path=forecast.course(PIVOT+LAG)
@@ -228,7 +237,7 @@ def _ready_pattern_covers_hp(kit, own, target, ready, forecast):
             for error in (0.,-AIM_ERROR,AIM_ERROR):
                 hit=estimate(kit,rack,pose,q,(rack.yaw+error)%360.,0.)
                 if (not hit or hit.low<target.hp or
-                        (not lag and not error and len(hit.sections)<3)):
+                        (not lag and not error and len(hit.sections)<rack.barrels)):
                     return False
     return True
 
@@ -250,7 +259,7 @@ def better_window(kit, model, own, control, ready, target, bearing, biases, rank
     optimum that cannot leave time to train the remaining tubes is unusable.
     The model never certifies a future click; only current bore angles can.
     """
-    if rank[2]>=3:
+    if rank[2]>=ready[0].barrels:
         return False
     forward=unit(own.heading_deg)
     relative=unit(own.heading_deg-own.course_slip_deg)*(own.speed_knots*KNOT)-target.velocity
@@ -397,7 +406,7 @@ def plan_release(kit, own, model, control, target, side, racks, camera, water, f
     bearing,t=nominal
     until,prepare=preparation_times(own,target,bearing,ready,camera,lock)
     # An earlier observation may train the camera. Only measured launcher
-    # axes and a fresh three-lane proof below can extend the release itself.
+    # axes and a fresh full-pattern proof below can extend the release itself.
     extended=bool(full_pattern and angular and close_pass_target(target) and
                   distance<=min(5.,kit.reach))
     if not selected:
@@ -437,7 +446,8 @@ def plan_release(kit, own, model, control, target, side, racks, camera, water, f
     if not window:
         return train_only(transit or 'empty_intersection')
     centreline,low,high=window.centreline,window.low,window.high
-    if window.rank[2]==3 and len(ready)==1:
+    count=ready[0].barrels
+    if window.rank[2]==count and len(ready)==1:
         # With just one mount left the entire interval is usable. Track
         # inside the trailing half when the sight line is rotating close
         # to the physical slew limit. This leaves the tube time to settle.
@@ -460,20 +470,20 @@ def plan_release(kit, own, model, control, target, side, racks, camera, water, f
         return Solution(aim,reason,coverage=window.coverage,distance=distance,
                         guarded=guarded,reference=bearing,rate=rate)
     finish=0.
-    if not guarded or window.rank[2]<3:
+    if not guarded or window.rank[2]<count:
         lanes=guarded or window.intersections(offset)
         finish=_finishing_damage(kit,ready,pose,target,lanes)
         if finish:
             guarded=lanes
     if not guarded:
         return wait('align_fan')
-    if distance>MAX_DISTANCE and guarded!=3:
+    if distance>MAX_DISTANCE and guarded!=count:
         return wait('full_pattern_required')
     for r in ready:
         if not r.bears(difference(r.yaw,pose.heading_deg),AIM_ERROR+abs(pose.yaw_rate_deg_s)*LAG):
             return wait('edge_of_arc')
         pivot=origin(pose,r.offset)
-        hit=estimate(kit,r,pose,target,r.yaw,0.) if guarded==3 and close_pass_target(target) else None
+        hit=estimate(kit,r,pose,target,r.yaw,0.) if guarded==count and close_pass_target(target) else None
         if distance>MAX_DISTANCE and (not hit or not 0.<hit.protected_reach<=kit.reach):
             return wait('outside_supported_envelope')
         reach=guarded_reach(kit,target,t,hit)

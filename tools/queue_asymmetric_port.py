@@ -346,8 +346,11 @@ def run(capture,source):
     backend,io=menu_owner(Win32Backend(WindowBinding(**json.loads(
         (ROOT/'evidence/live-window.json').read_bytes()))),ROOT,source)
     folder=ROOT/'evidence/telemetry/trials'/capture;receipt=folder/'port-queue-attempt.json'
+    from wows_autopilot.battle_keys import check_before_queue
+    card=plan.get('duty_step') or dict(mode=1,ship_choice=0)
     def check():
         io.check()
+        check_before_queue(source,plan.get('control_preflight'),card)
         # Automatic task stopped (an operator interaction outside the battle, user 2026-12-13): no queue click.
         if os.environ.get('WOWS_AUTO_TASK')=='1' and (ROOT/'output/auto-task-stop.json').exists():
             raise RuntimeError('auto task stop requested')

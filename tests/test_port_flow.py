@@ -182,7 +182,8 @@ class FlowTests(unittest.TestCase):
                       changes=rows,read_only=True)
         self.flow.path.write_text(json.dumps(snapshot))
         self.flow.task.write_text(json.dumps(dict(schema=3,at=self.now,in_battle=False,
-            session=str(datetime.fromtimestamp(session,timezone.utc).replace(tzinfo=None)))))
+            session=str(datetime.fromtimestamp(session,timezone.utc).replace(tzinfo=None)),
+            **getattr(self,'controls',{}))))
 
     def test_idle_return_never_starts_ocr_or_queues(self):
         self.publish()
@@ -284,8 +285,13 @@ class FlowTests(unittest.TestCase):
         def write(path,**kw):
             path.write_text(json.dumps(kw))
         digest='a'*64
-        write(root/'output/asymmetric-battle-staged-plan.json',capture_id='abc',deployed=True,source_sha256=digest)
+        from tests.controls_fixture import table
+        from wows_autopilot.battle_keys import preflight
         session='1970-01-01 00:00:00'
+        self.controls=dict(toggle_vk=45,battle_controls=table())
+        control=preflight(dict(session=session,**self.controls),[dict(mode=1,ship_choice=0)])
+        write(root/'output/asymmetric-battle-staged-plan.json',capture_id='abc',deployed=True,
+              source_sha256=digest,control_preflight=control)
         write(self.source/'paused-status.json',session=session,state='paused',event_rearm_protocol=1,
               loaded_source_sha256=digest,sampling_callback_registered=False)
         write(self.source/'fields.json',revision='abc',enable_event_rearm=True,capture_limits={'id':'abc'},
@@ -310,6 +316,7 @@ class FlowTests(unittest.TestCase):
                 patch('wows_autopilot.windows_input.Win32Backend') as backend, \
                 patch('wows_autopilot.windows_input.MenuInput',return_value=self.io), \
                 patch('time.sleep',side_effect=advance),patch('time.time',side_effect=lambda:self.now), \
+                patch('wows_autopilot.battle_keys.time',side_effect=lambda:self.now), \
                 patch.dict(sys.modules):
             sys.modules.pop('rapidocr_onnxruntime',None)
             backend.return_value.after_client_reload.return_value.binding=binding

@@ -1,9 +1,10 @@
 """Read-only World of Warships launcher and selected-slot observations."""
 from functools import lru_cache
 import json
-from math import cos, degrees, isfinite, sin
+from math import atan2, cos, degrees, hypot, isfinite, sin
 from pathlib import Path
-from .fleet_weapons import observed_torpedo_battery, BUILD
+from .fleet_weapons import observed_torpedo_battery, own_id, BUILD
+from .ship_identity import GUNBOATS
 
 
 @lru_cache(maxsize=1)
@@ -32,6 +33,35 @@ def observed_reload_seconds(tube):
     return None
 
 
+def deck_binding(launchers,measured):
+    """Resolve the fore/aft axis before matching each measured launcher.
+
+    Module array order is not an identity. The deck axis can lag the
+    map heading. Use the same 12 degree and 4 metre evidence checks as
+    the paired four-rack observation; never synthesize a missing module.
+    """
+    n=len(launchers)
+    if n not in (2,4) or n!=len(measured):return {}
+    expected=[m['deck_offset_m'] for m in launchers]
+    def axis(rows):
+        rows=sorted(rows,key=lambda r:r[1])
+        return tuple(sum(r[k] for r in rows[n//2:])*2/n-sum(r[k] for r in rows[:n//2])*2/n
+                     for k in (0,1))
+    dx,dn=axis(expected)
+    sx,sn=axis(measured)
+    if min(hypot(dx,dn),hypot(sx,sn))<20 or abs(hypot(dx,dn)-hypot(sx,sn))>3:return {}
+    turn=atan2(sx*dn-sn*dx,sx*dx+sn*dn)
+    if abs(degrees(turn))>=12:return {}
+    c,s=cos(turn),sin(turn)
+    result={}
+    for right,ahead,point in measured:
+        x,z=right*c-ahead*s,right*s+ahead*c
+        found=[i for i,(a,b) in enumerate(expected) if hypot(x-a,z-b)<4]
+        if len(found)!=1 or found[0] in result:return {}
+        result[found[0]]=point
+    return result
+
+
 def launcher_position_candidates(frame,count=4):
     """Classify observed launchers by side, and by end for paired decks."""
     own = frame.get('own_ship') or {}
@@ -47,16 +77,22 @@ def launcher_position_candidates(frame,count=4):
     if count not in (2,4) or not isinstance(modules, list) or len(modules) != count:
         return {}
     positions = {}
+    decks=observed_torpedo_battery(frame) if own_id(frame) in GUNBOATS else ()
+    measured=[]
     for module in modules:
         position = module.get('position') if isinstance(module, dict) else None
         if not isinstance(position, dict) or not all(numeric(position.get(k)) for k in ('x', 'z')):
             return {}
         x, z = position['x'] - centre['x'], position['z'] - centre['z']
         right, ahead = x*cos(yaw)-z*sin(yaw), x*sin(yaw)+z*cos(yaw)
+        if decks:
+            measured.append((30*right,30*ahead,{'x':position['x'],'z':position['z']}))
+            continue
         quadrant = (right > 0, count==2 or ahead > 0)
         if abs(right)<.01 or count==4 and abs(ahead)<.01 or quadrant in positions:
             return {}
         positions[quadrant] = {'x': position['x'], 'z': position['z']}
+    if decks:return deck_binding(decks,measured)
     if count==2:return {0:positions[False,True],1:positions[True,True]}
     # Each quadrant is checked against an observed four-torpedo launch.
     return {0: positions[False, True], 1: positions[True, True], 2: positions[False, False], 3: positions[True, False]}
@@ -142,6 +178,8 @@ def torpedo_ui_snapshot(frame, sequence, range_km):
                                  if mount_binding and tube['mount'] and type(index) is int
                                  and index == tube['mount']['launcher_index']
                                  and tube['id'] == (index << 8) + 2 else None)
+        if tube['observed_side'] and 'arcs' in launchers[index]:
+            tube['observed_side']={0:'centreline',-1:'port',1:'starboard'}[launchers[index]['side']]
         tube['module_centre_native'] = positions.get(index) if tube['observed_side'] else None
         # Game-native east/north bearing: radians are already world-aligned.
         # Validated on the four Schlieffen launchers during stationary launches.

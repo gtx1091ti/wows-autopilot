@@ -29,6 +29,24 @@ class FireReceiptTests(unittest.TestCase):
         return self.actor.refresh_fire_policy(proposal(frame,now,target),world,ui,now,
                                               target_id=target,order_expires_at=now+1)
 
+    def test_balanced_partial_input_and_independent_reload_can_free_unfired_mount(self):
+        self.shot.update(input_partial=True,requested_clicks=2)
+        self.shot['input_progress'].update(completed_clicks=1,mouse_downs_confirmed=1,mouse_ups_confirmed=1)
+        self.observe(6,100.2,loaded=(256,))
+        self.assertNotIn('ready_without_reload',self.shot)
+        self.observe(7,100.6,loaded=(256,))
+        self.assertEqual(set(self.shot['ready_without_reload']),{'256'})
+        self.assertFalse(self.shot['gun_reload_feedback']['256']['reload_transition_verified'])
+        self.assertFalse(self.actor._fire_observation_pending)
+        self.assertIsNone(self.actor.candidate)
+
+    def test_partial_progress_without_a_matching_reload_remains_blocked(self):
+        self.shot.update(input_partial=True,requested_clicks=2)
+        self.shot['input_progress'].update(completed_clicks=1,mouse_downs_confirmed=1,mouse_ups_confirmed=1)
+        self.observe(6,100.2)
+        self.observe(7,100.6)
+        self.assertNotIn('ready_without_reload',self.shot)
+
     def test_steady_new_frames_after_no_edge_release_only_the_reservation(self):
         for i in range(4):
             self.assertFalse(self.observe(6+i,100.25+.5*i)['may_prepare_final'])

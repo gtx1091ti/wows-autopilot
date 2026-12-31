@@ -248,7 +248,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 not finite(world.rudder_radians) or not finite(motion.engine_power) or
                 not finite(motion.yaw_rate_deg_s)):
             raise ValueError('latest own pose/control or inferred propulsion unavailable')
-        from .ship_identity import KNIFE_SHIPS
+        from .ship_identity import KNIFE_SHIPS,DUTY_DESTROYERS
         knife=getattr(own,'parameter_id',None) in KNIFE_SHIPS
         if ram_target is not None and (not knife or type(ram_target) is not int or
                 not any(s.entity_id==ram_target and s.team_id!=own.team_id and s.alive and s.map_xy
@@ -256,7 +256,7 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             raise ValueError('invalid deliberate contact target')
         # The measured 55 kt full-helm DD trace reached 10.27 deg/s.
         yaw_limit=max(10.,degrees(params.propulsion.max_forward*params.km_per_second_per_knot/
-                                  params.turning_radius_km)*1.25) if knife and params.propulsion else 10.
+                                  params.turning_radius_km)*1.25) if getattr(own,'parameter_id',None) in DUTY_DESTROYERS and params.propulsion else 10.
         if not (-1 <= world.speed_knots/70 <= 1 and abs(world.rudder_radians) <= pi/6+.02 and
                 abs(motion.yaw_rate_deg_s) <= yaw_limit):
             raise ValueError('own motion outside declared navigation envelope')

@@ -5,7 +5,7 @@ from .camera_trajectory import CameraTrajectory
 from .camera_response import wide_focal,wide_mouse_counts,scope_pixels_per_count,frustum_for_stage
 from .screen_point_servo import acquisition_view_action
 from .coarse_aim_points import world_anchors
-from .capture_projection import hull_view,screen_xy,view_sample
+from .capture_projection import centered_hull,hull_view,screen_xy,view_sample
 
 
 def observed_empty_lock(frame,target_id):
@@ -63,8 +63,9 @@ class TargetAcquisition:
     def __init__(self,models,wide_calibration,scope_angle,*,reload_cycle=None,scope_camera_reference=None):
         self.models=models;self.wide=wide_calibration;self.scope_angle=scope_angle
         self.scope_camera_reference=scope_camera_reference
+        self.scope_response=None
         self.reload_cycle=reload_cycle
-        self.trajectory=CameraTrajectory(pixels_per_count=(1.,1.))
+        self.trajectory=CameraTrajectory.main_view(pixels_per_count=(1.,1.))
         self.zoom=None
         self.last_camera_frame=None
         self._view_context=None
@@ -117,7 +118,9 @@ class TargetAcquisition:
             target.heading_degrees*pi/180,1/15)
         points={'body':anchors['upper_belt']}
         cameras=component_rows(frame,'camera')
-        if len(cameras)==1 and cameras[0].get('isBinocular') is True:
+        recovering=(self._miss is not None and self._miss['axis']=='horizontal' and
+                    self._view_context==(world.source_session,world.battle_serial,target_id))
+        if len(cameras)==1 and (cameras[0].get('isBinocular') is True or recovering):
             points.update((k,anchors[k]) for k in ('bow','stern','superstructure','waterline_belt'))
         return {'target_id':target_id,'source_frame':world.sequence,'points':points,'issued_at_game_clock':now}
 
@@ -214,7 +217,7 @@ class TargetAcquisition:
             self._planned_entry=dict(x=predicted[0]/size[0]-.5,y=predicted[1]/size[1]-.5,
                                      locked=locked,**sample)
 
-    def _reentry(self,entry,stage,camera,io,world,frame,target_id,now):
+    def _reentry(self,entry,stage,camera,io,world,frame,target_id,now,points=()):
         """A return to wide invalidates the old capture, not just its timestamp."""
         miss=self._miss
         size=stage['width'],stage['height']
@@ -232,7 +235,11 @@ class TargetAcquisition:
             # actual change of camera pose. Reuse the normal 70% aperture.
             if abs(round(old[i])) and abs(correction[i])*miss['excursion']<=abs(old[i])*.35:
                 return 'zoom_in'
-        if any(round(correction[i]) for i in axes):
+        # A moving contact may never settle at exactly zero mouse
+        # counts. Require a post-stroke body solution in this same view.
+        captured=(axis=='horizontal' and miss.get('corrected') and
+                  centered_hull(points,*size))
+        if not captured and any(round(correction[i]) for i in axes):
             # Correct the actual residual. Re-using the ordinary wide-view
             # acceptance window here would recreate the failed framing.
             return 'track_wide'
@@ -421,7 +428,7 @@ class TargetAcquisition:
                 entry=dict(x=xy[0]/width-.5,y=xy[1]/height-.5,locked=bool(held or projected_lock),**sample)
                 if self._miss is not None:
                     if reply['projected_at_game_clock']<=self._miss['at']:return False
-                    route=self._reentry(entry,stage,camera,io,world,frame,target_id,now_monotonic)
+                    route=self._reentry(entry,stage,camera,io,world,frame,target_id,now_monotonic,points)
                 else:
                     # Scope containment allows tens of pixels of error. Preserve
                     # horizontal lock/lead, correct only measurable elevation.
@@ -439,8 +446,12 @@ class TargetAcquisition:
             # Keep the native 16:9 branch exact. On other aspects a change
             # of height alone need not change the apparent scale of a point.
             threshold=8*stage['height']/1080
-            gain=None
-            if not self.scope_body_captured and stage['width']*9!=stage['height']*16:
+            active=getattr(self,'scope_response',None)
+            gain=active[2] if (active and active[0]==(width,height)
+                and abs(active[1]-camera['frustumAngle'])<1.e-7) else None
+            if gain:
+                threshold=8*gain[0]/self.scope_camera_reference['pixels_per_count'][0]
+            elif not self.scope_body_captured and stage['width']*9!=stage['height']*16:
                 gain=scope_pixels_per_count((stage['width'],stage['height']),camera['frustumAngle'],
                                             self.scope_camera_reference,stage_metadata=stage)
                 threshold=8*gain[0]/self.scope_camera_reference['pixels_per_count'][0]

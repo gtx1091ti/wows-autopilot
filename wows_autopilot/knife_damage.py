@@ -140,7 +140,7 @@ class Flight:
     # does not sacrifice an additional hit for an unobserved miss.
     supported: float = 0.
     # Distance to the last predicted waterline contact, including uncertainty.
-    # Zero when any one of the three torpedoes lacks a robust intersection.
+    # Zero when any one of the torpedoes lacks a robust intersection.
     protected_reach: float = 0.
 
     def credit(self,target,now):
@@ -160,14 +160,14 @@ class Flight:
 
 
 def estimate(kit,rack,pose,target,yaw,now):
-    """Trace three staggered lanes against the moving waterline."""
+    """Trace the staggered lanes against the moving waterline."""
     from .knife_fire import AIM_ERROR,timing,tube_pattern
     _,outline,mid=hull_profile(target.parameter)
     if not outline or target.heading is None:
         return None
     start=origin(pose,rack.offset)
     impacts=[]
-    for i in range(3):
+    for i in range(rack.barrels):
         at,uncertainty=timing(kit,rack,i)
         spread,shift=tube_pattern(kit,rack,i)
         angle=yaw+spread
@@ -212,4 +212,4 @@ def estimate(kit,rack,pose,target,yaw,now):
     return Flight(target.id,target.parameter,now+first,target.at(first),margin,sections,
                   sum(d[0]for d in damage),sum(d[1]for d in damage),credit,
                   max(i[3]for i in impacts),supported,
-                  max(i[4]for i in impacts) if len(sure)==3 and len(impacts)==3 else 0.)
+                  max(i[4]for i in impacts) if len(sure)==rack.barrels and len(impacts)==rack.barrels else 0.)

@@ -72,6 +72,18 @@ class StructuredTargetMotionTests(unittest.TestCase):
         rows[11]['position_km']=(.2,0.)
         self.assertIsNone(short_motion_fit(rows,.09))
 
+    def test_fast_samples_do_not_shorten_time_support(self):
+        for hz in (30,60,120):
+            tracker=StructuredTargetMotion(45,high_rate=True,rolling_only=True)
+            for n in range(3*hz+1):
+                t=n/hz
+                tracker.update(dict(target_ui_id=7,observed_game_clock=t,position_native=(t,0.,t)),
+                    .7,context=('trial',1),sequence=n,native_unit_km=.03)
+            state=tracker.estimate(3.)
+            self.assertTrue(state['final_fire_eligible'])
+            self.assertAlmostEqual(state['history_span_s'],2.)
+            self.assertEqual(tracker.recent[0]['game_clock'],1.)
+
     def test_rolling_only_does_not_read_preceding_turn_after_two_seconds(self):
         a=StructuredTargetMotion(45,high_rate=True,rolling_only=True)
         b=StructuredTargetMotion(45,high_rate=True,rolling_only=True)

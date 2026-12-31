@@ -357,10 +357,11 @@ class FoundationReplayBridge:
         self.previous_map_clock=clock
         guns={g['index']:g for g in component_rows(frame,'gun') if g.get('type')==0 and type(g.get('index')) is int}
         from .fleet_weapons import battery
-        from .ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF
+        from .ship_identity import SCHLIEFFEN,VON_ZUCKERHOFF,GUNBOATS
         from .fleet_loadout import fire_profile
         armament=battery(own.parameter_id)
         reviewed=armament['main']
+        open_water=own.parameter_id in GUNBOATS
         proof=getattr(getattr(self,'fleet_models',None),'proof',None)
         loadout=fire_profile(proof,frame)
         expected=set(range(len(reviewed)))
@@ -388,7 +389,7 @@ class FoundationReplayBridge:
         if self.commitment and self.commitment.get('mode')=='track' and self.commitment.get('angle') in (0,180):
             self.commitment=None
             self.cached=None
-        if (self.commitment is None or self.commitment.get('target') is None) and enemies:
+        if not open_water and (self.commitment is None or self.commitment.get('target') is None) and enemies:
             locks=[]
             for s in world.ships:
                 flags=frame.get('components',{}).get('visible_entities',{}).get(str(s.entity_id),{}).get('target',{}).get('flags',0)
@@ -404,6 +405,9 @@ class FoundationReplayBridge:
                 seed={'target':selected,'side':side,'source':'unique recorded target flag' if len(locks)==1 else 'closest visible target to recorded fore-turret direction'}
                 self.initial_sector=seed
         range_provenance=None;main_range=16.;secondary_range=12.5
+        if open_water:
+            main_range=armament['main_range_m']*.001*(loadout or {}).get('mainRangeScale',1.)
+            secondary_range=0.
         fitted=armament.get('hulls',{}).get(loadout['hull']) if loadout else None
         if fitted:
             main_range=fitted['main_m']*.001*loadout['mainRangeScale']
@@ -426,6 +430,15 @@ class FoundationReplayBridge:
             if loadout and loadout['torpedo'] and proof.get('torpedo_range_km'):
                 loadout['torpedo']['rangeKm']=proof['torpedo_range_km']
         meter=observe_meter(frame)
+        control=frame['own_ship'].get('fire_control') or {}
+        main_id=(control.get('selected_ammo_ids') or {}).get('main')
+        detail=(control.get('ammo_parameters') or {}).get('main') or {}
+        main_type=detail.get('ammoType','unknown')
+        if open_water:
+            from .fleet_weapons import shell_type
+            if (not shell_type(own.parameter_id,main_id) or main_type!=shell_type(own.parameter_id,main_id)
+                    or detail.get('id')!=main_id or (loadout or {}).get('modeConfirmed') is False):
+                main_id,main_type=None,'unknown'
         packet={'schema':1,'build':'13699633','ownParameterId':own.parameter_id,'units':'km_degrees_knots_game_seconds',
             'battleId':context,'sequence':world.sequence,'gameClock':clock,
             'map':{'frame':'centered_east_north_km','calibrationId':world.map_name+f'/{width}/{height}','widthKm':width,'heightKm':height},
@@ -438,9 +451,9 @@ class FoundationReplayBridge:
                 'rebuilding':getattr(motion,'engine_rebuilding',False)},
             'healthFraction':own.hp/own.max_hp,'mainRangeKm':main_range,'secondaryRangeKm':secondary_range,
             'ownWeaponRanges':range_provenance,'combatInstruction':meter,'armament':loadout,
-            'mainAmmo':frame.get('own_ship',{}).get('fire_control',{}).get('ammo_parameters',{}).get('main',{}).get('ammoType','unknown'),
+            'mainAmmo':main_type,
             'bank':bank,'bankObservedAt':clock,
-            'mainAmmoId':((frame['own_ship'].get('fire_control') or {}).get('selected_ammo_ids') or {}).get('main'),
+            'mainAmmoId':main_id,
             'applied':{'gear':current.telegraph,'rudder':current.rudder},'visibleEnemies':enemies,'visibleAllies':allies,'confirmedRemovedIds':retired,
             'commitment':self.commitment,'navigationObjective':{'x':objective[0]-width/2,'n':objective[1]-height/2},
             'navigationClearanceKnown':False,'mountBindingVerified':False,'modelScopeValidated':False}
@@ -497,7 +510,9 @@ class FoundationReplayBridge:
             (meter['active'],meter['ready']) if meter else None,
             main_range,secondary_range,range_provenance['mainKnown'] if range_provenance else None,
             range_provenance['secondaryKnown'] if range_provenance else None)
-        refreshed=self.cached is None or clock-self.last_call>=self.interval or signature!=self.signature or bool(
+        # A DD can cross the priority boundary in one observation.
+        # Fresh movement and shot arrivals have the same cadence priority.
+        refreshed=open_water or self.cached is None or clock-self.last_call>=self.interval or signature!=self.signature or bool(
             close_battleships and packet.get('torpedoViewTarget') and self.cached.get('sourceSequence')!=world.sequence)
         if refreshed:
             self.cached=None

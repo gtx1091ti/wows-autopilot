@@ -32,6 +32,7 @@ class Hardware:
     dps: float
     fan: tuple
     interval: float
+    barrels: int = 3
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,8 @@ def read_racks(kit, uid, point, map_yaw, ammo, modules, guns):
     """HUD positions identify tubes. Deck coordinates validate side and longitudinal order."""
     if type(uid) is not int or uid<=0 or type(ammo) is not int or ammo!=kit.ammo:
         raise ValueError('unbound knife ammunition')
-    if not number(map_yaw) or len(guns)!=4 or len(modules)!=4:
+    if (not number(map_yaw) or len(kit.weapons) not in (2,4)
+            or len(guns)!=len(kit.weapons) or len(modules)!=len(kit.weapons)):
         raise ValueError('incomplete launcher observation')
     mounts=[_point(m.get('position')) for m in modules]
     true_yaw=rack_heading(kit.weapons,mounts,point,map_yaw)
@@ -116,7 +118,7 @@ def read_racks(kit, uid, point, map_yaw, ammo, modules, guns):
                 or type(gun.get('state')) is not int or not 1<=gun['state']<=12):
             raise ValueError('missing launcher state')
         racks.append(Rack(spec.key,spec.side,gun['state'],hp,gun['status'],degrees(gun['yaw'])%360,
-                          aligned,measured[index],spec.sector,spec.dps,spec.fan,spec.interval))
+                          aligned,measured[index],spec.sector,spec.dps,spec.fan,spec.interval,spec.barrels))
     return true_yaw,tuple(racks)
 
 

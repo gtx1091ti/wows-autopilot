@@ -59,6 +59,7 @@ TASK_TAGS = {
     'secondary_battleship': ('副炮', None),
     'secondary_cruiser': ('副炮', None),
     'knife_destroyer': ('鱼雷', '公海'),
+    'open_water_destroyer': ('高爆主炮', '公海'),
 }
 FILTER_ART = {
     '筛选':'service_kit/unified_status_icons/filter.png',
@@ -98,6 +99,7 @@ def picker_groups():
     for label,slots in grouped.items():
         slots.sort(key=lambda s:(-catalogue()['ships'][str(SLOTS[s])]['level'],s))
         groups.append((label,slots))
+    groups.sort(key=lambda group:not allowed_ship(SLOTS[group[1][0]],1))
     if 3 in SLOTS:groups.append(('自动选择',[3]))
     return groups
 

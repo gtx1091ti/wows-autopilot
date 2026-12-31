@@ -227,7 +227,10 @@ class Course:
 
 def rack_heading(reference, mounts, pos, map_yaw):
     """Recover heading from *stationary deck bases*, never launcher bearings."""
-    if len(reference) != 4 or len(mounts) != 4 or not isfinite(map_yaw):
+    count=len(reference)
+    if count not in (2,4) or len(mounts)!=count or not isfinite(map_yaw):
+        return None
+    if count==2 and any(m.side or abs(m.offset.x)>.001 for m in reference):
         return None
 
     def order(vectors):
@@ -237,6 +240,7 @@ def rack_heading(reference, mounts, pos, map_yaw):
     local = order([(p - pos).rotated(-map_yaw) for p in mounts])
 
     def axis(group):
+        if count==2:return group[1]-group[0]
         return (group[3] + group[2] - group[1] - group[0]) * .5
 
     if (axis(local).norm() < .02 or axis(nominal).norm() < .02 or
@@ -246,6 +250,9 @@ def rack_heading(reference, mounts, pos, map_yaw):
     if not abs(correction) < 12.:
         return None
     aligned = [p.rotated(-correction) for p in local]
+    if count==2:
+        if any((a-b).norm()>=.004 for a,b in zip(nominal,aligned)):return None
+        return (map_yaw+correction)%360.
     for i in (0, 2):
         pair = sorted(aligned[i:i+2])
         if not pair[0].x < -.002 < .002 < pair[1].x:

@@ -17,10 +17,12 @@ function ridge(metres){
 }
 const own={x:-5,n:0,h:0},target={x:5,n:0,id:1,visible:true,active:true};
 test('every supported hull and variant binds each secondary projectile to its own curve',()=>{
-  assert.equal(Object.keys(weapons.ships).length,18);
+  assert.equal(Object.keys(weapons.ships).length,22);
   assert.deepEqual(Object.values(weapons.ships).filter(ship=>!ship.secondary.mounts.length)
-    .map(ship=>ship.parameter_id).sort((a,b)=>a-b),[3435018064,3445503824,4179507024]);
-  assert.equal(weapons.ships[4074649424],undefined);
+    .map(ship=>ship.parameter_id).sort((a,b)=>a-b),
+    [3435018064,3445503824,3550361328,3864933840,4074649424,4179506640,4179507024]);
+  for(const ship of Object.values(weapons.ships).filter(s=>!s.secondary.mounts.length))
+    assert.equal(bindSecondary(ridge(0),30,ship.parameter_id),null);
   for(const ship of Object.values(weapons.ships).filter(s=>s.secondary.mounts.length))for(const hull of Object.keys(ship.hulls??{A_Hull:{}})){
     const id=ship.parameter_id,clear=bindSecondary(ridge(0),30,id,hull)();
     for(const m of loadSecondaryBundle(undefined,id,hull).bundle.mounts){

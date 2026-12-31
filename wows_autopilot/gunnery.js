@@ -42,7 +42,7 @@ function projectileProfile(ammo){
 let reference;
 function referenceRate(){
   if(!reference){
-    const values=Object.keys(data.ships).map(k=>batteryProfile(Number(k))?.rate)
+    const values=(data.pressure_reference??Object.keys(data.ships)).map(k=>batteryProfile(Number(k))?.rate)
       .filter(rate=>rate>0).sort((a,b)=>a-b);
     reference=values[Math.floor(values.length/2)];
   }
@@ -55,7 +55,8 @@ function flight(ammo,km){
   const sample=r=>r[i]+(r[i+1]-r[i])*u;
   const velocity=sample(c.velocity),fall=sample(c.fall);
   const penetration=a.ammoType==='AP'?1e-7*a.bulletKrupp*
-    (a.bulletMass*velocity**2)**.69*a.bulletDiametr**(-1.07):a.alphaPiercingHE;
+    (a.bulletMass*velocity**2)**.69*a.bulletDiametr**(-1.07):
+    a.ammoType==='CS'?a.alphaPiercingCS:a.alphaPiercingHE;
   return {seconds:sample(c.seconds)*Math.min(1,km/data.step_km),velocity,fall,penetration};
 }
 function dispersion(gun,km,maxKm=gun?.maxRange/1000){
@@ -74,11 +75,13 @@ function plate(ammo,impact,thickness,angle){
   const a=data.shells[ammo];
   if(!a||!impact||!Number.isFinite(angle)||angle<0||angle>90||!(thickness>0))return null;
   if(a.ammoType==='HE')return {ricochet:0,pass:impact.penetration>=thickness?1:0};
-  if(a.ammoType!=='AP')return null;
+  if(a.ammoType!=='AP'&&a.ammoType!=='CS')return null;
   const overmatch=a.bulletDiametr*1000>14.3*thickness;
   const ricochet=overmatch?0:angle>=a.bulletAlwaysRicochetAt?1:clamp(
     (angle-a.bulletRicochetAt)/Math.max(.001,a.bulletAlwaysRicochetAt-a.bulletRicochetAt),0,1);
-  const effective=thickness/Math.cos(Math.max(0,angle-a.bulletCapNormalizeMaxAngle)*Math.PI/180);
+  // The fixed-penetration SAP rule uses nominal plate thickness and
+  // the actual incidence for ricochet, as in fixed_aim.py.
+  const effective=a.ammoType==='CS'?thickness:thickness/Math.cos(Math.max(0,angle-a.bulletCapNormalizeMaxAngle)*Math.PI/180);
   return {ricochet,pass:impact.penetration>=effective?1-ricochet:0,effective,overmatch};
 }
 // Conservative gap to a possible forward/rear mount sector. Ignore dead

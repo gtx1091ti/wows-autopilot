@@ -12,12 +12,68 @@ HEARTBEAT = 2.0
 # Mirrors ship_identity.SHIP_CHOICES. Preserve the persisted 0/1/2 choices.
 SHIP_CHOICES = (None,4074714928,3319740208,4284429648,3760109296,3676223216,3539908432,
                 None,4179507024,4276041040,4274992464,4277057328,4276008752,4274960176,4284397360,
-                4077860656,4076812080,4075763504,3445503824,3435018064)
+                4077860656,4076812080,4075763504,3445503824,3435018064,
+                4074649424,3550361328,4179506640,3864933840)
 
 
 # Slot 3 has always meant "any". Ranks are per mode, not global.
-SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6, None, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
+SLOT_CHOICES = (1, 2, 0, 3, 4, 5, 6, None, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)
 COOP_ONLY = (4179507024, 3445503824, 3435018064)
+
+
+# Shared read-only action schema. Export only the controls used by the solver.
+SHIP_COMMANDS = (
+    'CRUISE_SPEED_UP', 'CRUISE_SPEED_DOWN', 'CRUISE_ANGLE_LEFT',
+    'CRUISE_ANGLE_RIGHT', 'CMD_ART_CAMERA', 'CMD_FIXING_TARGET_POSITION',
+    'CMD_ZOOM_IN', 'CMD_ZOOM_OUT', 'CMD_SHOOT',
+    'CMD_SHOOT_SALVO', 'CMD_FREE_CURSOR', 'CMD_ALIVE_POINTER_ACTION_CLICK_1',
+    'CMD_SWITCH_ATBA_AIRDEFENSE', 'CMD_AMMO_SLOT_1', 'CMD_AMMO_SLOT_2',
+    'CMD_AMMO_SLOT_3', 'CMD_AMMO_SLOT_4', 'CMD_ACTIVATE_RAGE_MODE',
+    'CMD_TOGGLE_FIRE_MODE', 'CMD_AMMO_SLOT_G', 'CMD_CONSUMABLE_0',
+    'CMD_CONSUMABLE_1', 'CMD_CONSUMABLE_2', 'CMD_CONSUMABLE_3',
+    'CMD_CONSUMABLE_4', 'CMD_CONSUMABLE_5',
+)
+BATTLE_KEY_LABELS = (list('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')
+                     + ['F%d' % n for n in range(1, 13)]
+                     + ['NUMPAD%d' % n for n in range(10)]
+                     + 'LSHIFT RSHIFT LCONTROL RCONTROL SPACE TAB CAPITAL INSERT DELETE HOME END PGUP PGDN UPARROW DOWNARROW LEFTARROW RIGHTARROW MINUS EQUALS COMMA PERIOD SLASH BACKSLASH SEMICOLON APOSTROPHE LBRACKET RBRACKET GRAVE MULTIPLY ADD SUBTRACT DECIMAL DIVIDE LEFTMOUSE RIGHTMOUSE MIDDLEMOUSE MOUSE0 MOUSE1 MOUSE2 MOUSE3 MOUSE4'.split())
+
+
+def control_labels(api):
+    names = {}
+    for label in BATTLE_KEY_LABELS:
+        code = getattr(api, 'KEY_' + label, None)
+        if code is not None and code not in names:
+            names[code] = label.lower()
+    return names
+
+
+def ship_commands(collection, cc, labels):
+    # The command, rather than the text or the position in Settings, is
+    # the binding identity. Preserve each alternate index and its context.
+    commands = {}
+    wanted = set(SHIP_COMMANDS)
+    for e in collection('commandMappingCommandName'):
+        name = e[cc.commandMappingCommandName].commandName
+        if name in wanted:
+            if name in commands:
+                commands[name] = None
+            else:
+                commands[name] = e
+    keys = dict((e.id, e[cc.commandMappingKey]) for e in collection('commandMappingKey'))
+    rows = {}
+    for name, e in commands.items():
+        if e is None:
+            continue
+        slots = []
+        for index, entity_id in enumerate(e[cc.commandKeyList].list):
+            if index >= 2:
+                break
+            if entity_id in keys:
+                k = keys[entity_id]
+                slots.append([index, k.keyId, labels.get(k.keyId), k.mods, k.context])
+        rows[name] = slots
+    return dict(schema=1, state='observed' if commands else 'unavailable', commands=rows)
 
 
 def daily_schedule(section, choice, count):
@@ -679,6 +735,10 @@ class AutoTask(object):
         if not utils.isFile(path):
             return None
         handle = open(path, 'rb')
+        # A file reported by isFile may already have been replaced.
+        # The game runtime can return no handle in this interval.
+        if handle is None:
+            return None
         try:
             raw = handle.read(65536)
         finally:
@@ -733,6 +793,17 @@ class AutoTask(object):
         except Exception:
             pass
 
+    def read_controls(self):
+        try:
+            import Keys
+            labels = getattr(self, 'control_key_labels', None)
+            if not labels:
+                labels = control_labels(Keys)
+                self.control_key_labels = labels
+            return ship_commands(dataHub.getEntityCollections, self.cc, labels)
+        except Exception as exc:
+            return dict(schema=1, state='unavailable', error=type(exc).__name__)
+
     def write(self):
         self.last_write = utils.getTimeFromGameStart()
         login, exit_done, guard, count, run, halt = self.prefs or (False, False, True, 1, 0, 0)
@@ -752,6 +823,7 @@ class AutoTask(object):
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
                  'in_battle': self.in_battle, 'battle_seq': self.battle_seq,
                  'session': self.session, 'seq': self.seq, 'at': epoch(), 'error': self.error}
+        state['battle_controls'] = self.read_controls()
         # Encode before truncating the live file. A failed conversion must not
         # remove the previous heartbeat while the reader is polling.
         payload = utils.jsonEncode(state)

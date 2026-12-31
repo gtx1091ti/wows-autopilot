@@ -1,6 +1,15 @@
 """Distinguish firing events from physical mouse-down allowance."""
 import json
-from .training_profile import SHORT,FULL,training_profile_limits,validate_profile_capture
+from .training_profile import SHORT,FULL,RAPID,training_profile_limits,validate_profile_capture
+
+
+def main_reservations(actor):
+    """Count all attempted pairs, including interrupted reservations.
+
+    Camera-only and older executors have no separate advance ledger.
+    """
+    advance = getattr(actor, 'reload_coverage', None)
+    return len(actor.shots) + (advance.reserved if advance is not None else 0)
 
 
 def requested_clicks(record):
@@ -18,9 +27,11 @@ def reserved_clicks(ledger):
 
 
 def validate_trial_fire_scope(plan,event_count,fire_mode,legacy_event_ceiling,*,profile=SHORT):
-    caps=training_profile_limits(profile)
+    caps=training_profile_limits(profile,parameter_id=(plan.get('battle_identity') or {}).get('own_parameter_id'))
     if plan.get('training_profile',SHORT)!=profile:raise ValueError('fire scope training profile differs')
-    if profile==FULL:
+    if profile==RAPID and (plan.get('rapid_main_training_authorized') is not True or fire_mode!='salvo'):
+        raise ValueError('rapid private drill requires explicit salvo authority')
+    if profile in (FULL,RAPID):
         if plan.get('full_battle_training_authorized') is not True:raise ValueError('full battle fire profile requires explicit authority')
         validate_profile_capture(profile,plan.get('capture_limits') or {})
     if type(legacy_event_ceiling) is not int or not 0<=legacy_event_ceiling<=caps['max_fire_events']:
@@ -40,6 +51,50 @@ def validate_trial_fire_scope(plan,event_count,fire_mode,legacy_event_ceiling,*,
             'maximum_events':maximum_events,'maximum_clicks':maximum}
 
 
+class GunboatReservations:
+    """One append-only journal for the rapid formal battery, one owner per capture.
+
+    Persist the grant and every attempt before its mouse-down. Never open
+    an existing journal for a new run. The regular .json ledger is unchanged.
+    """
+    def __init__(self,folder,plan,requested,mode):
+        from .training_profile import ASYMMETRIC
+        from .ship_identity import GUNBOATS
+        parameter=plan['battle_identity']['own_parameter_id']
+        capture=plan['capture_id']
+        if (parameter not in GUNBOATS or mode!='salvo' or not capture
+                or plan.get('stage')!='battle_bound' or plan.get('director_asymmetric_authorized') is not True
+                or plan.get('open_water_default_events')!=plan['max_main_fire_events']):
+            raise ValueError('invalid open water battery grant')
+        caps=training_profile_limits(ASYMMETRIC,parameter_id=parameter)
+        self.scope=validate_trial_fire_scope(plan,requested,mode,caps['max_fire_events'],profile=ASYMMETRIC)
+        self.path=folder/'main-shot-budget.jsonl'
+        self.count=0
+        self.clicks=0
+        self.failed=False
+        if (folder/'main-shot-budget.json').exists():
+            raise ValueError('existing main battery ledger')
+        with self.path.open('xb') as stream:
+            stream.write((json.dumps(dict(capture_id=capture,parameter=parameter,
+                           profile=ASYMMETRIC,scope=self.scope))+'\n').encode('utf8'))
+        self.length=self.path.stat().st_size
+
+    def reserve(self,record):
+        clicks=requested_clicks(record)
+        if (self.failed or clicks!=2 or self.count>=self.scope['requested_events']
+                or self.clicks+clicks>self.scope['requested_clicks']):
+            raise ValueError('main battery grant exhausted or unavailable')
+        self.failed=True
+        entry=(json.dumps(dict(record,attempt=self.count+1),allow_nan=False,separators=(',',':'))+'\n').encode('utf8')
+        with self.path.open('r+b') as stream:
+            if stream.seek(0,2)!=self.length or stream.write(entry)!=len(entry):
+                raise ValueError('gunboat ledger changed or incomplete')
+        self.length+=len(entry)
+        self.count+=1
+        self.clicks+=clicks
+        self.failed=False
+
+
 def reserve_profiled_shot(path,record,maximum,*,maximum_clicks,capture_id,profile=SHORT):
     """Durable whole-event reservation; never refund partial or rejected IO."""
     caps=training_profile_limits(profile)
@@ -47,6 +102,8 @@ def reserve_profiled_shot(path,record,maximum,*,maximum_clicks,capture_id,profil
         not 1<=maximum<=caps['max_fire_events'] or type(maximum_clicks) is not int or
         not 1<=maximum_clicks<=caps['max_clicks']):
         raise ValueError('bound profile event/click budget required')
+    if profile==RAPID and record.get('fire_mode')!='salvo':
+        raise ValueError('rapid private drill requires salvo mode')
     binding={'capture_id':capture_id,'training_profile':profile,
              'maximum_events':maximum,'maximum_clicks':maximum_clicks}
     ledger=json.loads(path.read_text(encoding='utf8')) if path.exists() else dict(binding,reservations=[])

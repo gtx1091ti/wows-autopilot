@@ -36,13 +36,13 @@ class MainWeaponExecutorTests(unittest.TestCase):
         self.io = BoundedInput(self.backend, lambda: self.clock.now, self.clock.sleep)
         self.actor = MainWeaponExecutor(self.core, max_shots=2, clock=lambda: self.clock.now)
 
-    def observe(self, sequence, error=(0., 0.), flight=5., allow_final=True, ready=True):
+    def observe(self, sequence, error=(0., 0.), flight=5., allow_final=True, ready=True, motion_kind=None):
         now = 100+self.clock.now
         lead = self.actor.synchronize(('s', 1, 7), now) or {
             'context': ('s', 1), 'target_id': 7, 'observed_at': now,
             'flight_time_s': flight, 'final': False, 'aim_part': 'upper_belt'}
         p = {'context': ('s', 1), 'target_id': 7, 'state': 'structured_aim_ready',
-             'motion': {'history_span_s': 5., 'observed_at': now}, 'lead': lead,
+             'motion': {'history_span_s': 5., 'observed_at': now, 'model_kind':motion_kind}, 'lead': lead,
              'flight_time_game_s': flight, 'measurement': {'observed_game_clock': now, 'read_started_game_clock': now},
              'error_ui_pixels': error}
         self.world = NS(source_session='s', battle_serial=1, sequence=sequence, game_clock=now,
@@ -52,6 +52,39 @@ class MainWeaponExecutorTests(unittest.TestCase):
         self.ui = {'ready_ui_gun_ids': [0] if ready else [], 'ui_ready_and_aimed_gun_ids': [0] if ready else []}
         return self.actor.observe(p, self.world, self.frame, self.ui, sequence, now,
             anchor_game=now, anchor_monotonic=self.clock.now, allow_final=allow_final)
+
+    def test_precision_trims_keep_the_original_envelope_for_larger_moves(self):
+        curve=self.actor.cadence.trajectory
+        ordinary=[curve.duration_for(d) for d in (4.,15.,80.,720.)]
+        curve.main_timing(calibrated_close=False,tracking=True)
+        self.assertLess(curve.duration_for(4.),ordinary[0])
+        self.assertGreaterEqual(curve.duration_for(4.)**2,5.78*4./8300.-1.e-9)
+        self.assertEqual([curve.duration_for(d) for d in (15.,80.,720.)],ordinary[1:])
+        curve.main_timing(calibrated_close=True,tracking=True)
+        self.assertEqual(curve.duration_for(4.),.12)
+
+    def test_same_projection_hoop_residual_can_drive_a_small_correction(self):
+        from wows_autopilot.main_weapon_executor import camera_residual
+        # Marceau withdrawal 3, 7990.137. Only the hoop gate was false.
+        p=dict(error_ui_pixels=(-2.89,-.36),ray_error_ui=(-3.38,-.06))
+        self.assertEqual(camera_residual(p,3.2),p['ray_error_ui'])
+        self.assertEqual(p['error_ui_pixels'],(-2.89,-.36))
+        for ray in (None,(-2.,-.06),(-3.1,0.),(20.,3.),(0.,-90.)):
+            self.assertEqual(camera_residual(dict(p,ray_error_ui=ray),3.2),p['error_ui_pixels'])
+
+    def test_continuous_reload_tracks_the_moving_point_until_ready(self):
+        self.actor.reload_placement_window=True
+        self.clock.now=.2
+        self.observe(1, ready=False, motion_kind='contact_trajectory')
+        self.assertIsNone(self.actor.pending)
+        self.clock.now=.4
+        self.observe(2, error=(17.,0.), ready=False, motion_kind='contact_trajectory')
+        self.assertIsNone(self.actor.pending)
+        self.assertIsNone(self.actor.candidate)
+        self.clock.now=.5
+        self.observe(3, ready=True, motion_kind='contact_trajectory')
+        self.assertEqual(self.actor.pending['lead']['observed_at'],100.5)
+        self.assertEqual([], self.backend.events)
 
     def test_preload_placement_can_be_released_on_first_ready_observation(self):
         self.clock.now=.2
@@ -315,6 +348,18 @@ class MainWeaponExecutorTests(unittest.TestCase):
         self.assertEqual(self.core.last_observed_flight, 6.)
         self.assertIsNone(self.actor.candidate)
         self.assertIn('fresh_flight_time', self.actor.waiting_reason)
+
+    def test_disproved_long_flight_replans_on_the_next_fresh_projection(self):
+        self.clock.now=.2
+        self.observe(1,flight=7.26)
+        self.clock.now=.36
+        self.observe(2,flight=7.01)
+        self.assertIn('fresh_flight_time',self.actor.waiting_reason)
+        self.assertIsNone(self.actor.candidate)
+        self.clock.now=.42
+        self.observe(3,flight=7.02)
+        self.assertAlmostEqual(self.actor.pending['lead']['flight_time_s'],7.02)
+        self.assertFalse(self.backend.events)
 
     def test_global_order_can_expire_while_local_observation_is_still_fresh(self):
         self.candidate()

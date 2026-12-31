@@ -37,7 +37,9 @@ class ServiceSessions(unittest.TestCase):
         self.service.start_task = Mock()
 
     def heartbeat(self, session='game-A', token=15, login=False, halt=0):
+        from tests.controls_fixture import table
         self.state.write_text(json.dumps(dict(session=session, schema=3, at=time.time(), uptime=8,
+                                              toggle_vk=45,battle_controls=table(),
                                               run_token=token, halt_token=halt, login_start=login)))
 
     def step(self, now):
@@ -137,6 +139,21 @@ class ServiceSessions(unittest.TestCase):
         entries=[json.loads(x) for x in trace.read_bytes().splitlines()]
         actual=[x['stage'] for x in entries if x['request']==self.service.request_id]
         self.assertEqual(actual,['start_received','window_verified','task_start','launch','battle_entered'])
+
+    def test_missing_ship_controls_blocks_before_task_and_never_launches(self):
+        self.heartbeat()
+        self.step(0)
+        self.service.start_task.side_effect=lambda s,o:self.daemon.Daemon.start_task(self.service,s,o)
+        self.service.launch=Mock()
+        self.heartbeat(token=16)
+        data=json.loads(self.state.read_bytes())
+        data['battle_controls']['commands'].pop('CRUISE_ANGLE_LEFT')
+        self.state.write_text(json.dumps(data))
+        self.step(1)
+        self.step(2)
+        self.assertIsNone(self.service.task)
+        self.assertIn('向左定舵',self.service.result)
+        self.service.launch.assert_not_called()
 
     def test_no_foreground_cannot_wait_indefinitely_at_start(self):
         self.heartbeat()

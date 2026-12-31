@@ -7,6 +7,8 @@ from collections import deque
 from math import atan2,cos,sin,hypot,pi,isfinite,isclose,exp,ceil
 import numpy as np
 from .longitudinal_evidence import assess_longitudinal_change
+from .vessel_motion import integrate
+from .tracked_lead import ready as contact_ready
 
 SPEED_SCALE=.0026854
 
@@ -110,7 +112,10 @@ class StructuredTargetMotion:
         self.rolling_only=rolling_only
         if not .12<=sample_period<=.5:raise ValueError('bounded sampling interval required')
         self.sample_period=sample_period
-        self.high_rate=high_rate;self.recent=deque(maxlen=48)
+        self.high_rate=high_rate
+        # Time, not a 48-sample cap, defines the two-second window.
+        # A 30 Hz stream otherwise never reaches the 1.75 s minimum.
+        self.recent=deque(maxlen=256)
         if not isfinite(max_speed_knots) or not 1<=max_speed_knots<=70:raise ValueError('ship-specific speed bound required')
         self.max_speed=max_speed_knots*SPEED_SCALE;self.context=None;self.unit=None;self.rows=deque();self.latest=None
 
@@ -290,6 +295,8 @@ class StructuredTargetMotion:
 def final_history_ready(state,flight_time):
     if (state.get('final_fire_eligible') is not True or type(flight_time) not in (float,int)
             or not .1<=flight_time<=15):return False
+    if state.get('model_kind')=='contact_trajectory':
+        return contact_ready(state,flight_time)
     if state.get('model_kind')=='full_quadratic_endpoint':
         return state['history_span_s']>=4.5
     q=state.get('history_qualification') or {}
@@ -305,8 +312,22 @@ def final_history_ready(state,flight_time):
     return False
 
 
+def forecast_heading(state,seconds):
+    """One future heading for region selection and the local-to-world transform."""
+    heading=state['heading_radians']
+    if state.get('model_kind')=='contact_trajectory':
+        from math import expm1
+        rate,sustained,tau=state['transport'][4:7]
+        return heading+sustained*seconds-(rate-sustained)*tau*expm1(-seconds/tau)
+    return heading+state['turn_rate_rad_s']*seconds
+
+
 def displacement(state,seconds,*,final=False):
     if not isfinite(seconds) or not 0<=seconds<=20:raise ValueError('bounded prediction horizon required')
+    if state.get('model_kind')=='contact_trajectory':
+        # A fresh projection revalidates the same physical path used to
+        # preaim. Changing trigger phase must not switch acceleration on.
+        return integrate(*state['transport'],seconds)
     if final and state.get('model_kind')=='short_window_constant_velocity':
         raise ValueError('short-window preaim cannot supply a final-shot prediction')
     vx,vz=state['velocity_km_s'];speed=hypot(vx,vz);course=atan2(vx,vz);omega=state['turn_rate_rad_s']
@@ -344,7 +365,7 @@ def displacement(state,seconds,*,final=False):
 def forecast_offset(state,seconds,*,final=False):
     """Future position relative to the unfiltered observed position, in arena km."""
     dx,dn=displacement(state,seconds,final=final)
-    if seconds and state.get('model_kind')=='short_turn_endpoint':
+    if seconds and state.get('model_kind') in ('short_turn_endpoint','contact_trajectory'):
         x,n=state.get('projection_origin_offset_km',(0.,0.))
         shift=hypot(x,n)
         if not isfinite(shift) or shift>MAX_SHORT_CORRECTION_KM+1.e-9:
@@ -352,7 +373,8 @@ def forecast_offset(state,seconds,*,final=False):
         # Limit the complete change relative to the same observed endpoint
         # and turn model. Bound both the origin and additional speed trend,
         # without allowing one to conceal a large opposite correction.
-        if final and state['acceleration_evidence'].get('acceleration_supported'):
+        if (state['model_kind']=='short_turn_endpoint' and final
+                and state['acceleration_evidence'].get('acceleration_supported')):
             bx,bn=displacement(state,seconds)
             additional=hypot(dx-bx,dn-bn)
             if shift+additional>MAX_SHORT_CORRECTION_KM:

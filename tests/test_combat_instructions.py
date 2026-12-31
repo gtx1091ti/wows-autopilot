@@ -240,7 +240,11 @@ class InstructionTests(unittest.TestCase):
                 self.assertTrue(seen['engine_boost']['eligible'])
                 self.assertEqual(seen['engine_boost']['key'],'u')
                 self.assertEqual(limits['auxiliary_boost'],0)
-                f.world=replace(f.world,telegraph=1)
+                for gear in (-1,0,1,2,3,4):
+                    f.world=replace(f.world,telegraph=gear,speed_knots=0.)
+                    self.assertTrue(self.decode(f,'engine_boost')['eligible'])
+                own['consumables'][1]['currentState']=4
+                rows[-1]['data']['state']=4
                 self.assertFalse(self.decode(f,'engine_boost')['eligible'])
             else:
                 self.assertEqual(limits['hydro'],0)

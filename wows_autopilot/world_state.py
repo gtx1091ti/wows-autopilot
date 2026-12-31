@@ -411,6 +411,11 @@ class WorldBuilder:
             declaration['map']==info.get('mapName') and declaration['scenario']==info.get('scenario'))
         map_calibration.update(independently_measured=independently_solved,ui_ratio_used_for_aspect=False,
                                declaration_context_matches=declared_context_matches)
+        if independently_solved and declared_context_matches:
+            # Preserve the independent solution for navigation diagnostics.
+            # A stateful marker observer also needs an invariant coordinate
+            # system while that preliminary estimate is converging.
+            map_calibration['declaration']=dict(declaration)
         if not independently_solved and declared_context_matches:
             map_calibration={'map_key':context,'samples':map_calibration['samples'],
                 'width_km':float(declaration['width_km']),'height_km':float(declaration['height_km']),

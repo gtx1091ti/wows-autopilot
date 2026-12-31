@@ -632,6 +632,19 @@ class Daemon:
             self.note('invalid_duty_plan', reason=str(error))
             record(STATUS.parent.parent,'invalid_duty_plan',str(error),request=getattr(self,'request_id',''))
             return
+        # The native heartbeat owns both the UI and external entry.
+        # Block before starting, selecting a ship, or entering a queue.
+        if state.get('schema')==3 or 'battle_controls' in state:
+            from wows_autopilot.battle_keys import preflight,UnboundControls
+            try:
+                checked=preflight(state,cards)
+            except UnboundControls as error:
+                self.start_problem=True
+                self.result='按键校准失败，'+str(error)
+                self.note('control_preflight_failed',reason=self.result)
+                record(STATUS.parent.parent,'control_preflight_failed',self.result,request=getattr(self,'request_id',''))
+                return
+            self.note('control_preflight_passed',ships=len(checked['ships']))
         self.collection = self.collection_port = None
         self.collection_owner = (state.get('session'), state.get('control_mode'),
                                  state.get('run_token'), state.get('halt_token'))

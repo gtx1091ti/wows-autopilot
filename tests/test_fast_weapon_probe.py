@@ -72,6 +72,36 @@ class FastWeaponProbeTests(unittest.TestCase):
                   guns=guns, collections=collections, calls=calls, projection=projection,
                   ammo=ammo, ships=ships, hoop=hoop)
 
+    def test_native_fast_snapshot_on_single_barrel_cs_battery_and_real_failure_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=self.fixture(d,[0.])
+            # The in-client sandbox does not expose ValueError. Forbid
+            # accidental use of the name even on an unavailable branch.
+            f.scope['ValueError']=None
+            f.ammo.id,f.ammo.ammoType=4193239792,'CS'
+            f.ammo.bulletDiametr=.090
+            f.own_entity['avatar'].ship.ref['ship'].id=3550361328
+            guns=[Entity(200+i,gun=NS(id=i*256,index=i,type=0,state=1,yaw=.1,status=0),
+                         gunTarget=NS(azimuth=0.,offset=0.,invalid=False,unreachable=False,rotated=i<9))
+                  for i in range(16)]
+            f.collections.update(gun=guns,gunTarget=guns)
+            snapshot=f.scope['fast_own_weapon_snapshot']
+            packet=snapshot(f.projection,1)
+            self.assertEqual(packet['state'],'observed',packet.get('reason'))
+            main=packet['own_ship']['fire_control']['ammo_parameters']['main']
+            self.assertEqual((main['id'],main['ammoType']),(4193239792,'CS'))
+            self.assertEqual(len(packet['components']['global']['gun']),16)
+            self.assertFalse(packet['weapon_release_authorized'])
+            f.ammo.ammoType='UNKNOWN'
+            for tick in (2,3):
+                if tick==3:
+                    f.ammo.ammoType='CS'
+                    f.battle.getSelectedAmmoId=lambda kind:12345
+                rejected=snapshot(f.projection,tick)
+                self.assertEqual(rejected['state'],'unavailable')
+                self.assertIn('current selected main ammo parameters disagree',rejected['reason'])
+                self.assertFalse(rejected['weapon_release_authorized'])
+
     def test_fresh_own_guns_ammo_and_complete_visible_flags_ignore_slow_caches(self):
         clock = [0.]
         with tempfile.TemporaryDirectory() as tmp, patch('time.monotonic', lambda: clock[0]):

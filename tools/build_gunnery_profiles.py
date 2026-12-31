@@ -40,15 +40,17 @@ def curves(params):
         yield dict(seconds=sample(sec/2.75,3),velocity=sample(speed,1),fall=sample(fall,3))
 
 
-def sectors(ship, component, mounts):
+def sectors(ship, component, mounts, registered=None):
     """An unmatched loadout retains all its unobserved turrets as threats."""
     reference=ship.get(component,{})
     bases=ship.get('A_Hull',{}).get('ANGLES',{})
     if not reference or not bases:return None
+    verified={m['hardpoint']:m['base'] for m in (registered or {}).get('main',())}
     result=[]
     for name,gun in sorted(mounts, key=lambda item:int(item[0].rsplit('_',1)[1])):
         ref={**reference.get('COMMON',{}),**reference.get(name,{})}
-        if (name not in bases or bases[name] not in (0,180,-180)
+        if (name not in bases or (bases[name] not in (0,180,-180)
+                and (name not in verified or verified[name]!=bases[name]))
                 or list(gun.horizSector)!=ref.get('horizSector')
                 or [list(r) for r in gun.deadZone]!=ref.get('deadZone')
                 or gun.numBarrels!=ref.get('numBarrels')):
@@ -58,7 +60,7 @@ def sectors(ship, component, mounts):
     return result
 
 
-def build(reference):
+def build(reference,output=ROOT/'assets/fleet/gunnery.json'):
     ref=reference.read_bytes()
     verified=json.loads((ROOT/'assets/fleet/weapons.json').read_bytes())['sector_reference']
     if hashlib.sha256(ref).hexdigest()!=verified['sha256']:
@@ -71,7 +73,17 @@ def build(reference):
     gp=decode_parameters(raw)
     fleet=weapons_catalog()
     guns,projectiles,types={},{},{}
-    for pid,fact in sorted(catalog['ships'].items()):
+    def add_round(item):
+        if item.id in projectiles:return item.id
+        fields={k:getattr(item,k,None) for k in FIELDS}
+        if item.ammoType=='CS':fields['alphaPiercingCS']=item.alphaPiercingCS
+        params=tuple(float(fields[key]) for key in FIELDS[:4])
+        fields['curve']=types.setdefault(params,len(types))
+        projectiles[item.id]=fields
+        return item.id
+    # Append destroyers. Curve indices and the armour solver's original
+    # pressure reference must not shift as new gunboats become playable.
+    for pid,fact in sorted(catalog['ships'].items(),key=lambda row:(row[1]['kind']=='Destroyer',row[0])):
         if fact['kind']!='Battleship' and pid not in fleet:
             continue
         ship=gp[fact['name']]
@@ -85,25 +97,36 @@ def build(reference):
                 for a in gun['ammo']:
                     item=gp[a['name']]
                     if item.id in ammo:continue
-                    ammo.append(item.id)
-                    if item.id not in projectiles:
-                        fields={k:getattr(item,k,None) for k in FIELDS}
-                        params=tuple(float(fields[key]) for key in FIELDS[:4])
-                        fields['curve']=types.setdefault(params,len(types))
-                        projectiles[item.id]=fields
+                    ammo.append(add_round(item))
             profile=dict(sigma=component.sigmaCount,taper=component.taperDist,maxRange=component.maxDist,
                          ammo=ammo,mounts=len(b['mounts']),barrels=sum(m['barrels'] for m in b['mounts']),
                          reload=min(m['reload_s'] for m in b['mounts']),
                          **{k:getattr(mount,k) for k in DIRECTION})
             profile['arcs']=sectors(reference_ships.get(int(pid),{}),b['component'],
-                [(m['hardpoint'],getattr(component,m['hardpoint'])) for m in b['mounts']])
+                [(m['hardpoint'],getattr(component,m['hardpoint'])) for m in b['mounts']],fleet.get(pid))
             if profile not in options:options.append(profile)
+            switch=getattr(component,'SwitchableModeArtilleryModule',None)
+            if pid in fleet and 'CS_ALT' in fleet[pid]['shells'] and switch:
+                from tools.build_fixed_ammo import profile as alternative
+                details=alternative(mount,component,switch)
+                other,=switch.secondaryAmmoList
+                round_id=add_round(gp[other])
+                if round_id!=fleet[pid]['shells']['CS_ALT']['id'] or details['salvo_count']!=1:
+                    raise ValueError('unbound alternate artillery')
+                extra=dict(profile,ammo=[round_id],reload=details['reload_s'],
+                           maxRange=details['max_range_m'],idealRadius=profile['idealRadius']*details['spread'])
+                if extra not in options:options.append(extra)
         if options:guns[pid]=options
+    for pid,arm in fleet.items():
+        bound={a for gun in guns.get(pid,()) for a in gun['ammo']}
+        if not {v['id'] for v in arm['shells'].values()}<=bound:
+            raise ValueError('incomplete tactical ammunition '+pid)
     params=list(types)
     table=[c for start in range(0,len(params),12) for c in curves(params[start:start+12])]
     out=dict(schema=1,build=BUILD,source_sha256=catalog['source_sha256'],sector_reference=verified,ships=guns,
              shells=projectiles,step_km=.5,curves=table)
-    (ROOT/'assets/fleet/gunnery.json').write_text(json.dumps(out,allow_nan=False,separators=(',',':'))+'\n',encoding='ascii')
+    out['pressure_reference']=[int(pid) for pid in guns if catalog['ships'][pid]['kind']!='Destroyer']
+    output.write_bytes((json.dumps(out,allow_nan=False,separators=(',',':'))+'\n').encode('ascii'))
     print(len(guns),'ships',len(projectiles),'shells',len(table),'curves')
 
 

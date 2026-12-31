@@ -142,6 +142,25 @@ class ObservationTests(unittest.TestCase):
         self.assertFalse(q['sources'])
         self.assertFalse(q['aimHints'])
 
+    def test_light_mounts_only_with_the_observed_gunboat_and_bound_shell(self):
+        self.own.parameter_id=3550361328
+        self.enemy.parameter_id=3539908432
+        self.enemy.kind='Cruiser'
+        self.observer.catalog['3539908432']={'kind':'Cruiser'}
+        self.tick(1)
+        def shot(t,gun,sid):
+            return salvo(t,gun=gun,sid=sid,speed=905.,ammo=4149199696)
+        first=self.tick(2,shot(2,0,9)+shot(2,32,10)+shot(2,1,11))
+        one,=first['sources']
+        self.assertEqual((one['light'],one['mounts'],one['baseReload']),(True,3,27.))
+        self.assertEqual([m['index'] for m in one['fired']],[0,1])
+        missing=self.tick(3,salvo(3,2,sid=12,ammo=4149199696,speed=870.)+shot(3,130,13))
+        self.assertEqual(len(missing['sources'][0]['fired']),2)
+        all_guns=self.tick(4,shot(4,2,14))
+        self.assertEqual([m['index'] for m in all_guns['sources'][0]['fired']],[0,1,2])
+        self.world.ships=(self.own,)
+        self.assertFalse(self.tick(5,shot(5,0,15))['sources'])
+
     def test_aim_word_expires_and_cannot_prove_discharge(self):
         self.tick(1)
         b=struct.pack('<IIIH',47,20,2,0x337f)
@@ -199,6 +218,39 @@ class ObservationTests(unittest.TestCase):
         with self.path.open('ab') as stream:
             stream.write(packet(t,vehicle=vehicle)+extra)
         return self.observer.observe(self.world,{})
+
+    def test_clock_recovery_replays_fresh_projectiles_once_without_a_cooldown(self):
+        self.assertEqual(self.tick(10,salvo(10))['state'],'synchronizing')
+        sample=self.tick(11)
+        self.assertFalse(sample['sources'])
+        shell,=sample['shells']
+        self.assertTrue(shell['confirmedLate'])
+        self.assertAlmostEqual(shell['eta'],12/2.7754324584-1,places=3)
+        self.assertAlmostEqual(self.tick(12)['shells'][0]['eta'],shell['eta']-1,places=3)
+        self.assertFalse(self.observer.turrets)
+        self.assertFalse(self.observer._review_pending)
+
+    def test_sync_shot_then_visibility_return_has_original_timing_only(self):
+        self.world.ships=(self.own,)
+        self.assertEqual(self.tick(10,salvo(10))['state'],'synchronizing')
+        self.assertFalse(self.tick(11)['shells'])
+        self.world.ships=(self.own,self.enemy)
+        fresh=self.tick(12)
+        self.assertFalse(fresh['sources'])
+        self.assertAlmostEqual(fresh['shells'][0]['eta'],12/2.7754324584-2,places=3)
+
+    def test_sync_rejects_ended_rounds_wrong_pose_and_stale_packets(self):
+        end=struct.pack('<BIBB3fHB',1,47,100,1,10.,.5,20.,9,0)
+        self.tick(1,salvo(1))
+        self.assertFalse(self.tick(2,packet(2,131,end))['shells'])
+        self.assertEqual(self.tick(5,salvo(5))['state'],'synchronizing')
+        self.own.native_xz=(60.,20.)
+        self.assertEqual(self.tick(6)['state'],'position_mismatch')
+        self.own.native_xz=(10.,20.)
+        # Include a current pose after the delayed firing event, so the
+        # batch can align but the three-second-old projectile cannot.
+        self.assertEqual(self.tick(7,salvo(4)+packet(7))['state'],'synchronizing')
+        self.assertFalse(self.tick(8)['shells'])
 
     def test_one_mount_is_not_a_salvo_and_ends_retire_only_the_projectile(self):
         self.assertEqual(self.tick(10)['state'],'synchronizing')

@@ -187,6 +187,26 @@ class TargetAcquisitionTests(unittest.TestCase):
             self.assertTrue(self.acq.observe(self.world,self.frame,7,self.hull(x,y),lock,self.io,100.,0.))
         self.assertEqual(self.events,[])
 
+    def test_moving_hull_contains_the_wide_reticle_with_nonzero_residual(self):
+        # Enigheten, 1570, original stage offsets. The requested scope
+        # can already contain the whole ship despite nonzero bearing.
+        self.lost_hull()
+        self.acq._miss['corrected']=True
+        reply=self.hull(clock=100.1)
+        offsets={'body':(-1.36,-.406),'bow':(-7.889,-.066),'stern':(5.004,-.498),
+                 'superstructure':(-1.36,-2.209),'waterline_belt':(-1.36,.238)}
+        for p in reply['projection']['points']:
+            x,y=offsets[p['name']]
+            p['screen']['position']=dict(x=960+x,y=540+y)
+        self.acq.observe(self.world,self.frame,7,reply,None,self.io,100.1,.1)
+        self.assertEqual(self.events,[('key','x')])
+        self.acq.observe(self.world,self.frame,7,reply,None,self.io,100.2,.2)
+        self.assertEqual(self.events,[('key','x')])
+        self.world.sequence+=1
+        self.acq.observe(self.world,self.frame,7,reply,NS(semantics_verified=True,target_id=7),
+                         self.io,100.22,.22)
+        self.assertEqual(self.events,[('key','x'),('key','shift')])
+
     def test_kriti_missing_ack_cannot_reopen_scope_or_repeat_x(self):
         from wows_autopilot.target_acquisition import TargetLockTimeout
         self.lost_hull()

@@ -24,7 +24,7 @@ class ShipPickerTests(TestCase):
         from wows_autopilot.ship_identity import PORT_SHIPS
         from wows_autopilot.fleet_motion import catalogue
         # Actual screen order is independent of persisted choices.
-        slots=[1,2,4,11,18,10,17,16,5,6,7,15,14,13,12,9,19,20]
+        slots=[1,2,4,11,18,10,17,16,5,6,7,15,14,13,12,21,22,23,24,9,19,20]
         self.assertIn("CC.ownShip; 'apOwnedShips'", self.bindings(self.panel,'collectionDH'))
         self.assertEqual(len(items),len(PORT_SHIPS)+1)
         for i,slot in enumerate(slots):
@@ -52,7 +52,7 @@ class ShipPickerTests(TestCase):
         self.assertIn("_title: '任意舰船'",self.bindings(items[-1],'instance')[0])
 
     def test_role_captions_once_per_group_not_on_cards_or_queue(self):
-        for role in ('副炮战列舰','副炮巡洋舰','刺刀驱逐舰'):
+        for role in ('副炮战列舰','副炮巡洋舰','公海火炮驱逐舰','刺刀驱逐舰'):
             self.assertEqual(self.bindings(self.panel, 'text').count(repr(role)),1)
         self.assertIn("_any ? '⇄' : _tier",self.bindings(self.views['AutoTaskPlanFace'], 'text'))
         for name in ('AutoTaskPlanFace','AutoTaskPlanCard','AutoTaskPlanPick','AutoTaskWindowContent'):
@@ -80,7 +80,7 @@ class ShipPickerTests(TestCase):
         self.assertIn("'hitTest'; pvSheet && pvMatches > 0",self.bindings(fleet,'style'))
         grid,=fleet.findall('./block')
         self.assertEqual(grid.find('style/flow').get('value'),'vertical')
-        self.assertEqual(len(grid.findall('block')),4)
+        self.assertEqual(len(grid.findall('block')),5)
         for i,group in enumerate(grid.findall('block'),1):
             self.assertEqual(group.find("bind[@name='visible']").get('value'),f'pvGroupSize{i} > 0')
             caption,tiles=group.findall('block')
@@ -160,12 +160,14 @@ class ShipPickerTests(TestCase):
 
     def test_native_filter_facets_and_knife_role(self):
         from tools import auto_task_plan_ui as ui
-        from wows_autopilot.ship_identity import KNIFE_SHIPS,MARCEAU,PORT_SHIPS
-        self.assertNotIn(MARCEAU,PORT_SHIPS)
+        from wows_autopilot.ship_identity import KNIFE_SHIPS,MARCEAU,PORT_SHIPS,GUNBOATS
+        self.assertIn(MARCEAU,GUNBOATS)
+        for ship in GUNBOATS:
+            self.assertEqual(ui.picker_tags(ship),dict(Tier='X',Class='驱逐舰',Weapon='高爆主炮',Style='公海'))
         for ship in KNIFE_SHIPS:
             self.assertEqual(ui.picker_tags(ship),dict(Tier='X',Class='驱逐舰',Weapon='鱼雷',Style='公海'))
         # Torpedo tubes and HE shells on other hulls are not a duty role.
-        for ship in set(PORT_SHIPS)-KNIFE_SHIPS:
+        for ship in set(PORT_SHIPS)-KNIFE_SHIPS-GUNBOATS:
             self.assertEqual(ui.picker_tags(ship)['Weapon'],'副炮')
             self.assertIsNone(ui.picker_tags(ship)['Style'])
         for key,size in [('Tier',11),('Class',4),('Weapon',4),('Style',2)]:

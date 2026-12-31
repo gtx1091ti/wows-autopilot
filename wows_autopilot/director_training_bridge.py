@@ -123,6 +123,8 @@ class DirectorWorker(FoundationWorker):
         packet['map']['calibrationId'] = self.public_map['calibrationId']
         if getattr(self,'salvo_observation',None) is not None:
             packet['salvoObservation']=self.salvo_observation
+        if getattr(self,'encounter_offer',None) is not None:
+            packet['encounterOffer']=self.encounter_offer
         packet['observedTorpedoes'] = copy.deepcopy(self.observed_torpedoes)
         packet['unresolvedTorpedoCount'] = self.unresolved_torpedoes
         packet['unresolvedTorpedoPositions'] = copy.deepcopy(getattr(self, 'unresolved_positions', []))
@@ -344,6 +346,9 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         cached_strategy = (self.cached or {}).get('strategy') or {}
         if tracks or cached_strategy.get('torpedoCourse') or cached_strategy.get('torpedoEvasion'):
             self.cached = None
+        encounters=getattr(self,'close_encounters',None)
+        if encounters is not None:
+            self.worker.encounter_offer=encounters.observe(self.field_binding,world,frame,motion)
         try:
             result = super().observe(world, frame, motion, current, assessment, objective, legacy_focus)
             self._terminal_veto=False
@@ -366,4 +371,19 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         result['observed_torpedo_tracks'] = len(tracks)
         # Return detached data: consumer annotations cannot alter the cached
         # proposal's source sequence, target, or original lease.
-        return copy.deepcopy(result)
+        detached=copy.deepcopy(result)
+        if encounters is not None and encounters.order:
+            proposal=detached.get('proposal') or {}
+            strategy=proposal.get('strategy') or {}
+            confirmed=strategy.get('closeEncounter')
+            expected=encounters.order
+            if (confirmed and confirmed.get('target')==expected['target'] and
+                    confirmed.get('side')==expected['side'] and proposal.get('sourceSequence')==world.sequence and
+                    str(detached.get('focus_id'))==expected['target']):
+                from .knife_gunnery import WIDE_OBSERVATION
+                window=dict(expected['torpedoWindow'])
+                eta=confirmed['window']['at']
+                window['releaseIn']=min(window['releaseIn'],eta)
+                window['wideAt']=min(window['wideAt'],world.game_clock+eta-window['trainSeconds']-WIDE_OBSERVATION)
+                strategy['closeEncounter']={**expected,**confirmed,'torpedoWindow':window}
+        return detached

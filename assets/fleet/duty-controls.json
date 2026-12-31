@@ -1,0 +1,253 @@
+{
+  "schema": 1,
+  "build": "13699633",
+  "commands_sha256": "4ca41800ec9a6f60e79844c7792e2d4122482c8c48875e86f8e9b1238ea8aadc",
+  "source_sha256": "412a6d850cf909d47203018ff118abebfb6649c0e3bc46f3024143349a65aeac",
+  "actions": {
+    "increase_speed": [
+      "CRUISE_SPEED_UP",
+      "watercraft",
+      "加速"
+    ],
+    "decrease_speed": [
+      "CRUISE_SPEED_DOWN",
+      "watercraft",
+      "减速"
+    ],
+    "rudder_port": [
+      "CRUISE_ANGLE_LEFT",
+      "watercraft",
+      "向左定舵"
+    ],
+    "rudder_starboard": [
+      "CRUISE_ANGLE_RIGHT",
+      "watercraft",
+      "向右定舵"
+    ],
+    "scope": [
+      "CMD_ART_CAMERA",
+      "alive",
+      "开关望远镜"
+    ],
+    "lock": [
+      "CMD_FIXING_TARGET_POSITION",
+      "ship",
+      "锁定目标"
+    ],
+    "zoom_in": [
+      "CMD_ZOOM_IN",
+      "default",
+      "放大视野"
+    ],
+    "zoom_out": [
+      "CMD_ZOOM_OUT",
+      "default",
+      "缩小视野"
+    ],
+    "shoot": [
+      "CMD_SHOOT",
+      "ship",
+      "射击"
+    ],
+    "salvo": [
+      "CMD_SHOOT_SALVO",
+      "ship",
+      "齐射"
+    ],
+    "cursor": [
+      "CMD_FREE_CURSOR",
+      "cursor",
+      "显示光标"
+    ],
+    "select_marker": [
+      "CMD_ALIVE_POINTER_ACTION_CLICK_1",
+      "alive_mouse",
+      "点选目标"
+    ],
+    "secondary": [
+      "CMD_SWITCH_ATBA_AIRDEFENSE",
+      "ship",
+      "副炮和防空开关"
+    ],
+    "ammo_1": [
+      "CMD_AMMO_SLOT_1",
+      "ship",
+      "主炮弹种槽位 1"
+    ],
+    "ammo_2": [
+      "CMD_AMMO_SLOT_2",
+      "ship",
+      "主炮弹种槽位 2"
+    ],
+    "launcher": [
+      "CMD_AMMO_SLOT_3",
+      "ship",
+      "鱼雷槽位"
+    ],
+    "ammo_4": [
+      "CMD_AMMO_SLOT_4",
+      "ship",
+      "武器槽位 4"
+    ],
+    "instruction": [
+      "CMD_ACTIVATE_RAGE_MODE",
+      "rageMode",
+      "战术指令"
+    ],
+    "switch_fire": [
+      "CMD_TOGGLE_FIRE_MODE",
+      "switchFireMode",
+      "切换射击模式"
+    ],
+    "depth": [
+      "CMD_AMMO_SLOT_G",
+      "ship",
+      "深水炸弹"
+    ],
+    "consumable_0": [
+      "CMD_CONSUMABLE_0",
+      "watercraft",
+      "消耗品 1"
+    ],
+    "consumable_1": [
+      "CMD_CONSUMABLE_1",
+      "watercraft",
+      "消耗品 2"
+    ],
+    "consumable_2": [
+      "CMD_CONSUMABLE_2",
+      "watercraft",
+      "消耗品 3"
+    ],
+    "consumable_3": [
+      "CMD_CONSUMABLE_3",
+      "watercraft",
+      "消耗品 4"
+    ],
+    "consumable_4": [
+      "CMD_CONSUMABLE_4",
+      "watercraft",
+      "消耗品 5"
+    ],
+    "consumable_5": [
+      "CMD_CONSUMABLE_5",
+      "watercraft",
+      "消耗品 6"
+    ]
+  },
+  "slots": {
+    "3319740208": [
+      0,
+      1,
+      2
+    ],
+    "3435018064": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "3445503824": [
+      0,
+      1,
+      2
+    ],
+    "3539908432": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "3550361328": [
+      0,
+      1,
+      2
+    ],
+    "3676223216": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "3760109296": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "3864933840": [
+      0,
+      1,
+      2
+    ],
+    "4074649424": [
+      0,
+      1,
+      2
+    ],
+    "4074714928": [
+      0,
+      1,
+      2
+    ],
+    "4075763504": [
+      0,
+      1,
+      2
+    ],
+    "4076812080": [
+      0,
+      1,
+      2
+    ],
+    "4077860656": [
+      0,
+      1,
+      2
+    ],
+    "4179506640": [
+      0,
+      1,
+      2
+    ],
+    "4179507024": [
+      0,
+      1,
+      2
+    ],
+    "4274960176": [
+      0,
+      1,
+      2
+    ],
+    "4274992464": [
+      0,
+      1
+    ],
+    "4276008752": [
+      0,
+      1,
+      2
+    ],
+    "4276041040": [
+      0,
+      1
+    ],
+    "4277057328": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "4284397360": [
+      0,
+      1,
+      2
+    ],
+    "4284429648": [
+      0,
+      1
+    ]
+  }
+}

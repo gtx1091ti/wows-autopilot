@@ -4,7 +4,8 @@ from math import sin,cos,isfinite
 
 PARTS=('superstructure','bow','stern','waterline_belt','upper_belt')
 REGION_PARTS=('bow_low','stern_low','forward_waterline_belt','aft_waterline_belt',
-              'forward_upper_belt','aft_upper_belt','mid_upper_hull')
+              'forward_upper_belt','aft_upper_belt','mid_upper_hull',
+              'deck','forward_mix','aft_mix')
 AIM_PARTS=PARTS+REGION_PARTS
 
 def world_offset_to_ship(offset,yaw):
@@ -53,6 +54,10 @@ def region_anchors(dimensions):
             ('forward_upper_belt','upper_belt',.18),('aft_upper_belt','upper_belt',-.18)):
         points[name]=(0.,points[base][1],fraction*d.length)
     points['mid_upper_hull']=(0.,d.waterline_height+.8*min(6.,d.deck_height-d.waterline_height),0.)
+    points['deck']=(0.,d.deck_height,0.)
+    for end,sign in (('forward',1.),('aft',-1.)):
+        # Cover upper hull, exposed end and lower superstructure together.
+        points[end+'_mix']=(0.,d.deck_height+1.5,sign*.18*d.length)
     return points
 
 def world_region_anchor(dimensions,center_native,yaw,scale,part):

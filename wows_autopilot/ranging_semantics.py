@@ -40,7 +40,10 @@ class ReviewedRangingSemantics:
             fc=own.get('fire_control') or {}
             current=(fc.get('selected_ammo_ids') or {}).get('main')
             kind=shell_type(self.formal_ui.parameter_id,current)
-            if not kind:return False
+            if not kind:
+                from .fixed_training import TrialBattery
+                if type(self.formal_ui) is not TrialBattery or not self.formal_ui.matches(frame):return False
+                kind=fc['ammo_parameters']['main']['ammoType']
             if current!=ammo:
                 observed=(fc.get('ammo_parameters') or {}).get('main') or {}
                 if observed.get('id')!=current or observed.get('ammoType')!=kind:return False

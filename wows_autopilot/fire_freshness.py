@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from math import isfinite
 
 
+# One fresh observation after the last applied camera counts (feedback.md 33).
+MIN_OBSERVED_AFTER_INPUT_S=.03
+
+
 @dataclass(frozen=True)
 class ShotFreshness:
     anchor_game_clock: float

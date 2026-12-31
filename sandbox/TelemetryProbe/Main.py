@@ -27,11 +27,10 @@ LAST_PROJECTION_TICK = [-1.0]
 PROJECTION_TICKS = [0]
 KNIFE_SOURCE = [None]
 LAST_PROJECTION_RESULT = [None]
-PROJECTION_IDS = []
-PROJECTION_REQUEST = [None]
-PROJECTION_POINTS = [None]
-PROJECTION_CREATED_SEQUENCE = [None]
-PROJECTION_CREATED_CLOCK = [None]
+# Recycle at most two sets of six owned IDs across handovers.
+PROJECTION_BANKS = ([], [])
+ACTIVE_PROJECTION = [None]
+NEXT_PROJECTION = [None]
 FRAME_COLLECTIONS = {}
 FRAME_COLLECTION_ERRORS = {}
 FRAME_BINDINGS = {}
@@ -541,8 +540,16 @@ def fire_control_snapshot():
     hoop = call(battle, 'getSelfHoopRanging')
     result['hoop_available'] = hoop is not None
     result['hoop'] = fields(hoop, ['isReady', 'gunPos', 'gunDir', 'hitPos', 'hitDir', 'pitch', 'hoopH', 'hoopV'])
-    result['ammo_modifiers'] = fields(call(battle, 'getAmmoModifiers'),
-        ['artilleryKruppMultiplier', 'GMPenetrationCoeffHE'])
+    modifiers = call(battle, 'getAmmoModifiers')
+    result['ammo_modifiers'] = fields(modifiers, ['artilleryKruppMultiplier', 'GMPenetrationCoeffHE'])
+    # Older builds do not expose this optional scalar. Missing never
+    # overrides a verified installed aiming-system modifier.
+    try:
+        spread = getattr(modifiers, 'GMIdealRadius', None)
+    except Exception:
+        spread = None
+    if type(spread) in (int, float) and .25 <= spread <= 2.:
+        result['ammo_modifiers']['GMIdealRadius'] = spread
     result['reload_readiness_verified'] = False
     return result
 
@@ -870,16 +877,37 @@ def own_weapon_controller(entity):
 CONSUMABLE_KEY_NAMES = {}
 
 
+# Shared read-only action schema. Export only the controls used by the solver.
+SHIP_COMMANDS = (
+    'CRUISE_SPEED_UP', 'CRUISE_SPEED_DOWN', 'CRUISE_ANGLE_LEFT',
+    'CRUISE_ANGLE_RIGHT', 'CMD_ART_CAMERA', 'CMD_FIXING_TARGET_POSITION',
+    'CMD_ZOOM_IN', 'CMD_ZOOM_OUT', 'CMD_SHOOT',
+    'CMD_SHOOT_SALVO', 'CMD_FREE_CURSOR', 'CMD_ALIVE_POINTER_ACTION_CLICK_1',
+    'CMD_SWITCH_ATBA_AIRDEFENSE', 'CMD_AMMO_SLOT_1', 'CMD_AMMO_SLOT_2',
+    'CMD_AMMO_SLOT_3', 'CMD_AMMO_SLOT_4', 'CMD_ACTIVATE_RAGE_MODE',
+    'CMD_TOGGLE_FIRE_MODE', 'CMD_AMMO_SLOT_G', 'CMD_CONSUMABLE_0',
+    'CMD_CONSUMABLE_1', 'CMD_CONSUMABLE_2', 'CMD_CONSUMABLE_3',
+    'CMD_CONSUMABLE_4', 'CMD_CONSUMABLE_5',
+)
+BATTLE_KEY_LABELS = (list('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')
+                     + ['F%d' % n for n in range(1, 13)]
+                     + ['NUMPAD%d' % n for n in range(10)]
+                     + 'LSHIFT RSHIFT LCONTROL RCONTROL SPACE TAB CAPITAL INSERT DELETE HOME END PGUP PGDN UPARROW DOWNARROW LEFTARROW RIGHTARROW MINUS EQUALS COMMA PERIOD SLASH BACKSLASH SEMICOLON APOSTROPHE LBRACKET RBRACKET GRAVE MULTIPLY ADD SUBTRACT DECIMAL DIVIDE LEFTMOUSE RIGHTMOUSE MIDDLEMOUSE MOUSE0 MOUSE1 MOUSE2 MOUSE3 MOUSE4'.split())
+
+
+def control_labels(api):
+    names = {}
+    for label in BATTLE_KEY_LABELS:
+        code = getattr(api, 'KEY_' + label, None)
+        if code is not None and code not in names:
+            names[code] = label.lower()
+    return names
+
+
 def consumable_key_names():
     if not CONSUMABLE_KEY_NAMES:
         import Keys
-        labels = list('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')
-        labels += ['F%d' % n for n in range(1, 13)]
-        labels += ['NUMPAD%d' % n for n in range(10)]
-        for label in labels:
-            code = getattr(Keys, 'KEY_' + label, None)
-            if code is not None:
-                CONSUMABLE_KEY_NAMES[code] = label.lower()
+        CONSUMABLE_KEY_NAMES.update(control_labels(Keys))
     return CONSUMABLE_KEY_NAMES
 
 
@@ -1039,7 +1067,7 @@ def own_weapon_panel():
         return None
 
 
-def structured_components(visible_ids, instruction=None, depth_charges=False):
+def structured_components(visible_ids, instruction=None, depth_charges=False, fire_mode=None):
     result = {'global': {}, 'visible_entities': {}}
     for name, selected in GLOBAL_COMPONENTS.items():
         try:
@@ -1056,13 +1084,29 @@ def structured_components(visible_ids, instruction=None, depth_charges=False):
         commands = list(commands)
         if instruction and instruction.get('cmd_name'):
             commands.append({'data': instruction})
+        if fire_mode is not None:
+            commands.append({'data': fire_mode})
         weapons = result['global'].get('weapon')
         if depth_charges and isinstance(weapons, list):
             for row in weapons:
                 if row['data'].get('type') == 5:
                     row['data']['cmd_name'] = 'CMD_AMMO_SLOT_G'
                     commands.append(row)
-        bind_consumable_commands(commands)
+        extra = []
+        if (CAPTURE_LIMITS[0] or {}).get('purpose') == 'asymmetric_battle':
+            extra = [dict(data=dict(cmd_name=n)) for n in SHIP_COMMANDS]
+        bind_consumable_commands(commands + extra)
+        if extra:
+            # Compact in-battle proof, not the player's entire keyboard
+            # configuration. Identity is checked against the port snapshot.
+            current = {}
+            for row in extra:
+                data = row['data']
+                proof = data.get('command_binding') or {}
+                if proof.get('state') == 'observed':
+                    current[data['cmd_name']] = [[k['index'], k['code'], k['key'], k['mods'], k['context']]
+                                                 for k in proof['keys']]
+            result['battle_controls'] = dict(schema=1, state='observed', commands=current)
     # Only read per-ship state for IDs provided by the visible-ship API or own ship.
     for name, selected in ENTITY_COMPONENTS.items():
         try:
@@ -1121,9 +1165,9 @@ def port_progress_snapshot():
     return result
 
 
-def clear_projection():
-    # Delete only components on IDs created by this probe. Never clear global UI.
-    for identity in PROJECTION_IDS:
+def clear_projection_bank(slot):
+    # Never clear a foreign UI entity or the other live calibration.
+    for identity in PROJECTION_BANKS[slot]:
         for name in ['mapPosition', 'screenPosition', 'worldPosition']:
             try:
                 component = getattr(constants.UiComponents, name)
@@ -1131,16 +1175,96 @@ def clear_projection():
                     ui.deleteComponent(identity, component)
             except Exception:
                 pass
-    PROJECTION_REQUEST[0] = None
-    PROJECTION_POINTS[0] = None
-    PROJECTION_CREATED_SEQUENCE[0] = None
-    PROJECTION_CREATED_CLOCK[0] = None
+        PROJECTION_MAP_COMPONENTS.pop(identity, None)
+
+
+def clear_projection():
+    clear_projection_bank(0)
+    clear_projection_bank(1)
+    ACTIVE_PROJECTION[0] = None
+    NEXT_PROJECTION[0] = None
     PROJECTION_MAP_COMPONENTS.clear()
+
+
+def owns_projection(identity):
+    return identity in PROJECTION_BANKS[0] or identity in PROJECTION_BANKS[1]
+
+
+def make_projection_bank(slot, request):
+    import Math
+    ids = PROJECTION_BANKS[slot]
+    points = request['points']
+    try:
+        while len(ids) < len(points):
+            ids.append(ui.createUiElement())
+        for point, element_id in zip(points, ids):
+            p = point['position']
+            ui.addWorldPositionComponent(element_id, Math.Vector3(p['x'], p['y'], p['z']), 0.)
+            ui.addScreenPositionComponent(element_id)
+            if PROJECTION_MAP_POSITIONS_ENABLED[0]:
+                ensure_owned_map_position(element_id)
+    except Exception:
+        clear_projection_bank(slot)
+        raise
+    return {'slot': slot, 'request': request, 'created_at': utils.getTimeFromGameStart(),
+            'created_sequence': SEQUENCE[0], 'sampled': False}
+
+
+def live_predecessor(bank, request, now):
+    if bank is None or not bank['sampled']:
+        return False
+    prior = bank['request']
+    return (request.get('handover_from') == prior['request_id'] and
+            request.get('target_reference_ui_id') is not None and
+            all(prior.get(k) == request.get(k) for k in
+                ('session', 'battle_serial', 'capture_id', 'target_reference_ui_id')) and
+            0 <= SEQUENCE[0] - prior['source_sequence'] <= 1 and
+            prior['source_sequence'] <= request['source_sequence'] and
+            prior.get('expires_at_game_clock') is not None and
+            request.get('expires_at_game_clock') is not None and
+            bank['created_at'] <= now <= prior['expires_at_game_clock'] < request['expires_at_game_clock'])
+
+
+def waiting_for_bank(bank, fast, now):
+    if fast:
+        return now - bank['created_at'] < .02
+    return SEQUENCE[0] == bank['created_sequence']
+
+
+def projection_rows(bank, entities, fast):
+    rows = []
+    for point, element_id in zip(bank['request']['points'], PROJECTION_BANKS[bank['slot']]):
+        entity = entities.get(element_id)
+        try:
+            screen = fields(entity[constants.UiComponents.screenPosition],
+                            ['position', 'behindCamera', 'heightOffset', 'useRealPosition', 'extended'])
+        except Exception:
+            # A newly created UI entity can precede its screen component.
+            rows.append({'name': point['name'], 'unavailable': 'projection component absent'})
+            continue
+        observation = {'name': point['name'], 'world_position_native': point['position'], 'screen': screen}
+        if PROJECTION_MAP_POSITIONS_ENABLED[0]:
+            observation['ui_entity_id'] = element_id
+            observation['map_position'] = owned_map_position(entity, element_id, fast)
+        rows.append(observation)
+    return rows
+
+
+def complete_projection(rows):
+    for row in rows:
+        screen = row.get('screen') or {}
+        position = screen.get('position') or {}
+        if (screen.get('behindCamera') is not False or screen.get('extended') is True or
+                not isinstance(position, dict) or
+                any(type(position.get(axis)) not in (int, long, float) or
+                    not -float('inf') < position[axis] < float('inf') for axis in ('x', 'y'))):
+            return False
+    return True
 
 
 def ensure_owned_map_position(identity):
     """Optional component on an already owned projection ID, never a ship ID."""
-    if identity not in PROJECTION_IDS or identity in PROJECTION_MAP_COMPONENTS:
+    if not owns_projection(identity) or identity in PROJECTION_MAP_COMPONENTS:
         return
     try:
         ui.addMapPositionComponent(identity)
@@ -1157,7 +1281,7 @@ def owned_map_position(entity, identity, fast):
         'minimap_visual_effect_live_verified': False}
     try:
         attached = PROJECTION_MAP_COMPONENTS.get(identity) or {}
-        if identity not in PROJECTION_IDS or entity.id != identity:
+        if not owns_projection(identity) or entity.id != identity:
             raise ValueError('map position does not belong to the owned projection entity')
         if attached.get('added') is not True:
             raise ValueError('map component not added: ' + attached.get('reason', 'unavailable'))
@@ -1251,54 +1375,82 @@ def projection_snapshot(fast=False):
             if not isinstance(position, dict) or any(type(position.get(axis)) not in (int, long, float) or
                 not -10000 < position[axis] < 10000 for axis in ['x', 'y', 'z']):
                 raise Exception('invalid projection point')
-        signature = utils.jsonEncode({'points': points, 'target_reference_ui_id': target_reference_id})
-        if identity == PROJECTION_REQUEST[0] and signature != PROJECTION_POINTS[0]:
-            raise Exception('projection points changed without new identity')
-        if identity != PROJECTION_REQUEST[0]:
+        active = ACTIVE_PROJECTION[0]
+        staged = NEXT_PROJECTION[0]
+        latest = staged or active
+        if staged is not None and identity == active['request']['request_id']:
+            return {'state': 'unavailable', 'reason': 'superseded projection request'}
+        if latest is not None and identity == latest['request']['request_id']:
+            if request != latest['request']:
+                raise Exception('projection request changed without new identity')
+        elif fast and staged is None and live_predecessor(active, request, utils.getTimeFromGameStart()):
+            if active['request']['points'] == points:
+                # Rebind the identical physical points. No screen/camera
+                # value survives a callback, including on a renewal.
+                active['request'] = request
+            else:
+                try:
+                    staged = make_projection_bank(1-active['slot'], request)
+                    NEXT_PROJECTION[0] = staged
+                except Exception:
+                    # Retry the candidate next tick, only while the original
+                    # read can still be made before its original deadline.
+                    if not live_predecessor(active, request, utils.getTimeFromGameStart()):
+                        raise
+        else:
             clear_projection()
-            import Math
-            while len(PROJECTION_IDS) < len(points):
-                PROJECTION_IDS.append(ui.createUiElement())
-            for point, element_id in zip(points, PROJECTION_IDS):
-                p = point['position']
-                ui.addWorldPositionComponent(element_id, Math.Vector3(p['x'], p['y'], p['z']), 0.)
-                ui.addScreenPositionComponent(element_id)
-            PROJECTION_REQUEST[0] = identity
-            PROJECTION_POINTS[0] = signature
-            PROJECTION_CREATED_SEQUENCE[0] = SEQUENCE[0]
-            PROJECTION_CREATED_CLOCK[0] = utils.getTimeFromGameStart()
+            active = make_projection_bank(0, request)
+            ACTIVE_PROJECTION[0] = active
+            staged = None
+
+        now = utils.getTimeFromGameStart()
+        valid_old = fast and live_predecessor(active, request, now)
+        selected = staged or active
+        if selected['request']['request_id'] != identity and not valid_old:
+            raise Exception('expired projection handover')
         if PROJECTION_MAP_POSITIONS_ENABLED[0]:
-            for point, element_id in zip(points, PROJECTION_IDS):
+            for point, element_id in zip(selected['request']['points'], PROJECTION_BANKS[selected['slot']]):
                 ensure_owned_map_position(element_id)
-        result = {'request_id': identity, 'source_sequence': source_sequence,
-                  'projection_sequence': SEQUENCE[0], 'points': [], 'owned_ui_only': True,
-                  'projection_game_clock': utils.getTimeFromGameStart()}
+        if staged is not None and valid_old and waiting_for_bank(staged, fast, now):
+            selected = active
+        waiting = waiting_for_bank(selected, fast, now)
+        rows = []
+        entities = None
+        if not waiting:
+            entities = dict((e.id, e) for e in (dataHub.getEntityCollections('screenPosition') or []))
+            rows = projection_rows(selected, entities, fast)
+            if selected is staged:
+                if complete_projection(rows):
+                    clear_projection_bank(active['slot'])
+                    ACTIVE_PROJECTION[0] = staged
+                    NEXT_PROJECTION[0] = None
+                elif valid_old:
+                    selected = active
+                    rows = projection_rows(active, entities, fast)
+                else:
+                    waiting = True
+                    rows = []
+
+        bound = selected['request']
+        result = {'request_id': bound['request_id'], 'source_sequence': bound['source_sequence'],
+                  'projection_sequence': SEQUENCE[0], 'points': rows, 'owned_ui_only': True,
+                  'projection_game_clock': now}
         if PROJECTION_MAP_POSITIONS_ENABLED[0]:
             result['map_projection'] = {'enabled': True, 'source': 'public ui.addMapPositionComponent on owned projection entities',
                 'same_entities_as_screen': True, 'additional_global_collection_enumeration': False,
                 'may_display_minimap_elements': True, 'minimap_visual_effect_live_verified': False,
                 'cleanup_visual_effect_live_verified': False}
-        pending = (utils.getTimeFromGameStart() - PROJECTION_CREATED_CLOCK[0] < .02) if fast else (SEQUENCE[0] == PROJECTION_CREATED_SEQUENCE[0])
-        if pending:
+        if waiting:
             result['state'] = 'waiting_for_ui_projection'
             return result
-        entities = dict((e.id, e) for e in (dataHub.getEntityCollections('screenPosition') or []))
-        for point, element_id in zip(points, PROJECTION_IDS):
-            entity = entities.get(element_id)
-            if entity is None:
-                result['points'].append({'name': point['name'], 'unavailable': 'projection component absent'})
-            else:
-                observation = {'name': point['name'], 'world_position_native': point['position'],
-                    'screen': fields(entity[constants.UiComponents.screenPosition],
-                         ['position', 'behindCamera', 'heightOffset', 'useRealPosition', 'extended'])}
-                if PROJECTION_MAP_POSITIONS_ENABLED[0]:
-                    observation['ui_entity_id'] = element_id
-                    observation['map_position'] = owned_map_position(entity, element_id, fast)
-                result['points'].append(observation)
+        selected['sampled'] = True
         result['state'] = 'projected_observations'
-        if target_reference_id is not None:
-            result['target_reference'] = projection_target_reference(target_reference_id, entities)
+        if bound.get('target_reference_ui_id') is not None:
+            result['target_reference'] = projection_target_reference(bound['target_reference_ui_id'], entities)
             result['same_callback_read_finished_game_clock'] = utils.getTimeFromGameStart()
+        if (bound.get('expires_at_game_clock') is not None and
+                utils.getTimeFromGameStart() > bound['expires_at_game_clock']):
+            return {'state': 'unavailable', 'reason': 'projection expired during callback'}
         return result
     except Exception as error:
         clear_projection()
@@ -1331,7 +1483,7 @@ def fast_own_weapon_snapshot(projection, projection_tick):
             if entries is None:
                 entries = []
             if len(entries) > limit:
-                raise ValueError('fast component collection exceeds bound: ' + name)
+                raise Exception('fast component collection exceeds bound: ' + name)
             return entries
         def row(entity, name, selected):
             data = fields(entity[getattr(constants.UiComponents, name)], selected)
@@ -1346,17 +1498,17 @@ def fast_own_weapon_snapshot(projection, projection_tick):
         alive = own.isAlive() if own is not None else None
         if (type(own_id) not in (int, long) or own_id <= 0 or type(team) not in (int, long) or
                 type(alive) not in (bool, int, long) or alive not in (True, 1)):
-            raise ValueError('living own ship binding unavailable')
+            raise Exception('living own ship binding unavailable')
         self_entities = fresh('selfVehicle', 2)
         if len(self_entities) != 1 or self_entities[0].id != own_id:
-            raise ValueError('unique current own selfVehicle required')
+            raise Exception('unique current own selfVehicle required')
         own_entity = self_entities[0]
         # The same own UI entity exposes the already-used public ship link.
         avatar = own_entity[constants.UiComponents.avatar]
         parameter = avatar.ship.ref[constants.UiComponents.ship].id
         vehicle = own_entity[constants.UiComponents.vehicle].id
         if type(parameter) not in (int, long) or parameter <= 0 or type(vehicle) not in (int, long) or vehicle <= 0:
-            raise ValueError('own parameter or vehicle identity unavailable')
+            raise Exception('own parameter or vehicle identity unavailable')
         result.update(own_ui_id=own_id, own_parameter_id=parameter)
         global_rows = {'selfVehicle': [row(own_entity, 'selfVehicle',
                                         ['selectedWeapon', 'selectedAmmo', 'selectedNextAmmo'])]}
@@ -1367,11 +1519,11 @@ def fast_own_weapon_snapshot(projection, projection_tick):
             ('aimLock', ['cameraDiffYaw', 'lockRelativeShipYaw', 'angleLock', 'sectorLock', 'observeLock'])]:
             entries = fresh(name, 2)
             if len(entries) != 1:
-                raise ValueError('unique fast own component required: ' + name)
+                raise Exception('unique fast own component required: ' + name)
             global_rows[name] = [row(entries[0], name, selected)]
         camera = global_rows['camera'][0]['data']
         if camera.get('observing') is not False or camera.get('observedShipId') != vehicle:
-            raise ValueError('fast weapon UI is not observing own ship')
+            raise Exception('fast weapon UI is not observing own ship')
         global_rows['gun'] = []
         for entity in fresh('gun', 64):
             component = entity[constants.UiComponents.gun]
@@ -1379,23 +1531,23 @@ def fast_own_weapon_snapshot(projection, projection_tick):
                 global_rows['gun'].append(row(entity, 'gun', ['id', 'index', 'state', 'type', 'yaw', 'status']))
         gun_entities = [value['entity_id'] for value in global_rows['gun']]
         if not gun_entities or len(gun_entities) > 16 or len(set(gun_entities)) != len(gun_entities):
-            raise ValueError('bounded unique own main gun entities required')
+            raise Exception('bounded unique own main gun entities required')
         global_rows['gunTarget'] = [row(entity, 'gunTarget', ['azimuth', 'offset', 'invalid', 'unreachable', 'rotated'])
                                    for entity in fresh('gunTarget', 64) if entity.id in gun_entities]
         if sorted(value['entity_id'] for value in global_rows['gunTarget']) != sorted(gun_entities):
-            raise ValueError('complete same-entity main gun target observations required')
+            raise Exception('complete same-entity main gun target observations required')
         global_rows['weapon'] = []
         for entity in fresh('weapon', 16):
             if getattr(entity[constants.UiComponents.weapon], 'type', None) == 0:
                 global_rows['weapon'].append(row(entity, 'weapon', ['type', 'state', 'canForceReload']))
         if len(global_rows['weapon']) != 1:
-            raise ValueError('unique own main weapon component required')
+            raise Exception('unique own main weapon component required')
         ammo_id = battle.getSelectedAmmoId(0)
         if type(ammo_id) not in (int, long) or ammo_id <= 0:
-            raise ValueError('current main ammo identity unavailable')
+            raise Exception('current main ammo identity unavailable')
         ammo = fields(battle.getAmmoParams(ammo_id), ['id', 'ammoType', 'bulletSpeed', 'bulletMass', 'bulletDiametr', 'bulletAirDrag'])
-        if ammo.get('id') != ammo_id or ammo.get('ammoType') not in ('AP', 'HE'):
-            raise ValueError('current selected main ammo parameters disagree')
+        if ammo.get('id') != ammo_id or ammo.get('ammoType') not in ('AP', 'HE', 'CS'):
+            raise Exception('current selected main ammo parameters disagree')
         hoop = battle.getSelfHoopRanging()
         result['own_ship'] = {'uiId': own_id, 'teamId': team, 'alive': alive,
             'parameter_binding': {'parameter_id': parameter, 'source': 'fresh own selfVehicle entity avatar.ship.ref.ship.id'},
@@ -1408,7 +1560,7 @@ def fast_own_weapon_snapshot(projection, projection_tick):
         # check that the requested target is the unique main-lock candidate.
         ships = battle.getAllShips()
         if ships is None or len(ships) > 64:
-            raise ValueError('bounded current visible ship collection unavailable')
+            raise Exception('bounded current visible ship collection unavailable')
         visible = []
         for ship in ships:
             identity = getattr(ship, 'uiId', None)
@@ -1418,24 +1570,24 @@ def fast_own_weapon_snapshot(projection, projection_tick):
             ship_alive = ship.isAlive()
             if (type(identity) not in (int, long) or identity <= 0 or type(ship_team) not in (int, long) or
                     type(ship_alive) not in (bool, int, long) or ship_alive not in (False, True, 0, 1)):
-                raise ValueError('visible hostile identity or life state unavailable')
+                raise Exception('visible hostile identity or life state unavailable')
             if ship_alive in (True, 1):
                 visible.append({'uiId': identity, 'teamId': ship_team, 'alive': ship_alive})
         visible_ids = [value['uiId'] for value in visible]
         if len(set(visible_ids)) != len(visible_ids):
-            raise ValueError('duplicate visible hostile identity')
+            raise Exception('duplicate visible hostile identity')
         targets = {}
         for entity in fresh('target', 128):
             if entity.id not in visible_ids:
                 continue
             if str(entity.id) in targets:
-                raise ValueError('duplicate current visible target component')
+                raise Exception('duplicate current visible target component')
             data = fields(entity[constants.UiComponents.target], ['flags', 'atbaPriorityTarget'])
             if type(data.get('flags')) not in (int, long) or data['flags'] < 0:
-                raise ValueError('visible hostile target flags unavailable')
+                raise Exception('visible hostile target flags unavailable')
             targets[str(entity.id)] = {'target': data}
         if set(targets) != set(str(identity) for identity in visible_ids):
-            raise ValueError('incomplete current visible hostile target snapshot')
+            raise Exception('incomplete current visible hostile target snapshot')
         result.update(state='observed', visible_ships=visible, visible_hostile_count=len(visible),
             target_snapshot_complete=True, components={'global': global_rows, 'visible_entities': targets})
     except Exception as error:
@@ -1523,7 +1675,8 @@ def knife_source(frame):
     """Keep IDs only until the next full frame, never stale bearings or readiness."""
     own=frame.get('own_ship') or {}
     parameter=(own.get('parameter_binding') or {}).get('parameter_id')
-    if (parameter not in KNIFE_DUTY_IDS or not frame.get('battle_started')
+    gunboat = parameter in (4074649424,4179506640,3864933840)
+    if ((parameter not in KNIFE_DUTY_IDS and not gunboat) or not frame.get('battle_started')
             or (CAPTURE_LIMITS[0] or {}).get('purpose')!='asymmetric_battle'):
         return None
     components=frame.get('components') or {}
@@ -1531,7 +1684,8 @@ def knife_source(frame):
     info=rows[0].get('data', {}) if len(rows)==1 else {}
     mode=info.get('battleType')
     coop=mode=='CooperativeBattle' and info.get('battleTypeGameParamsId')==0
-    if info.get('isReplayPlaying') is not False or not coop:
+    asymmetric=mode=='EventBattle' and info.get('battleTypeGameParamsId')==4266503088
+    if info.get('isReplayPlaying') is not False or not (coop or gunboat and asymmetric):
         return None
     ids=[]
     entities=components.get('visible_entities') or {}
@@ -1800,8 +1954,17 @@ def snapshot(helm_transition=False):
     if instruction is not None:
         result['own_ship']['combat_instruction'] = instruction
     own_parameter = ((result.get('own_ship') or {}).get('parameter_binding') or {}).get('parameter_id')
+    fire_mode = None
+    control = (result.get('own_ship') or {}).get('fire_control') or {}
+    projectile = (control.get('ammo_parameters') or {}).get('main') or {}
+    if active_battle and projectile.get('ammoType') == 'CS':
+        # This is only the binding. Selected ammunition supplies the
+        # observed mode and must still match the fast weapon observation.
+        fire_mode = {'cmd_name': 'CMD_TOGGLE_FIRE_MODE', 'own_parameter_id': own_parameter,
+                     'ammo_id': projectile.get('id')}
+        result['own_ship']['main_fire_mode'] = fire_mode
     result['components'] = structured_components(visible_ids, instruction,
-            active_battle and own_parameter in KNIFE_DUTY_IDS)
+            active_battle and own_parameter in KNIFE_DUTY_IDS, fire_mode)
     KNIFE_SOURCE[0] = knife_source(result)
     if KNIFE_SOURCE[0] and FAST_PROJECTION_ENABLED[0]:
         result['probe_sampling']['projection_interval_game_seconds'] = .014

@@ -12,6 +12,28 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GameVisibilityTests(unittest.TestCase):
+    def test_recalibration_reuses_grid_but_always_checks_terrain_dimensions(self):
+        from wows_autopilot.game_visibility import TerrainColumns
+        from unittest.mock import patch
+        terrain=TerrainColumns(ROOT,'13699633')
+        def bind(w):
+            terrain.bind(SimpleNamespace(map_name='IDS_SPACES/00_CO_OCEAN',
+                                         map_width_km=w,map_height_km=36.))
+        bind(36.)
+        grid=terrain.grid
+        self.assertIsNotNone(grid)
+        with patch('wows_autopilot.game_visibility.zlib.decompress',side_effect=AssertionError):
+            bind(36.0001)
+            self.assertIs(terrain.grid,grid)
+            bind(44.)
+            self.assertEqual(terrain.reason,'unverified_dimensions')
+            self.assertIsNone(terrain.grid)
+            bind(36.)
+            self.assertIs(terrain.grid,grid)
+        terrain.bind(SimpleNamespace(map_name='missing_map',map_width_km=36.,map_height_km=36.))
+        self.assertIsNone(terrain.grid)
+        self.assertEqual(terrain.reason,'unknown_map')
+
     def test_latched_shot_checks_only_the_mounts_that_can_actually_fire(self):
         # Guest 44, 15_NE_NORTH, frames 632, 924, 1014. Outcomes are not
         # inputs to the review. The latter two salvos scored 3 and 6 hits.

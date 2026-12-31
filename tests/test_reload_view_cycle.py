@@ -23,6 +23,134 @@ class ReloadViewCycleTests(unittest.TestCase):
             'observed_at':w.game_clock,'remaining_seconds_by_gun':values,'unit_semantics_verified':True}
         r.update(changes);return r
 
+    def test_delayed_timed_receipt_cannot_rewind_later_shot(self):
+        cycle=ReloadViewCycle(2.6334)
+        first=dict(self.shot(100.,11),timed_salvo={'expected_at':100.02},
+                   timed_gun_ids=[512],reload_transition_verified=False)
+        second=dict(self.shot(100.152,12),aimed_ready_guns_before=[768])
+        cycle.observe_shots([first,second],self.world(100.34),100.34)
+        self.assertEqual(cycle.status()['shot_number'],12)
+        first['reload_transition_verified']=True
+        cycle.observe_shots([first,second],self.world(100.42,2),100.42)
+        self.assertEqual(cycle.status()['shot_number'],12)
+        self.assertEqual(cycle.cycle['guns'],{768})
+        self.assertEqual(len(cycle.drain_events()),1)
+
+    def test_late_bank_cannot_own_view_while_more_recent_bank_awaits_feedback(self):
+        cycle=ReloadViewCycle(27.)
+        one=dict(self.shot(100.,1),timed_salvo={'expected_at':100.01},
+                 timed_gun_ids=[0],reload_transition_verified=False)
+        two=dict(self.shot(100.2,2),timed_salvo={'expected_at':100.21},
+                 timed_gun_ids=[1],reload_transition_verified=False)
+        cycle.observe_shots([one],self.world(100.1),100.1)
+        one['reload_transition_verified']=True
+        cycle.observe_shots([one,two],self.world(100.3,2),100.3)
+        self.assertIsNone(cycle.cycle)
+        two['reload_transition_verified']=True
+        cycle.observe_shots([one,two],self.world(100.6,3),100.6)
+        self.assertEqual(cycle.cycle['guns'],{1})
+        self.assertEqual(len(cycle.drain_events()),1)
+
+    def test_a_spare_keeps_the_view_before_the_first_reload_ack(self):
+        cycle=ReloadViewCycle(27.)
+        shot=dict(self.shot(),fire_mode='salvo',aimed_ready_guns_before=[0])
+        cycle.observe_shots([shot],self.world(100.),100.)
+        w=self.world(100.15,2)
+        ui=self.ui(w,('READY','READY'))
+        view=cycle.observe(w,ui,w.game_clock,ready_reopen_allowed=True)
+        self.assertFalse(view['wide_reload'])
+        self.assertEqual(view['reason'],'available_unfired_guns')
+        self.assertIsNone(cycle.cycle['busy_at'])
+        self.assertFalse(view['weapon_release_authorized'])
+
+    def test_unspent_aligned_timer_survives_the_other_wings_stale_period(self):
+        for aligned,valid in ((True,True),(False,False)):
+            cycle=ReloadViewCycle(3.5)
+            for n in range(4):
+                w=self.world(100.+n*.5,n)
+                ui=self.ui(w,('RELOAD','READY'))
+                ui['guns'][0].update(ui_entity_id=76,reload_sample={'max':2.6334,'value':.027+.5*n},
+                                     aim_ready_from_ui=aligned,invalid=False,unreachable=False)
+                cycle.observe(w,ui,w.game_clock)
+            cycle.observe_shots([dict(self.shot(101.524),aimed_ready_guns_before=[1])],w,101.67)
+            out=cycle.observe(w,ui,101.67)
+            self.assertEqual(out['wide_reload'],not valid)
+            self.assertFalse(out['weapon_release_authorized'])
+            if valid:
+                self.assertEqual(out['remaining_source'],'other_aligned_progress')
+                self.assertAlmostEqual(out['remaining_seconds'],2.6334-1.527-.17)
+
+    def test_same_gun_dynamic_period_preserves_scope_on_fast_reload(self):
+        cycle=ReloadViewCycle(3.5)
+        for n,(period,value) in enumerate(((2.926,.33),(2.926,.83),(2.926,1.34),(2.6334,1.70))):
+            w=self.world(100.+n*.5,n)
+            ui=self.ui(w,('RELOAD',))
+            ui['guns'][0].update(ui_entity_id=72,reload_sample={'max':period,'value':value})
+            cycle.observe(w,ui,w.game_clock)
+        cycle.observe_shots([dict(self.shot(102.),aimed_ready_guns_before=[0])],w,102.)
+        out=cycle.observe(w,ui,102.)
+        self.assertAlmostEqual(out['remaining_seconds'],2.6334)
+        self.assertFalse(out['wide_reload'])
+        self.assertFalse(out['weapon_release_authorized'])
+        cycle.bind(self.world(1.,1,2))
+        self.assertIsNone(cycle._observed_period([0],1.))
+
+    def test_short_spawn_estimate_never_closes_and_reopens_between_camera_reads(self):
+        for keep,period,expected in ((True,3.10156,False),(False,3.10156,True),(True,3.6,True)):
+            with self.subTest(keep=keep,period=period):
+                cycle=ReloadViewCycle(3.)
+                for i in range(4):
+                    w=self.world(170.897+.5*i,i+1)
+                    ui=self.ui(w)
+                    for gun in ui['guns']:
+                        gun.update(ui_entity_id=40+gun['ui_gun_id'],
+                                   reload_sample={'max':period,'value':.2+.5*i})
+                    cycle.observe(w,ui,w.game_clock)
+                cycle.observe_shots([self.shot(172.663)],w,172.721)
+                status=cycle.observe(w,ui,172.727,maintaining_scope=keep)
+                self.assertEqual(status['wide_reload'],expected)
+                self.assertFalse(status['weapon_release_authorized'])
+                self.assertTrue(cycle.status()['wide_reload'])
+                if keep and not expected:
+                    self.assertEqual(status['reason'],'retain_scope_until_next_camera_read')
+                # A measured countdown from a new frame overrides the estimate.
+                w=self.world(172.90,5)
+                now=cycle.observe(w,self.ui(w),172.90,maintaining_scope=keep,
+                    reload_observation=self.countdown(w,{0:7.,1:7.}))
+                self.assertTrue(now['wide_reload'])
+
+    def test_measured_round_trip_only_retains_a_locked_fast_battery(self):
+        for period,locked,cost,wide in ((3.96,True,1.043,False),(4.4,True,.8,False),
+                                       (3.96,False,1.,True),(3.96,True,None,True),
+                                       (3.96,True,.18,True),(6.5,True,8.,True)):
+            with self.subTest(period=period,locked=locked,cost=cost):
+                cycle=ReloadViewCycle(period)
+                cycle.observe_shots([self.shot()],self.world(100.),100.)
+                w=self.world(100.2,2)
+                state=cycle.observe(w,self.ui(w),100.2,maintaining_scope=locked,return_cost=cost)
+                self.assertIs(state['wide_reload'],wide)
+                self.assertEqual(state['preaim_seconds'],3.)
+                self.assertFalse(state['weapon_release_authorized'])
+                self.assertTrue(cycle.status()['wide_reload'])
+                reset=cycle.observe(w,self.ui(w),100.2,maintaining_scope=False,return_cost=cost)
+                self.assertTrue(reset['wide_reload'])
+
+    def test_default_three_second_window_advances_between_unchanged_frames(self):
+        for continuing in (False,True):
+            cycle=ReloadViewCycle(6.468)
+            self.assertEqual(cycle.preaim_seconds,3.)
+            if continuing:
+                cycle.observe_shots([self.shot()],self.world(100.),100.)
+            w=self.world(103.,2)
+            timer=self.countdown(w,{0:3.25,1:3.25},progress_by_gun={
+                str(i):dict(state='RELOAD',max=6.468,value=3.218) for i in (0,1)})
+            for delta,wide in ((0.,True),(.249,True),(.25,False),(.35,False)):
+                status=cycle.observe(w,self.ui(w),103.+delta,reload_observation=timer)
+                self.assertAlmostEqual(status['remaining_seconds'],3.25-delta)
+                self.assertIs(status['wide_reload'],wide)
+                self.assertFalse(status['weapon_release_authorized'])
+            self.assertEqual(timer['remaining_seconds_by_gun'][0],3.25)
+
     def test_spawn_loading_keeps_wide_until_first_mount_nears_ready(self):
         cycle=ReloadViewCycle(27.,5.)
         world=self.world(100.)

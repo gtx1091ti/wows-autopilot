@@ -12,6 +12,57 @@ class MovingAimRequestTests(unittest.TestCase):
         self.motion=MotionEstimate(('s',1),2,10,100,(0,10),(.05,0),(0,0),0,0,4,9,'constant_velocity',{})
         self.dims=ShipDimensions(263,8)
 
+    def test_scoped_anchor_stream_only_reuses_points_not_observations(self):
+        exchange=ProjectionExchange('capture')
+        d=moving_points(self.world,self.motion,self.dims,100.2)
+        d['include_target_reference']=True
+        req=exchange.request(self.world,d,100.2)
+        p=dict(capture_id='capture',session='s',battle_serial=1,source_frame=10,game_clock=100.3,
+               projection_tick=4,own_weapon={'read_started_game_clock':100.3},
+               projection=dict(request_id=req['request_id'],state='projected_observations',
+                  target_reference={'state':'observed','target_ui_id':2},
+                  points=[{'name':v['name'],'world_position_native':v['position']} for v in req['points']]))
+        self.assertIsNotNone(exchange.accept(p,100.31,tracking_frame=10))
+        self.assertIsNone(exchange.accept(p,100.32,tracking_frame=10))
+        self.assertIsNone(exchange.accept(dict(p,projection_tick=5),100.33,tracking_frame=10))
+        self.assertIsNone(exchange.accept(dict(p,game_clock=100.34),100.35,tracking_frame=10))
+        p.update(projection_tick=5,game_clock=100.36,own_weapon={'read_started_game_clock':100.36})
+        current=exchange.accept(p,100.37,tracking_frame=10)
+        self.assertEqual(current['own_weapon']['read_started_game_clock'],100.36)
+        self.assertEqual(current['projection_tick'],5)
+        self.assertAlmostEqual(exchange.pending['request']['expires_at_game_clock'],100.6)
+        self.assertIsNone(exchange.accept(p,100.7,tracking_frame=10))
+        self.assertIsNone(exchange.pending)
+
+    def test_shot_preserves_anchors_across_one_frame_but_never_a_pre_shot_sample(self):
+        exchange=ProjectionExchange('capture')
+        d=moving_points(self.world,self.motion,self.dims,100.2)
+        d['include_target_reference']=True
+        req=exchange.request(self.world,d,100.2)
+        def callback(t,n,frame):
+            return dict(capture_id='capture',session='s',battle_serial=1,source_frame=frame,game_clock=t,
+                projection_tick=n,own_weapon={'read_started_game_clock':t},
+                projection=dict(request_id=req['request_id'],state='projected_observations',
+                    target_reference={'state':'observed','target_ui_id':2},
+                    points=[{'name':v['name'],'world_position_native':v['position']} for v in req['points']]))
+        self.assertIsNotNone(exchange.accept(callback(100.25,1,10),100.26,tracking_frame=10))
+        # #694 was the first observation in the next frame. Throwing out
+        # the anchors here used to cost the #695 observation.
+        self.assertIsNotNone(exchange.accept(callback(100.31,2,11),100.32,tracking_frame=11))
+        self.assertIsNotNone(exchange.pending)
+        self.assertFalse(exchange.after_press(('s',1,13),100.33))
+        self.assertTrue(exchange.after_press(('s',1,2),100.38))
+        self.assertTrue(exchange.after_press(('s',1,2),100.36)) # late receipt
+        self.assertIsNone(exchange.accept(callback(100.38,3,11),100.39,tracking_frame=11))
+        self.assertIsNone(exchange.accept(callback(100.36,4,11),100.39,tracking_frame=11))
+        current=exchange.accept(callback(100.40,5,11),100.41,tracking_frame=11)
+        self.assertEqual(current['own_weapon']['read_started_game_clock'],100.40)
+        self.assertEqual(current['source_frame'],11)
+        self.assertIsNone(exchange.accept(callback(100.42,5,11),100.43,tracking_frame=11))
+        self.assertAlmostEqual(exchange.pending['request']['expires_at_game_clock'],100.6)
+        self.assertFalse(exchange.after_press(('s',1,2),100.61))
+        self.assertIsNone(exchange.accept(callback(100.62,6,11),100.63,tracking_frame=11))
+
     def test_reference_and_future_points_use_separate_times_without_double_following(self):
         d=moving_points(self.world,self.motion,self.dims,100.2,projection_delay=.1,flight_time=6,locked_target_id=2,flight_time_source_frame=10)
         self.assertAlmostEqual(d['points']['body'][0],.05*.3/.03)

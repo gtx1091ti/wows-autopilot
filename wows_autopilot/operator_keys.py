@@ -50,7 +50,7 @@ class Binding:
         self.next_check = now + .1
         try:
             with self.path.open("rb") as stream:
-                state = json.loads(stream.read(8192))
+                state = json.loads(stream.read(65536))
             if not isinstance(state, dict) or state.get("schema") != 3 or not state.get("session"):
                 return
         except (ValueError, OSError):

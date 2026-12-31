@@ -133,12 +133,13 @@ class ProbeTests(TestCase):
         info_row=frame['components']['global']['battleInfo'][0]
         own=frame['own_ship']['parameter_binding']
         self.assertEqual(set(self.g['KNIFE_DUTY_IDS']),set(KLEBER_FAMILY))
-        for param in (*KLEBER_FAMILY,MARCEAU):
+        from wows_autopilot.ship_identity import KHABAROVSK,DELNY,BARBIANO
+        for param in (*KLEBER_FAMILY,MARCEAU,KHABAROVSK,DELNY,BARBIANO):
             own['parameter_id']=param
             info_row['data']=info(False)
-            self.assertIsNone(source(frame))
+            self.assertEqual(source(frame),(1,param,{22}) if param in (MARCEAU,KHABAROVSK,DELNY) else None)
             info_row['data']=info(True)
-            self.assertEqual(source(frame),None if param==MARCEAU else (1,param,{22}))
+            self.assertEqual(source(frame),None if param==BARBIANO else (1,param,{22}))
         own['parameter_id']=KLEBER
         frame['components']['visible_entities']['22']['distance']['distanceToShip']=5.1
         self.assertIsNone(source(frame))

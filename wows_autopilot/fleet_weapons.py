@@ -3,7 +3,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from .ship_identity import PORT_SHIPS,SCHLIEFFEN,MODULE_FLEET,KNIFE_SHIPS,supported_ship
+from .ship_identity import PORT_SHIPS,SCHLIEFFEN,MODULE_FLEET,KNIFE_SHIPS,DUTY_DESTROYERS,GUNBOATS,supported_ship
 
 ROOT=Path(__file__).resolve().parents[1]
 BUILD='13699633'
@@ -16,9 +16,13 @@ def weapons_catalog(root=ROOT):
             set(data['ships'])!={str(k) for k in PORT_SHIPS}):
         raise ValueError('unsupported fleet weapons catalogue')
     for parameter,record in data['ships'].items():
+        guns=record['shells']
+        sap=record['parameter_id'] in GUNBOATS and set(guns)=={'CS','CS_ALT'}
         if (record['parameter_id']!=int(parameter) or not record['main']
                 or record['secondary']['parameterId']!=int(parameter)
-                or set(record['shells'])!={'AP','HE'}):
+                or (not sap and set(guns)!={'AP','HE'})
+                or len({s['id'] for s in guns.values()})!=len(guns)
+                or any(s['ammoType']!=kind.split('_')[0] for kind,s in guns.items())):
             raise ValueError('invalid fleet battery binding')
     return data['ships']
 
@@ -65,7 +69,7 @@ def own_id(frame):
 
 def shell_type(parameter,ammo_id):
     if not supported_ship(parameter) or type(ammo_id) is not int:return None
-    return next((k for k,v in battery(parameter)['shells'].items() if v['id']==ammo_id),None)
+    return next((v['ammoType'] for v in battery(parameter)['shells'].values() if v['id']==ammo_id),None)
 
 
 def arc_file(ammo_id):
@@ -102,7 +106,7 @@ def reload_validation(parameter,root=ROOT):
     if parameter in (SCHLIEFFEN,VON_ZUCKERHOFF):
         return json.loads((Path(root)/'assets/ui'/BUILD/'schlieffen-reload-seconds.json').read_bytes())
     proof=json.loads((Path(root)/'assets/fleet/reload.json').read_bytes()).get(str(parameter)) or {}
-    if not proof and (parameter in MODULE_FLEET or parameter in KNIFE_SHIPS):
+    if not proof and (parameter in MODULE_FLEET or parameter in DUTY_DESTROYERS):
         # The common reload display can use a same-entity progress fraction
         # and the fitted period for view scheduling only. Never claim a
         # verified seconds/unit scale before a real ready edge is measured.

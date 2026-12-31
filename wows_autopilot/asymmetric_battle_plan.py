@@ -11,7 +11,7 @@ from .world_state import component_rows
 from .consumable_observation import bounded_charges, VALID_STATE, consumable_identity
 from .director_training_bridge import checked_public_map
 from .secondary_state import decode_secondary_state
-from .ship_identity import SCHLIEFFEN, supported_ship, KNIFE_SHIPS
+from .ship_identity import SCHLIEFFEN, supported_ship, KNIFE_SHIPS, DUTY_DESTROYERS, GUNBOATS
 from .ship_roles import combat_profile, validate_combat_profile
 from .duty_plan import expected_mode, validate_requested_identity
 from .own_weapon_ranges import decode_own_weapon_ranges
@@ -142,16 +142,16 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
     if (len(living)!=1 or living[0].entity_id!=identity['own_entity_id'] or own.get('alive') not in (True,1)
             or living[0].parameter_id!=identity['own_parameter_id']):
         raise ValueError('living bound own ship required')
-    knife=identity['own_parameter_id'] in KNIFE_SHIPS
-    if knife and not hud.get('secondary_not_applicable'):
+    destroyer=identity['own_parameter_id'] in DUTY_DESTROYERS
+    if destroyer and not hud.get('secondary_not_applicable'):
         raise ValueError('missing destroyer readiness proof')
-    secondary=not knife and staged.get('secondary_lock_authorized') is True
+    secondary=not destroyer and staged.get('secondary_lock_authorized') is True
     pending=secondary and hud.get('secondary_restore_pending') is True
     expected=secondary and not pending
-    if not knife and hud.get('secondary_on_observed' if expected else 'secondary_off_observed') is not True:
+    if not destroyer and hud.get('secondary_on_observed' if expected else 'secondary_off_observed') is not True:
         raise ValueError('observed initial formal secondary state required')
-    state={} if knife else decode_secondary_state(frame)
-    if not knife and (state.get('state')!='decoded_secondary_state' or state.get('enabled') is not expected):
+    state={} if destroyer else decode_secondary_state(frame)
+    if not destroyer and (state.get('state')!='decoded_secondary_state' or state.get('enabled') is not expected):
         raise ValueError('structured initial formal secondary state differs')
     if not isinstance(map_envelope,dict) or map_envelope.get('usable_for_local_navigation') is not True:
         raise ValueError('source-bound public navigation map unavailable')
@@ -162,9 +162,9 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
         (world.source_session,world.battle_serial,world.sequence)):
         raise ValueError('public map proof does not belong to binding frame')
     result=deepcopy(staged)
-    if knife:
-        # The destroyer's own director still owns the heading, focus and
-        # torpedoes. Inherit only the original, explicitly staged gun budget.
+    if destroyer:
+        # Neither destroyer role has a secondary battery. Each director
+        # retains its own navigation and weapon capabilities.
         result.update(secondary_lock_authorized=False,max_secondary_locks=0,
                       secondary_disabled_confirmed=False,secondary_not_applicable=True)
     result.update(stage='battle_bound',battle_binding=binding,battle_identity=identity,
@@ -182,6 +182,24 @@ def bind_staged_plan(staged,frame,world,hud,window,map_envelope,*,authorize_exec
     if own.get('subtype') and own['subtype']!=profile['ship_class']:
         raise ValueError('observed ship class differs from combat role')
     result['combat_profile']=profile
+    if 'control_preflight' in staged:
+        from .battle_keys import BattleKeys
+        controls=BattleKeys(staged['control_preflight'],identity['own_parameter_id'])
+        frame=controls.control_view(frame)
+        controls.observe(frame)
+    if profile['solver']=='open_water_gunnery':
+        from .training_profile import gunboat_budget
+        maximum=staged.get('open_water_default_events',0)
+        if maximum:
+            if (maximum!=gunboat_budget(staged['training_seconds']) or
+                    staged.get('authorized_fire_modes')!=['salvo'] or
+                    staged.get('firing_allowed') is not True or
+                    (staged['max_main_fire_events'],staged['max_main_fire_clicks'])!=(200,400)):
+                raise ValueError('gunboat default differs from original staged grant')
+            result.update(max_main_fire_events=maximum,max_main_fire_clicks=2*maximum)
+        if (profile['main_ammunition']=='CS' and staged.get('allow_sap_mode') is True
+                and staged.get('firing_allowed') is True and authorize_execution is True):
+            result['max_main_mode_keys']=min(result['max_main_fire_events'],staged['training_seconds'])
     if profile['solver']=='knife_destroyer' and result.get('consumables_authorized') is True:
         from .knife_depth import equipped_for_coop
         depth=equipped_for_coop(identity['own_parameter_id'],binding)
@@ -200,7 +218,7 @@ def validate_bound_plan(plan,args):
     if 'forcedTrainingRoute' in plan:
         raise ValueError('forced route is reserved for the island training host')
     """Structural authority checks. Host additionally verifies installed hashes."""
-    caps=training_profile_limits(ASYMMETRIC)
+    caps=training_profile_limits(ASYMMETRIC,parameter_id=(plan.get('battle_identity') or {}).get('own_parameter_id') if isinstance(plan,dict) else None)
     if (not isinstance(plan,dict) or plan.get('experiment')!=EXPERIMENT or plan.get('stage')!='battle_bound' or
         plan.get('training_profile')!=ASYMMETRIC or plan.get('full_battle_training_authorized') is not False):
         raise ValueError('dedicated bound asymmetric single-battle plan required')
@@ -226,19 +244,32 @@ def validate_bound_plan(plan,args):
     secondary=bool(args.secondary);consumables=bool(args.consumables)
     parameter=(plan.get('battle_identity') or {}).get('own_parameter_id')
     knife=parameter in KNIFE_SHIPS
-    if knife:
+    if parameter in DUTY_DESTROYERS:
         if secondary or not plan.get('combat_profile') or plan.get('secondary_not_applicable') is not True:
-            raise ValueError('knife duty requires a bound hull without secondary control')
+            raise ValueError('destroyer duty requires a bound hull without secondary control')
         from .fire_budget import validate_trial_fire_scope
         validate_trial_fire_scope(plan,args.shots,args.fire_mode,caps['max_fire_events'],profile=ASYMMETRIC)
         if args.shots and (plan.get('firing_allowed') is not True or
                            plan.get('structured_fire_validation_authorized') is not True):
-            raise ValueError('knife support fire requires explicit structured gun permission')
+            raise ValueError('destroyer guns require explicit structured gun permission')
     if (plan.get('secondary_lock_authorized') is not secondary or plan.get('max_secondary_locks') not in ((12,60) if secondary else (0,)) or
-        plan.get('secondary_disabled_confirmed') is not (not secondary and not knife) or plan.get('consumables_authorized') is not consumables):
+        plan.get('secondary_disabled_confirmed') is not (not secondary and parameter not in DUTY_DESTROYERS) or plan.get('consumables_authorized') is not consumables):
         raise ValueError('formal secondary/consumable action scope differs')
     if 'combat_profile' in plan:
         validate_combat_profile(parameter,plan['combat_profile'])
+    keys=plan.get('max_main_mode_keys',0)
+    if type(keys) is not int or not 0<=keys<=min(plan.get('max_main_fire_events',0),plan['training_seconds']):
+        raise ValueError('unbounded mode toggle quota')
+    if keys and (parameter not in GUNBOATS or plan.get('allow_sap_mode') is not True
+            or plan['combat_profile']['main_ammunition']!='CS'
+            or plan.get('authorized_fire_modes')!=['salvo'] or not plan.get('firing_allowed')):
+        raise ValueError('unbound main mode permission')
+    if parameter in GUNBOATS and plan.get('max_main_fire_events',0)>200:
+        from .training_profile import gunboat_budget
+        if plan.get('open_water_default_events')!=gunboat_budget(plan['training_seconds']) or (
+                plan['max_main_fire_events']!=plan['open_water_default_events'] or
+                plan.get('max_main_fire_clicks')!=2*plan['max_main_fire_events']):
+            raise ValueError('gunboat budget outside staged plan')
     if 'ship_depth_charge_ammo' in plan:
         from .knife_depth import equipped_for_coop
         depth=equipped_for_coop(parameter,plan.get('battle_binding'))

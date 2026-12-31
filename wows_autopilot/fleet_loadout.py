@@ -199,6 +199,14 @@ def fire_profile(proof,frame):
               and v.get('currentState')==3 for v in own.get('consumables') or ())
     aux=effects()['auxiliary'] if boost else {}
     delay=arm['main'][0]['reload']
+    if 'CS' in arm['shells']:
+        from .fixed_ammo import observed_round
+        # A mode change can separate the selected identifier and the
+        # physical record by a frame. Keep the fitted propulsion and
+        # traverse model. Stock reload is advisory until the new receipt.
+        try:current=observed_round(frame,bound)
+        except (ValueError,KeyError,TypeError):current=None
+        if current is not None:delay=current.reload_s
     period=_live(own,'artilleryReloadTime',delay*data.get('GMShotDelay',1.)*ar)
     angle=data.get('GMRotationSpeed',1.)
     shell=arm['shells']
@@ -213,13 +221,14 @@ def fire_profile(proof,frame):
     secondary_delay=data.get('GSShotDelay',1.)*ar*aux.get('GSShotDelay',1.)
     result=dict(parameterId=parameter,hull=bound['hull'],rotationScale=angle,
                 rotationBonus=data.get('GMRotationSpeedBonus',0.),mainPeriod=period,
-                mainDamage={k:main_damage(k) for k in ('HE','AP')},
+                mainDamage={k:main_damage(k) for k in shell if k!='CS_ALT'},
                 secondaryDamage=aux.get('GSAlphaFactor',1.)*data.get('GSAlphaFactor',1.)/secondary_delay,
                 secondaryRangeScale=data.get('GSMaxDist',1.),secondaryPeriodScale=secondary_delay,
                 secondaryDispersion=data.get('GSIdealRadius',1.),mainDispersion=data.get('GMIdealRadius',1.),
                 secondaryPenetration=data.get('GSPenetrationCoeffHE',1.),
                 mainRangeScale=data.get('GMMaxDist',1.)*_fire_control_range(bound),
                 auxiliaryActive=boost,torpedo=None)
+    if 'CS' in shell:result['modeConfirmed']=current is not None
     tubes=torpedo_battery(parameter,hull=bound['hull'])
     if tubes:
         item=tubes[0]

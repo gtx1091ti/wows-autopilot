@@ -33,6 +33,53 @@ class AsymmetricConsumableTests(unittest.TestCase):
         f.decision['world']=f.world;f.gate.accept(f.decision);f.io=f.gate.wrap(f.raw)
         return f
 
+    def test_enhanced_heal_hud_alias_still_requires_own_ship_and_matching_sources(self):
+        # Live 13699633: the ability uses the usual API icon on both hulls.
+        # On the enhanced heal the HUD ident changes, not its id or enum.
+        from wows_autopilot.ship_identity import KHABAROVSK, DELNY
+        normal='consumable_PCY010_RegenCrewPremium'
+        enhanced='consumable_PCY010_RegenCrew_Eheal_Premium'
+        for pid,expected,wrong in ((KHABAROVSK,enhanced,normal),(DELNY,normal,enhanced)):
+            with self.subTest(pid=pid):
+                f=self.fixture(parameter=pid,limits=consumable_profile_limits(ASYMMETRIC,pid))
+                f.fixture.state(f.frame,'repair',0,4)
+                row=next(x['data'] for x in f.frame['components']['global']['battleConsumable']
+                         if x['data']['id']==4283604912)
+                row['ident']=expected
+                def current():
+                    return decode_consumable_observation(f.world,f.frame,100.,'repair',
+                                                         battle_binding=f.scope.battle_binding)
+                observed=current()
+                self.assertEqual(observed['state'],VALID_STATE,observed)
+                self.assertEqual(observed['binding']['ident'],expected)
+                self.assertEqual(observed['charges'],4)
+                for field,value in (('ident',wrong),('id',0),('type',0),('currentCharge',3),
+                                    ('ownerSquadronId',1),('selectedActivationMode',0)):
+                    with self.subTest(field=field):
+                        original=row[field]
+                        row[field]=value
+                        self.assertNotEqual(current()['state'],VALID_STATE)
+                        row[field]=original
+
+    def test_spare_heal_depends_on_equipped_charge_and_recoverable_pool(self):
+        from types import SimpleNamespace as NS
+        from wows_autopilot.ship_identity import KHABAROVSK, DELNY, LATOUCHE_TREVILLE
+        from wows_autopilot.consumable_observation import consumable_trigger
+
+        def check(pid,charges,amount,hp=21543):
+            ship=NS(own=True,alive=True,parameter_id=pid,hp=hp,max_hp=26200)
+            state=dict(health=dict(regenerationHealth=amount,regenPerUsage=4401.6),
+                       consumables=[dict(icon='PCY010_RegenCrewPremium',num=charges)])
+            return consumable_trigger(NS(ships=[ship]),dict(own_ship=state),'repair')['triggered']
+        for pid in (DELNY,KHABAROVSK):
+            self.assertTrue(check(pid,4,2328.48))
+            self.assertFalse(check(pid,4,1164.24))
+            self.assertFalse(check(pid,1,2328.48))
+            self.assertFalse(check(pid,4,0))
+            self.assertTrue(check(pid,1,1164.24,4000))
+            self.assertFalse(check(pid,'4',2328.48))
+        self.assertFalse(check(LATOUCHE_TREVILLE,4,2328.48))
+
     def ready_again(self,f,sequence,game_clock,charges):
         f.fixture.advance(f,sequence,game_clock,state=0,charges=charges)
         proposal=copy.deepcopy(f.proposal)

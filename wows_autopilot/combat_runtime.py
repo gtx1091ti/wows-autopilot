@@ -8,6 +8,7 @@ from .torpedo_slot_exchange import TorpedoSlotExchange
 from .training_torpedo_cycle import TrainingTorpedoCycle, review_for, can_enter, helm_allowed
 from .world_state import WorldBuilder,component_rows
 from .moving_aim_request import ProjectionExchange
+from .fire_budget import main_reservations
 from .tactical_worker import TacticalWorker
 from .target_acquisition import TargetLockTimeout,locked_target_in_view,target_in_view
 from .capture_projection import body_projection,scope_alignment
@@ -16,6 +17,7 @@ from .observation_expiry import ObservationExpired
 from .windows_input import InputFocusUnavailable,OperatorTakeover
 from .weapon_ui import decode_main_ui,weapon_subject
 from .main_reload_observation import decode_main_reload
+from .reload_view_cycle import DEFAULT_PREAIM_SECONDS
 from .map_projection_calibration import MapProjectionCalibrator
 from .static_map_dimensions import load_default_static_maps
 from .viewport_contract import (hud_marker_ui, validate_stage_client_mapping, viewport_signature,
@@ -53,7 +55,7 @@ def camera_view_status(status,proposal,target_id,now,*,entering=False):
     # solely because the UI reopened early. Never extend the decision lease.
     left=(status or {}).get('remaining_seconds')
     early=bool(status and status.get('reason')=='available_unfired_guns'
-               and type(left) in (int,float) and left>status.get('preaim_seconds',5.))
+               and type(left) in (int,float) and left>status.get('preaim_seconds',DEFAULT_PREAIM_SECONDS))
     if not (entering or early):return status
     issued,expires=proposal.get('issuedAt'),proposal.get('expiresAt')
     if not (all(type(t) in (int,float) and isfinite(t) for t in (issued,expires))
@@ -72,7 +74,7 @@ def can_start_tracking(world,frame,target,reload_status,ui,countdown,*,require_u
     status=reload_status or {}
     left=status.get('remaining_seconds')
     timely=not status.get('wide_reload') or (type(left) in (int,float) and
-        0<=left<=status.get('preaim_seconds',5.)+2.)
+        0<=left<=status.get('preaim_seconds',DEFAULT_PREAIM_SECONDS)+2.)
     if not timely:return False
     if require_ui and ui and (ui.get('source_frame')!=world.sequence or ui.get('missing')):return False
     if not ui or ui.get('state')!='decoded_ui_observation':
@@ -92,7 +94,7 @@ def can_start_tracking(world,frame,target,reload_status,ui,countdown,*,require_u
         gid=gun['ui_gun_id'];yaw=yaws.get(gid)
         if gun['state_name']=='RELOAD':
             eta=seconds.get(gid,seconds.get(str(gid))) if verified else left
-            if type(eta) not in (int,float) or not 0<=eta<=status.get('preaim_seconds',5.)+2.:continue
+            if type(eta) not in (int,float) or not 0<=eta<=status.get('preaim_seconds',DEFAULT_PREAIM_SECONDS)+2.:continue
         if type(yaw) in (float,int) and isfinite(yaw):
             if abs((yaw-direction+pi)%(2*pi)-pi)<=radians(12):return True
         elif gun.get('aim_ready_from_ui') is True:return True
@@ -101,22 +103,30 @@ def can_start_tracking(world,frame,target,reload_status,ui,countdown,*,require_u
 
 class CombatRuntime:
     knife_only=False
+    close_quarters=False
     def __init__(self,controller,acquisition,capture_id,publish_request,reserve_shot,*,
                  allow_navigation=False,allow_auxiliary=False,allow_fire=False,fire_mode='single',clock=time.monotonic,
                  reload_view_cycle=None,reload_unit_validation=None,map_projection_calibration=False,require_viewport_binding=False,
-                 allow_transient_view_return=False,resume_reader=None,activation_guard=None):
+                 allow_transient_view_return=False,resume_reader=None,activation_guard=None,reload_coverage=False,scope_contrast=False):
         if controller.main_executor is None and not self.knife_only:raise ValueError('shared main executor required')
         if fire_mode not in ('single','salvo'):raise ValueError('explicit runtime single/salvo mode required')
         self.training_gate=getattr(controller,'training_gate',None)
         self.helm_only=bool(self.training_gate and getattr(self.training_gate.scope,'allowed_actions',None)=={'navigation'})
         self.slot_trial=None
         self.main_shell=None
+        self.main_mode=None
+        if self.training_gate and 'main_fire_mode' in getattr(self.training_gate.scope,'allowed_actions',()):
+            from .main_fire_mode import ModeFeedback
+            if (not getattr(controller.main_executor.core,'sap_modes',()) or not allow_fire
+                    or fire_mode!='salvo' or not getattr(controller.weapons,'require_fast_weapon',False)):
+                raise ValueError('switchable training battery with fast main evidence required')
+            self.main_mode=ModeFeedback()
         if self.training_gate and 'main_he' in getattr(self.training_gate.scope,'allowed_actions',()):
             from .main_ammunition import MainHESelection
             self.main_shell=MainHESelection(controller.main_executor.core.battery_parameter)
         self._slot_recheck=None
         self.torpedo_cycle=None
-        if not self.knife_only and self.training_gate and 'weapon_selection' in getattr(self.training_gate.scope,'allowed_actions',()):
+        if not self.knife_only and not self.close_quarters and self.training_gate and 'weapon_selection' in getattr(self.training_gate.scope,'allowed_actions',()):
             if not getattr(controller,'independent_controls',False):
                 raise ValueError('weapon slot trial requires independent helm and camera dispatch')
             self.slot_trial=TorpedoSlotExchange()
@@ -131,6 +141,22 @@ class CombatRuntime:
         if callable(selector):selector(None)
         self.allow_navigation=allow_navigation;self.allow_auxiliary=allow_auxiliary;self.allow_fire=allow_fire
         self.fire_mode=fire_mode
+        if self.actor is not None and hasattr(self.actor,'timed_salvos'):
+            self.actor.timed_salvos=bool(allow_fire and fire_mode=='salvo' and
+                getattr(controller.weapons,'require_fast_weapon',False))
+            if hasattr(self.actor,'poll_reload_edge'):
+                self.actor.poll_reload_edge=self.actor.timed_salvos
+        if reload_coverage:
+            from .training_profile import ASYMMETRIC, FULL, RAPID
+            from .reload_coverage import RapidSalvoCoverage
+            scope=getattr(self.training_gate,'scope',None)
+            if (not self.actor or not getattr(self.actor,'timed_salvos',False) or
+                    getattr(scope,'_profile',None) not in (FULL,RAPID,ASYMMETRIC) or
+                    'fire' not in scope.allowed_actions):
+                raise ValueError('reload coverage requires a scoped battery salvo')
+            self.actor.reload_coverage=RapidSalvoCoverage(combined=True)
+        elif self.actor is not None and hasattr(self.actor,'reload_coverage'):
+            self.actor.reload_coverage=None
         arena=getattr(controller,'arena',None)
         declared_arena=dict(arena,source=arena.get('source','caller_supplied_arena_dimensions')) if isinstance(arena,dict) else None
         self.clock=clock;self.worker=TacticalWorker(controller,clock);self.builder=WorldBuilder(map_dimensions=declared_arena,
@@ -139,6 +165,7 @@ class CombatRuntime:
         self.world=self.frame=self.decision=None;self.identity=None;self.submitted_identity=None
         self.anchor_game=self.anchor_mono=None;self.context=None;self.target_context=None;self.mode=None
         self._scope_entry_pending=False
+        self._scope_return_start=self._scope_return_cost=None
         self.lock=None;self.events=[];self.accepted_decisions=0;self.discarded_decisions=0;self.projections=0
         self.viewport_discarded_jobs=0
         self.frame_timing={}
@@ -152,6 +179,12 @@ class CombatRuntime:
         self.map_calibrator=MapProjectionCalibrator(capture_id) if map_projection_calibration else None
         self.map_calibration=None;self._pending_map_proof=None
         self.require_viewport_binding=require_viewport_binding
+        self.lens=None
+        if (require_viewport_binding and allow_fire and self.training_gate
+                and getattr(self.training_gate.scope,'battle_binding',None) and self.actor is not None):
+            from .scope_steps import ScopeSteps
+            self.lens=ScopeSteps(trial=scope_contrast)
+            self.training_gate.lens=self.lens
         self.viewport_mapping=None;self._viewport_signature=None;self._scope_response_signature=None
         self._verified_wide_fov=None
         self.viewport_evidence=ViewportEvidence()
@@ -244,7 +277,7 @@ class CombatRuntime:
             io.check()
             if getattr(self.controller,'execution_failed',False) or getattr(self.actor,'stopped',False):
                 self.recover_from_error(io,error);return None
-            if self.knife_only:
+            if self.knife_only or self.close_quarters:
                 self.knife_view.discard()
             if self.actor is not None:
                 self.actor.pause_for_order_refresh()
@@ -518,10 +551,21 @@ class CombatRuntime:
                         self.events.append(dict(kind='helm_receipt_conflict',**conflict))
                 if self._restore_departure_focus(io) or self._restore_stalled_controls(io):return
             core=getattr(self.actor,'core',None)
+            previous_ammo=getattr(core,'ammo_id',None)
             if getattr(core,'ammunition_profiles',None) and core.observe_ammunition(self.frame) is True:
                 self.actor.interrupt('observed main ammunition changed')
+                if (getattr(core,'sap_modes',None) and self.reload_view is not None
+                        and core.surface_round and previous_ammo!=core.ammo_id):
+                    self.reload_view.change_main_mode(self.world,self.actor.shots,core.surface_round.reload_s)
                 self.events.append(dict(kind='main_ammunition_rebound',source_frame=self.world.sequence,
                                         ammo_id=core.ammo_id,ammo_type=core.ammo_type))
+            if isinstance(getattr(core,'fixed_profiles',None),dict) and core.fixed_profiles:
+                self.actor.set_release_blocker('fixed_round',
+                    'selected projectile unavailable' if core.impact_wait else None)
+            if self.main_mode:
+                waiting=self.main_mode.observe(core,self.frame,now_game,self.events)
+                self.actor.set_release_blocker('main_fire_mode',
+                    'awaiting confirmed mode' if waiting else None)
             observe_world=getattr(core,'observe_world',None)
             if callable(observe_world):observe_world(self.world,self.frame,now_game)
             observe_ranges=getattr(self.controller,'observe_live_weapon_ranges',None)
@@ -661,6 +705,8 @@ class CombatRuntime:
                 and tuple(shot['context'])==self.context),None)
             options={'execution_feedback':feedback} if feedback is not None else {}
             if self.worker.submit(self.frame,self.clock(),now_utc,self._motion_sample,**options):self.submitted_identity=self.identity
+        if self.close_quarters:
+            return self._gunboat_weapons(io,projection_packet,new_frame,now_utc,yielding,slot_busy)
         return self._drive_main_battery(io,projection_packet,new_frame,yielding=yielding,slot_busy=slot_busy)
 
     def _drive_main_battery(self,io,projection_packet,new_frame,*,yielding=False,slot_busy=False):
@@ -683,6 +729,47 @@ class CombatRuntime:
                 if self.main_shell.status=='awaiting_battery':return
         if self.helm_only or self.decision is None or yielding or slot_busy:return
         return self._drive_main_view(io,projection_packet,new_frame,shell_wait=shell_wait)
+
+    def _keep_scope_points(self,shot,subject,after):
+        return bool(subject and self.mode=='aim' and
+                    getattr(self.actor,'poll_reload_edge',False) and
+                    shot.get('input_sequence_complete') and
+                    subject==(*tuple(shot['context']),shot.get('target_id')) and
+                    self.exchange.after_press(subject,after))
+
+    def _other_bank_seconds(self,now_game):
+        query=getattr(self.actor,'other_bank_seconds',None)
+        if self.mode!='aim' or not self.observation_subject or not callable(query):
+            return None
+        return query(self.observation_subject,now_game,self.reload_view.preaim_seconds)
+
+    def _shot_observation(self,now_game):
+        # A short reload is already inside the next tracking window. Drop
+        # every pre-shot projection and the old trigger, but don't force
+        # another two-second cold start on the same visible contact.
+        cycle=self.reload_view.cycle if self.reload_view else None
+        subject=self.observation_subject
+        shot=self.actor.shots[-1] if self.actor.shots else None
+        if (cycle and subject and shot and cycle['shot'][-1]==shot['number'] and
+                subject==(*tuple(shot['context']),shot.get('target_id')) and
+                ((isinstance(cycle.get('estimate'),(int,float)) and
+                  cycle['estimate']<=self.reload_view.preaim_seconds+2.) or
+                 self._other_bank_seconds(now_game) is not None)):
+            # Progress feedback may arrive after the next bank's fresh
+            # placement. A live calibration stream discards all pre-press
+            # readings. Other requests must postdate the last press.
+            request=self.exchange.pending
+            last=shot.get('last_input_game_clock')
+            if self._keep_scope_points(shot,subject,last):
+                return
+            if not (shot.get('timed_salvo') and isinstance(request,dict) and
+                    request.get('context')==subject and isinstance(last,(int,float)) and
+                    isinstance(request.get('issued_at'),(int,float)) and
+                    last<request['issued_at']<=now_game):
+                self.exchange.pending=None
+            return
+        self.exchange.pending=None
+        self._select_observation(None,now_game,'shot_sent')
 
     def _observe_main_feedback(self,new_frame,now_game):
         """Observe shots and reloads even while another weapon owns the view."""
@@ -711,19 +798,88 @@ class CombatRuntime:
             before=(self.reload_view.cycle or {}).get('shot')
             self.reload_view.observe_shots(self.actor.shots,self.world,now_game)
             if (self.reload_view.cycle or {}).get('shot')!=before:
-                self._select_observation(None,now_game,'shot_sent')
+                self._shot_observation(now_game)
             reopen=getattr(self.actor,'reload_view_should_preaim',None)
             focus=(self.decision or {}).get('focus_id')
             current_lock=(focus is not None and self.lock is not None and self.lock.semantics_verified
                 and self.lock.source_frame==self.world.sequence and self.lock.target_id==focus
                 and self.lock.context==self.world.source_session+'/'+str(self.world.battle_serial))
+            maintaining=bool(current_lock and self.mode=='aim' and self.actor.shots and
+                             self.actor.shots[-1].get('target_id')==focus)
             self.reload_status=self.reload_view.observe(self.world,self._reload_ui,now_game,
-                reload_observation=self._reload_observation,
+                reload_observation=self._reload_observation,maintaining_scope=maintaining,
+                return_cost=getattr(self,'_scope_return_cost',None) if maintaining and
+                    getattr(self,'target_context',None)==(self.world.source_session,self.world.battle_serial,focus) else None,
                 ready_reopen_allowed=bool(current_lock and self._reload_ui and callable(reopen)
                     and reopen(self._reload_ui,now_game)))
+            if maintaining and self.reload_status.get('wide_reload'):
+                spare=self._other_bank_seconds(now_game)
+                if spare is not None:
+                    self.reload_status=dict(self.reload_status,phase='scope_preaim',wide_reload=False,
+                        reason='other_aligned_fast_bank',remaining_seconds=spare,
+                        remaining_source='fast_camera_clock',real_countdown_used=False,
+                        weapon_release_authorized=False)
             self.actor.reload_placement_window=bool(self.reload_status.get('phase')=='scope_preaim' and
                 isinstance(self.reload_status.get('remaining_seconds'),(int,float)) and
                 0<self.reload_status['remaining_seconds']<=.8)
+
+    def _switch_main_mode(self,io,preparation):
+        control=self.main_mode
+        if not control or not self.allow_fire or self.actor.release_blockers:return False
+        from .main_fire_mode import mode_intent
+        from .windows_input import InputPreconditionRejected
+        gate=self.training_gate
+        if (not gate.current(self.decision) or control.pending is not None
+                or main_reservations(self.actor)>=self.actor.max_shots):
+            return False
+        budget=gate.scope.budget
+        if budget['reserved']['main_mode_keys']>=budget['limits']['main_mode_keys']:return False
+        # The motor may already have resolved a newer final point from
+        # this exact measurement. It takes precedence over rolling preaim.
+        def read(now):
+            actor=self.actor
+            pending=actor.pending or (actor._staged[1] if actor._staged else None)
+            lead=(pending or preparation).get('lead') or {}
+            return mode_intent(actor.core,self.frame,self.world,preparation,lead,now)
+        intent=read(gate.times()['now_game'])
+        if (not control.may_request(intent) or gate.accepted_focus!=intent['context'][2]):
+            return False
+        def check(now):
+            return (not self.actor.release_blockers and control.may_request(intent)
+                    and read(now)==intent and _still_automatic(io))
+        def armed(now):
+            control.sent(intent,now)
+            self.actor.set_release_blocker('main_fire_mode','awaiting confirmed mode')
+        try:
+            io.select_main_mode(intent,check=check,armed=armed)
+        except InputPreconditionRejected as exc:
+            self.events.append(dict(kind='main_mode_unavailable',source_frame=self.world.sequence,
+                                    reason=str(exc)))
+        return control.pending is not None
+
+    def _insert_main_candidate(self,io,now_game):
+        if self.actor.candidate is None or not self.allow_fire:
+            return False
+        previous_count=len(self.actor.shots)
+        self.controller.commit_main(io,self.reserve,fire_mode=self.fire_mode)
+        if self.reload_view is not None:
+            self.reload_view.observe_shots(self.actor.shots,self.world,
+                self.anchor_game+self.clock()-self.anchor_mono)
+        if not any(s.get('input_inserted') for s in self.actor.shots[previous_count:]):
+            return False
+        # For a predicted ready edge, wait for the new per-gun reload
+        # receipt before changing the view.
+        shot=self.actor.shots[-1]
+        completed=self.anchor_game+self.clock()-self.anchor_mono
+        if not self._keep_scope_points(shot,self.observation_subject,completed):
+            self.exchange.pending=None
+        if not shot.get('timed_salvo'):
+            self._shot_observation(completed)
+        # A ready salvo returns before the usual request path. Renew only
+        # after both presses and only if we kept this exact live subject.
+        if self.exchange.pending is not None and self.observation_subject:
+            self._renew_scope_points(self.observation_subject,completed)
+        return True
 
     def _drive_main_view(self,io,projection_packet,new_frame,*,shell_wait=False):
         """Acquire and fire only at the accepted target. Never requests helm or target selection."""
@@ -789,8 +945,12 @@ class CombatRuntime:
         if target_context!=self.target_context:
             self.actor.synchronize(target_context,now_game);self.acquisition.reset();self.exchange.pending=None
             self.target_context=target_context;self.mode=None;self._lock_retry_after=0.
+            self._scope_return_start=self._scope_return_cost=None
             self._scope_gap=None
         camera=component_rows(self.frame,'camera')[0]
+        lens=getattr(self,'lens',None)
+        if lens and not observe_mark:
+            lens.prepare(self,target,camera)
         # Canada, Duncan 598-637 s: reopening a 3 s mark window every 8 s
         # discarded the uninterrupted observation history. Mark
         # retries belong to BattleSupport. They never request a zoom change.
@@ -821,6 +981,9 @@ class CombatRuntime:
                 and self.lock.source_frame==self.world.sequence
                 and self.lock.context==self.world.source_session+'/'+str(self.world.battle_serial))
         scoped=camera.get('isBinocular') is True and not camera.get('isAnimating')
+        if (lens and scoped and not observe_mark and
+                lens.adjust(self,io,target,now_game,camera)):
+            return
         # View bounds are for acquiring a different contact. Once the
         # current contact is verified, a nameplate crossing the screen
         # edge is not a lock change. A new target resets mode above.
@@ -848,6 +1011,12 @@ class CombatRuntime:
         self._scope_gap=None
         desired_mode='aim' if locked else 'acquire'
         if desired_mode!=self.mode:
+            if desired_mode=='acquire':
+                self._scope_return_start=now_game if self.mode=='wide_reload' else None
+            elif locked and self._scope_return_start is not None:
+                elapsed=now_game-self._scope_return_start
+                self._scope_return_start=None
+                if elapsed>0:self._scope_return_cost=elapsed
             self.exchange.pending=None;self.mode=desired_mode
             self._scope_entry_pending=locked
             if locked:
@@ -861,11 +1030,20 @@ class CombatRuntime:
         reply=self._accept_projection(projection_packet,now_game)
         if reply:self.projections+=1
         if locked:
-            self.controller.tick_main(io,self.clock())
+            # Use fresh geometry before committing more of the previous
+            # correction. The same tick still advances the original stroke
+            # if the release checks have not already taken the shot.
+            if self.allow_fire and getattr(self.actor,'poll_reload_edge',False):
+                superseded=(new_frame or reply is not None or bool(projection_packet and
+                    projection_packet.get('projection_tick')!=self.actor.last_observation_sequence))
+                if self.actor.poll_trigger(target_context,self.world.sequence,now_game,superseded=superseded):
+                    if self._insert_main_candidate(io,now_game):
+                        return
+            if reply is None:self.controller.tick_main(io,self.clock())
             if new_frame or reply is not None or self.exchange.pending is None:
                 current=self.controller.refresh_main(decision,self.world,self.frame,reply,now_game,
                     anchor_game=self.anchor_game,anchor_monotonic=self.anchor_mono,
-                    allow_final=self.allow_fire and len(self.actor.shots)<self.actor.max_shots)
+                    allow_final=self.allow_fire and main_reservations(self.actor)<self.actor.max_shots)
                 if new_frame or reply is not None:
                     preparation=current.get('main_preparation') or {}
                     if self._scope_entry_pending and reply is not None:
@@ -883,20 +1061,22 @@ class CombatRuntime:
                         'waiting_reasons':preparation.get('waiting_reasons') or preparation.get('reason'),
                         'motion_model':motion.get('model_kind'),'history_seconds':motion.get('history_span_s'),
                         'release_blockers':dict(getattr(self.actor,'release_blockers',{}))})
-                if self.actor.candidate is not None and self.allow_fire:
-                    previous_count=len(self.actor.shots)
-                    self.controller.commit_main(io,self.reserve,fire_mode=self.fire_mode)
-                    if any(s.get('input_inserted') for s in self.actor.shots[previous_count:]):
-                        self._select_observation(None,now_game,'shot_sent')
-                        if self.reload_view is not None:
-                            self.reload_view.observe_shots(self.actor.shots,self.world,
-                                self.anchor_game+self.clock()-self.anchor_mono)
-                        return
-                    if self.reload_view is not None:
-                        self.reload_view.observe_shots(self.actor.shots,self.world,
-                            self.anchor_game+self.clock()-self.anchor_mono)
+                if reply is not None and self.main_mode and self._switch_main_mode(io,preparation):
+                    return
+                if self._insert_main_candidate(io,now_game):
+                    return
+                if reply is not None:self.controller.tick_main(io,self.clock())
                 request_decision=current.get('projection_decision')
-            else:request_decision=None
+            else:
+                # Start warming up over the quiet part of a sensor period.
+                # Never put a file publication in front of a scheduled tap.
+                if (not projection_packet or
+                        projection_packet.get('projection_tick')==self.exchange.pending.get('last_tick')):
+                    self._renew_scope_points(target_context,now_game)
+                request_decision=None
+            coverage=getattr(self.actor,'reload_coverage',None)
+            if coverage is not None:
+                coverage.service(self,io,projection_packet)
         else:
             structural_reply=reply if reply and reply['decision'].get('include_target_reference') else None
             observation=self.actor.core.prepare(self.world,self.frame,target_id,structural_reply,None,None,now_game,observe_only=True)
@@ -925,9 +1105,11 @@ class CombatRuntime:
                 self.events.append({'kind':'acquisition_motion','target_id':target_id,'game_clock':now_game,
                     'state':observation['state'],'reason':observation.get('reason'),
                     'history_span_s':(observation.get('motion') or {}).get('history_span_s')})
-        if self.exchange.pending is None and request_decision is not None:
-            request=self.exchange.request(self.world,request_decision,now_game)
-            if request is not None:self.publish(request)
+        if request_decision is not None:
+            stream=locked and self._streams_main_projection()
+            if stream or self.exchange.pending is None:
+                request=self.exchange.request(self.world,request_decision,now_game,stream=stream)
+                if request is not None:self.publish(request)
 
     def _secondary_wanted(self,now_game):
         """The accepted priority-lock order, its live target and the marker on screen, or None."""
@@ -1305,9 +1487,23 @@ class CombatRuntime:
                 interval=0. if warmup else .15 if getattr(self.acquisition.trajectory,'key',None) is not None else .4
                 self._next_reload_projection=self.clock()+interval
 
+    def _renew_scope_points(self,context,now_game):
+        if (not self._streams_main_projection() or getattr(self.actor,'_staged',None) is not None
+                or getattr(self.actor,'candidate',None) is not None):
+            return
+        request=self.exchange.renew(self.world,context,now_game)
+        if request is not None:self.publish(request)
+
+    def _streams_main_projection(self):
+        return bool(getattr(self,'mode',None)=='aim' and
+                    getattr(getattr(self.controller,'weapons',None),'require_fast_weapon',False))
+
     def _accept_projection(self,packet,now_game):
         pending=self.exchange.pending
-        reply=self.exchange.accept(packet or {},now_game) if pending else None
+        if pending and self._streams_main_projection():
+            reply=self.exchange.accept(packet or {},now_game,tracking_frame=self.world.sequence)
+        else:
+            reply=self.exchange.accept(packet or {},now_game) if pending else None
         if reply is not None and self.require_viewport_binding:
             # The projection callback reports width/height/scale but not
             # the unscaled dimensions. It may corroborate a full HUD mapping,
@@ -1336,8 +1532,21 @@ class CombatRuntime:
             # At native 16:9, full client and fitted 16:9 are identical.
             if mapping['client_width_px']*9!=mapping['client_height_px']*16:
                 self.viewport_evidence.observe(reply,mapping,defer=True)
+            lens=getattr(self,'lens',None)
+            if lens and self.mode=='aim':
+                if not lens.confirms(reply,self.decision.get('focus_id')):return None
+                if lens.proof is None:
+                    lens.proof=(self.world.sequence,lens.level)
+                    self.events.append(dict(kind='scope_projection_confirmed',level=lens.level,
+                        source_frame=self.world.sequence,episode=lens.episode,angle=lens.fov[lens.level],
+                        target=lens.subject,game_clock=reply['game_clock']))
+                    if 'lens' in self.actor.release_blockers:self.actor.set_release_blocker('lens',None)
+                lens.feedback(reply,self.events)
         if reply is not None and self.map_calibrator is not None:
-            proof=self.map_calibrator.observe(packet,self.world,self.frame,now_game=now_game,expected_request=pending['request'])
+            # While a replacement warms up, its predecessor can still supply
+            # a new reading. Fit the exact coordinates that were observed.
+            proof=self.map_calibrator.observe(packet,self.world,self.frame,now_game=now_game,
+                                              expected_request=self.exchange.accepted_request)
             if proof.get('invalidates_previous_verification'):
                 raise ValueError('verified map geometry contradicted by new projection')
             if proof.get('state')=='verified' and self.map_calibration is None:
@@ -1404,6 +1613,9 @@ class CombatRuntime:
         self._lock_retry_after=0.
         self.viewport_mapping=None
         self._viewport_signature=self._scope_response_signature=None
+        if getattr(self,'lens',None):
+            self.lens.clear()
+            self.acquisition.scope_response=None
         self._verified_wide_fov=None
         self._verified_scope_reference=None
         self.viewport_evidence.reset_viewport()
@@ -1461,15 +1673,61 @@ class CombatRuntime:
         camera=component_rows(frame,'camera')
         if len(camera)!=1:raise ValueError('unique camera required for viewport binding')
         camera=camera[0]
+        lens=getattr(self,'lens',None)
+        if lens and 'session' in frame and camera.get('isBinocular') is False and not camera.get('isAnimating'):
+            lens.observe_wide(frame.get('sequence'),self.events)
         if camera.get('isBinocular') is True and not camera.get('isAnimating'):
             stage=(mapping['stage_width_ui'],mapping['stage_height_ui'])
             previous=self._scope_response_signature
             angle=camera.get('frustumAngle')
             reference=getattr(self.actor,'scope_camera_reference',None)
+            if lens and not lens.basis and 'session' not in frame:
+                # A fast camera observation cannot establish an unknown
+                # first magnification before the bound full HUD arrives.
+                return
+            if lens and lens.basis:
+                scale=lens.observe(frame,mapping,reference,None,self.events)
+                if scale is None:
+                    if 'session' in frame and not lens.pending:
+                        self.actor.set_release_blocker('lens','unverified binocular field')
+                    return
+                if previous is not None and stage==previous[0] and angle==previous[1] and scale==previous[2]:
+                    return
+                if previous is None or previous[1]!=angle:
+                    self.actor.set_release_blocker('lens','awaiting post-step projection')
+                    self.actor.cadence.vertical_ratios.clear()
+                    self.acquisition.trajectory.halt()
+                    self.exchange.pending=None
+                if self.actor.moving or self.actor.pending or self.actor.candidate:return
+                self.actor.cadence.trajectory.scale=scale
+                self.actor.cadence.reference_scale=scale
+                self.actor.cadence.tolerance=4.*lens.basis[2][0]/reference['pixels_per_count'][0]*lens.angular_scale()
+                self.actor.core.ui_tolerance=self.actor.cadence.tolerance
+                self._scope_response_signature=(stage,angle,scale)
+                self.acquisition.scope_response=self._scope_response_signature
+                self.events.append(dict(kind='scope_step_scale',source_frame=frame.get('sequence'),
+                    level=lens.level,frustum_angle=angle,pixels_per_count=scale,
+                    angular_tolerance_px=self.actor.cadence.tolerance))
+                return
             if (previous is not None and stage==previous[0] and type(angle) in (int,float)
                     and angle==previous[1] and _scope_reference_key(reference)==self._verified_scope_reference):
                 return
             wide=getattr(self,'_verified_wide_fov',None)
+            if lens and lens.basis is None and 'session' in frame:
+                from .scope_steps import maximum_fov
+                base=maximum_fov(mapping,reference,wide)
+                if type(angle) in (int,float) and base*1.015<angle<min(1.,base*4.):
+                    # First observed lens may have been retained across
+                    # battles. Never silently apply maximum sensitivity.
+                    metadata=None
+                    if mapping.get('logical_size_rounded'):
+                        left,top,right,bottom=mapping['hud_rect_px']
+                        metadata=dict(width=stage[0],height=stage[1],scale=mapping['ui_to_client_scale'],
+                                      widthNotScaled=right-left,heightNotScaled=bottom-top)
+                    initial=scope_pixels_per_count(stage,base,reference,stage_metadata=metadata,observed_wide_fov=wide)
+                    if lens.cold_entry(stage,base,initial,angle):
+                        self.actor.set_release_blocker('lens','unknown remembered magnification')
+                        return
             if mapping.get('logical_size_rounded'):
                 # A short projection can be the first stable binocular frame.
                 # It omits physical dimensions and cannot replace the verified HUD.
@@ -1481,6 +1739,7 @@ class CombatRuntime:
                 scale=scope_pixels_per_count(stage,angle,reference,observed_wide_fov=wide)
             else:
                 scale=scope_pixels_per_count(stage,angle,reference)
+            if lens:lens.observe(frame,mapping,reference,scale,self.events)
             response=(stage,angle,scale)
             if previous is not None and (stage!=previous[0] or
                     not isclose(response[1],previous[1],rel_tol=5e-5,abs_tol=1e-9) or

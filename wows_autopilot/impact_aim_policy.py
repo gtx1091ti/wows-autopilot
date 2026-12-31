@@ -4,7 +4,7 @@ from functools import lru_cache
 import json
 from math import atan2,degrees,hypot,isfinite,sin,cos,radians
 from pathlib import Path
-from .structured_target_motion import forecast_offset
+from .structured_target_motion import forecast_offset,forecast_heading
 from .coarse_aim_points import world_offset_to_ship
 
 
@@ -13,7 +13,7 @@ def impact_pose(state,origin_km,flight_time,*,final=False):
         raise ValueError('finite firing origin and flight time required')
     dx,dz=forecast_offset(state,flight_time,final=final)
     center=(state['position_km'][0]+dx,state['position_km'][1]+dz)
-    heading=state['heading_radians']+state['turn_rate_rad_s']*flight_time
+    heading=forecast_heading(state,flight_time)
     toward=world_offset_to_ship((origin_km[0]-center[0],0.,origin_km[1]-center[1]),heading)
     distance=hypot(toward[0],toward[2])
     if distance<1e-6:raise ValueError('firing origin intersects target center')

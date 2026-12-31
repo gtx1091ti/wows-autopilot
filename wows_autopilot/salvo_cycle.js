@@ -57,17 +57,27 @@ function bindSalvos(obs){
     const until=Math.min(...row.fired.map(p=>.82*p.interval-p.age-.6-log.lag));
     if(until>0)shadow.push({...row,until});
   }
+  const openWater=obs.combatProfile?.solver==='open_water_gunnery';
   for(const row of log.sources){
-    const e=obs.enemies.find(e=>e.id===row?.id&&bb(e)&&e.parameterId===row.parameterId);
+    const light=openWater&&row?.light===true;
+    const e=obs.enemies.find(e=>e.id===row?.id&&e.parameterId===row.parameterId&&
+      (light?e.active&&e.visible!==false&&['Cruiser','Destroyer'].includes(e.kind||e.profile?.binding?.kind):bb(e)));
     if(!e||clocks.has(e.id)||!Number.isInteger(row.mounts)||row.mounts<1||row.mounts>16||
-       !(row.baseReload>=3&&row.baseReload<=120)||!Array.isArray(row.fired)||!row.fired.length)continue;
+       !(row.baseReload>=(light?1:3)&&row.baseReload<=120)||!Array.isArray(row.fired)||!row.fired.length)continue;
+    if(light){
+      const entry=require('../assets/fleet/fire-profiles.json').ships[e.parameterId];
+      const banks=entry?.groups.filter(g=>g.role==='main');
+      if(!banks||entry.kind!==(e.kind||e.profile?.binding?.kind)||banks.length!==1||
+         !banks[0].indexed||banks[0].mounts.length!==row.mounts||
+         banks[0].mounts.some(m=>m.reload<row.baseReload))continue;
+    }
     const indices=new Set();
     let good=true;
     const until=[];
     for(const gun of row.fired){
       if(!Number.isInteger(gun?.index)||gun.index<0||gun.index>=row.mounts||indices.has(gun.index)||
           !finite(gun.age)||gun.age<0||gun.age>=row.baseReload||!finite(gun.interval)||
-          gun.interval>row.baseReload||gun.interval<=2){good=false;break;}
+          gun.interval>row.baseReload||gun.interval<=(light?0:2)){good=false;break;}
       indices.add(gun.index);
       // Full pressure comes back before the base timer. Measured faster
       // cycling can only shorten the estimated quiet interval.
@@ -78,7 +88,7 @@ function bindSalvos(obs){
     // A retreating BB may only have its aft mounts available. Do not
     // confuse a hidden forward battery with one that was seen firing.
     const masked=[];
-    if(fired<row.mounts&&e.motionEstimate?.speedIsMeasured&&finite(e.h)&&finite(e.yaw)){
+    if(!openWater&&fired<row.mounts&&e.motionEstimate?.speedIsMeasured&&finite(e.h)&&finite(e.yaw)){
       const bearing=Math.atan2(obs.own.x-e.x,obs.own.n-e.n)/rad;
       const lateral=Math.abs((e.speed||0)*Math.sin((e.h-bearing)*rad)-
         obs.own.speed*Math.sin((obs.own.h-bearing)*rad))*K/Math.max(.5,range(e,obs.own))/rad;
@@ -127,7 +137,7 @@ function bindSalvos(obs){
   const hints=Array.isArray(log.aimHints)&&log.aimHints.length<=64?log.aimHints:[];
   const sync=Array.isArray(log.turretHints)&&log.turretHints.length<=256?log.turretHints:[];
   const enemies=obs.enemies.map(e=>{
-    if(!bb(e))return e;
+    if(!bb(e))return openWater&&clocks.has(e.id)?{...e,fireCycle:clocks.get(e.id)}:e;
     const cycle=clocks.get(e.id),capacity=batteryProfile(e.parameterId);
     const exchangeClock=setupBattery(obs,e,cycle,capacity);
     if(exchangeClock?.slew&&finite(e.h)){

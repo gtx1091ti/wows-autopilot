@@ -93,7 +93,37 @@ def calibrate_camera(points,stage,frustum_angle,*,tolerance_pixels=.25,wide=Fals
             'maximum_error_ui_pixels':error,'validation_error_ui_pixels':float(max(errors[4:]))}
 
 
-def reconstruct_target(projection,*,allow_wide=False):
+def surface_reference(position, ray, depth, unit):
+    """Cross-check the range sphere against the independently calibrated marker ray.
+
+    The range HUD can hold an old radius while the camera, own position and marker
+    have already advanced. Surface markers in 13699633 show two measured vertical
+    residual bands. The second is an empirical display correction, not a physical
+    trim law. Accept it only when the observed residual supports that band. A
+    near-horizontal, ambiguous or inconsistent ray keeps the measured range.
+    """
+    norm = float(np.linalg.norm(ray))
+    slope = float(ray[1])/norm
+    if abs(slope) <= .00008:
+        return position, 0.
+    distance_km = depth*norm*unit
+    y_m = float(position[1])*unit*1000.
+    raised_m = .00355*distance_km**2
+    surface_m = 0.
+    if raised_m > .34 and slope < -.003 and y_m > .5*raised_m:
+        surface_m = raised_m
+    residual_m = surface_m-y_m
+    correction_m = residual_m/slope
+    confidence = max(0., min(1., (abs(slope)-.00008)/.00024,
+                              (.50-abs(residual_m))/.16, (52.-abs(correction_m))/12.))
+    if not confidence:
+        return position, 0.
+    point = position + ray*(confidence*correction_m/(unit*1000.*norm))
+    point[1] = (1.-confidence)*position[1]
+    return point, float(confidence)
+
+
+def reconstruct_target(projection,*,allow_wide=False,surface_unit_km=None):
     reference=projection.get('target_reference') or {}
     if reference.get('state')!='observed':raise ValueError('same-callback target reference unavailable')
     camera=reference['camera'];screen=reference['screen']
@@ -114,6 +144,12 @@ def reconstruct_target(projection,*,allow_wide=False):
     roots=[r for r in ((-bb+np.sqrt(discriminant))/(2*aa),(-bb-np.sqrt(discriminant))/(2*aa)) if r>0]
     if len(roots)!=1:raise ValueError('marker range reconstruction is ambiguous')
     position=pose['center_native']+roots[0]*ray-np.array([0,height,0])
+    original_height = float(position[1])
+    correction = 0.
+    if (surface_unit_km is not None and camera.get('isBinocular') is True
+            and screen.get('useRealPosition') is False and height > 0
+            and .02999 < surface_unit_km < .03001):
+        position, correction = surface_reference(position, ray, roots[0], surface_unit_km)
     return {'target_ui_id':reference['target_ui_id'],'position_native':position.tolist(),
         'observed_game_clock':end,'read_started_game_clock':start,'callback_read_interval_s':end-start,
         'camera_center_native':pose['center_native'].tolist(),'calibration_error_ui_pixels':pose['maximum_error_ui_pixels'],
@@ -122,7 +158,8 @@ def reconstruct_target(projection,*,allow_wide=False):
         'focal_ratio_to_reported_angle':pose['focal_ratio'],
         'fov_basis':pose['fov_basis'],'mode_focal_ratio':pose['mode_focal_ratio'],
         'held_out_height_point_error_ui_pixels':pose['validation_error_ui_pixels'],
-        'base_height_residual_native':float(position[1]),'source_update_times_verified':False,
+        'base_height_residual_native':original_height,'source_update_times_verified':False,
+        'surface_marker_weight':correction,
         'gameplay_inputs':False,'weapon_release_authorized':False}
 
 

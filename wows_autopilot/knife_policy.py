@@ -55,14 +55,21 @@ class Rack:
     dps: float
     fan: tuple
     interval: float
+    barrels: int = 3
 
     @property
     def ready(self):
         return self.state == READY and self.hp > 0 and self.status == 0
 
     def bears(self, angle, pad=0.):
-        a = self.side*difference(angle,0.)
+        a = self.side*difference(angle,0.) if self.side else abs(difference(angle,0.))
         return self.sector[0]+pad < a < self.sector[1]-pad
+
+
+def aiming_bank(racks,side):
+    """Centreline mounts train on either side but keep one physical key."""
+    if side not in SIDES:return ()
+    return tuple(replace(r,side=side) if r.side==0 else r for r in racks)
 
 
 @dataclass(frozen=True)
@@ -77,7 +84,8 @@ class Inventory:
     flights: tuple = ()
 
     def sides(self, racks):
-        return {r.side for r in racks if r.ready and r.key in self.ready}
+        return {s for r in racks if r.ready and r.key in self.ready
+                for s in (SIDES if not r.side else (r.side,))}
 
     def covered(self, target, now):
         """Only an acknowledged salvo on this still-visible track can buy time."""
@@ -88,10 +96,12 @@ class Inventory:
 
 class Salvos:
     """One ledger per battle. Initial loading or a disappearing marker is not a shot."""
-    def __init__(self, layout):
+    def __init__(self, layout, *, ram_after_spent=True):
         self.layout = dict(layout)
-        if len(self.layout) != 4 or any(list(self.layout.values()).count(s)!=2 for s in SIDES):
-            raise ValueError('four identified launchers required')
+        self.ram_after_spent=ram_after_spent
+        centreline=not ram_after_spent and len(self.layout)==2 and set(self.layout.values())=={0}
+        if not centreline and (len(self.layout)!=4 or any(list(self.layout.values()).count(s)!=2 for s in SIDES)):
+            raise ValueError('unidentified launcher layout')
         self.lock = RLock()
         self.last = -1.
         self.pending = None
@@ -193,7 +203,7 @@ class Salvos:
             # indicator after all four launches have been acknowledged.
             # It cannot confirm a launch or start/restart an intercept.
             # An actual ready tube already invalidated the ledger above.
-            complete=(self.pending is None and self.spent==self.layout.keys() and
+            complete=(self.ram_after_spent and self.pending is None and self.spent==self.layout.keys() and
                       all(r.hp>0 and (r.state==RELOAD or
                           (self.ram and r.state==REPAIRING and r.status==2)) for r in racks))
             if not complete and self.ram:

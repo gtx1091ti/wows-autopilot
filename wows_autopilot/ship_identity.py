@@ -7,11 +7,17 @@ NAPOLI = 3760109296
 NAPOLI_B = 3676223216
 LATOUCHE_TREVILLE = 3539908432
 MARCEAU = 4074649424
+BARBIANO = 3550361328
+KHABAROVSK = 4179506640
+DELNY = 3864933840
+OPEN_WATER_GUNBOATS = (MARCEAU, BARBIANO, KHABAROVSK, DELNY)
+GUNBOATS = frozenset(OPEN_WATER_GUNBOATS)
 KLEBER = 4179507024
 KLEBER_CLR = 3445503824
 KLEBER_TE = 3435018064
 KLEBER_FAMILY = (KLEBER, KLEBER_CLR, KLEBER_TE)
 KNIFE_SHIPS = frozenset(KLEBER_FAMILY)
+DUTY_DESTROYERS = KNIFE_SHIPS | GUNBOATS
 IPIRANGA = 4276041040
 LOS_ANDES = 4274992464
 ADMIRAL_SCHEER = 4277057328
@@ -33,13 +39,15 @@ PORT_SHIPS = {SCHLIEFFEN: '施里芬', VON_ZUCKERHOFF: '冯·祖克霍夫',
               ADMIRAL_SCHEER: '舍尔', KNESEBECK: '克尼塞伯克',
               MANTEUFFEL: '曼陀菲尔', PRINZ_ADALBERT: '阿达尔伯特亲王',
               PRINZ_HEINRICH: '海因里希亲王', ZIETEN: '齐滕', PRINZ_RUPPRECHT: '鲁普雷希特亲王',
-              KLEBER: '克莱贝尔', KLEBER_CLR: '克莱贝尔 炫彩', KLEBER_TE: '克莱贝尔 TE'}
+              KLEBER: '克莱贝尔', KLEBER_CLR: '克莱贝尔 炫彩', KLEBER_TE: '克莱贝尔 TE',
+              MARCEAU: '玛索', BARBIANO: '阿诺',
+              KHABAROVSK: '哈巴罗夫斯克', DELNY: '德尔尼'}
 # Stable player preferences, independent of the visual order of UI rows.
 # Slot 7 is retired (Marceau). Do not compact the remaining choices or
 # interpret the hole as the explicit any-ship choice at 0.
 SHIP_CHOICES = (None,SCHLIEFFEN,VON_ZUCKERHOFF,LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
                 None,KLEBER,IPIRANGA,LOS_ANDES,ADMIRAL_SCHEER,KNESEBECK,MANTEUFFEL,PRINZ_ADALBERT,
-                *SCHLIEFFEN_LINE,KLEBER_CLR,KLEBER_TE)
+                *SCHLIEFFEN_LINE,KLEBER_CLR,KLEBER_TE,*OPEN_WATER_GUNBOATS)
 DUTY_CHOICES = frozenset(i for i,p in enumerate(SHIP_CHOICES) if not i or p is not None)
 
 
@@ -57,6 +65,10 @@ def reviewed_ui_ship(frame, reference, build, formal_ui):
     # Reuse only same-build UI semantics after the formal plan binds an
     # actual hull and ammunition. This never aliases its steering profile.
     actual=getattr(formal_ui,'parameter_id',None)
+    if actual is not None and not supported_ship(actual):
+        from .fixed_training import TrialBattery
+        return (type(formal_ui) is TrialBattery and build=='13699633' and reference==SCHLIEFFEN
+                and actual==observed and formal_ui.matches(frame))
     if actual is not None:
         return (build=='13699633' and reference in (SCHLIEFFEN,actual) and supported_ship(actual)
                 and observed==actual and formal_ui.matches(frame))

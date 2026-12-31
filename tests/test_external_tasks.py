@@ -70,6 +70,16 @@ class ExternalTasks(unittest.TestCase):
             constants=NS(UiComponents=NS()),dataHub=self.hub,events=NS(),
             callbacks=NS(perTick=lambda fn:1)))['instance']
 
+    def test_daemon_replacement_does_not_reuse_a_command_or_close_no_handle(self):
+        mod=self.load()
+        path=self.folder/'auto-task-daemon.json'
+        path.write_text(json.dumps(dict(session=mod.session,running=False,
+            at=mod.read_daemon.__globals__['epoch']())),encoding='utf8')
+        with patch.dict(mod.read_daemon.__globals__,{'open':lambda *args:None}):
+            self.assertIsNone(mod.read_daemon())
+            self.assertIsNone(mod.daily_command())
+        self.assertIs(mod.read_daemon()['running'],False)
+
     def test_damaged_daemon_card_still_publishes_the_open_button_nonce(self):
         mod=self.load()
         mod.external=False
@@ -146,6 +156,8 @@ class ExternalTasks(unittest.TestCase):
         from tools import auto_task_daemon as daemon
         with ExitStack() as stack:
             mod=self.load()
+            from tests.controls_fixture import table
+            mod.read_controls=table
             card=self.folder/'auto-task-daemon.json'
             clock=Mock(return_value=10.)
             stack.enter_context(patch.multiple(daemon, CARD=card, STATUS=self.folder/'status.json',

@@ -13,7 +13,7 @@ from pathlib import Path
 from .world_state import component_rows
 from .duty_plan import ASYM, COOP, COOP_SOURCE, check_mode, dock_matches
 from .observation_expiry import ObservationExpired
-from .training_profile import resolve_training_profile, validate_profile_capture, consumable_profile_limits, FULL, ASYMMETRIC
+from .training_profile import resolve_training_profile, validate_profile_capture, consumable_profile_limits, FULL, RAPID, ASYMMETRIC
 from .map_catalog import canonical_space
 from .island_training_binding import VerifiedShoreMap
 
@@ -136,7 +136,7 @@ class BoundedTrainingScope:
                  own_parameter_id, own_entity_id, map_name, start_monotonic,
                  duration_seconds, allowed_actions=(), fire_modes=(),
                  max_navigation_inputs=0, max_fire_events=0, max_clicks=0,
-                 max_secondary_locks=0,
+                 max_secondary_locks=0, max_main_mode_keys=0,
                  consumable_limits=None, profile=None, capture_purpose=None, battle_binding=None,
                  max_source_age=.75, max_proposal_age=1.5, island_training_scenario=None,shore_map=None):
         caps=resolve_training_profile(profile,capture_purpose=capture_purpose)
@@ -150,10 +150,10 @@ class BoundedTrainingScope:
                     or island_training_scenario != 'domination_3point' or not set(allowed_actions) <= {'navigation'}):
                 raise ValueError('island route requires a navigation-only bound training scenario')
             self._training_scenario = island_training_scenario
+        from .ship_identity import GUNBOATS, KNIFE_SHIPS
         if caps.name == ASYMMETRIC:
             bound_battle = validate_asymmetric_battle_binding(battle_binding, build=build, map_name=map_name)
             from .duty_plan import COOP, dock_matches
-            from .ship_identity import KNIFE_SHIPS
             if own_parameter_id in KNIFE_SHIPS and not dock_matches(
                     bound_battle['battleType'], bound_battle['battleTypeGameParamsId'], COOP):
                 raise ValueError('Kleber requires a verified cooperative battle')
@@ -176,11 +176,27 @@ class BoundedTrainingScope:
         if not 0 < source_age <= 1 or not 0 < proposal_age <= 2:
             raise ValueError('bounded source/proposal age required')
         actions, modes = frozenset(allowed_actions), frozenset(fire_modes)
-        if not actions <= {'camera', 'navigation', 'fire', 'secondary_lock', 'consumable', 'weapon_selection', 'torpedo_trial','main_he','depth_charge'} or not modes <= {'single', 'salvo'}:
+        if not actions <= {'camera', 'navigation', 'fire', 'secondary_lock', 'consumable', 'weapon_selection', 'torpedo_trial','main_he','depth_charge','main_fire_mode'} or not modes <= {'single', 'salvo'}:
             raise ValueError('unsupported training action or fire mode')
+        if caps.name == RAPID and (modes != {'salvo'} or 'fire' not in actions or
+                                   not actions <= {'camera','navigation','fire','main_fire_mode'}):
+            raise ValueError('rapid private training permits only main battery, camera and navigation')
         nav = _integer(max_navigation_inputs, 'navigation inputs', 0, caps.max_navigation_inputs)
-        events = _integer(max_fire_events, 'fire events', 0, caps.max_fire_events)
-        clicks = _integer(max_clicks, 'physical clicks', 0, caps.max_physical_clicks)
+        open_water=caps.name==ASYMMETRIC and own_parameter_id in GUNBOATS
+        limit=caps.max_fire_events
+        if open_water:
+            from .training_profile import gunboat_budget
+            limit=max(limit,gunboat_budget(duration))
+            from .ship_roles import role_for
+            cqc={'weapon_selection','torpedo_trial'}
+            if (actions & {'secondary_lock','depth_charge'}
+                    or actions & cqc and not cqc|{'camera','navigation','fire','main_he'}<=actions
+                    or 'fire' in actions and role_for(own_parameter_id).main_ammunition=='HE' and 'main_he' not in actions
+                    or type(max_fire_events) is not int
+                    or max_fire_events>caps.max_fire_events and modes!={'salvo'}):
+                raise ValueError('unsupported open water weapon action')
+        events = _integer(max_fire_events, 'fire events', 0, limit)
+        clicks = _integer(max_clicks, 'physical clicks', 0, 2*limit if open_water else caps.max_physical_clicks)
         secondary = _integer(max_secondary_locks, 'secondary locks', 0, 60 if caps.name==ASYMMETRIC else 12)
         if ('navigation' in actions) != (nav > 0):
             raise ValueError('navigation permission and budget must agree')
@@ -213,6 +229,16 @@ class BoundedTrainingScope:
             if 'secondary_lock' in actions or ('fire' in actions and
                     not {'camera','navigation','weapon_selection','torpedo_trial','main_he'}<=actions):
                 raise ValueError('knife support fire requires the complete torpedo and navigation scope')
+        switches=_integer(max_main_mode_keys,'main mode keys',0,events)
+        if ('main_fire_mode' in actions)!=(switches>0):
+            raise ValueError('main mode permission and budget must agree')
+        if switches:
+            from .fixed_ammo import sap_pair
+            if ((caps.name!=RAPID and not open_water) or modes!={'salvo'}
+                    or not {'camera','fire'}<=actions or build!='13699633'
+                    or not sap_pair(own_parameter_id)):
+                raise ValueError('explicit switchable SAP training battery required')
+            self._limits['main_mode_keys']=switches
         if 'main_he' in actions:
             from .ship_roles import role_for
             if (caps.name!=ASYMMETRIC or 'fire' not in actions or
@@ -246,6 +272,12 @@ class BoundedTrainingScope:
         self._last_monotonic = start
         self._last_game_clock = None
         self._revoked = None
+
+    @property
+    def rapid_binding(self):
+        if self._profile!=RAPID or self.revoked or not {'camera','fire'}<=self._actions:
+            raise ValueError('active private main training scope required')
+        return self._binding
 
     @property
     def battle_binding(self):
@@ -289,7 +321,7 @@ class BoundedTrainingScope:
             raise ValueError('training monotonic deadline or order invalid')
         capture, session, serial, build, parameter, entity, map_name = self._binding
         limits=frame.get('probe_sampling',{}).get('capture_limits') or {}
-        if self._profile in (FULL, ASYMMETRIC):validate_profile_capture(self._profile,limits)
+        if self._profile in (FULL, RAPID, ASYMMETRIC):validate_profile_capture(self._profile,limits)
         else:resolve_training_profile(self._profile,capture_purpose=limits.get('purpose'))
         info = component_rows(frame, 'battleInfo')
         own = frame.get('own_ship') or {}
@@ -399,6 +431,8 @@ class BoundedTrainingScope:
                 raise ValueError('foundation main-fire hold cannot authorize fire')
         elif fire_mode is not None:
             raise ValueError('fire mode on non-fire action')
+        elif action=='main_fire_mode' and lease.target_id is None:
+            raise ValueError('main mode requires an active target')
         if action=='consumable':
             if consumable_name not in self.allowed_consumables:
                 raise ValueError('consumable name outside training scope')
@@ -409,7 +443,7 @@ class BoundedTrainingScope:
         """Reserve before IO; duplicate attempts and partial outcomes consume it."""
         self.check(lease, world, frame, action=action, now_game=now_game,
                    now_monotonic=now_monotonic, fire_mode=fire_mode,consumable_name=consumable_name)
-        if action not in ('navigation', 'fire', 'secondary_lock', 'consumable', 'torpedo_trial','main_he','depth_charge'):
+        if action not in ('navigation', 'fire', 'secondary_lock', 'consumable', 'torpedo_trial','main_he','depth_charge','main_fire_mode'):
             raise ValueError('only navigation/fire/secondary priority actions consume this budget')
         if not isinstance(request_id, str) or not request_id or request_id in self._requests:
             raise ValueError('unique training input request required')
@@ -422,6 +456,8 @@ class BoundedTrainingScope:
             charge['depth_charge_keys']=1
         if action=='main_he':
             charge['main_he_keys']=1
+        if action=='main_fire_mode':
+            charge['main_mode_keys']=1
         if any(self._used[k]+charge[k] > self._limits[k] for k in charge):
             raise ValueError('training input budget exhausted')
         if action=='consumable' and self._consumable_used[consumable_name]>=self._consumable_limits[consumable_name]:

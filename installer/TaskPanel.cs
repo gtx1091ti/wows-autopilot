@@ -16,6 +16,7 @@ internal sealed class TaskPanel : Form {
             "副炮战列舰 · VIII 伊皮兰加","副炮战列舰 · VIII 齐滕","副炮战列舰 · VII 海因里希亲王",
             "副炮巡洋舰 · X 那不勒斯","副炮巡洋舰 · X 那不勒斯B","副炮巡洋舰 · X 拉图什·特雷维尔",
             "副炮巡洋舰 · X 阿达尔伯特亲王","副炮巡洋舰 · IX 曼陀菲尔","副炮巡洋舰 · VIII 克尼塞伯克","副炮巡洋舰 · VII 舍尔",
+            "公海火炮驱逐舰 · X 玛索","公海火炮驱逐舰 · X 阿诺","公海火炮驱逐舰 · X 哈巴罗夫斯克","公海火炮驱逐舰 · X 德尔尼",
             "刺刀驱逐舰 · X 克莱贝尔","刺刀驱逐舰 · X 克莱贝尔 炫彩","刺刀驱逐舰 · X 克莱贝尔 TE"};
     static int ShipCount(int mode){ return mode==2 ? Choices.Length : Array.IndexOf(Choices,8); }
     void ShipOptions(int selectedMode) {
@@ -36,7 +37,7 @@ internal sealed class TaskPanel : Form {
     }
     readonly List<Card> plan=new List<Card>();
     // Keep the retired choice 7 unassigned. The co-op family is the final group.
-    static readonly int[] Choices={0,1,2,3,10,17,9,16,15,4,5,6,14,13,12,11,8,18,19};
+    static readonly int[] Choices={0,1,2,3,10,17,9,16,15,4,5,6,14,13,12,11,20,21,22,23,8,18,19};
     static int ShipIndex(int choice) {
         int index=Array.IndexOf(Choices,choice);
         if(index<0)throw new InvalidDataException("当前版本不支持这张舰船卡，请重新设置值守计划。");

@@ -413,11 +413,13 @@ class Win32Backend:
         packet = INPUT()
         if event in ('key_down', 'key_up'):
             key = values[0]
-            scan = self.user.MapVirtualKeyW(KEYS[key] if key in KEYS else CONSUMABLE_VK[key], 0)
+            from .battle_keys import NATIVE_KEYS,EXTENDED
+            vk=KEYS[key] if key in KEYS else NATIVE_KEYS[key]
+            scan = self.user.MapVirtualKeyW(vk,0)
             if not scan:
                 raise ValueError('no scan code mapping')
             packet.type = 1
-            packet.ki = KEYBDINPUT(0, scan, 0x8 | (0x2 if event == 'key_up' else 0), 0, 0)
+            packet.ki = KEYBDINPUT(0, scan, 0x8 | int(key in EXTENDED) | (0x2 if event == 'key_up' else 0), 0, 0)
         else:
             packet.type = 0
             if event == 'move_absolute':
@@ -434,10 +436,17 @@ class Win32Backend:
             elif event == 'move_relative':
                 dx, dy = values
                 packet.mi = MOUSEINPUT(dx, dy, 0, 0x1, 0, 0)
+            elif event=='scope_notch':
+                if len(values)!=1 or type(values[0]) is not int or values[0] not in (-2,-1,1,2):
+                    raise ValueError('bounded signed scope step required')
+                packet.mi=MOUSEINPUT(0,0,(120*values[0])&0xffffffff,0x0800,0,0)
             elif event in ('mouse_down', 'mouse_up'):
-                if values != ('left',):
+                buttons={'left':(2,4,0),'right':(8,16,0),'middle':(32,64,0),
+                         'x1':(128,256,1),'x2':(128,256,2)}
+                if len(values)!=1 or values[0] not in buttons:
                     raise ValueError('unsupported mouse button')
-                packet.mi = MOUSEINPUT(0, 0, 0, 0x2 if event == 'mouse_down' else 0x4, 0, 0)
+                press,release,extra=buttons[values[0]]
+                packet.mi=MOUSEINPUT(0,0,extra,press if event=='mouse_down' else release,0,0)
             else:
                 raise ValueError('unknown input event')
         if self.user.SendInput(1, C.byref(packet), C.sizeof(INPUT)) != 1:
@@ -474,6 +483,26 @@ are always attempted even after focus loss to avoid leaving a modifier held.
         self._release_thread = None
         self._pulse_error = None
         self._failed_key_ups = set()
+        self.battle_keys=None
+
+    def _deliver(self,event,*values):
+        # Keep logical controls through independent helm queues. Resolve
+        # the key-up from its own physical key-down even after a remap.
+        if self.battle_keys is not None and event in ('key_down','mouse_down','key_up','mouse_up'):
+            return self.battle_keys.send(self.backend,event,values[0],self.operator_control)
+        return self.backend.send(event,*values)
+
+    def observed_pulse(self,binding,duration,*,before_press):
+        if self.battle_keys is None:
+            return self.key_pulse(binding['key'],duration,before_press=before_press)
+        token=self.battle_keys.slot(binding)
+        if not callable(before_press) or not .01<=duration<=.25:raise ValueError('invalid bound key pulse')
+        def perform():
+            if self.independent_pulses:self._pulse_down(token,duration,before_press)
+            else:
+                self._down('key',token,before_press)
+                self._wait(duration)
+        self._action(perform)
 
     def _release_due(self, *, all_keys=False):
         # Caller holds _pulse_condition. Remove before sending so stop and a
@@ -485,7 +514,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 continue
             del self._pulse_deadlines[key]
             try:
-                self.backend.send('key_up', key)
+                self._deliver('key_up', key)
             except Exception as error:
                 self._failed_key_ups.add(key)
                 self._pulse_error = error
@@ -527,7 +556,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
             failed, self._failed_key_ups = self._failed_key_ups, set()
             for key in failed:
                 try:
-                    self.backend.send('key_up', key)
+                    self._deliver('key_up', key)
                 except Exception as error:
                     self._pulse_error = error
             if self._pulse_error is not None:
@@ -607,7 +636,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
             if not allowed:raise OperatorTakeover('manual input owner changed')
             if event in ('key_down','mouse_down'):
                 self.held.append((event[:-5],values[0]))
-            self.backend.send(event,*values)
+            self._deliver(event,*values)
 
     def _down(self, kind, value, before_send=None):
         self.check()
@@ -642,7 +671,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
         failures = []
         for kind, value in reversed(self.held):
             try:
-                self.backend.send(kind + '_up', value)
+                self._deliver(kind + '_up', value)
             except Exception as error:
                 failures.append(str(error))
         self.held.clear()
@@ -752,7 +781,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
             if ctrl:
                 # Do not release Ctrl and LMB in the same guest tick. In case
                 # of interruption _action still releases every outstanding key.
-                self.backend.send('mouse_up','left')
+                self._deliver('mouse_up','left')
                 self.held.pop()
                 self._wait(.025)
         self._action(perform)
@@ -773,6 +802,12 @@ are always attempted even after focus loss to avoid leaving a modifier held.
             raise ValueError('invalid click position')
         receipt = progress if progress is not None else {}
         receipt.clear()
+        dedicated=bool(count==2 and not ctrl and position is None and self.battle_keys
+                       and 'salvo' in self.battle_keys.selected)
+        kind,control=('key','@salvo') if dedicated else ('mouse','left')
+        if dedicated:
+            count=1
+            receipt['native_salvo']=True
         receipt.update(requested_clicks=count, mouse_down_attempts=0,
                        mouse_downs_confirmed=0, mouse_ups_confirmed=0,
                        completed_clicks=0, sequence_complete=False,
@@ -795,7 +830,7 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 down_confirmed = False
                 try:
                     try:
-                        self._down('mouse', 'left', check_press)
+                        self._down(kind,control,check_press)
                     except OperatorTakeover:
                         # A revoked permit cannot have reached SendInput.
                         receipt['mouse_down_attempts']=receipt['mouse_downs_confirmed']
@@ -806,9 +841,9 @@ are always attempted even after focus loss to avoid leaving a modifier held.
                 finally:
                     # Releases deliberately do not require focus. Keep a failed
                     # release in held so _action's finally retries cleanup.
-                    if ('mouse', 'left') in self.held:
-                        self.backend.send('mouse_up', 'left')
-                        self.held.remove(('mouse', 'left'))
+                    if (kind,control) in self.held:
+                        self._deliver(kind+'_up',control)
+                        self.held.remove((kind,control))
                         receipt['mouse_ups_confirmed'] += 1
                         if down_confirmed:
                             receipt['completed_clicks'] += 1
@@ -830,6 +865,20 @@ are always attempted even after focus loss to avoid leaving a modifier held.
     def double_click(self, position=None, ctrl=False, duration=.04, interval=.04, *, before_press=None, progress=None):
         """Two down/up pairs under one lock; revalidate before EACH down."""
         return self._click_sequence(2, position, ctrl, duration, interval, before_press, progress)
+
+    def scope_notch(self,direction,*,before_send):
+        if type(direction) is not int or direction not in (-2,-1,1,2) or not callable(before_send):
+            raise ValueError('bounded scope request and current view check required')
+        def move():
+            self.check()
+            before_send()
+            if self.battle_keys is None:
+                self._send_active('scope_notch',direction)
+                return
+            key='@zoom_in' if direction>0 else '@zoom_out'
+            self._down('key',key)
+            self._wait(.04)
+        self._action(move)
 
     def aim_step(self, dx, dy):
         if not all(isinstance(v, int) and -80 <= v <= 80 for v in (dx, dy)):

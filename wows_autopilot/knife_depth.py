@@ -88,7 +88,7 @@ def ready_key(frame,battery):
     peers=command_peers(frame)
     if not any(p is row for p in peers):
         return None
-    command,_=observed_control(row,peers,depth=True)
+    command,_=observed_control(row,peers,depth=True,frame=frame)
     return dict(command,weapon=ids[0],mount=ids[1],ammo=battery.ammo) if command else None
 
 

@@ -51,6 +51,20 @@ class StructuredMainAimTests(unittest.TestCase):
             result = self.prepare()
         return result
 
+    def test_selected_anchor_is_kept_for_its_own_automatic_region_only(self):
+        p=dict(self.warmed()['main_preparation'],aim_selection_mode='auto')
+        self.core.selection=dict(selected_part='superstructure',anchor_m=(0.,7.95,0.))
+        self.core.ammo_type='CS'
+        pre=self.core.make_lead(p,4.,aim_part='superstructure')
+        self.assertAlmostEqual(pre['aim_height_m'],7.95)
+        explicit=self.core.make_lead(dict(p,aim_selection_mode='explicit'),4.,aim_part='superstructure')
+        self.assertNotAlmostEqual(explicit['aim_height_m'],7.95)
+        other=self.core.make_lead(p,4.,aim_part='upper_belt')
+        self.assertNotAlmostEqual(other['aim_height_m'],7.95)
+        self.core._region=lambda kind,pose,part:dict(selected_part='superstructure',anchor_m=(0.,7.95,0.))
+        final=self.core.make_lead(p,4.,aim_part='superstructure',final=True,reselect=True)
+        self.assertAlmostEqual(final['aim_height_m'],pre['aim_height_m'])
+
     def test_brief_fit_requires_current_lock_and_does_not_survive_subject_change(self):
         self.core.select_observation(('test',1,7))
         for sequence in range(8):

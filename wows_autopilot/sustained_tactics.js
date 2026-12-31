@@ -3,6 +3,7 @@ const {bindTorpedoCourse,interruptsManeuver,unresolvedNearby,courseSegmentBlocke
    Strength/pressure/shot-yield values are scenario assumptions, not damage models.
    Decisions receive only current observations, never the scenario event schedule. */
 const {create}=require('./board_planner.js');
+const {directHelm}=require('./short_maneuver');
 const {hullGeometry}=require('./alpha_capsule.js');
 const {cruiser,incomingLine,threatWeight,CRUISER_REVIEW_KM}=require('./incoming_fire.js');
 const {threatAssessment,damageEstimate,finishBudget,motionGeometry,DEFAULT_ASSUMPTIONS}=require('./engagement_damage.js');
@@ -1487,6 +1488,8 @@ class SustainedPlanner{
     return guide.memo.get(key);
   }
   command(own,enemies,combo,now=this.lastObservedNow,applied=null,search=false){
+    const temporary=directHelm(combo);
+    if(temporary)return temporary;
     const target=combo.mode==='track'?enemies.find(e=>e.id===combo.target&&e.active&&e.visible!==false):null;
     let desired=own.h;
     const phase=combo.reloadHull&&hullCycle.basisKey(combo)===combo.reloadHull.basis?
@@ -3722,4 +3725,4 @@ class SustainedPlanner{
       predictionUsesFutureScenarioSchedule:false,execute:false};
   }
 }
-module.exports={coastalQuarter,usableReload,needsTurnRoom,canPlanDuelExit,forwardPass,forwardExchange,steeringAngle,recoverSecondaryStance,stanceRequest,recoverFiringStance,crossingWindow,crossingBearing,destroyerPriority,coverAngle,opensFiringLine,approachReserve,guardedForecast,salvoPostures,turnPassageChoice,shelteredPass,beamWeight,trackConfidence,sternContact,coverCourses,compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};
+module.exports={RolloutMemo,moveControls,coastalQuarter,usableReload,needsTurnRoom,canPlanDuelExit,forwardPass,forwardExchange,steeringAngle,recoverSecondaryStance,stanceRequest,recoverFiringStance,crossingWindow,crossingBearing,destroyerPriority,coverAngle,opensFiringLine,approachReserve,guardedForecast,salvoPostures,turnPassageChoice,shelteredPass,beamWeight,trackConfidence,sternContact,coverCourses,compareSameFlank,torpedoHull,CLOSE_MANOEUVRE_KM,clearShot,SustainedPlanner,torpedoCrossings,escapeFrom,pressure,mainQuality,seedBank,trainBank,readyMounts,salvoReadiness,destination,canBear,enemyForecast,comboKey,intentKey,bearing,distance,signed,wrap,axis,K,clone,inCommittedSector,selectStableSpeed,dwellForecast,secondaryRangeOpportunity,terrainSteeringAt,lineRankedFocus,RANKED_FOCUS_MODES};

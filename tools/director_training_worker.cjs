@@ -244,7 +244,7 @@ function headingForecast(planner,packet,proposal,salvoPreview=null){
      !feedback?.feasible||!planner.independentHelm||
      (proposal.strategy?.torpedoCourse?.uncertain??(packet.unresolvedTorpedoCount>0)))return null;
   const subject=proposal.execution.fireTarget??combo.target;
-  if(proposal.strategy?.shortManeuver?.selected){
+  if(proposal.strategy?.shortManeuver?.selected||proposal.strategy?.openWater?.transition){
     // The strategic combo is deliberately unchanged. Display the actual
     // deflection and rejoin, never a nominal trajectory on a different helm.
     if(!salvoPreview||salvoPreview.length<31)return null;
@@ -286,6 +286,11 @@ class DirectorFoundation extends DecisionFoundation {
     this.directorMapSignature = null;
     this.director = null;
     this.lastDirectorDecision = null;
+    if(model.combatProfile?.solver==='open_water_gunnery'){
+      this.secondaryProvenance={physicalMountCount:0,applicable:false};
+      this.secondaryAllocation={allocation:null,reset(){},diagnostics(){return {};}};
+      return;
+    }
     const secondary=loadSecondaryBundle(undefined,model.ownParameterId,model.installedHull);
     this.secondaryProvenance=secondary.provenance;
     this.secondaryAllocation=createSecondaryAllocation(secondary.bundle);
@@ -450,7 +455,8 @@ class DirectorFoundation extends DecisionFoundation {
       safety.degradedEscape=this.degradedStall?.active&&strategy.navigation?.waypoint?{goal:strategy.navigation.waypoint,
         reverseHold:this.degradedStall.reverseAt!=null&&now-this.degradedStall.reverseAt<ESCAPE_REVERSE_HOLD_S}:null;
       const checked=ordinary?this.closeQuarters.select(this.platformDynamics,safety,order,now,safeSpeed,strategy.navigation.waypoint):
-        selectPlatformControl(this.platformDynamics,safety,order);
+        selectPlatformControl(this.platformDynamics,safety,order,
+          !evasion?.order&&strategy.openWater?this.lastDirectorDecision.salvoPreview:null);
       if(process.env.WOWS_COMPARE_SAFETY){
         // Diagnostic only: the reference stage's selector on the identical context.
         const reference=require(process.env.WOWS_COMPARE_SAFETY).selectPlatformControl(this.platformDynamics,safety,order);
@@ -523,7 +529,7 @@ class DirectorFoundation extends DecisionFoundation {
   }
 }
 
-const directorTypes=new Map([['secondary_surface',DirectorFoundation]]);
+const directorTypes=new Map([['secondary_surface',DirectorFoundation],['open_water_gunnery',DirectorFoundation]]);
 function directorFor(model,catalog){
   const profile=fleet.combatProfile(model.ownParameterId);
   if(model.combatProfile!==profile)throw Error('own ship role differs from strategy model');

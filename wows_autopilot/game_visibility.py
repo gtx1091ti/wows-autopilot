@@ -35,6 +35,7 @@ class TerrainColumns:
         self.spaces = {p.name.lower():p for p in self.maps.iterdir() if p.is_dir()}
         self.coasts = assets/'ballistics'/self.build/'coasts'
         self.key = self.grid = None
+        self._validated_columns = None
         self.reason = 'unbound_map'
 
     def bind(self, world):
@@ -46,9 +47,33 @@ class TerrainColumns:
         self.key = key
         self.reason = 'unknown_map'
         folder = self.spaces.get(key[0])
-        if not folder or not (folder/'terrain-columns.json').is_file():
+        if not folder:
+            self._validated_columns = None
             return
-        m = json.loads((folder/'terrain-columns.json').read_bytes())
+        path = folder/'terrain-columns.json'
+        coast = self.coasts/(folder.name+'.json')
+
+        def signature(file):
+            st = file.stat()
+            return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+        if not path.is_file():
+            self._validated_columns = None
+            return
+        identity = (folder, signature(path), signature(coast) if coast.is_file() else None)
+        # Re-solving a scale is not a new map. Never re-use an old validity
+        # result: validate *this* frame's dimensions against the source.
+        if self._validated_columns and self._validated_columns[0] == identity:
+            _, dims, grid, lower, cell = self._validated_columns
+            if any(not d or not math.isfinite(d) or abs(d-size)>.1
+                   for d,size in zip(key[1:],dims)):
+                self.reason = 'unverified_dimensions'
+                return
+            self.grid, self.lower, self.cell = grid, lower, cell
+            self.reason = None
+            return
+        self._validated_columns = None
+        m = json.loads(path.read_bytes())
         if (m['schema'] != 2 or m['space'] != folder.name or m['build'] != self.build or
                 m['frame'] != 'centered_east_north_km' or m['rawPerUnit'] != .01):
             raise ValueError('incompatible game map')
@@ -63,7 +88,6 @@ class TerrainColumns:
         if len(raw)!=size*size*2 or hashlib.sha256(raw).hexdigest()!=m['digest']:
             raise ValueError('game column checksum mismatch')
         grid = np.frombuffer(raw,dtype='<u2').reshape(size,size)
-        coast = self.coasts/(m['space']+'.json')
         if coast.is_file():
             patch = json.loads(coast.read_bytes())
             if (patch['schema'] != 1 or patch['build'] != self.build or patch['space'] != m['space']
@@ -81,20 +105,37 @@ class TerrainColumns:
             grid[mask] = fitted
         self.grid = grid
         self.lower, self.cell = m['lowerKm'],m['cellKm']
+        self._validated_columns = (identity, (m['widthKm'],m['heightKm']), grid, self.lower, self.cell)
         self.reason = None
 
 
 class GameVisibility(TerrainColumns):
-    def __init__(self, root, build, ammo_id=4171219760, *, own_parameter=None):
+    def __init__(self, root, build, ammo_id=4171219760, *, own_parameter=None, development_round=None):
         from .fleet_weapons import arc_file, shell_type
         super().__init__(root, build)
-        if own_parameter is not None and not shell_type(own_parameter,ammo_id):
-            raise ValueError('projectile does not belong to this ship')
-        table = json.loads((self.coasts.parent/arc_file(ammo_id)).read_bytes())
+        curve=ammo_id
+        if development_round is not None and development_round.arc_id is not None:
+            from .fixed_ammo import fixed_round
+            base=fixed_round(own_parameter,ammo_id,root)
+            curve=development_round.arc_id
+            origin=fixed_round(own_parameter,curve,root)
+            if not base or not origin or base!=development_round or origin.physics!=base.physics:
+                raise ValueError('invalid alternate shell arc binding')
+            filename=f'{curve}.json'
+        else:
+            if own_parameter is not None and not shell_type(own_parameter,ammo_id):
+                raise ValueError('projectile does not belong to this ship')
+            filename=arc_file(ammo_id)
+        table = json.loads((self.coasts.parent/filename).read_bytes())
         table = table.get('by_ship',{}).get(str(own_parameter),table)
-        if table['build'] != self.build or table['ammo_id'] != ammo_id or not table.get('near_display'):
+        if development_round is not None:
+            physical=tuple(table['shell'][k] for k in ('speed_m_s','mass_kg','caliber_m','air_drag'))
+            if not all(math.isclose(a,b,rel_tol=1e-6)for a,b in zip(physical,development_round.physics)):
+                raise ValueError('different physical trajectory for fixed round')
+        if table['build'] != self.build or table['ammo_id'] != curve or not table.get('near_display'):
             raise ValueError('incompatible game curve profile')
         self.ranges = table['rangesKm']
+        self.flight_seconds=table.get('flightSeconds',())
         self.physical_heights = table['heightsM']
         self.ammo_id = ammo_id
         self.mounts = {}

@@ -78,6 +78,23 @@ def screen_xy(screen):
     return p['x'],p['y']
 
 
+def centered_hull(points,width,height):
+    """Is the reticle inside the middle half of the projected hull?
+
+    Used only to end a horizontal wide-view recovery. A partial hull or
+    a single marker cannot stand in for all five current projections.
+    """
+    rows={p.get('name'):screen_xy(p.get('screen') or {}) for p in points}
+    body=rows.get('body')
+    if not body or any(not rows.get(k) for k in ('bow','stern','superstructure','waterline_belt')):
+        return False
+    lo,hi=sorted((rows['bow'][0],rows['stern'][0]))
+    top,bottom=rows['superstructure'][1],rows['waterline_belt'][1]
+    cx,cy=width/2,height/2
+    return (0<=lo<body[0]<hi<=width and 0<=top<body[1]<bottom<=height and
+            (lo+body[0])*.5<=cx<=(hi+body[0])*.5 and top<=cy<=bottom)
+
+
 def hull_view(points,width,height):
     """Use the projected hull axes, including a line spanning both edges.
 

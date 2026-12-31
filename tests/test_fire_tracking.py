@@ -449,7 +449,10 @@ class LedgerTests(unittest.TestCase):
             old=obs.observe(world(sequence=10),{})
             self.assertEqual(old['state'],'observed')
             self.assertEqual([r.kind for r in obs.delivery[1]],[44,8,44])
-            self.assertFalse(old['shells'])
+            recovered,=old['shells']
+            self.assertEqual((recovered['sourceVehicle'],recovered['shotId']),(77,44))
+            self.assertTrue(recovered['confirmedLate'])
+            self.assertFalse(old['sources'])
             self.assertNotIn('payload',json.dumps(old))
             self.assertEqual(obs.observe(world(sequence=10),{})['state'],'out_of_order')
             self.assertIsNone(obs.delivery)
@@ -500,7 +503,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(Round.from_record(emitted),s)
 
     def test_same_build_profiles_cover_compatible_duty_boats_and_classify_no_main_battery(self):
-        from wows_autopilot.ship_identity import KNIFE_SHIPS, PORT_SHIPS
+        from wows_autopilot.ship_identity import DUTY_DESTROYERS, PORT_SHIPS
         p=profiles()
         self.assertEqual(p['build'],'13699633')
         for pid in PORT_SHIPS:
@@ -508,7 +511,7 @@ class LedgerTests(unittest.TestCase):
             b=Battery(2,43,pid,rec['kind'],rec)
             self.assertTrue(b.guns)
             self.assertTrue(b.ammo['main'])
-            if pid in KNIFE_SHIPS:
+            if pid in DUTY_DESTROYERS:
                 self.assertEqual(rec['kind'],'Destroyer')
                 self.assertFalse(b.ammo['secondary'])
             else:

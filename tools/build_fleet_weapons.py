@@ -11,7 +11,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from wows_autopilot.ship_identity import (PORT_SHIPS,SCHLIEFFEN,VON_ZUCKERHOFF,KLEBER,
                                          LIBERTAD,NAPOLI,NAPOLI_B,LATOUCHE_TREVILLE,
-                                         KNIFE_SHIPS,MODULE_FLEET,PAN_AMERICAN_BATTLESHIPS)
+                                         KNIFE_SHIPS,GUNBOATS,MODULE_FLEET,PAN_AMERICAN_BATTLESHIPS)
 from wows_autopilot.firing_arcs import available
 from wows_autopilot.gameparams import decode_parameters,plain
 from tools.build_fleet_catalog import save,take,BUILD
@@ -205,6 +205,83 @@ def torpedo_racks(ship, component, mounts, gp):
     return racks
 
 
+def gunboat_battery(parameter,gp,ref):
+    """Bind each gun, shell and launcher to the single reviewed hull layout."""
+    rs,=[s for s in ref['Ship'] if s['id']==parameter]
+    ship=plain(gp[rs['name']])
+    if ship['id']!=parameter or rs['level']!=10:raise ValueError('gunboat hull mismatch')
+    main_key,=[k for k in ship if k.endswith('_Artillery') and isinstance(ship[k],dict)]
+    main=mounts(ship,rs,main_key)
+    if not main or len({(tuple(m['ammo']),m['barrels']) for m in main})!=1:
+        raise ValueError('unverified gunboat battery')
+    shells={gp[k].ammoType:take(gp[k],SHELL) for k in main[0]['ammo']}
+    gun=ship[main_key]
+    switch=gun.get('SwitchableModeArtilleryModule')
+    if switch:
+        alt,=switch['secondaryAmmoList']
+        if set(shells)!={'CS'} or switch['shotsCount']!=1 or gp[alt].ammoType!='CS':
+            raise ValueError('unsupported alternate gun mode')
+        shells['CS_ALT']=take(gp[alt],SHELL)
+    elif set(shells)!={'AP','HE'}:
+        raise ValueError('unexpected fixed ammunition')
+    racks=[]
+    components=[k for k in ship if k.endswith('_Torpedoes') and isinstance(ship[k],dict)]
+    if components:
+        name,=components
+        racks=torpedo_racks(ship,name,mounts(ship,rs,name),gp)
+        # The HUD slot is not the location of the physical launcher.
+        # Centreline tubes can serve both sides; both banks of paired
+        # wing launchers can be aft of the ship's position origin.
+        layout=rs['A_Hull']
+        length,beam=layout['size'][:2]
+        for rack in racks:
+            lateral,longitudinal=layout['POSITIONS'][rack['hardpoint']][:2]
+            arcs={}
+            for side in (-1,1):
+                angles=[a for a in range(180) if available(side*(a+.5),
+                    dict(horizSector=rack['sector'],deadZone=rack['dead']),rack['base'])]
+                if not angles:continue
+                if len(angles)!=max(angles)-min(angles)+1:
+                    raise ValueError('split gunboat torpedo arc')
+                arcs[str(side)]=[min(angles),max(angles)+1]
+            side=0 if lateral==0 else (1 if lateral>0 else -1)
+            if set(arcs)!=({'1','-1'} if side==0 else {str(side)}):
+                raise ValueError('torpedo rack location disagrees with physical arcs')
+            interval=ship[name][rack['hardpoint']]['timeBetweenShots']
+            if not 0<interval<2:raise ValueError('unbound launcher cadence')
+            rack.update(side=side,arcs=arcs,interval_s=interval,deck_offset_m=[round(lateral*beam,5),
+                                                           round(longitudinal*length,5)])
+    initial=shells.get('HE') or shells['CS']
+    return dict(parameter_id=parameter,name=rs['name'],main=main,main_range_m=gun['maxDist'],
+        shells=shells,secondary=dict(schema=1,parameterId=parameter,build=BUILD,
+            mounts=[],fullSideReference=0),torpedo=racks,instruction=None,
+        torpedo_range_km=racks[0]['projectile']['maxDist']*.03 if racks else None,
+        shell_table=str(initial['id'])+'.json')
+
+
+def gunboat_curves(record,ref):
+    """The two SAP IDs share physics, but retain their own verified file identities."""
+    spec,=[x for x in ref['Ship']if x['id']==record['parameter_id']]
+    hull=spec['A_Hull']
+    height=round(median(2*hull['size'][2]*hull['POSITIONS'][m['hardpoint']][2]
+                        for m in record['main']),4)
+    for ammo in record['shells'].values():
+        other,=[x for x in ref['Projectile'] if x['name']==ammo['name']]
+        # Preserve the existing archive curves that also belong to the
+        # original development catalogue, including their verified limits.
+        legacy=json.loads((ROOT/'experiments/destroyers/catalog.json').read_bytes())['ships']
+        if str(record['parameter_id']) in legacy:
+            source='normalized hardpoint height x hull height x 2, estimated'
+        else:
+            source='normalized hardpoint position x hull height x 2, estimated'
+            times=other['TRAJECTORY']['flightTime']
+            stop=next((i for i,t in enumerate(times) if i and (not t or t>16.)),len(times))
+            other=dict(other,TRAJECTORY=dict(other['TRAJECTORY'],flightTime=times[:stop]))
+        arc=table(ammo,height,other,destroyer=True)
+        arc['height_source']=source
+        yield ammo['id'],arc
+
+
 def compile_weapons(path):
     resources=ROOT/'assets/parameters'/BUILD
     raw=(resources/'GameParams.pickle').read_bytes()
@@ -213,6 +290,13 @@ def compile_weapons(path):
     if not ref['VERSION'].endswith('15.11'):raise ValueError('client versions differ')
     ships={};curves={}
     for parameter in PORT_SHIPS:
+        if parameter in GUNBOATS:
+            ships[str(parameter)]=gunboat_battery(parameter,gp,ref)
+            for key,curve in gunboat_curves(ships[str(parameter)],ref):
+                if key in curves and curve!=curves[key]:
+                    raise ValueError('inconsistent gunboat trajectory for a shared shell')
+                curves[key]=curve
+            continue
         if parameter in KNIFE_SHIPS:
             ships[str(parameter)]=knife_battery(parameter,gp,hashlib.sha256(reference).hexdigest(),
                                                 hashlib.sha256(raw).hexdigest())

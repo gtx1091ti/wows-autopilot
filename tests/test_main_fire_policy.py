@@ -2,6 +2,7 @@
 import copy
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import patch
 
 from tests.test_main_weapon_executor import DecisionStub
 from tests.test_windows_input import Clock, FakeBackend
@@ -49,6 +50,32 @@ class MainFirePolicyTests(unittest.TestCase):
         world=NS(source_session='s',battle_serial=1,sequence=sequence,game_clock=now,own_id=1)
         return p.refresh(proposal(sequence,now,target),world,ui or ui_for(sequence,now),now,
                          target_id=target,order_expires_at=now+1.5,reload_observation=reload)
+
+    def test_unbound_board_and_incomplete_catalogue_are_not_fire_evidence(self):
+        for pid in (False, None, '4074714928', -1, 999999):
+            with self.subTest(pid=pid):
+                ui=dict(ui_for(1,100.),own_parameter_id=pid)
+                self.assertFalse(self.refresh(MainFirePolicy(),100.,ui=ui)['may_prepare_final'])
+        for board in ([{'barrels':1}]*16,[{'barrels':n} for n in (1,2,1,2)]):
+            with patch('wows_autopilot.fleet_weapons.battery',return_value={'main':board}):
+                self.assertFalse(self.refresh(MainFirePolicy(),100.)['may_prepare_final'])
+
+    def test_opportunistic_single_barrel_banks_never_require_an_extra_turret(self):
+        with patch('wows_autopilot.main_fire_policy.fire_preferences',return_value=(4,1)):
+            for count in (1,2,3,4):
+                ids=MAIN_GUN_IDS[:count]
+                ui=ui_for(1,100.,loaded=ids,blocked=MAIN_GUN_IDS[count:])
+                r=self.refresh(MainFirePolicy(),100.,ui=ui)
+                self.assertTrue(r['may_prepare_final'])
+                self.assertEqual(r['ready_aligned_gun_ids'],list(ids))
+                self.assertEqual(r['minimum_ready_guns'],count)
+            # An explicit combined wait still requires the remaining guns.
+            timer=dict(state='decoded_reload_observation',unit_semantics_verified=True,context=['s',1],
+                       source_frame=1,own_id=1,observed_at=100.,remaining_seconds_by_gun={512:.5,768:.7})
+            r=self.refresh(MainFirePolicy(),100.,ui=ui_for(1,100.,loaded=(0,256)),reload=timer)
+            self.assertFalse(r['may_prepare_final'])
+            self.assertEqual(r['minimum_ready_guns'],4)
+            self.assertEqual(r['reason'],'bounded_wait_for_combined_salvo')
 
     def test_all_operational_ready_prefers_full_even_after_target_switch(self):
         p=MainFirePolicy();r=self.refresh(p,100.)

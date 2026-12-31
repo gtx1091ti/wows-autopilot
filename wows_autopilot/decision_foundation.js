@@ -76,7 +76,9 @@ class DecisionFoundation{
     }
     for(const key of ['x','n','h','speed','rudder','yaw','power'])finite(own[key],'own '+key);
     if(!Number.isInteger(own.gear)||own.gear< -1||own.gear>4)throw Error('own telegraph invalid');
-    if(typeof own.down!=='boolean'||Math.abs(own.rudder)>1||Math.abs(own.yaw)>10||own.h<0||own.h>=360||Math.abs(own.speed)>70)throw Error('own motion state outside model envelope');
+    const yawLimit=this.model.combatProfile?.solver==='open_water_gunnery'?
+        Math.max(10,1.25*180/Math.PI*.0026854*this.model.motion.propulsion.max_forward/this.model.motion.turning_radius_km):10;
+    if(typeof own.down!=='boolean'||Math.abs(own.rudder)>1||Math.abs(own.yaw)>yawLimit||own.h<0||own.h>=360||Math.abs(own.speed)>70)throw Error('own motion state outside model envelope');
     if(Math.abs(own.x)>=width/2||Math.abs(own.n)>=height/2)throw Error('own ship outside calibrated map');
     const health=finite(packet.healthFraction,'own health fraction');if(health<=0||health>1)throw Error('living own ship required');
     if(!Array.isArray(packet.bank)||packet.bank.length!==this.model.mounts.length)throw Error('complete own mount state required');
@@ -84,7 +86,8 @@ class DecisionFoundation{
     finite(packet.bankObservedAt,'mount observation clock');
     if(now-packet.bankObservedAt<0||now-packet.bankObservedAt>.75)throw Error('mount observation expired');
     const mainRange=positive(packet.mainRangeKm,'effective own main range');
-    const secondaryRange=positive(packet.secondaryRangeKm??12.5,'effective or assumed secondary range');
+    const openWater=this.model.combatProfile?.solver==='open_water_gunnery';
+    const secondaryRange=openWater?0:positive(packet.secondaryRangeKm??12.5,'effective or assumed secondary range');
     if(!packet.applied||!Number.isInteger(packet.applied.rudder)||Math.abs(packet.applied.rudder)>2||packet.applied.gear!==own.gear)throw Error('confirmed applied controls required');
     if(!Array.isArray(packet.visibleEnemies)||packet.visibleEnemies.length>64)throw Error('bounded enemy collection required');
     const ids=new Set(),visible=[];
@@ -153,18 +156,20 @@ class DecisionFoundation{
     const obs={now,own,readyTorpedoLaunchers:validLaunchers?launchers:[],torpedoModuleOrigins:packet.torpedoModuleOrigins,torpedoAmmoId:packet.torpedoAmmoId,torpedoPostureAuthorized:packet.torpedoPostureAuthorized===true,ownTorpedoes:Array.isArray(packet.ownTorpedoes)?packet.ownTorpedoes:[],lineLayout:packet.lineLayout,carrierSearch:packet.carrierSearch,executionFeedback:packet.executionFeedback,trainedTarget,confirmedRemovedIds:retired,bank:clone(packet.bank),applied:clone(packet.applied),enemies,commitment,healthFraction:health,
       battleId:packet.battleId,combatProfile:this.model.combatProfile,salvoObservation:packet.salvoObservation,
       torpedoViewTarget:packet.torpedoViewTarget??null,torpedoFit:packet.armament?.torpedo,
+      encounterOffer:openWater&&validLaunchers&&packet.torpedoPostureAuthorized?packet.encounterOffer:null,
       duelStrength:positive(packet.duelStrength??1,'own duel strength'),bounds:Math.min(width,height)/2,
       mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
+      mainDispersion:packet.armament?.mainDispersion??1,
       sustainedSecondaryRangeKm:planningRange,
       secondaryInstruction:instruction?{name:instruction.rageModeName,active,
         ready:observedInstruction?.ready===true&&observedInstruction?.state===2,
         fastestReloadSeconds:Math.min(...armament.secondary.mounts.map(m=>m.reloadSeconds))*
           (packet.armament?.secondaryPeriodScale??1)*instruction.modifiers.GSShotDelay,
         prospectiveRangeKm:secondaryRange*(active?1:(instruction.modifiers.GSMaxDist??1))}:null,
-      secondaryRangeKnown:packet.ownWeaponRanges?.secondaryKnown!==false,
+      secondaryRangeKnown:!openWater&&packet.ownWeaponRanges?.secondaryKnown!==false,
       damageAssumptions:{mainRangeKm:mainRange,secondaryRangeKm:secondaryRange,
         mainReloadSeconds:Math.max(...packet.bank.map(b=>b.reloadSeconds)),nominalScale},
-      mainAmmo:['AP','HE'].includes(packet.mainAmmo)?packet.mainAmmo:'unknown',
+      mainAmmo:['AP','HE','CS'].includes(packet.mainAmmo)?packet.mainAmmo:'unknown',
       mapBounds:{xmin:-width/2,xmax:width/2,nmin:-height/2,nmax:height/2}};
     if(packet.navigationObjective){finite(packet.navigationObjective.x,'objective east');finite(packet.navigationObjective.n,'objective north');obs.navigationObjective=clone(packet.navigationObjective);}
     const decision=planner.decide(obs);
@@ -203,10 +208,12 @@ class DecisionFoundation{
     const strategicPrincipal=!!selected&&line?.principalTargetId===selected.id&&line.allowedTargetIds.includes(selected.id);
     // An approved target must remain available to the camera while the hull
     // turns. Actual mounted-gun alignment is checked by the fire executor.
-    const sectorTransition=observedSectorFits===false&&strategicPrincipal;
-    const sectorHold=observedSectorFits===false&&!emergencySectorException&&!trainedOnPrincipal&&!strategicPrincipal;
+    const sectorTransition=observedSectorFits===false&&(strategicPrincipal||openWater);
+    const sectorHold=!openWater&&observedSectorFits===false&&!emergencySectorException&&!trainedOnPrincipal&&!strategicPrincipal;
     const obstructedShot=!!decision.strategy.fireLaneHold&&(!selected||decision.strategy.fireLaneHold.target===selected.id);
-    const target=outsideMainRange||obstructedShot||decision.strategy.withholdMainForEmergency||sectorHold?null:selected;
+    const ammoHold=openWater&&(!Number.isInteger(packet.mainAmmoId)||packet.armament?.modeConfirmed===false||
+      !Object.values(armament.shells).some(s=>s.id===packet.mainAmmoId&&s.ammoType===packet.mainAmmo));
+    const target=ammoHold||outsideMainRange||obstructedShot||decision.strategy.withholdMainForEmergency||sectorHold?null:selected;
     const vetoes=[];
     if(packet.navigationClearanceKnown!==true)vetoes.push('trajectory_navigation_clearance_unknown');
     if(packet.mountBindingVerified!==true)vetoes.push('mount_identity_or_yaw_binding_unverified');
@@ -223,7 +230,7 @@ class DecisionFoundation{
         decisionReason:decision.reason,commitmentChanged:decision.changed,observedTargetInCommittedSector:observedSectorFits,
         emergencySectorException,trainedOnPrincipal,sectorTransition,
         selectedDistanceKm:selectedDistance,mainRangeKm:mainRange,
-        mainHoldReason:pretraining?opening.reason:obstructedShot?'persistent_target_obstruction':outsideMainRange?'outside_main_range':decision.strategy.withholdMainForEmergency?'main_cannot_respond_in_time':sectorHold?'target_outside_committed_sector':null,
+        mainHoldReason:ammoHold?'awaiting_confirmed_main_round':pretraining?opening.reason:obstructedShot?'persistent_target_obstruction':outsideMainRange?'outside_main_range':decision.strategy.withholdMainForEmergency?'main_cannot_respond_in_time':sectorHold?'target_outside_committed_sector':null,
         forecast:decision.forecast?{firstDanger:decision.forecast.firstDanger,firstIntervention:decision.forecast.firstIntervention,
           firstUseful:decision.forecast.firstUseful,opportunity:decision.forecast.opportunity,risk:decision.forecast.risk,
           offSectorSeconds:decision.forecast.offSectorSeconds,processing:decision.forecast.processing}:null,

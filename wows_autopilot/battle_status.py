@@ -101,6 +101,17 @@ def navigation_review(proposal,decision,sequence):
     return result
 
 
+def salvo_status(strategy):
+    """The first gunboat trial used a different key in the director journal."""
+    if 'salvoObservation' in strategy:return strategy['salvoObservation']
+    review=strategy.get('salvoReview')
+    if (isinstance(strategy.get('openWater'),dict) and isinstance(review,dict) and
+            isinstance(review.get('shells'),list) and isinstance(review.get('sources'),list) and
+            review.get('serverTimersKnown') is False):
+        return dict(review,state='observed')
+    return None
+
+
 def status_snapshot(capture_id,proposal,world,*,reload_view=None):
     own=next(s for s in world.ships if s.own)
     strategy=proposal.get('strategy') or {};tactical=proposal.get('tactical') or {}
@@ -141,8 +152,12 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
                               if isinstance(r,dict) and r.get('turnUncertain')],
         'battleship_trends':strategy.get('battleshipTrends',[]),
         'incoming_review':strategy.get('incomingReview'),
-        'salvo_observation':strategy.get('salvoObservation'),
+        'salvo_observation':salvo_status(strategy),
         'short_maneuver':strategy.get('shortManeuver'),
+        **({'open_water':{key:strategy['openWater'].get(key) for key in (
+            'reference','range','currentPressure','nominalTarget','nominalHeading','nominalGear',
+            'fullBankFraction','barrelTime','targetAimAngle','clearOffers','transition','standOffKm','quiet')}}
+           if isinstance(strategy.get('openWater'),dict) else {}),
         'tactical_program':strategy.get('tacticalProgram'),
         'engagement_window':strategy.get('engagementWindow'),
         'engagement_course':strategy.get('engagementCourse'),

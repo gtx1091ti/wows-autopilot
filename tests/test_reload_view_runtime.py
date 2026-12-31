@@ -243,6 +243,24 @@ class ReloadViewRuntimeTests(unittest.TestCase):
         self.step(f,4,binocular=False)
         self.assertNotEqual(f.runtime.mode,'wide_reload')
 
+    def test_delayed_reset_preserves_only_the_new_bank_request_on_the_same_contact(self):
+        # Withdrawal 6. #11 acknowledged after the placement for #12.
+        for state in ('after','before','different','not_timed','wide','future'):
+            with self.subTest(state=state):
+                f=self.fixture()
+                rt=f.runtime
+                subject=('sea',1,7)
+                rt.actor.shots.append(dict(context=subject[:2],target_id=7,number=11,
+                    input_game_clock=10.,last_input_game_clock=10.052,
+                    timed_salvo={} if state=='not_timed' else {'guns':{'512':3}}))
+                rt.observation_subject=subject
+                rt.reload_view.cycle={'shot':('sea',1,11),'estimate':18. if state=='wide' else 2.6334}
+                req=dict(context=('sea',1,8) if state=='different' else subject,
+                         issued_at={'before':10.01,'future':10.3}.get(state,10.15))
+                rt.exchange.pending=req
+                rt._shot_observation(10.29)
+                self.assertIs(rt.exchange.pending,req if state=='after' else None)
+
     def test_uninserted_reservation_does_not_switch_view(self):
         f=self.fixture();self.step(f,1);self.shot(f,inserted=False)
         ticks=f.c.ticks;self.step(f,2)

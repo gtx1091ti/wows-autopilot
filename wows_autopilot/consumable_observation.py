@@ -7,8 +7,8 @@ from copy import deepcopy
 from functools import lru_cache
 import json
 from math import hypot
-from .ship_identity import (supported_ship, LIMITED_DAMAGE_CONTROL, KNIFE_SHIPS,
-                            GERMAN_LARGE_CRUISERS, LATOUCHE_TREVILLE)
+from .ship_identity import (supported_ship, LIMITED_DAMAGE_CONTROL, DUTY_DESTROYERS,
+                            GERMAN_LARGE_CRUISERS, LATOUCHE_TREVILLE, KHABAROVSK, GUNBOATS)
 from .ship_identity import unlimited_damage_control
 from .consumable_keys import observed_control, command_peers, INSTRUCTION_COMMAND
 from .combat_instruction import INSTRUCTION, spec, observe_meter, secondary_window
@@ -126,6 +126,13 @@ def consumable_trigger(world, frame, name):
         if not number(pool) or pool < 0 or not number(per_use) or per_use <= 0:
             return dict(result, reason='repair_pool_or_per_use_amount_unavailable')
         threshold = min(per_use, CONSUMABLE_TRIGGER_POLICY['repair_pool_fraction']*own.max_hp)
+        # A gunboat with spare charges can use half a heal while kiting
+        # and start the cooldown early. Preserve the last charge policy.
+        if getattr(own,'parameter_id',None) in GUNBOATS:
+            uses=[c.get('num') for c in (frame.get('own_ship') or {}).get('consumables') or ()
+                  if isinstance(c,dict) and c.get('icon')==CONSUMABLE_BINDINGS['repair']['icon']]
+            if len(uses)==1 and type(uses[0]) is int and uses[0]>1:
+                threshold=min(threshold,per_use*.5)
         emergency = own.hp/own.max_hp < CONSUMABLE_TRIGGER_POLICY['repair_emergency_health_fraction']
         triggered = pool > 0 and (pool >= threshold or emergency)
         return dict(result, triggered=triggered,
@@ -140,13 +147,11 @@ def consumable_trigger(world, frame, name):
         return dict(result,triggered=bool(window['contacts']),reason=window['reason'],
                     evidence=window,policy='secondary_arc_range_and_terrain')
     if name=='engine_boost':
-        # Leave the choice of direction and speed to the helm planner. Avoid
-        # boosting a braking approach or held position.
-        ahead=(getattr(world,'telegraph',None)==4 and number(world.speed_knots)
-               and world.speed_knots>=2 and not getattr(world,'jammed_axes',())
-               and not getattr(world,'damaged_axes',()))
-        return dict(result,triggered=ahead,reason='full_ahead' if ahead else 'not_making_full_ahead',
-                    evidence=dict(telegraph=world.telegraph,speed=world.speed_knots),policy='sustained_advance')
+        # Acceleration and reversing benefit too. Availability, ownership,
+        # cooldown and remaining charges are verified by the slot decoder.
+        return dict(result,triggered=True,reason='engine_boost_ready',
+                    evidence=dict(telegraph=getattr(world,'telegraph',None),speed=world.speed_knots),
+                    policy='use_when_ready')
     if name != 'hydro':
         raise ValueError('known consumable trigger required')
     own_native = getattr(own, 'native_xz', None)
@@ -195,6 +200,10 @@ def consumable_identity(name, parameter_id):
     if name==INSTRUCTION:
         config=spec(parameter_id)
         return dict(expected,ident=config['rageModeName'] if config else None,unlimited=True)
+    if name=='repair' and parameter_id==KHABAROVSK:
+        # The enhanced heal shares the API icon and type. Only its HUD
+        # identifier changes. The slot and command still come from the ship.
+        return dict(expected,ident='consumable_PCY010_RegenCrew_Eheal_Premium',unlimited=False)
     limited=name=='damage_control' and parameter_id in LIMITED_DAMAGE_CONTROL
     return dict(expected, ident='consumable_PCY009_CrashCrew_Limited_Premium' if limited
                 else 'consumable_'+expected['icon'], unlimited=name=='damage_control' and unlimited_damage_control(parameter_id))
@@ -259,7 +268,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
         if (meter is None or info[0].get('isReplayPlaying') is not False or
                 getattr(typed[0],'parameter_id',None)!=parameter or not raw_rows or not ui_rows):
             return unavailable('own_instruction_slot_or_meter_mismatch')
-        control,reason=observed_control(own[INSTRUCTION],peers,instruction=True)
+        control,reason=observed_control(own[INSTRUCTION],peers,instruction=True,frame=frame)
         key=control['key'] if control else None
         trigger=consumable_trigger(world,frame,name)
         # -1 means repeatable. A new activation requires a fresh, fully
@@ -278,7 +287,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
             effect_verified=False,input_sent=False)
     if name in ('engine_boost','auxiliary_boost'):
         if (parameter!=LATOUCHE_TREVILLE
-                and not (name=='engine_boost' and parameter in KNIFE_SHIPS)
+                and not (name=='engine_boost' and parameter in DUTY_DESTROYERS)
                 and not (name=='auxiliary_boost' and parameter in GERMAN_LARGE_CRUISERS)):
             return unavailable('consumable_not_equipped')
         if info[0].get('isReplayPlaying') is not False or getattr(typed[0],'parameter_id',None)!=parameter:
@@ -322,7 +331,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
         if not number(recoverable) or recoverable<0 or not number(per_use) or per_use<=0:
             return unavailable('repair_pool_or_per_use_amount_unavailable')
     trigger=consumable_trigger(world,frame,name)
-    control,reason=observed_control(ui,peers)
+    control,reason=observed_control(ui,peers,frame=frame)
     key=control['key'] if control else None
     ready=state==0 and (charges>0 or charges==-1) and ui['isLocked'] is False
     binding={'schema':2,'index':index,'key':key,'control':control,'build':'13699633','ship_parameter_id':own['parameter_binding']['parameter_id'],

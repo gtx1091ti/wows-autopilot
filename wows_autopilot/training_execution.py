@@ -60,6 +60,8 @@ class TrainingExecutionGate:
 
     def observe(self, world, frame, now_game, now_monotonic):
         self.scope.observe(world, frame, now_game=now_game, now_monotonic=now_monotonic)
+        controls=getattr(self,'battle_keys',None)
+        if controls is not None:controls.observe(frame)
         if self.world is None or self.world.sequence != world.sequence:
             self.navigation_permit = None
             self.secondary_permit = None
@@ -140,7 +142,7 @@ class TrainingExecutionGate:
             # Live battle 13 (11361.6 s): the lease was current when the step began and expired a few ms later at
             # commit_main; the plain ValueError ended the whole battle. A time-expired lease is recoverable for
             # every input kind: the runtime waits for the next order instead of exiting.
-            if (action in ('camera','navigation','fire','secondary_lock','consumable','main_he','weapon_selection','torpedo_trial','depth_charge') and self.lease is not None
+            if (action in ('camera','navigation','fire','secondary_lock','consumable','main_he','weapon_selection','torpedo_trial','depth_charge','main_fire_mode') and self.lease is not None
                     and (decision is None or decision is self.decision)):
                 stamp=self.times()
                 if (stamp['now_game']>self.lease.effective_expires_at or
@@ -168,8 +170,10 @@ class TrainingExecutionGate:
             if observed_weapon_mode(self.frame) != 0:
                 raise ObservationExpired('main weapon mode not confirmed on current HUD frame')
             from .fleet_weapons import own_id
-            from .ship_identity import KNIFE_SHIPS
-            if own_id(self.frame) in KNIFE_SHIPS and (not self.knife_main_check or
+            from .ship_identity import KNIFE_SHIPS,GUNBOATS
+            owner=own_id(self.frame)
+            shared_pass=owner in KNIFE_SHIPS or (owner in GUNBOATS and 'torpedo_trial' in self.scope.allowed_actions)
+            if shared_pass and (not self.knife_main_check or
                     not self.knife_main_check(self.decision,self.times()['now_game'])):
                 raise ObservationExpired('knife support fire no longer owns this target or view')
             if 'main_he' in self.scope.allowed_actions:
@@ -192,6 +196,12 @@ class TrainingExecutionGate:
             if not own or not any(s.entity_id == focus and s.alive and s.team_id != own.team_id
                                   for s in self.world.ships):
                 raise ValueError('strategic target no longer observed')
+            from .ship_roles import main_target_permitted
+            target=next(s for s in self.world.ships if s.entity_id==focus)
+            if self.scope.battle_binding is not None and not main_target_permitted(
+                    own_id(self.frame),getattr(target,'kind',None),getattr(target,'distance_km',None),
+                    reach=(proposal.get('diagnostics') or {}).get('mainRangeKm')):
+                raise ObservationExpired('target outside gunboat engagement window')
         return self.scope.check(self.lease, self.world, self.frame, action=action,
                                 fire_mode=fire_mode,consumable_name=consumable_name, **self.times())
 
@@ -387,8 +397,6 @@ class TrainingExecutionGate:
             target=clear_secondary_target(self.decision,self.world,observation)
             if target is None or action.get('secondary_opportunity_id')!=target:
                 raise InputPreconditionRejected('no current clear target inside the secondary opportunity')
-        if name=='engine_boost' and ((self.decision.get('navigation') or {}).get('control') or {}).get('telegraph')!=4:
-            raise InputPreconditionRejected('speed boost requires a current full-ahead order')
 
     def authorize_consumable(self, action, world, frame):
         """Bind one observed support command to this frame and its ownship."""
@@ -502,8 +510,19 @@ class TrainingExecutionGate:
 
     def recorded_input(self, kind, **details):
         times=self.times()
-        if kind in ('camera_mouse','camera_key'):
+        if kind in ('camera_mouse','camera_key','scope_notch'):
+            if kind=='camera_mouse' and getattr(self,'lens',None):
+                self.lens.note_input(details['dx'],details['dy'],times['now_game'])
             self.last_camera_input_game_clock=times['now_game']
+        controls=getattr(self,'battle_keys',None)
+        if controls is not None and kind in ('camera_key','navigation_key','main_he_key','weapon_slot_key',
+                                              'scope_notch','torpedo_trial_click','secondary_lock'):
+            if kind=='scope_notch':action='zoom_in' if details['direction']>0 else 'zoom_out'
+            elif kind=='torpedo_trial_click':action='shoot'
+            elif kind=='secondary_lock':action='select_marker'
+            else:action=controls.command('key',details['key'])
+            button=controls.action(action)
+            details.update(action_name=action,physical_key=button.key,binding_revision=controls.revision)
         receipt=dict(kind=kind, **details, **times,
             source_sequence=self.lease.source_sequence, observed_sequence=self.world.sequence,
             target_id=self.lease.target_id, input_inserted=True)
@@ -524,6 +543,30 @@ class ScopedTrainingInput:
 
     def stop(self):
         self.raw.stop()
+
+    def scope_notch(self,direction,sequence,target,angle):
+        from .scope_steps import same
+        from .world_state import component_rows
+        gate=self.gate
+        def verify():
+            gate.require('camera',io=self)
+            frames=component_rows(gate.frame,'camera')
+            camera=frames[0] if len(frames)==1 else {}
+            lens=getattr(gate,'lens',None)
+            restoring=bool(lens and direction==1 and lens.can_home(angle))
+            if (not lens or lens.pending or type(direction) is not int or direction not in (-2,-1,1,2)
+                    or not restoring and (lens.level is None or not 0<=lens.level-direction<=2
+                       or not same(lens.fov.get(lens.level),angle) or abs(direction)==2 and len(lens.fov)!=3)
+                    or gate.accepted_focus!=target or
+                    getattr(gate,'last_scope_step',None)==sequence or gate.world.sequence!=sequence or
+                    not same(camera.get('frustumAngle'),angle) or camera.get('isBinocular') is not True or
+                    any(camera.get(k) is not False for k in ('isAnimating','isTactical','observing')) or
+                    observed_weapon_mode(gate.frame)!=0):
+                raise InputPreconditionRejected('scope step requires the original active gun view')
+        verify()
+        self.raw.scope_notch(direction,before_send=verify)
+        gate.last_scope_step=sequence
+        gate.recorded_input('scope_notch',direction=direction,frustum_before=angle,level=gate.lens.level)
 
     def aim_step(self, dx, dy):
         self.gate.require('camera', io=self)
@@ -615,6 +658,49 @@ class ScopedTrainingInput:
             self.gate.recorded_input('weapon_slot_key',key=key)
         return exchange.advance(frame,now,target,send)
 
+    def select_main_mode(self,intent,*,check,armed):
+        """Toggle one confirmed two-mode battery using its current native binding."""
+        from .consumable_keys import CONSUMABLE_VK
+        from .fixed_ammo import sap_pair
+        from .main_fire_mode import active_round,binding
+        from .fleet_weapons import own_id
+        gate=self.gate
+        frame=gate.frame
+        order=gate.decision
+        pair=sap_pair(own_id(frame))
+        key=intent['binding']['key']
+        def verify():
+            gate.require('main_fire_mode',decision=order,io=self)
+            gate.require('fire',decision=order,io=self,fire_mode='salvo')
+            active=active_round(frame,pair)
+            if (not active or active.ammo!=intent['observed'] or gate.frame is not frame
+                    or active.ship!=intent['ship'] or intent['seq']!=frame['sequence']
+                    or pair[0 if active.alternate else 1].ammo!=intent['desired']
+                    or (frame['session'],frame['battle_serial'],gate.accepted_focus)!=intent['context']
+                    or binding(frame,active)!=intent['binding']
+                    or getattr(gate,'battle_keys',None) is None and (key not in CONSUMABLE_VK
+                        or getattr(getattr(self.raw,'operator_control',None),'toggle_vk',None)==CONSUMABLE_VK[key])
+                    or not check(gate.times()['now_game'])):
+                raise InputPreconditionRejected('SAP mode evidence or key changed')
+        verify()
+        receipt=gate.reserve('main_fire_mode')
+        def before():
+            verify()
+            # Reserve the transition before the operating system sees it.
+            # An ambiguous partial input must not become a second toggle.
+            armed(gate.times()['now_game'])
+        self._bound_button(intent['binding'],.04,before)
+        receipt['input_confirmed']=True
+        gate.recorded_input('main_fire_mode_key',key=key,command=intent['binding']['command'],
+            observed=intent['observed'],desired=intent['desired'],parts=intent['parts'],
+            effect_verified=False)
+
+    def _he_key_conflict(self):
+        toggle=getattr(getattr(self.raw,'operator_control',None),'toggle_vk',None)
+        keys=getattr(self.gate,'battle_keys',None)
+        vk=keys.action('ammo_1').vk if keys is not None else ord('1')
+        return toggle is not None and vk==toggle
+
     def select_main_he(self,index):
         """Fixed HE command only. Recheck the current ship, mode and slot before every pulse."""
         from .main_ammunition import selected_shell
@@ -627,7 +713,7 @@ class ScopedTrainingInput:
             parameter=own_id(frame)
             if (frame is not gate.frame or index not in (1,2) or
                     role_for(parameter).main_ammunition!='HE' or selected_shell(frame,parameter)!='AP' or
-                    getattr(getattr(self.raw,'operator_control',None),'toggle_vk',None)==ord('1')):
+                    self._he_key_conflict()):
                 raise InputPreconditionRejected('HE slot is no longer actionable')
         check()
         receipt=gate.reserve('main_he')
@@ -637,8 +723,8 @@ class ScopedTrainingInput:
                             command='CMD_AMMO_SLOT_1',effect_verified=False)
 
     def knife_restore_main(self, *, check):
-        """Return from an observed torpedo slot. Slot 1 is HE for both DD hulls."""
-        from .ship_identity import KNIFE_SHIPS
+        """Return to the confirmed HE slot on a registered destroyer."""
+        from .ship_identity import DUTY_DESTROYERS
         from .fleet_weapons import own_id
         from .ship_roles import role_for
         gate=self.gate
@@ -646,11 +732,11 @@ class ScopedTrainingInput:
         order=gate.decision
         def verify():
             gate.require('weapon_selection',decision=order,io=self)
-            if (gate.frame is not frame or own_id(frame) not in KNIFE_SHIPS
+            if (gate.frame is not frame or own_id(frame) not in DUTY_DESTROYERS
                     or role_for(own_id(frame)).main_ammunition!='HE'
                     or not {'fire','main_he','torpedo_trial'}<=gate.scope.allowed_actions
                     or observed_weapon_mode(frame)!=2
-                    or getattr(getattr(self.raw,'operator_control',None),'toggle_vk',None)==ord('1')
+                    or self._he_key_conflict()
                     or not check(gate.times()['now_game'])):
                 raise InputPreconditionRejected('knife return to HE no longer current')
         verify()
@@ -658,17 +744,36 @@ class ScopedTrainingInput:
         gate.recorded_input('weapon_slot_key',key='1',target=gate.accepted_focus,
                             reason='return_to_main_after_knife_pass')
 
+    def _current_encounter(self,frame,proposal,target):
+        """The exception belongs to this visible contact, never to a slot key."""
+        from .fleet_weapons import own_id
+        from .ship_identity import GUNBOATS
+        if own_id(frame) not in GUNBOATS:return True
+        body=proposal.get('strategy',{}).get('closeEncounter') or {}
+        if (body.get('phase')!='pass' or body.get('target')!=str(target) or
+                body.get('side') not in (-1,1) or self.gate.lease.side!=body['side'] or
+                not {'fire','main_he','weapon_selection','torpedo_trial'}<=self.gate.scope.allowed_actions):
+            return False
+        world=self.gate.world
+        own=next((s for s in world.ships if s.own),None)
+        rival=next((s for s in world.ships if str(s.entity_id)==str(target)),None)
+        return bool(own and rival and rival.alive and rival.team_id is not None and rival.team_id!=own.team_id
+                    and rival.parameter_id==body.get('parameter') and rival.map_xy is not None
+                    and type(rival.distance_km) in (int,float) and 0<rival.distance_km<=4.)
+
     def knife_select(self, target, *, check):
-        """A knife pass enters slot 2 once. A repeated '3' changes spread."""
-        from .ship_identity import KNIFE_SHIPS
+        """A close pass enters slot 2 once. A repeated '3' changes spread."""
+        from .ship_identity import DUTY_DESTROYERS, GUNBOATS
         from .fleet_weapons import own_id
         gate=self.gate
         frame=gate.frame
         def verify():
             gate.require('weapon_selection',io=self)
             proposal=gate.decision['foundation']['proposal']
-            body=(proposal.get('strategy') or {}).get('knife') or {}
-            if (gate.frame is not frame or own_id(frame) not in KNIFE_SHIPS
+            role='closeEncounter' if own_id(frame) in GUNBOATS else 'knife'
+            body=(proposal.get('strategy') or {}).get(role) or {}
+            if (gate.frame is not frame or own_id(frame) not in DUTY_DESTROYERS
+                    or not self._current_encounter(frame,proposal,target)
                     or 'torpedo_trial' not in gate.scope.allowed_actions
                     or observed_weapon_mode(frame)!=0 or body.get('phase')!='pass'
                     or gate.accepted_focus!=target or body.get('side')!=gate.lease.side
@@ -704,7 +809,7 @@ class ScopedTrainingInput:
         receipt=gate.reserve('depth_charge')
         gate.depth_reserved=gate.lease.source_sequence
         key=intent['binding']['key']
-        self.raw.key_pulse(key,.06,before_press=verify)
+        self._bound_button(intent['binding'],.06,verify)
         receipt['input_confirmed']=True
         gate.recorded_input('depth_charge_key',submarine=intent['submarine'],key=key,
                             ammo=battery.ammo,effect_verified=False)
@@ -724,6 +829,8 @@ class ScopedTrainingInput:
                 raise InputPreconditionRejected('training focus changed')
             if observed_weapon_mode(frame) != 2 or not mode_target(frame, target):
                 raise InputPreconditionRejected('torpedo HUD changed')
+            if not self._current_encounter(frame,proposal,target):
+                raise InputPreconditionRejected('close engagement no longer current')
             if not launchers:
                 raise InputPreconditionRejected('no launcher requested')
             reason = check(frame, proposal, gate.times()['now_game'], getattr(gate, 'world', None))
@@ -736,6 +843,11 @@ class ScopedTrainingInput:
         receipt['input_confirmed'] = True
         gate.recorded_input('torpedo_trial_click', launchers=sorted(launchers), effect_verified=False)
 
+    def _bound_button(self,binding,duration,check):
+        if getattr(self.gate,'battle_keys',None) is None:
+            return self.raw.key_pulse(binding['key'],duration,before_press=check)
+        return self.raw.observed_pulse(binding,duration,before_press=check)
+
     def _consumable_key(self,key,duration,name):
         if not number(duration) or not .01<=duration<=.1:
             raise ValueError('bounded consumable key pulse required')
@@ -747,7 +859,10 @@ class ScopedTrainingInput:
                 if self.gate.scope.revoked or self.raw.cancel.is_set():raise
                 raise InputPreconditionRejected(str(error)) from error
             self.gate.consumable_prepress_checked(permit,receipt)
-        try:self.raw.key_pulse(key,duration,before_press=check_press)
+        try:
+            if getattr(self.gate,'battle_keys',None) is not None:
+                self._bound_button(permit['binding']['control'],duration,check_press)
+            else:self.raw.key_pulse(key,duration,before_press=check_press)
         except Exception as error:
             self.gate.consumable_input_finished(permit,receipt,error)
             raise

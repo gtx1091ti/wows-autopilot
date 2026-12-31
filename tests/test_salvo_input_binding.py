@@ -106,6 +106,44 @@ class MainSalvoBindingTests(unittest.TestCase):
         self.assertEqual(shot['fire_mode'],'single');self.assertEqual(shot['requested_clicks'],1)
         self.assertEqual(sum(e[0]=='mouse_down' for e in f.backend.events),1)
 
+    def test_fast_tracking_keeps_both_presses_current_after_a_slow_reservation(self):
+        f=self.fixture()
+        f.actor.timed_salvos=True
+        f.actor.candidate['fast_tracking']=True
+        shot=f.actor.commit(f.io,lambda s:f.clock.sleep(.065),fire_mode='salvo')
+        self.assertEqual(shot['input_progress']['completed_clicks'],2)
+        self.assertAlmostEqual(shot['last_input_game_clock']-shot['input_game_clock'],.044)
+        self.assertLessEqual(shot['input_freshness']['ages_seconds']['geometry'],.15)
+        self.assertNotIn('timed_salvo',shot)
+
+    def test_short_pair_preserves_the_full_margin_at_the_actual_spacing(self):
+        # Withdrawal 7 #4. The first pre-press observation was 88.275 ms
+        # old. The 26 ms pair plus the original 35 ms guard still fits.
+        for age,allowed in ((.088275,True),(.090,False)):
+            f=self.fixture()
+            f.actor.timed_salvos=f.actor.poll_reload_edge=True
+            f.actor.candidate['fast_tracking']=True
+            shot=f.actor.commit(f.io,lambda s:f.clock.sleep(age),fire_mode='salvo')
+            self.assertEqual(shot['input_sequence_complete'],allowed)
+            self.assertEqual(shot['input_progress']['completed_clicks'],2 if allowed else 0)
+            if allowed:
+                self.assertAlmostEqual(shot['last_input_game_clock']-shot['input_game_clock'],.026)
+            else:
+                self.assertIn('headroom',shot['input_deferral_reason'])
+            self.assertFalse(f.io.held)
+
+    def test_lost_reservation_headroom_does_not_leave_a_partial_click(self):
+        f=self.fixture()
+        f.actor.timed_salvos=True
+        f.actor.candidate['fast_tracking']=True
+        shot=f.actor.commit(f.io,lambda s:f.clock.sleep(.081),fire_mode='salvo')
+        self.assertFalse(shot['input_inserted'])
+        self.assertEqual(shot['input_progress']['completed_clicks'],0)
+        self.assertIn('headroom',shot['input_deferral_reason'])
+        self.assertTrue(shot['reservation_consumed'])
+        self.assertFalse(shot['retry_same_sequence_allowed'])
+        self.assertFalse(f.backend.events)
+
     def test_unpredicted_second_deadline_keeps_partial_and_allows_navigation(self):
         f=self.fixture();candidate=f.actor.candidate;reserved=[]
         def shorten():

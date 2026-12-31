@@ -333,7 +333,10 @@ class AsymmetricHostLifecycleTests(unittest.TestCase):
         # These isolated lifecycle cases intentionally exercise manual-marker
         # waiting; automatic current-frame readiness has separate coverage.
         f.plan['automatic_hud_start']=False
+        from tests.controls_fixture import proof
+        f.plan['control_preflight']=proof()
         frame=helper.frame(f);info=frame['components']['global']['battleInfo'][0]['data']
+        frame['components']['battle_controls']=f.plan['control_preflight']['profile']
         info.update(battleType='observed-asymmetric-type',battleTypeGameParamsId=4266503088,
             scenario='asymm_2point_coop',mapName='IDS_SPACES/15_NE_NORTH',isReplayPlaying=False)
         binding=contract.observed_battle_binding(frame)

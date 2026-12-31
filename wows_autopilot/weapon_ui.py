@@ -1,5 +1,5 @@
 """Decode versioned own-battery UI state; never authorize a shot from it alone."""
-from .world_state import component_rows
+from .world_state import component_rows, number
 
 
 def weapon_subject(proposal):
@@ -27,6 +27,22 @@ def observed_weapon_mode(frame, *, allow_legacy=False):
     if allow_legacy and 'weapon_controller' not in data:
         value=data.get('selectedWeapon')
     return value if type(value) is int else None
+
+
+def _gun_progress(gun,entity,identity):
+    """Read a same-entity progress pair, with no assumption about its unit."""
+    raw=gun.get('reload_progress')
+    if (not isinstance(raw,dict) or raw.get('state')!='candidate_observation'
+            or raw.get('binding')!='same_main_gun_ui_entity'
+            or type(raw.get('entity_id')) is not int or raw['entity_id']!=entity
+            or type(raw.get('gun_id')) is not int or raw['gun_id']!=identity):
+        return None
+    data=raw.get('progress')
+    if not isinstance(data,dict):return None
+    lo,hi,value=(data.get(k) for k in ('min','max','value'))
+    if not all(number(v) for v in (lo,hi,value)) or lo!=0 or not 0<=value<=hi or hi<=0:
+        return None
+    return {'max':hi,'value':value}
 
 
 def decode_main_ui(frame,schema):
@@ -73,6 +89,7 @@ def decode_main_ui(frame,schema):
                                'reload_ready_from_ui':ready,'aim_ready_from_ui':valid,
                                'rotated':aligned,'invalid':invalid,'unreachable':unreachable,
                                'raw_damage_status':gun.get('status'),
+                               'reload_sample':_gun_progress(gun,entity,identity),
                                'ui_fire_conditions_met':ready is True and valid is True,
                                'static_model_mount_binding_verified':False})
     visible=[s for s in frame.get('visible_ships',[]) if alive(s.get('alive')) and s.get('teamId')!=own.get('teamId')]
@@ -81,7 +98,11 @@ def decode_main_ui(frame,schema):
         target=frame.get('components',{}).get('visible_entities',{}).get(str(ship.get('uiId')),{}).get('target',{})
         flags=target.get('flags')
         if type(flags) is int and flags>=0 and flags&schema['main_lock_bit_candidate']:candidates.append(ship['uiId'])
-    result.update(state='decoded_ui_observation',own_parameter_id=(own.get('parameter_binding') or {}).get('parameter_id'),context=str(frame.get('session'))+'/'+str(frame.get('battle_serial')),
+    control=own.get('fire_control') or {}
+    selected=control.get('selected_ammo_ids') if isinstance(control,dict) else None
+    result.update(state='decoded_ui_observation',weapon_own_id=own_ui,
+                  weapon_ammo_id=selected.get('main') if isinstance(selected,dict) else None,
+                  own_parameter_id=(own.get('parameter_binding') or {}).get('parameter_id'),context=str(frame.get('session'))+'/'+str(frame.get('battle_serial')),
                   source_frame=frame.get('sequence'),observed_at=frame.get('game_clock'),build=build,
                   own_binding_source='selfVehicle UI entity + camera observedShipId == own status vehicle_id; not observing',
                   main_lock_candidate_ids=candidates,
@@ -92,5 +113,10 @@ def decode_main_ui(frame,schema):
                                'gun IDs are UI identities, not yet joined to model hardpoints',
                                'reload/state transitions and weaponSlot.shotCount alone do not prove a main shot',
                                'main target bit interpretation still needs a controlled live switch check'])
+    if schema.get('fixed_trial') is not None:
+        from .fixed_training import frame_binding
+        bound=frame_binding(schema,frame)
+        if bound is None:result['missing'].append('fixed_training_battery_mismatch')
+        else:result['fixed_trial_capture']=bound.capture
     if not result['guns']:result['missing'].append('main_guns_not_present')
     return result

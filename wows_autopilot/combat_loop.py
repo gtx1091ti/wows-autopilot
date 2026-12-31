@@ -485,9 +485,13 @@ class CombatLoop:
             deadline=min(deadline,range_observation['release_expires_at'])
         fire_policy=None
         if self.decision_provider is not None:
+            fast_bound=(fast_weapon or {}).get('state')=='decoded_fast_weapon_observation'
+            timer_frame=fast_weapon['weapon_frame'] if fast_bound else frame
             fire_policy=actor.refresh_fire_policy(decision['foundation']['proposal'],world,ui,now_game,
                 target_id=target.entity_id,order_expires_at=deadline,
-                reload_observation=decode_main_reload(frame,self.weapons.ui_schema,now_game,
+                reload_observation=decode_main_reload(timer_frame,self.weapons.ui_schema,now_game,
+                    fast_ui=ui if fast_bound else None,
+                    pending_gun_ids=actor.pending_gun_ids if fast_bound else (),
                     unit_validation=getattr(self,'reload_unit_validation',None),
                     formal_ui=getattr(self.weapons.main_lock_decoder,'formal_ui',None)))
         frozen=actor.synchronize((*current_context,target.entity_id),now_game)
@@ -592,8 +596,6 @@ class CombatLoop:
                     target_id=clear_secondary_target(decision,world,observed)
                     if target_id is None:action=None
                     else:action['secondary_opportunity_id']=target_id
-                elif action['name']=='engine_boost' and decision['navigation']['control']['telegraph']!=4:
-                    action=None
         if effective_age>.15:view_action=None
         identity=(world.source_session,world.battle_serial,world.sequence)
         if resource and self.resource_frames.get(resource)==identity:return dict(action=None,state='already_consumed',identity=identity)

@@ -16,9 +16,10 @@ for (const [verb,src] of binding) {
   if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext)/.test(name)) watches.push([name,compile(body)]);
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
-const fleet=[1,2,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19,20];
+const legacy=[1,2,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19,20];
+const gunboats=[21,22,23,24],fleet=legacy.concat(gunboats);
 const coopOnly=[9,19,20];
-const groups=[[1,2,4,11,18,10,17,16],[5,6,7,15,14,13,12],[9,19,20],[3]];
+const groups=[[1,2,4,11,18,10,17,16],[5,6,7,15,14,13,12],gunboats,coopOnly,[3]];
 function modal(prefs={}, owned=[true,true]){
   const scope={stageWidth:1920,stageHeight:1080,apSection:prefs,apRunning:false,apOnline:true};
   fleet.forEach((slot,i)=>scope['apHas'+slot]=!!owned[i]);
@@ -40,14 +41,14 @@ function modal(prefs={}, owned=[true,true]){
   return {scope,act};
 }
 
-// All 18 supported hulls are in the development catalogue; role tags
+// All 22 supported hulls are in the development catalogue; role tags
 // describe the task, not the equipment available on a particular ship.
 {
  const all=fleet.map(()=>true);
  const v=modal({},all);
  const ids=()=>fleet.filter(k=>v.scope['pvShow'+k]);
  const selection=(...events)=>{v.act(...events);return ids()};
- const roles=new Map(groups.slice(0,3).flatMap((a,i)=>a.map(k=>[k,i])));
+ const roles=new Map(groups.slice(0,4).flatMap((a,i)=>a.map(k=>[k,i])));
  const tier=new Map([[16,7],[12,7],[10,8],[17,8],[13,8],[11,9],[14,9],[18,9]]);
  for(const m of [1,2]){
    const pool=fleet.filter(s=>m===2||!coopOnly.includes(s));
@@ -64,7 +65,8 @@ function modal(prefs={}, owned=[true,true]){
    assert.equal(canReveal.get('pvModify'+m+'1')(v.scope),'');
    v.act('pvPick1','pvPick3');
    assert.equal(v.scope.pvTotal,0,'hidden controls must not add a wildcard or a ship');
-   const picked=selection('pvClearStyle','pvClearClass','pvClearTier','pvToggleWeapon0');
+   assert.deepEqual(selection('pvToggleWeapon3','pvToggleWeapon2'),gunboats);
+   const picked=selection('pvClearStyle','pvClearClass','pvClearTier','pvToggleWeapon3','pvToggleWeapon0');
    assert.deepEqual(picked,pool);
    assert.deepEqual(selection('pvToggleStyle0'),[]);
    assert.equal(v.scope.pvPoolSize,0);
@@ -76,11 +78,11 @@ function modal(prefs={}, owned=[true,true]){
      v.act('pvFilterReset');
    }
    for(let j=0;j<4;j++){
-     assert.deepEqual(selection('pvToggleClass'+j),pool.filter(k=>roles.get(k)===j));
+     assert.deepEqual(selection('pvToggleClass'+j),pool.filter(k=>Math.min(2,roles.get(k))===j));
      v.act('pvFilterReset');
    }
    for(let j=0;j<4;j++){
-     assert.deepEqual(selection('pvToggleWeapon'+j),pool.filter(k=>(roles.get(k)===2?3:0)===j));
+     assert.deepEqual(selection('pvToggleWeapon'+j),pool.filter(k=>(roles.get(k)>=2?roles.get(k):0)===j));
      v.act('pvFilterReset');
    }
    assert.deepEqual(selection('pvToggleTier6','pvToggleTier7','pvToggleClass0','pvToggleClass1'),
@@ -234,10 +236,20 @@ function modal(prefs={}, owned=[true,true]){
   assert.equal(prefs.gtxap_plan_c19,0);
 }
 const prefs={gtxap_guard:0,gtxap_count:6,gtxap_ship:2,gtxap_plan_first:1};
-// All inventory masks, including holes, locked variants and no playable ship.
-// Order 3 is the legacy "any ship" identifier and appears at the end.
-assert.equal(reveal.size,38);
-for(const mode of [1,2])for(let mask=0;mask<(1<<fleet.length);++mask) {
+// Exhaust the original 18-ship availability space. The independent
+// open-water section only depends on the row counts above it. Cross
+// every new subset with every preceding group size and every co-op mask.
+function *inventoryMasks(){
+ for(let i=0;i<1<<legacy.length;i++)yield i;
+ for(let a=0;a<=groups[0].length;a++)for(let b=0;b<=groups[1].length;b++)
+ for(let g=1;g<16;g++)for(let k=0;k<8;k++){
+   const cells=[...groups[0].slice(0,a),...groups[1].slice(0,b),
+     ...coopOnly.filter((v,j)=>k&(1<<j)),...gunboats.filter((v,j)=>g&(1<<j))];
+   yield cells.reduce((mask,id)=>mask|(1<<fleet.indexOf(id)),0);
+ }
+}
+assert.equal(reveal.size,46);
+for(const mode of [1,2])for(const mask of inventoryMasks()) {
   const owned=fleet.map((_,i)=>!!(mask&(1<<i)));
   const visible=fleet.filter((s,i)=>(mode===2||!coopOnly.includes(s))&&owned[i]);
   if(visible.length) visible.push(3);
@@ -292,7 +304,7 @@ for(const mode of [1,2]){
   assert.equal(page.pvOverflow,true);
   assert.equal(page.pvHas3,true);
   assert.deepEqual(pickerExtents.map(get=>get(page)),[
-    '252px','204px','408px','136px','136px','204px','204px','0px','0px','68px','68px','252px'
+    '252px','204px','408px','136px','136px','204px','204px','0px','0px','0px','0px','68px','68px','252px'
   ]);
   assert.equal(reveal.get('pvModify'+mode+'10')(page),1);
   assert.equal(reveal.get('pvModify'+mode+'12')(page),4);
@@ -378,7 +390,7 @@ assert(!Object.hasOwn(prefs,'gtxap_run'));
 reload.act('pvRemoveMode1','apSave');
 assert.equal(modal(prefs).scope.pvTotal,0);
 assert.equal(prefs.gtxap_login,0);
-for (const ship of [0,1,2,3,4,5,6,9,10,11,12,13,14,15,16,17]){
+for (const ship of [0,1,2,3,4,5,6,9,10,11,12,13,14,15,16,17,20,21,22,23]){
   const before={gtxap_ship:ship,gtxap_count:7,gtxap_guard:1,gtxap_exit:1};
   const mig=modal(before,fleet.map(()=>true));
   assert.deepEqual([mig.scope.apPlan,mig.scope.apCanStart,mig.scope.apDCount,mig.scope.apDShip],[true,true,7,ship]);

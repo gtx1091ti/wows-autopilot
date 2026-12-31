@@ -60,6 +60,7 @@ function bindSecondary(columns,units,parameter,hull){
   const fleet=require('./fleet_weapons');
   const bundle=fleet.secondaryFor(fleet.battery(parameter),hull);
   const names=[...new Set(bundle.mounts.map(m=>m.ammoName))];
+  if(!names.length&&fleet.combatProfile(parameter).ship_class==='Destroyer')return null;
   if(!names.length||names.length>30)throw Error('unbound secondary armament');
   const shots=names.map(profile),bits=new Map(names.map((name,k)=>[name,1<<k])),all=(1<<shots.length)-1;
   // The memo belongs to one planner observation. Never conflate adjacent

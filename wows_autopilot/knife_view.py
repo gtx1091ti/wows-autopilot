@@ -10,7 +10,7 @@ from .knife_fire import MAX_DISTANCE, plan_release
 from .knife_geometry import XY, centre, difference, unit
 from .knife_navigation import moving_contacts
 from .knife_observation import ContactHistory, _point, full_racks, read_racks, visible_contacts
-from .knife_policy import live_pass
+from .knife_policy import live_pass, aiming_bank
 from .knife_pass import remaining_bank
 from .knife_tracker import Frame, HullTracker
 from .training_torpedo_cycle import mode_target
@@ -287,7 +287,10 @@ class KnifeView:
                 or runtime.input_handoff or not runtime._current_sample('knife_camera')):
             return
         d=self.director
-        body=decision['foundation']['proposal']['strategy']['knife']
+        strategy=decision['foundation']['proposal']['strategy']
+        encounter=strategy.get('closeEncounter')
+        body=strategy.get('knife') or encounter
+        if not body or 'generation' not in body:return
         selected=decision.get('focus_id')
         inventory=d.salvos.snapshot()
         if (inventory.generation!=body['generation'] or inventory.ram or body['phase']!='pass'
@@ -316,6 +319,9 @@ class KnifeView:
         obs=self.sight
         if not obs or not -.015<=now-obs.time<=FAST_TTL:
             return
+        physical=obs
+        if encounter:
+            obs=replace(obs,racks=aiming_bank(obs.racks,side))
         if not any(r.side==side and r.ready and r.key in inventory.ready for r in obs.racks):
             self.report(runtime,'side_unavailable',target=selected,side=side,tick=self.tick)
             return
@@ -326,7 +332,7 @@ class KnifeView:
             # Following-bank handoff. The previous hull can still be in
             # the 5 km packet while the new visible focus is just outside.
             # Use the full observation only to turn the wide camera.
-            if (not inventory.pending and obs.slot==2 and observed_weapon_mode(runtime.frame)==2
+            if (not encounter and not inventory.pending and obs.slot==2 and observed_weapon_mode(runtime.frame)==2
                     and any(r.side==-side and r.key in inventory.spent for r in obs.racks)
                     and gate.accepted_focus==selected and gate.lease.side==side
                     and d.field_binding.source=='field' and 0.<=obs.time-world.game_clock<=.75):
@@ -334,6 +340,8 @@ class KnifeView:
                 if far and (far.pos-centre(obs.ship)).norm()>=5.:
                     self.report(runtime,'train_next_side',target=selected,side=side,tick=self.tick)
                     self._move(io,now,(far.pos-centre(obs.ship)).bearing(),obs.camera)
+            return
+        if encounter and ((target.pos-centre(obs.ship)).norm()>4. or target.parameter!=body.get('parameter')):
             return
         pursuit=(body.get('closingPass') is True or
                  inventory.discharged_once and body.get('reason')=='rearmed_during_pursuit')
@@ -360,7 +368,7 @@ class KnifeView:
                               selected=obs.slot==2,available=inventory.ready,forecast=obs.forecast,pursuit=pursuit,
                               encounter_heading=reference,convergence=self._convergence(obs,side),
                               angular=angular,full_pattern=(body.get('fullPattern') is True and
-                                  remaining_bank(inventory,obs.racks)==side))
+                                  (bool(encounter) or remaining_bank(inventory,obs.racks)==side)))
         status=solution.reason
         if solution.fire:
             if not can_launch:
@@ -379,7 +387,7 @@ class KnifeView:
                     desired_deg=round(solution.yaw%360.,3) if solution.yaw is not None else None,
                     tick=self.tick,phase=body['phase'])
         def current(stamp):
-            return (self.sight is obs and -.015<=stamp-obs.time<=FAST_TTL
+            return (self.sight is physical and -.015<=stamp-obs.time<=FAST_TTL
                     and gate.current(decision) and not d.salvos.snapshot().ram
                     and gate.accepted_focus==target.id and gate.lease.side==side
                     and d.field_binding.source=='field')
@@ -413,7 +421,7 @@ class KnifeView:
                 latest=d.salvos.snapshot()
                 if latest.pending or not set(solution.keys)<=latest.ready:
                     return 'knife reload state changed'
-                if solution.distance>MAX_DISTANCE and remaining_bank(latest,obs.racks)!=side:
+                if not encounter and solution.distance>MAX_DISTANCE and remaining_bank(latest,obs.racks)!=side:
                     return 'remaining bank changed before extended shot'
                 return None
             # Neither rack order nor a future hit can be assumed at click

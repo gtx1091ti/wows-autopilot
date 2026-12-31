@@ -6,6 +6,8 @@ not proof of loaded ammunition, reload completion, aiming or permission to fire.
 """
 from copy import deepcopy
 
+from .fleet_weapons import BUILD, shell_type
+from .fixed_training import frame_binding
 from .world_state import number
 from .weapon_ui import decode_main_ui
 
@@ -108,7 +110,11 @@ class AmmunitionFeedback:
             problem = 'selected_main_ammo_identity_unavailable'
         elif parameters.get('id') != selected:
             problem = 'selected_ammo_and_parameters_identity_disagree'
-        elif ammo not in ('AP', 'HE'):
+        elif ammo not in ('AP', 'HE') and not (
+                ammo == 'CS' and self.keymap is None and build == BUILD and
+                type(ship_id) is int and (shell_type(ship_id, selected) == ammo or
+                    frame_binding(self.ui_schema,frame) is not None)):
+            # A catalogued SAP observation carries no AP/HE key binding.
             problem = 'selected_main_ammo_type_unknown'
         elif self.keymap and self.keymap.get('ammo_ids', {}).get(ammo, selected) != selected:
             problem = 'selected_ammo_disagrees_with_declared_identity'

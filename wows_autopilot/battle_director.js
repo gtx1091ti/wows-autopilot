@@ -1686,6 +1686,22 @@ class BattleDirector{
       combo:{target:null,side:obs.commitment?.side||1,mode:'heading',heading:obs.own.h,gear:0},
       strategy:{mode:'battle_complete',phase:'complete',goal:obs.battleStatus,terminalEvidence:obs.battleStatus},
       execute:false,weaponReleaseAuthorized:false};this.attachIntent(obs,done);return done;}
+    if(this.model.combatProfile?.solver==='open_water_gunnery'){
+      const {OpenWaterGunnery}=require('./open_water_gunnery');
+      this.gunboat??=new OpenWaterGunnery();
+      const router=fieldRoutes.get(this.map),field=router?.field;
+      const line=createLineOfFire(field,this.map.obstacles||[],this.ballistic);
+      const fallback=obs.offlineTransitGoal?{goal:'approach_test_destination',point:obs.offlineTransitGoal}:
+        this.selectDestination(obs);
+      return this.gunboat.decide(this,{...obs,lineOfFire:line},{
+        field,line,fallback,predict:targetPredictor,
+        waterLine:(a,b)=>torpedoWaterPath(field??this.oceanTorpedoField,a,b)==='water',
+        buffer:router?.trackingKm??.22,
+        straight:(a,b)=>segmentClear(a,b,this.map,router?.margin??.55),
+        clearance:p=>clearance(p,this.map),
+        route:q=>routeTo(obs.own,q,this.map),
+      });
+    }
     const missingOwner=obs.enemies.find(e=>e.id===obs.commitment?.target&&e.visible===false);
     if(missingOwner&&(missingOwner.lastSeenAge||0)>15&&obs.enemies.some(e=>e.active&&e.visible!==false))
       obs={...obs,commitment:{...obs.commitment,target:null}};

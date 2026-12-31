@@ -334,7 +334,23 @@ function reenableHelm(model,ctx,order,original,best){
   return null;
 }
 
-function selectPlatformControl(model,ctx,order) {
+// A latched-helm trajectory is mandatory safety evidence. It is not
+// necessarily the desired route: a brief turn is normally followed by
+// centring. Rank only the already-verified alternatives against that
+// nominal course. Never use this hint to clear a rejected control.
+function courseReference(ctx,poses,baseline){
+  if(!Array.isArray(poses)||poses.length<33||!Number.isFinite(ctx.age)||ctx.age<0||
+     !poses.every(s=>s&&Number.isFinite(s.x)&&Number.isFinite(s.n)))return baseline;
+  const x=ctx.width/2,n=ctx.height/2;
+  if(!(Math.hypot(poses[0].x+x-ctx.initial.x,poses[0].n+n-ctx.initial.north)<=.001))return baseline;
+  return baseline.map((_,i)=>{
+    const pos=Math.min(poses.length-1,i*.5+2*ctx.age);
+    const j=Math.min(poses.length-2,Math.floor(pos)),u=pos-j;
+    return {x:x+poses[j].x*(1-u)+poses[j+1].x*u,north:n+poses[j].n*(1-u)+poses[j+1].n*u};
+  });
+}
+
+function selectPlatformControl(model,ctx,order,planned=null) {
   const after=next(ctx.current,order);
   if(!ctx.terrainField&&!alternative(after,0)&&!alternative(order,0))return {state:'single_curve',selected:order};
   const original=steeringSafety(model,ctx,order,true,!!ctx.degradedIntent||!!ctx.pending_navigation||!!ctx.pending_axes?.length);
@@ -349,7 +365,8 @@ function selectPlatformControl(model,ctx,order) {
   }
   if(!stopEscape&&(original.allowed||ctx.existingHazards.length||(!ctx.terrainField&&nominal.some(b=>b.hazards.length))))
     return {state:original.allowed?'clear':'existing_veto',selected:order};
-  const reference=nominal.find(b=>b.mode==='ack_paced_convergence').path;
+  const latched=nominal.find(b=>b.mode==='ack_paced_convergence').path;
+  const reference=courseReference(ctx,planned,latched);
   let best=null,degraded=null,retained=null,evaluated=0,eligible=0;const pool=[],movers=[];
   let start=ctx.initial;
   for(let left=ctx.age;left>1e-9;){const dt=Math.min(left,.25);start=model.advance(start,ctx.current,dt);left-=dt;}
@@ -417,7 +434,8 @@ function selectPlatformControl(model,ctx,order) {
   if(best&&!stopOnly){
     const recovery=reenableHelm(model,ctx,order,original,best.selected);
     if(recovery)return {state:'alternative_checked',eligible,evaluated,...recovery};
-    return {state:'alternative_checked',selected:best.selected,eligible,evaluated,nominalPathRmsM:1000*Math.sqrt(best.rank[0])};
+    return {state:'alternative_checked',selected:best.selected,eligible,evaluated,nominalPathRmsM:1000*Math.sqrt(best.rank[0]),
+      ...(reference!==latched?{selectionReason:'closest_verified_planned_course'}:{})};
   }
   if(ctx.terrainField){
     // Complete the 60 s horizon, best 16 s bound first (retained intent always in

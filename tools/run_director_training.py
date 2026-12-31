@@ -23,9 +23,10 @@ from wows_autopilot.combat_loop import CombatLoop
 from wows_autopilot.combat_runtime import CombatRuntime
 from wows_autopilot.director_training_bridge import DirectorTrainingBridge
 from wows_autopilot.motion_runtime import load_shared_motion
-from wows_autopilot.fire_budget import reserved_clicks, validate_trial_fire_scope,reserve_profiled_shot
+from wows_autopilot.fire_budget import main_reservations, reserved_clicks, validate_trial_fire_scope,reserve_profiled_shot
 from wows_autopilot.training_profile import SHORT,FULL,ASYMMETRIC,training_profile_limits,validate_profile_capture,consumable_profile_limits
 from wows_autopilot.main_factory import load_main_pipeline
+from wows_autopilot.contact_replay import SightDeltas
 from wows_autopilot.training_execution import TrainingExecutionGate
 from wows_autopilot.training_scope import BoundedTrainingScope
 from wows_autopilot.windows_input import BoundedInput, Win32Backend, WindowBinding,InputFocusUnavailable,ViewportChanged,OperatorTakeover
@@ -78,6 +79,12 @@ SOURCES = (
     'wows_autopilot/control_feedback.py', 'wows_autopilot/control_rollout.py', 'wows_autopilot/motion_observer.py',
     'wows_autopilot/position_speed.py',
     'wows_autopilot/structured_target_motion.py', 'wows_autopilot/structured_main_aim.py',
+    'wows_autopilot/vessel_motion.py', 'wows_autopilot/motion_moments.py',
+    'wows_autopilot/contact_estimator.py', 'wows_autopilot/contact_tracks.py',
+    'wows_autopilot/tracked_lead.py', 'wows_autopilot/contact_replay.py',
+    'wows_autopilot/structured_lead.py', 'wows_autopilot/impact_aim_policy.py',
+    'wows_autopilot/projection_geometry.py', 'wows_autopilot/main_reload_edge.py',
+    'wows_autopilot/sight_drift.py', 'wows_autopilot/game_visibility.py',
     'wows_autopilot/cadenced_aim.py', 'wows_autopilot/camera_trajectory.py', 'wows_autopilot/target_acquisition.py',
     'wows_autopilot/weapon_ui.py', 'wows_autopilot/world_state.py',
     'wows_autopilot/ship_identity.py', 'wows_autopilot/main_lock_decoder.py',
@@ -182,6 +189,8 @@ def source_hashes():
     names=set(SOURCES)
     for folder in ('assets/fleet','assets/ballistics/13699633','assets/ballistics/13699633/coasts'):
         names.update(p.relative_to(ROOT).as_posix() for p in (ROOT/folder).glob('*.json'))
+    for folder in ('plate-views','aim-policies'):
+        names.update(p.relative_to(ROOT).as_posix() for p in (ROOT/'assets/fleet'/folder).glob('*.bin'))
     for extension in ('*.py','*.js'):
         names.update(path.relative_to(ROOT).as_posix() for path in (ROOT/'wows_autopilot').glob(extension))
     return {name: sha(ROOT/name) for name in sorted(names)}
@@ -341,7 +350,8 @@ def validate_asymmetric_plan(plan,args):
         if path.is_absolute() or '..' in path.parts or not path.as_posix().startswith('assets/maps/13699633/') or sha(ROOT/path)!=record.get('sha256'):
             raise ValueError('formal map source artifact changed')
     hashes=validate_installed_sources(plan)
-    scope=validate_trial_fire_scope(plan,args.shots,args.fire_mode,training_profile_limits(ASYMMETRIC)['max_fire_events'],profile=ASYMMETRIC)
+    limits=training_profile_limits(ASYMMETRIC,parameter_id=plan['battle_identity']['own_parameter_id'])
+    scope=validate_trial_fire_scope(plan,args.shots,args.fire_mode,limits['max_fire_events'],profile=ASYMMETRIC)
     if args.shots and plan.get('structured_fire_validation_authorized') is not True:
         raise ValueError('formal main fire requires reviewed pipeline')
     return scope,hashes
@@ -602,6 +612,19 @@ def finalize_terminal_fire_feedback(actor, weapons, terminal, frame, emit):
         return report
 
 
+def initial_secondary_state(marker, *, destroyer, enabled, formal):
+    """A hull without a battery can never supply an on/off receipt."""
+    if destroyer:
+        if enabled or marker.get('secondary_not_applicable') is not True:
+            raise ValueError('destroyer HUD must confirm no secondary battery')
+        return False,False
+    restore=formal and enabled and marker.get('secondary_restore_pending') is True
+    expected=enabled and not restore
+    if marker.get('secondary_on_observed' if expected else 'secondary_off_observed') is not True:
+        raise ValueError('observed initial secondary state required')
+    return restore,expected
+
+
 def combat_stack(plan,formal):
     """Resolve once per battle. Equipment, ammunition and abilities stay per hull."""
     surface=(DirectorTrainingBridge,CombatLoop,CombatRuntime)
@@ -614,7 +637,7 @@ def combat_stack(plan,formal):
         from wows_autopilot.knife_director import KnifeDirector
         from wows_autopilot.knife_runtime import KnifeRuntime
         return KnifeDirector, CombatLoop, KnifeRuntime
-    choices={'secondary_surface':surface}
+    choices={'secondary_surface':surface,'open_water_gunnery':surface}
     if role.solver not in choices:raise ValueError('unsupported combat solver')
     return choices[role.solver]
 
@@ -651,14 +674,19 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         args.torpedo_slot_trial=True
     if args.torpedo_slot_trial and args.proxy_terrain:raise ValueError('torpedo slot trial requires a bound water field')
     if formal and args.full_battle:raise ValueError('training full-battle flag cannot relabel a formal battle')
-    training_profile_name=ASYMMETRIC if formal else FULL if args.full_battle else SHORT;caps=training_profile_limits(training_profile_name)
+    training_profile_name=ASYMMETRIC if formal else FULL if args.full_battle else SHORT
+    plan_path = Path(plan_path) if plan_path is not None else ROOT/('output/asymmetric-battle-live-plan.json' if formal else 'output/fire-control-live-trial-plan.json')
+    plan = read(plan_path)
+    formal_parameter=(plan.get('battle_identity') or {}).get('own_parameter_id') if formal else None
+    caps=training_profile_limits(training_profile_name,parameter_id=formal_parameter)
     if (not args.execute or not 20 <= args.seconds <= (caps['max_duration_seconds'] if formal or args.full_battle else (120 if args.navigation else 60)) or
             not 0 <= args.shots <= (caps['max_fire_events'] if formal or args.full_battle else (3 if args.navigation else 2)) or not 1 <= args.wait_seconds <= 300):
         raise ValueError('explicit bounded director training execution required')
-    plan_path = Path(plan_path) if plan_path is not None else ROOT/('output/asymmetric-battle-live-plan.json' if formal else 'output/fire-control-live-trial-plan.json')
-    plan = read(plan_path)
     fire_scope, hashes = validate_asymmetric_plan(plan,args) if formal else validate_plan(plan, args)
     knife=formal and (plan.get('combat_profile') or {}).get('solver')=='knife_destroyer'
+    gunboat=formal and (plan.get('combat_profile') or {}).get('solver')=='open_water_gunnery'
+    mode_keys=min(args.shots,plan.get('max_main_mode_keys',0)) if gunboat and args.fire_mode=='salvo' else 0
+    if gunboat and not args.shots:args.torpedo_slot_trial=args.torpedo_cycle_trial=False
     if knife and not args.torpedo_cycle_trial:
         raise ValueError('knife duty requires enabled torpedo control')
     plan_hash = sha(plan_path)
@@ -695,6 +723,11 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         raise ValueError('runtime sources changed while creating battle archive')
     installed_probe_archive=snapshot_installed_probe(SOURCE,folder,plan)
     budget_path = folder/'main-shot-budget.json'
+    if (folder/'main-shot-budget.jsonl').exists():raise ValueError('capture already has gunboat reservations')
+    rapid_journal=None
+    if gunboat and fire_scope['maximum_events']>200:
+        from wows_autopilot.fire_budget import GunboatReservations
+        rapid_journal=GunboatReservations(folder,plan,args.shots,args.fire_mode)
     ledger = read(budget_path) if budget_path.exists() else {'reservations': []}
     if (not isinstance(ledger, dict) or not isinstance(ledger.get('reservations'), list) or
             len(ledger['reservations'])+args.shots > fire_scope['maximum_events'] or
@@ -708,6 +741,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     if formal and any(getattr(binding,key)!=plan['battle_identity'].get(key) for key in ('hwnd','pid','executable')):
         raise ValueError('formal bound game window changed')
     raw_io = BoundedInput(Win32Backend(binding, stop_on_escape=not (formal or args.full_battle)), independent_pulses=formal or args.torpedo_slot_trial or args.helm_only)
+    if formal:
+        from wows_autopilot.battle_keys import BattleKeys
+        raw_io.battle_keys=BattleKeys(plan.get('control_preflight'),plan['battle_identity']['own_parameter_id'])
     viewport=ViewportRefresh(binding,capture) if formal else None
     raw_io.backend.watch_viewport=bool(viewport)
     if formal and args.secondary:
@@ -715,6 +751,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         raw_io.marker_feedback_factory=lambda gate,target:MarkerFeedback(SOURCE/'marker-live.json',capture,gate,target)
     motion_bundle = None
     runtime = provider = scope = gate = actor = io = None
+    sight_deltas=SightDeltas()
     context = None
     last_frame = None
     seen = set()
@@ -846,7 +883,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             display_state['operations']=display_operations+pending_ui_receipts
             display_operations.clear();pending_ui_receipts.clear()
             collect_fire_review(world,frame=frame)
-            sandbox_log.write_frame(display_state)
+            sight_deltas.write(sandbox_log,display_state)
             try:publish_status(ROOT/'output/live-battle-status.json',display_state)
             except OSError:pass
         def emit(event):
@@ -909,6 +946,13 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         ('verified_lock','in_view','scoped','marker') if k in event})
                 if event.get('kind')=='shot_outcome':
                     display_operations[-1]['reload_transition_verified']=event.get('reload_transition_verified')
+                    if event.get('timed_salvo'):
+                        display_operations[-1]['reload_guns_observed']=event.get('reload_guns_observed')
+                if event.get('kind')=='shot_input' and event.get('timed_salvo'):
+                    # Keep the predicted zero and actual press times separate
+                    # from the later per-gun reset acknowledgement.
+                    display_operations[-1].update(timed_salvo=event['timed_salvo'],
+                        input_press_checks=event.get('input_press_checks'))
                 if event.get('kind')=='shot_input':
                   try:
                     # Compact aim solution for review: aim point height and the predicted impact pose.
@@ -935,7 +979,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                                         reconcile=event['kind']=='director_training_finished' and
                                         (bool(terminal_report) or event.get('completion')=='own_ship_destroyed'))
                     publish_status(ROOT/'output/live-battle-status.json',display_state)
-                    sandbox_log.write_frame(display_state)
+                    sight_deltas.write(sandbox_log,display_state)
             except (OSError,ValueError,TypeError,AttributeError,StopIteration):
                 # Display failure never owns or delays a gameplay command.
                 pass
@@ -965,9 +1009,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             else:
                 weapons, actor, acquisition = load_main_pipeline(ROOT, max_shots=args.shots, max_engagement_range_km=main_range,
                     minimum_ready_guns=plan['minimum_ready_guns'], minimum_shot_gap=0, require_fast_weapon=True,
-                    # Only the camera starts early; release still requires live UI.
-                    reload_preaim_seconds=7. if formal else 5.,
                     exclusive_main_view=True,formal_ui=formal_ui)
+                if hasattr(getattr(actor,'core',None),'sight_deltas'):
+                    actor.core.sight_deltas=sight_deltas
             fleet_models=None
             if formal:
                 from wows_autopilot.fleet_motion import FleetModels, KnifeModels
@@ -984,6 +1028,12 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             provider = provider_type(ROOT, map_data, interval=1.0,use_live_weapon_ranges=formal,motion_bundle=motion_bundle,
                 offline_terrain_report=plan['public_map_report'] if formal else None)
             provider.fleet_models=fleet_models
+            if gunboat and args.torpedo_cycle_trial:
+                from wows_autopilot.gunboat_encounter import CloseEncounters
+                from wows_autopilot.knife_runtime import GunboatRuntime
+                provider.close_encounters=CloseEncounters(fleet_models)
+                provider.torpedo_posture_authorized=True
+                runtime_type=GunboatRuntime
             if knife:
                 provider.configure(fleet_models,support_fire=bool(args.shots))
                 if args.consumables and plan.get('ship_depth_charge_ammo'):
@@ -1091,6 +1141,9 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     frames.flush()
                     last_frame = frame
                     record_sandbox(display_world,frame)
+                if formal:
+                    # The archive above keeps the unmodified native observation.
+                    frame=raw_io.battle_keys.control_view(frame)
                 if formal and bound_own_ship_destroyed(frame,plan):
                     completion='own_ship_destroyed'
                     emit({'kind':'own_ship_destroyed','source_frame':frame['sequence'],
@@ -1128,12 +1181,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                             marker.get('hwnd') == binding.hwnd):
                         time.sleep(.05)
                         continue
-                    restore_secondary=formal and args.secondary and marker.get('secondary_restore_pending') is True
-                    expected_secondary=args.secondary and not restore_secondary
-                    if knife and marker.get('secondary_not_applicable') is not True:
-                        raise ValueError('missing knife HUD role')
-                    if not knife and marker.get('secondary_on_observed' if expected_secondary else 'secondary_off_observed') is not True:
-                        raise ValueError('observed initial secondary state required')
+                    restore_secondary,expected_secondary=initial_secondary_state(marker,
+                        destroyer=knife or gunboat,enabled=args.secondary,formal=formal)
                     if args.secondary:
                         initial_secondary=decode_secondary_state(frame)
                         if initial_secondary.get('state')!='decoded_secondary_state' or initial_secondary.get('enabled') is not expected_secondary:
@@ -1157,16 +1206,22 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         allowed_actions=(() if args.helm_only else ('camera',))+ (('weapon_selection',) if args.torpedo_slot_trial else ()) +
                             (('main_he',) if formal and args.shots and
                               plan.get('combat_profile',{}).get('main_ammunition')=='HE' else ()) +
+                            (('main_fire_mode',) if mode_keys else ()) +
                             (('torpedo_trial',) if args.torpedo_cycle_trial else ()) +
                             (('depth_charge',) if knife and provider.depth is not None else ()) +
                             (('navigation',) if args.navigation else ()) + (('fire',) if args.shots else ()) +
                             (('secondary_lock',) if args.secondary else ())+(('consumable',) if args.consumables and any((actual_consumable_limits or {}).values()) else ()),
                         fire_modes=(args.fire_mode,) if args.shots else (), max_navigation_inputs=plan['max_navigation_inputs'],
                         max_fire_events=args.shots, max_clicks=fire_scope['requested_clicks'],
-                        max_secondary_locks=plan.get('max_secondary_locks',0),
+                        max_secondary_locks=plan.get('max_secondary_locks',0),max_main_mode_keys=mode_keys,
                         consumable_limits=actual_consumable_limits,profile=training_profile_name,
                         capture_purpose=plan['capture_limits'].get('purpose'),battle_binding=plan.get('battle_binding') if formal else None)
                     gate = TrainingExecutionGate(scope)
+                    if formal:
+                        gate.battle_keys=raw_io.battle_keys
+                        gate.battle_keys.observe(frame)
+                        emit(dict(kind='controls_confirmed',source_frame=frame['sequence'],
+                             bindings={k:b.key for k,b in gate.battle_keys.selected.items()}))
                     if args.navigation and not formal and not args.full_battle:
                         gate.navigation_cutoff = active_start + args.seconds - .5
                     io = gate.wrap(raw_io)
@@ -1187,12 +1242,23 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         allowed_auxiliary_kinds=({'secondary_lock'} if args.secondary else set())|
                             ({'consumable'} if args.consumables else set()))
                     def reserve(shot):
-                        return reserve_profiled_shot(budget_path, {'run': 'director-asymmetric' if formal else 'director-training',
-                            'number': shot['number'], 'game_clock': shot['input_game_clock'],
+                        lens=getattr(gate,'lens',None)
+                        if lens and lens.trial:
+                            shot['scope_trial']=dict(episode=lens.episode,subject=lens.subject,
+                                desired=lens.request,level=lens.level,angle=lens.fov.get(lens.level),
+                                proof=lens.proof,pattern=lens.pattern_index,
+                                estimate_angle=(lens.geometry or {}).get('angle'))
+                        entry={'run': 'director-asymmetric' if formal else 'director-training',
+                            'number': shot.get('reservation_number',shot['number']), 'game_clock': shot['input_game_clock'],
+                            'role':shot.get('experiment','normal'),
                             'fire_mode': shot['fire_mode'], 'requested_clicks': shot['requested_clicks'],
-                            'strategy_source_sequence': gate.lease.source_sequence if gate.lease else None},
+                            'strategy_source_sequence': gate.lease.source_sequence if gate.lease else None}
+                        if rapid_journal is not None:return rapid_journal.reserve(entry)
+                        return reserve_profiled_shot(budget_path, entry,
                             fire_scope['maximum_events'], maximum_clicks=fire_scope['maximum_clicks'],capture_id=capture,profile=training_profile_name)
                     runtime = runtime_type(controller, acquisition, capture, publish_projection_request, reserve,
+                        reload_coverage=bool((formal or args.full_battle) and args.shots and args.fire_mode=='salvo'),
+                        scope_contrast=bool(gunboat and os.environ.get('WOWS_SCOPE_CONTRAST')=='1'),
                         reload_unit_validation=None if knife and not args.shots else (reload_validation(motion_profile['ship_parameter_id'],ROOT)
                             if formal
                             else read(ROOT/'assets/ui/13699633/schlieffen-reload-seconds.json')),
@@ -1325,13 +1391,14 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                                 'focus_id': decision['focus_id'], 'proposal': proposal,
                                 'training_lease': decision['training_lease'],
                                 'execution_acceptance':decision.get('execution_acceptance')})
-                    if not knife and (formal or args.full_battle) and args.shots and len(actor.shots)>=args.shots and actor.active_shot is None:
+                    spent=main_reservations(actor) if args.shots else 0
+                    if not knife and (formal or args.full_battle) and args.shots and spent>=args.shots and actor.active_shot is None:
                         completion='asymmetric_fire_budget_exhausted_unfinished' if formal else 'full_battle_fire_budget_exhausted_unfinished'
-                        emit({'kind':'full_battle_fire_budget_exhausted','reserved_fire_events':len(actor.shots),
+                        emit({'kind':'full_battle_fire_budget_exhausted','reserved_fire_events':spent,
                               'complete_fire_input_events':sum(bool(s.get('input_sequence_complete')) for s in actor.shots),
                               'unfinished':True,'pending_shot_feedback':False,'victory_verified':False})
                         break
-                    if args.shots and len(actor.shots) >= args.shots and actor.active_shot is None and not args.navigation:
+                    if args.shots and spent >= args.shots and actor.active_shot is None and not args.navigation:
                         completion = ('requested_shot_events_finished' if all(s.get('input_sequence_complete') for s in actor.shots)
                                       else 'fire_attempt_budget_consumed_with_incomplete_input')
                         break
@@ -1438,7 +1505,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     for review in reviews:emit(review)
                     if reviews and display_state:
                         collect_fire_review(getattr(runtime,'world',None),final=True)
-                        sandbox_log.write_frame(dict(display_state,operations=reviews))
+                        sight_deltas.write(sandbox_log,dict(display_state,operations=reviews))
                 except Exception as error:
                     emit(dict(kind='viewport_review_failed',reason=str(error)[:160]))
             emit({'kind': 'director_training_finished', 'completion': completion, 'failure': failure,
@@ -1465,6 +1532,10 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
         'consumable_acknowledgments':getattr(gate,'consumable_acknowledgments',[]) if gate else [],
         'consumable_pending':getattr(gate,'consumable_pending',{}) if gate else {},
         'shots': actor.shots if actor else [], 'fire_scope': fire_scope,
+        'reserved_fire_events':main_reservations(actor) if actor else 0,
+        'advance_pairs':getattr(getattr(actor,'reload_coverage',None),'reserved',0),
+        'complete_advance_pairs':getattr(getattr(actor,'reload_coverage',None),'completed',0),
+        'partial_advance_pairs':getattr(getattr(actor,'reload_coverage',None),'partial',0),
         'complete_fire_input_events': sum(bool(s.get('input_sequence_complete')) for s in actor.shots) if actor else 0,
         'partial_fire_input_events': sum(bool(s.get('input_partial')) for s in actor.shots) if actor else 0,
         'reserved_fire_events_without_confirmed_input': sum(not s.get('input_inserted') for s in actor.shots) if actor else 0,

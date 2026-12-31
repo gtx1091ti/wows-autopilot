@@ -8,6 +8,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from wows_autopilot.ammunition_feedback import AmmunitionFeedback
 from wows_autopilot.world_state import WorldBuilder
@@ -177,6 +178,21 @@ class AmmunitionFeedbackTests(unittest.TestCase):
             self.assertIsNone(self.propose())
             self.assertFalse(self.advance()['events'])
         self.assertTrue(self.feedback.status()['reload_validation_required'])
+
+    def test_passive_cs_requires_bound_shell_and_does_not_gain_an_ammo_key(self):
+        self.frame['own_ship']['fire_control']['ammo_parameters']['main']['ammoType']='CS'
+        # Merely relabelling the AP round in a snapshot is insufficient.
+        passive=AmmunitionFeedback(ui_schema=self.schema)
+        self.assertIsNone(passive.observe(self.world,self.frame,self.clock)['observed_ammo'])
+        with patch('wows_autopilot.ammunition_feedback.shell_type',return_value='CS') as resolve:
+            passive=AmmunitionFeedback(ui_schema=self.schema)
+            result=passive.observe(self.world,self.frame,self.clock)
+            resolve.assert_called_once_with(self.keymap['ship_parameter_id'],self.ap)
+            self.assertEqual(result['observed_ammo'],'CS')
+            self.assertIsNone(passive.propose(self.world,self.frame,self.clock,'CS',self.lease()))
+            self.assertIsNone(self.feedback.observe(self.world,self.frame,self.clock)['observed_ammo'])
+            self.frame['game_version']='other'
+            self.assertIsNone(AmmunitionFeedback().observe(self.world,self.frame,self.clock)['observed_ammo'])
 
     def test_unknown_selection_or_inconsistent_id_never_produces_key(self):
         self.feedback.observe(self.world, self.frame, self.clock)

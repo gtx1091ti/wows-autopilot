@@ -6,15 +6,19 @@ const roles=require('../assets/fleet/roles.json');
 const byShip=new Map();
 if(roles.schema!==1||roles.build!==data.build)throw Error('incompatible ship role catalogue');
 for(const [role,{label,ship_class,solver,ships,main_ammunition}] of Object.entries(roles.roles)){
-  if(!['keep_selected','HE'].includes(main_ammunition))throw Error('invalid role ammunition policy');
+  if(!['keep_selected','HE','fixed_penetration'].includes(main_ammunition))throw Error('invalid role ammunition policy');
   for(const id of ships){
     if(byShip.has(id))throw Error('duplicate ship role');
     const b=battery(id);
-    if((solver==='knife_destroyer' && main_ammunition!=='HE')||
-       (solver==='knife_destroyer')!==(ship_class==='Destroyer')||
-       (solver==='knife_destroyer' && (b.torpedo.length!==4||b.secondary.mounts.length)))
-      throw Error('inconsistent knife profile');
-    byShip.set(id,Object.freeze({role,label,ship_class,solver,main_ammunition,ship_parameter_id:id,
+    const gunboat=solver==='open_water_gunnery',knife=solver==='knife_destroyer';
+    if((knife && main_ammunition!=='HE')||gunboat!==(role==='open_water_destroyer')||
+       (gunboat||knife)!==(ship_class==='Destroyer')||
+       gunboat!==(main_ammunition==='fixed_penetration')||
+       ((gunboat||knife)&&b.secondary.mounts.length)||(knife&&b.torpedo.length!==4)||
+       (gunboat&&!(b.main_range_m>0&&b.main.length&&(b.shells.HE||b.shells.CS))))
+      throw Error('inconsistent destroyer profile');
+    const selection=gunboat?(b.shells.CS?'CS':'HE'):main_ammunition;
+    byShip.set(id,Object.freeze({role,label,ship_class,solver,main_ammunition:selection,ship_parameter_id:id,
       torpedo_launchers:b.torpedo.length,instruction:b.instruction?.rageModeName??null}));
   }
 }
@@ -49,11 +53,12 @@ function damageScale(b){
   // Ratios of nominal one-side output. The broad effective damage assumptions
   // remain uncalibrated and never replace a hit or a destruction receipt.
   const ratio=type=>count(b)*b.shells[type].alphaDamage/(count(ref)*ref.shells[type].alphaDamage);
+  if(b.shells.CS)return {CS:count(b)*b.shells.CS.alphaDamage/(count(ref)*ref.shells.HE.alphaDamage),secondary:0};
   return {AP:ratio('AP'),HE:ratio('HE'),secondary:b.secondary.fullSideReference/ref.secondary.fullSideReference};
 }
 function ownModel(model,bundle,parameter,ammoId){
   const b=battery(parameter);
-  const ammo=ammoId??b.shells.AP.id;
+  const ammo=ammoId??(b.shells.CS??(combatProfile(parameter).solver==='open_water_gunnery'?b.shells.HE:b.shells.AP)).id;
   if(!Object.values(b.shells).some(x=>x.id===ammo))throw Error('own ammunition identity mismatch');
   const hull=bundle?.identity?.hull;
   const secondary=secondaryFor(b,hull);
@@ -72,8 +77,9 @@ function fitBattery(model,fit){
   if(!fit)return model.nominalScale;
   const b=battery(model.ownParameterId),positive=x=>Number.isFinite(x)&&x>0;
   const racks=torpedoesFor(b,model.installedHull);
+  const damage=b.shells.CS?[fit.mainDamage?.CS]:[fit.mainDamage?.AP,fit.mainDamage?.HE];
   if(fit.parameterId!==model.ownParameterId||fit.hull!==model.installedHull||
-      ![fit.rotationScale,fit.mainPeriod,fit.mainDamage?.AP,fit.mainDamage?.HE,
+      ![fit.rotationScale,fit.mainPeriod,...damage,
         fit.secondaryDamage,fit.secondaryPeriodScale].every(positive)||
       !Number.isFinite(fit.rotationBonus)||fit.rotationBonus<0||
       (racks.length?(fit.torpedo?.id!==racks[0].projectile.id||
@@ -86,6 +92,7 @@ function fitBattery(model,fit){
     m.reloadSeconds=fit.mainPeriod;
   });
   const scale=model.nominalScale;
+  if(b.shells.CS)return {CS:scale.CS*fit.mainDamage.CS,secondary:0};
   return {AP:scale.AP*fit.mainDamage.AP,HE:scale.HE*fit.mainDamage.HE,
     secondary:scale.secondary*fit.secondaryDamage};
 }

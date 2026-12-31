@@ -142,6 +142,7 @@ def decode_fast_weapon_observation(reply, world, frame, target_id, now_game, *,
         'target_read_finished_at': target_end, 'ammo_id': ammo_id, 'flight_time_s': flight,
         'hoop': deepcopy(hoop), 'source_update_times_verified': False}
     ui.update(weapon_observation_id=identity, weapon_observed_at=started,
+              weapon_target_id=target_id,weapon_capture_id=capture_id,
               source_projection_tick=payload['projection_tick'], weapon_observation_domain='own_weapon_fast')
     return {'state': FAST_STATE, 'weapon_frame': weapon_frame, 'ui': ui, 'lock': lock,
         'flight_time_s': flight, 'observed_at': started, 'read_finished_at': ended,
