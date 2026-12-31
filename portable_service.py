@@ -1,4 +1,5 @@
 """One-time, per-user enable/disable for the Windows standalone edition."""
+from contextlib import contextmanager
 import json
 import hashlib
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import uuid
 import winreg
 
 ROOT = Path(__file__).resolve().parent
@@ -336,8 +338,60 @@ def repair():
     enable()
 
 
+def folder_access(path):
+    """Return the folder's access entries without their inherited marks."""
+    import ctypes
+    from ctypes import wintypes
+    advapi = ctypes.WinDLL('advapi32')
+    free = ctypes.WinDLL('kernel32').LocalFree
+    free.argtypes = [ctypes.c_void_p]
+    read = advapi.GetNamedSecurityInfoW
+    read.argtypes = [wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD] + [ctypes.c_void_p]*5
+    convert = advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW
+    convert.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    descriptor, text = ctypes.c_void_p(), ctypes.c_void_p()
+    # SE_FILE_OBJECT and DACL_SECURITY_INFORMATION
+    if read(str(path), 1, 4, None, None, None, None, ctypes.byref(descriptor)):
+        return None
+    try:
+        if not convert(descriptor, 1, 4, ctypes.byref(text), None):
+            return None
+        try:
+            entries = re.findall(r'\(([^)]*)\)', ctypes.wstring_at(text))
+        finally:
+            free(text)
+    finally:
+        free(descriptor)
+    return {tuple(f.replace('ID', '') if i == 1 else f for i, f in enumerate(entry.split(';')))
+            for entry in entries}
+
+
+# What tempfile gives a new folder: SYSTEM, Administrators and the owner only.
+_PRIVATE = {('A', 'OICI', 'FA', '', '', who) for who in ('SY', 'BA', 'OW')}
+
+
+def restore_access(folder):
+    """Undo the private permissions carried over by installers up to 1.1.3.
+
+    An elevated update leaves files owned by Administrators there, so the
+    login entry, the wake task and Start.cmd are all denied after a restart.
+    Any other permissions are the user's own and stay unchanged.
+    """
+    if folder_access(folder) != _PRIVATE or folder_access(folder.parent) in (None, _PRIVATE):
+        return False
+    from wows_autopilot.error_log import startup
+    tool = Path(os.environ['SystemRoot'])/'System32/icacls.exe'
+    # Resetting the root also refreshes the inherited entries below it.
+    result = subprocess.run([tool, str(folder), '/reset', '/q'], capture_output=True,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    restored = folder_access(folder) != _PRIVATE
+    startup(folder, 'folder_access', restored=restored, code=result.returncode)
+    return restored
+
+
 def enable(expected=None):
     from solver import configure_mods
+    restore_access(ROOT)
     value = subprocess.list2cmdline(command())
     if len(value) > 259:
         raise ValueError('Game location exceeds the Windows Run command length limit')
@@ -501,6 +555,26 @@ def activate_install(target, review):
     subprocess.run(args, cwd=target, check=True)
 
 
+@contextmanager
+def staging(parent, prefix):
+    """Work folder whose contents can be renamed into the installation.
+
+    tempfile makes its folders private, and a rename keeps those permissions.
+    A plain folder inherits the game's permissions like any other file there.
+    """
+    path = Path(parent)/(prefix+uuid.uuid4().hex)
+    path.mkdir()
+
+    def unlock(remove, name, _):
+        os.chmod(name, stat.S_IWRITE)
+        remove(name)
+
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, onexc=unlock)
+
+
 def install_inside(target, review=None):
     """A protected game root cannot host staging or a sibling backup.
     Move only entries in the dedicated product folder, on the same volume.
@@ -513,8 +587,7 @@ def install_inside(target, review=None):
     backup_root = target/'install-backups'
     if backup_root.is_symlink() or backup_root.is_junction():
         raise ValueError('Invalid backup folder')
-    with tempfile.TemporaryDirectory(dir=target,prefix='.wows-stage-') as tmp:
-        work = Path(tmp)
+    with staging(target,'.wows-stage-') as work:
         stage = work/'new'
         shutil.copytree(ROOT,stage,ignore=shutil.ignore_patterns('__pycache__'))
         if (stage/'install-backups').exists():
@@ -561,8 +634,8 @@ def install(game):
             raise FileExistsError(target)
         (target/'output').mkdir(exist_ok=True)
     previous = None
-    with tempfile.TemporaryDirectory(dir=game,prefix='WoWS-install-') as tmp:
-        stage = Path(tmp)/target.name
+    with staging(game,'WoWS-install-') as work:
+        stage = work/target.name
         shutil.copytree(ROOT,stage,ignore=shutil.ignore_patterns('__pycache__'))
         if target.exists():
             stop_for_update(target)

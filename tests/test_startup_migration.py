@@ -249,6 +249,23 @@ class Test {
         if(Setup.BundledServiceMatches("."))return 7;
         File.WriteAllText("portable_service.py","fixed");
         if(!Setup.BundledServiceMatches("."))return 8;
+        Directory.CreateDirectory("game\\WoWSAutopilot");
+        if(Setup.Installed("game")!="")return 9;
+        string version="game\\WoWSAutopilot\\version.txt";
+        File.WriteAllText(version,"1.1.3\n");
+        if(Setup.Installed("game")!="1.1.3")return 10;
+        // A denied read must explain the one-time elevated repair.
+        var deny=new System.Security.AccessControl.FileSystemAccessRule(
+            System.Security.Principal.WindowsIdentity.GetCurrent().User,
+            System.Security.AccessControl.FileSystemRights.ReadData,
+            System.Security.AccessControl.AccessControlType.Deny);
+        var access=File.GetAccessControl(version);
+        access.AddAccessRule(deny);
+        File.SetAccessControl(version,access);
+        try {Setup.Installed("game");return 11;}
+        catch(IOException ex) {if(!ex.Message.Contains("以管理员身份运行"))return 12;}
+        access.RemoveAccessRule(deny);
+        File.SetAccessControl(version,access);
         return 0;
     }
 }

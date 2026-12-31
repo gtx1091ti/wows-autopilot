@@ -41,7 +41,11 @@ internal static class Setup {
     }
     internal static string Installed(string game) {
         var path=Path.Combine(game,"WoWSAutopilot","version.txt");
-        return File.Exists(path)?File.ReadAllText(path).Trim():"";
+        try {return File.Exists(path)?File.ReadAllText(path).Trim():"";}
+        catch(UnauthorizedAccessException) {
+            // Files from an elevated update can belong to Administrators only.
+            throw new IOException("现有安装只有管理员能访问。请退出安装器，右键选择“以管理员身份运行”，再点一次“修复或迁移”。");
+        }
     }
     // No elevated downloads, Python processes, HKCU writes or background services.
     // The UAC worker can only provision missing locations under this game.
@@ -105,7 +109,7 @@ internal static class Setup {
             foreach(string path in dirs) {
                 CheckLocal(path);
                 if(Directory.Exists(path) && !Writable(path))
-                    throw new IOException("现有目录不可写，安装器不会改动已有权限。请检查 "+path);
+                    throw new IOException("现有目录不可写。若曾以管理员身份安装，请右键安装器并以管理员身份运行一次。否则请检查权限 "+path);
             }
             var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
             if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(
