@@ -179,6 +179,30 @@ class AmmunitionFeedbackTests(unittest.TestCase):
             self.assertFalse(self.advance()['events'])
         self.assertTrue(self.feedback.status()['reload_validation_required'])
 
+    def test_confirmed_sap_modes_do_not_require_an_artificial_reload(self):
+        # 063128394735Z frames 260/261: all 16 mounts stayed READY after F.
+        from wows_autopilot.ship_identity import BARBIANO
+        own = self.frame['own_ship']
+        own['parameter_binding']['parameter_id'] = BARBIANO
+        for ship in self.frame['visible_ships']:
+            if ship['uiId']==own['uiId']:
+                ship['parameter_binding']['parameter_id'] = BARBIANO
+        self.feedback = AmmunitionFeedback(ui_schema=self.schema)
+        fc = own['fire_control']
+        def sample(ammo, state=1):
+            fc['selected_ammo_ids']['main'] = ammo
+            fc['ammo_parameters']['main'] = dict(id=ammo, ammoType='CS', bulletSpeed=860.,
+                bulletAirDrag=.2614, bulletDiametr=.09, bulletMass=10.1)
+            return self.advance(state=state)
+        for ammo, state in ((4193239792,1),(4192191216,1),(4193239792,3),(4192191216,1)):
+            result = sample(ammo,state)
+            self.assertEqual(result['observed_ammo_id'],ammo)
+            self.assertFalse(result['reload_validation_required'])
+            if result['events']:
+                self.assertTrue(result['invalidate_main_final'])
+        with patch('wows_autopilot.ammunition_feedback.shell_type',return_value='CS'):
+            self.assertTrue(sample(99123)['reload_validation_required'])
+
     def test_passive_cs_requires_bound_shell_and_does_not_gain_an_ammo_key(self):
         self.frame['own_ship']['fire_control']['ammo_parameters']['main']['ammoType']='CS'
         # Merely relabelling the AP round in a snapshot is insufficient.

@@ -165,7 +165,18 @@ class AmmunitionFeedback:
         if new_frame and observed['ammo_id'] is not None and self.observed_ammo_id is not None and observed['ammo_id'] != self.observed_ammo_id:
             pending_match = self.pending and observed['ammo'] == self.pending['desired_ammo'] and (
                 self.pending.get('desired_ammo_id') is None or observed['ammo_id'] == self.pending['desired_ammo_id'])
-            if self.reload_validation_requirement is None or not pending_match:
+            # F can change the projectile ID while all mounts remain READY.
+            # Invalidate the old aim below, but don't demand a fictitious reload
+            # or clear any existing reload proof owed by a real ammo switch.
+            mode_change = False
+            if self.observed_ammo == observed['ammo'] == 'CS' and not self.pending:
+                from .fixed_ammo import sap_pair
+                own = frame['own_ship']
+                pair = sap_pair(own['parameter_binding']['parameter_id'])
+                detail = own['fire_control']['ammo_parameters']['main']
+                mode_change = ({s.ammo for s in pair} == {self.observed_ammo_id, observed['ammo_id']}
+                               and any(s.matches(detail) for s in pair))
+            if not mode_change and (self.reload_validation_requirement is None or not pending_match):
                 self._require_reload_validation(observed, after_frame=self._last['sequence'],
                     expected_ammo=observed['ammo'], reason='observed_ammunition_change')
             events.append({'kind': 'observed_ammunition_changed', 'from_ammo_id': self.observed_ammo_id,
