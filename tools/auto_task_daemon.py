@@ -968,6 +968,7 @@ class Daemon:
                      'native_start_rejected':'出航前港口状态已变化，未发送出航动作',
                      'wait_for_mode':'当前计划的战斗模式未开放',
                      'schedule_changed':'值守计划已更改，请重新开始',
+                     'unconfirmed_native_port':'客户端未确认返回港口主页',
                      'unconfirmed_native_mode':'客户端未确认模式切换',
                      'unconfirmed_native_ship':'客户端未确认选船'}.get(reason,'港口准备未完成')
             self.start_problem=True

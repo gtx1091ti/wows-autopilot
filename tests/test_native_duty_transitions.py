@@ -112,7 +112,7 @@ class NativeEntryTests(TestCase):
                 with self.subTest(mode=mode,external=ext):
                     self.make_dock(mode,10,ext)
                     self.perform()
-                    self.assertEqual(self.sent,[dict(shipId=0,modeId=0,joinBattle=1,openDaily=0)])
+                    self.assertEqual(self.sent,[dict(shipId=0,modeId=0,joinBattle=1,openDaily=0,openPort=0)])
                     self.assertEqual(self.mod.queue_receipt['state'],'dispatched')
                     self.mod.submit_battle(self.last_request)
                     self.assertEqual(len(self.sent),1)
@@ -195,6 +195,129 @@ class NativeEntryTests(TestCase):
         self.assertFalse(self.mailbox.exists())
         self.assertFalse(any(p['joinBattle'] for p in self.sent))
         self.assertFalse(self.channel.submitted)
+
+    def open_page(self,page):
+        """The client reports another tab. Its own route action returns to the dock.
+
+        The client merges new UI data into the old, and acts on a change only.
+        """
+        flags=self.t.flags
+        data={}
+        flags.update({page:True,'main':False})
+        def routes():
+            self.groups['route']=[dict(route=NS(name=n,isActive=b)) for n,b in flags.items()]
+        routes()
+        def apply(_,op):
+            self.sent.append(dict(op))
+            before=data.get('openPort')
+            data.update(op)
+            if before!=1 and data.get('openPort')==1:
+                flags.update({page:False,'main':True})
+                routes()
+                self.returned=True
+        self.returned=False
+        self.ext.ui.updateUiElementData.side_effect=apply
+        self.advance(change=True)
+
+    def leave_page(self,delay=0.):
+        before=self.returned
+        self.advance(delay)
+        if self.returned and not before:
+            self.mailbox.unlink()
+            self.advance(change=True)
+
+    def test_start_on_another_port_tab_returns_to_the_dock_then_queues(self):
+        # The observer does not record the clan tab by name.
+        for page in ('management','exterior','research','profile','clans'):
+            for ext in (True,False):
+                with self.subTest(page=page,external=ext):
+                    self.make_dock(ASYM,10,ext)
+                    self.open_page(page)
+                    self.perform(self.leave_page)
+                    sent=[op for op in self.sent if any(op.values())]
+                    self.assertEqual(sent,[dict(shipId=0,modeId=0,openPort=1,openDaily=0,joinBattle=0),
+                                           dict(shipId=0,modeId=0,openPort=0,openDaily=0,joinBattle=1)])
+                    self.assertEqual(self.mod.queue_receipt['state'],'dispatched')
+                    self.io.click.assert_not_called()
+                    self.ocr.assert_not_called()
+
+    def test_every_return_reaches_the_client_in_one_session(self):
+        self.make_dock(ASYM,10,True)
+        t=self.t
+        self.open_page('management')
+        for _ in range(3):
+            self.returned=False
+            t.flags.update(main=False,management=True)
+            self.groups['route']=[dict(route=NS(name=n,isActive=b)) for n,b in t.flags.items()]
+            self.refresh()
+            self.mailbox.write_text(json.dumps(dict(action='port',session=self.mod.session,
+                                                    serial=self.mod.battle_seq,at=t.now)))
+            self.advance(.2)
+            self.assertTrue(self.returned)
+            self.mailbox.unlink()
+            t.now+=.2
+            self.mod.port_selection(t.now)
+
+    def test_game_refuses_to_leave_matchmaking_dialogs_scenes_or_the_dock_itself(self):
+        request=dict(action='port')
+        for change in (None,'main','balancer','battle_type_chooser_show','window','gameface','division','scene'):
+            with self.subTest(change=change):
+                self.make_dock(ASYM,10,True)
+                flags=self.t.flags
+                flags.update(main=False,management=True)
+                if change in flags:flags[change]=True
+                if change=='scene':flags.update(port=False,management=False,shipyard=True)
+                self.groups['route']=[dict(route=NS(name=n,isActive=b)) for n,b in flags.items()]
+                if change=='window':self.groups['windowManager'][0]['windowManager'].windowQueue.append('Dialog')
+                if change=='gameface':self.groups['gamefaceGlobalState'][0]['gamefaceGlobalState'].gamefaceHasControl=True
+                if change=='division':self.groups['division']=[{}]
+                allowed=self.mod.allowed_selection(request)
+                self.assertEqual(allowed,dict(shipId=0,modeId=0,openPort=1) if change is None else None)
+
+    def refresh(self,change=True):
+        """A new heartbeat, without letting the client read a pending request."""
+        self.t.publish(change)
+        self.ext.now=datetime.datetime(1970,1,1)+datetime.timedelta(seconds=self.t.now-.01)
+        card=json.loads(self.card.read_bytes())
+        self.card.write_text(json.dumps(dict(card,at=self.t.now)))
+        self.mod.write()
+
+    def test_unconfirmed_or_reopened_page_is_never_requested_twice(self):
+        self.make_dock(ASYM,10,True)
+        t=self.t
+        self.open_page('management')
+        self.refresh();t.observe();self.refresh(False)
+        action=t.observe()
+        self.assertEqual(action,('native_port',None))
+        t.flow.send_selection(action,Mock())
+        self.assertNotIn('from_ship',json.loads(self.mailbox.read_bytes()))
+        self.refresh(False)
+        self.assertEqual(t.observe(),port.WAIT)
+        t.now+=12
+        self.refresh(False)
+        with self.assertRaisesRegex(PortPreparationBlocked,'unconfirmed_native_port'):t.observe()
+        # Confirmed once. Reopening a page keeps the former wait.
+        t.flags.update(main=True,management=False);t.flow.native_pending=None
+        self.refresh();t.observe()
+        t.flags.update(main=False,management=True)
+        for _ in range(3):
+            self.refresh()
+            self.assertEqual(t.observe(),port.WAIT)
+
+    def test_page_behind_matchmaking_or_a_dialog_is_left_alone(self):
+        from wows_autopilot.port_preparation import native_home
+        self.make_dock(ASYM,10,True)
+        t=self.t
+        t.flags.update(main=False,management=True)
+        window=t.fields['windowManager']['rows'][0]['windows']
+        self.refresh()
+        self.assertEqual(native_home(*t.flow.read()),('native_port',None))
+        for target,change in ((t.flags,dict(balancer=True)),(t.flags,dict(battle_type_chooser_show=True)),
+                (window,dict(top='ModalWindow')),(t.fields,dict(division='present')),
+                (t.fields,dict(preparing_for_battle=True)),(t.flags,dict(port=False,management=False))):
+            with self.subTest(change=change),patch.dict(target,change):
+                self.refresh()
+                self.assertIsNone(native_home(*t.flow.read()))
 
     def test_overlay_or_selection_change_on_final_mod_tick_rejects_the_ticket(self):
         for change in ('ship','type','division','reason','overlay','lock','survey','login'):

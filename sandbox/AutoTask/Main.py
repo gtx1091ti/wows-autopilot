@@ -489,6 +489,7 @@ class AutoTask(object):
         # idempotence key and must remain byte-for-byte comparable.
         data = dict(data)
         data.setdefault('openDaily', 0)
+        data.setdefault('openPort', 0)
         data.setdefault('joinBattle', 0)
         if self.selection_entity is None or not ui.hasComponent(self.selection_entity, self.cc.mods_DataComponent):
             self.selection_entity = ui.createUiElement()
@@ -638,8 +639,11 @@ class AutoTask(object):
             if rows is not None and len(rows)==1:
                 return rows[0][getattr(cc,name)]
         windows = part('windowManager').windowQueue
+        home = req.get('action') == 'port'
         surveys = dataHub.getEntityCollections('surveyData')
-        if len(surveys):
+        # An open survey owns the top window. Its retained entity does not
+        # cover the tabs, so it cannot block leaving another port page.
+        if len(surveys) and not home:
             if (req.get('closed_survey') is not True or len(surveys)!=1
                     or surveys[0][cc.surveyData].type!='radio'
                     or surveys[0][cc.surveyData].answered is not False):
@@ -653,6 +657,13 @@ class AutoTask(object):
         for e in dataHub.getEntityCollections('route'):
             route=e[cc.route]
             routes[route.name]=route.isActive
+        if home:
+            # The same route as the client's own dock tab. Only its sibling
+            # tabs keep the port route, separate 3D scenes do not.
+            if (routes.get('port') is not True or routes.get('main') is not False
+                    or any(routes.get(k) is not False for k in ('balancer','battle_type_chooser_show'))):
+                return
+            return {'shipId': 0, 'modeId': 0, 'openPort': 1}
         if (routes.get('port') is not True or routes.get('main') is not True
                 or routes.get('battle_type_chooser_hide') is not True
                 or any(routes.get(k) is not False for k in ('balancer','research','ship_preview',

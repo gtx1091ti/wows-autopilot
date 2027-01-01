@@ -356,6 +356,9 @@ def build_focus(markup):
         <bind name="var" value="{apImeText: ''}"/>
         <bind name="changeDispatch" value="apImePhase; 'apImeChange'"/>
         <bind name="dispatch" value="'apImeChange'; apImePhase == 1 ? 'apImeIn' : (apImePhase == 2 ? 'apImeOut' : null); {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+        <bind name="watch" value="'apHome'; apImeData &amp;&amp; apImeData.openPort ? apImeData.openPort : 0"/>
+        <bind name="changeDispatch" value="apHome; 'apHomeReady'"/>
+        <bind name="action" value="'apHomeReady'; apHome == 1 ? 'navigateTo' : null; {route: SC.Ui_windows.ROUTE.MAIN}"/>
         <block className="text_area_default" type="native">
             <bind name="controller" value="'lesta.dialogs.ime.UbIMEWidgetInputController'; 0; 'apImeIn'; 'apImeOut'; 'apImeUnused'; 'apImeText'; 'apImeNone'"/>
             <bind name="name" value="'AutoTaskInputFocus'"/>

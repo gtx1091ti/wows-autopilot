@@ -528,7 +528,7 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                         def before_press():
                             check()
                             flow.recheck(action)
-                    if kind in ('native_ship','native_mode'):
+                    if kind in ('native_port','native_ship','native_mode'):
                         if not staged_return or flow is None:raise RuntimeError('missing selection owner')
                         flow.send_selection(action,check)
                         previous=None;time.sleep(.25);continue

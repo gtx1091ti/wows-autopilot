@@ -6,7 +6,7 @@ import time
 from .port_observation import (_one, disconnect_since, inspect_port, inspect_continuation, PortReturnReceipt,
                                verified_routes, known_survey, result_route)
 from .port_button import solo_dock
-from .port_preparation import preparation_step, native_selection
+from .port_preparation import preparation_step, native_selection, native_home
 from .ship_identity import supported_ship, DUTY_CHOICES, desired_ship
 from .duty_plan import ASYM, MODE_LABELS, dock_matches, step_matches, validate_step, allowed_ship
 
@@ -270,6 +270,8 @@ class PortFlow:
                     raise PortPreparationBlocked('unconfirmed_'+kind)
                 if row['reason'] not in ('surveyData','survey_unknown') and phase!='daily_rewards':
                     if (sample['changes'][-1]['seq']<=seq or
+                            (kind=='native_port' and ((sample['changes'][-1]['fields'].get('port_routes') or {})
+                                                      .get('flags') or {}).get('main') is not True) or
                             (kind=='native_mode' and not dock_matches(row.get('mode_type'),row.get('mode_id'),self.mode)) or
                             (kind=='native_ship' and (row.get('active_ship')!=target or row.get('ship_id')!=target))):
                         self.previous=None
@@ -277,7 +279,12 @@ class PortFlow:
                     self.report_once('confirmed '+kind+' '+str(target))
                     self.native_pending=None
                     self.previous=None
-            selection=native_selection(sample,row,self.choice,self.mode)
+            selection=native_home(sample,row)
+            # One request per queue. Do not fight a user who opens a page again.
+            if selection and selection[0] in self.prepared:
+                self.previous=None
+                return WAIT
+            selection=selection or native_selection(sample,row,self.choice,self.mode)
             if selection and selection[0].startswith('wait_for'):
                 reason=selection[0]
                 self.previous=None
@@ -296,9 +303,9 @@ class PortFlow:
         elif self.prepare and staged_return and not return_only:
             step=preparation_step(sample,row,self.opened_modes)
         signature = self.signature(row),sample.get('battle_serial')
-        if self.native and phase in ('port_candidate','other_selection','review') and row['reason'] not in ('surveyData','survey_unknown'):
-            if selection is not None:signature+=(selection,)
-            elif phase!='port_candidate':return WAIT
+        if selection is not None:signature+=(selection,)
+        elif self.native and phase in ('port_candidate','other_selection','review') and row['reason'] not in ('surveyData','survey_unknown'):
+            if phase!='port_candidate':return WAIT
             elif self.choice and row.get('ship_id')!=desired_ship(self.choice):return WAIT
         if step:
             signature += (sample['changes'][-1]['seq'],step)
@@ -393,8 +400,8 @@ class PortFlow:
         current = self.read(return_only=action[0] in ('port_verified','close_results','close_daily','dismiss_survey','return'))
         if current is None:raise RuntimeError('port state changed before action')
         signature=self.signature(current[1]),current[0].get('battle_serial')
-        if self.native and action[0] in ('native_ship','native_mode','queue_header','native_queue'):
-            selection=native_selection(*current,self.choice,self.mode)
+        if self.native and action[0] in ('native_port','native_ship','native_mode','queue_header','native_queue'):
+            selection=native_home(*current) or native_selection(*current,self.choice,self.mode)
             if selection:signature+=(selection,)
             if action[0] in ('queue_header','native_queue'):
                 if (selection is not None or (action[0]=='native_queue')!=self.native_queue
@@ -537,14 +544,15 @@ class PortFlow:
         raise PortPreparationBlocked('dock_ime_unconfirmed')
 
     def send_selection(self,action,check):
-        if not self.native or action[0] not in ('native_ship','native_mode') or action[0] in self.prepared:
+        if not self.native or action[0] not in ('native_port','native_ship','native_mode') or action[0] in self.prepared:
             raise RuntimeError('unbound selection')
         check()
         sample,row=self.recheck(action)
-        name='ship' if action[0]=='native_ship' else 'mode'
+        name=action[0][len('native_'):]
         issued=self.clock()
-        req=dict(session=self.owner,serial=sample['battle_serial'],at=issued,
-                 action=name,from_ship=row['ship_id'],from_mode=row['mode_id'],from_type=row['mode_type'])
+        req=dict(session=self.owner,serial=sample['battle_serial'],at=issued,action=name)
+        # Another page reports no ship or mode, and leaving it changes neither.
+        if name!='port':req.update(from_ship=row['ship_id'],from_mode=row['mode_id'],from_type=row['mode_type'])
         if row.get('closed_survey_retained') is True:req['closed_survey']=True
         if self.duty_step:req['step']=self.duty_step
         if name=='ship':req['ship']=action[1]

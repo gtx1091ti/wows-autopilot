@@ -91,6 +91,19 @@ def ready_for_selection(fields, *, retained_result=False, closed_survey=False):
     return True
 
 
+def native_home(snapshot, row):
+    """Another port tab covers the dock. Leave it by the client's own route."""
+    if row.get('reason') not in ('preview_route','outside_main_dock'):return None
+    fields=snapshot['changes'][-1]['fields']
+    flags=fields['port_routes']['flags']
+    if (flags.get('port') is not True or flags.get('main') is not False or flags.get('balancer') is not False
+            or fields.get('division')!='empty' or fields.get('preparing_for_battle') is True
+            or _one(fields,'gamefaceGlobalState').get('gamefaceHasControl') is not False
+            or (_one(fields,'windowManager').get('windows') or {}).get('top')!='ChatNotificationsPanel'):
+        return None
+    return ('native_port',None)
+
+
 def native_selection(snapshot, row, preference, duty_mode=ASYM):
     'Resolve an action by the current inventory, never by tile position.'
     if row.get('reason') not in ('unmatched_observed_pair','matches_observed_port_requires_independent_confirmation',
