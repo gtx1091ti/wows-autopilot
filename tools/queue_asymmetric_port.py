@@ -599,9 +599,17 @@ def process_port(capture,receipt,io,backend,check,observe,*,return_only=False,ti
                         if receipt.exists():
                             raise FileExistsError('queue attempt already reserved')
                         if kind=='native_queue':
-                            confirmation=flow.queue_request(action,check,
-                                lambda:reserve_queue_press(receipt,reservation),io.handoff.mark_submitted)
                             from wows_autopilot.error_log import startup
+                            from wows_autopilot.duty_ime import GameIME
+                            from wows_autopilot.windows_input import Win32Backend
+                            ime=None
+                            if isinstance(backend,Win32Backend):
+                                ime=GameIME(backend.binding.hwnd,backend.binding.pid)
+                            def trace_ime(result,**fields):
+                                startup(ROOT,'dock_input_focus',capture=capture,result=result,**fields)
+                            confirmation=flow.queue_request(action,check,
+                                lambda:reserve_queue_press(receipt,reservation),io.handoff.mark_submitted,
+                                ime=ime,trace=trace_ime)
                             startup(ROOT,'native_queue_request',capture=capture,
                                     ship=reservation['selected_ship_id'],result=confirmation)
                             return

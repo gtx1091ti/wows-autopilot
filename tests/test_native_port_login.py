@@ -292,7 +292,17 @@ class NativeStartupTests(TestCase):
             for mode in ['internal','external','internal','external']:
                 t.install(mode)
                 self.assertEqual(carousel.exists(),mode=='external')
-                self.assertEqual(t.settings.read_bytes()==original,mode=='external')
+                settings=t.settings.read_bytes()
+                for entry in (b'<xmlfile>../unbound/mods/AutoTask/input.xml</xmlfile>',
+                              b'<swffile>../unbound/flash/AutoTaskInput.swf</swffile>'):
+                    self.assertEqual(settings.count(entry),1)
+                    settings=settings.replace(entry,b'')
+                self.assertEqual(settings==original,mode=='external')
+                self.assertEqual(b'AutoTaskPort.swf' in settings,mode=='internal')
+                self.assertEqual(b'AutoTask/port.xml' in settings,mode=='internal')
+                focus=(t.base/'gui/unbound/mods/AutoTask/input.xml').read_bytes()
+                self.assertNotIn(b'PortSwitcher',focus)
+                self.assertIn(b'UbIMEWidgetInputController',focus)
                 self.assertEqual(scan(t.base)['findings'],[])
             carousel.write_bytes(b'third-party edits')
             self.assertTrue(any(x['kind']=='changed_native_carousel' for x in scan(t.base)['findings']))

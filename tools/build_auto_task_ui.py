@@ -343,6 +343,42 @@ def build(markup):
             + plan.contents(sys.modules[__name__]) + SETTING_HIT + COUNT_KEY + modal + '\n</ui>\n')
 
 
+def build_focus(markup):
+    # Independent of PortSwitcher, the task button and the ship carousel.
+    # Preserve the client's settings button, including its hit target and layout.
+    host = vanilla_block(markup, 'SettingsButtonPort')
+    insert = """
+    <block>
+        <style><position value="absolute"/><width value="1px"/><height value="1px"/><alpha value="0"/><hitTest value="false"/></style>
+        <bind name="primaryEntityDH" value="'apImeOwner'; CC.mods_DataComponent; 'autotask.selection'"/>
+        <bind name="watchDH" value="'apImeData'; ['apImeOwner.mods_DataComponent.evDataChanged']; apImeOwner &amp;&amp; apImeOwner.mods_DataComponent ? apImeOwner.mods_DataComponent.data : null"/>
+        <bind name="watch" value="'apImePhase'; apImeData &amp;&amp; apImeData.focusPhase ? apImeData.focusPhase : 0"/>
+        <bind name="var" value="{apImeText: ''}"/>
+        <bind name="changeDispatch" value="apImePhase; 'apImeChange'"/>
+        <bind name="dispatch" value="'apImeChange'; apImePhase == 1 ? 'apImeIn' : (apImePhase == 2 ? 'apImeOut' : null); {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+        <block className="text_area_default" type="native">
+            <bind name="controller" value="'lesta.dialogs.ime.UbIMEWidgetInputController'; 0; 'apImeIn'; 'apImeOut'; 'apImeUnused'; 'apImeText'; 'apImeNone'"/>
+            <bind name="name" value="'AutoTaskInputFocus'"/>
+            <bind name="imeEnable" value="true"/>
+            <bind name="ubFocus" value="0; false; true; false"/>
+            <params><param name="maxChars" value="1"/><param name="restrict" value="0-9"/><param name="forceSelectionOnFocus" value="false"/></params>
+            <style><width value="16px"/><height value="16px"/><hitTest value="false"/></style>
+        </block>
+    </block>
+"""
+    return ('<ui>\n'+host.rsplit('</block>',1)[0].rstrip()+insert+'</block>\n</ui>').encode('utf-8')
+
+
+def write_focus(markup):
+    folder = ROOT/'sandbox/AutoTask/focus'
+    folder.mkdir(parents=True, exist_ok=True)
+    data = build_focus(markup)
+    swf, count = compile_bindings(data)
+    (folder/'input.xml').write_bytes(data)
+    (folder/'AutoTaskInput.swf').write_bytes(swf)
+    print('Input focus',len(data),len(swf),count)
+
+
 def compile_bindings(xml_bytes):
     """UB1 binding expressions are precompiled (USSExpressions.swf); new ones need a mod SWF.
 
@@ -402,6 +438,7 @@ def main():
     swf, count = compile_bindings(data)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     SWF.parent.mkdir(parents=True, exist_ok=True)
+    write_focus(markup)
     OUT.write_bytes(data)
     SWF.write_bytes(swf)
     print(OUT, len(data), 'bytes;', SWF.name, len(swf), 'bytes,', count, 'expressions')

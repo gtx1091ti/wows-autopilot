@@ -155,6 +155,8 @@ class AutoTask(object):
         self.selection_clear = False
         self.selection_entity = None
         self.queue_receipt = None
+        self.focus_receipt = None
+        self.release_focus_at = None
         self.next_request = self.last_request = 0
         self.request = None
         self.external_run = 0
@@ -434,6 +436,16 @@ class AutoTask(object):
         self.write()
 
     def port_selection(self, now):
+        # Release even if the caller exited, focus changed or the task stopped.
+        # The native controller clears focus only if it still owns it.
+        if self.release_focus_at is not None:
+            if now >= self.release_focus_at:
+                self.post_selection({'shipId': 0, 'modeId': 0, 'focusPhase': 2})
+                self.release_focus_at = None
+                self.focus_receipt['state'] = 'released'
+                self.next_request = now + .15
+                self.write()
+            return
         # Single-use bounded selection requests.
         if self.in_battle or now < self.next_request or not hasattr(self.cc,'mods_DataComponent'):
             return
@@ -461,7 +473,7 @@ class AutoTask(object):
                     and type(issued) in (float, int) and 0 <= epoch()-issued <= 2
                     and issued > self.last_request):
                 self.last_request = issued
-                if req.get('action') == 'queue':
+                if req.get('action') in ('queue','prepare_input'):
                     self.submit_battle(req)
                     return
                 op = self.allowed_selection(req)
@@ -494,7 +506,11 @@ class AutoTask(object):
         now = epoch()
         daemon = self.read_daemon()
         lease = (daemon or {}).get('dock_start')
-        if (req.get('action') != 'queue' or type(req.get('at')) not in (int, float)
+        focus = req.get('action') == 'prepare_input'
+        if focus and self.focus_receipt and self.focus_receipt['ticket'] == ticket:
+            return
+        if (self.release_focus_at is not None or req.get('action') not in ('queue','prepare_input')
+                or type(req.get('at')) not in (int, float)
                 or not 0 <= now-req['at'] <= 2
                 or not isinstance(lease, dict) or lease.get('ticket') != ticket
                 or daemon.get('session') != self.session or daemon.get('running') is not True
@@ -504,6 +520,19 @@ class AutoTask(object):
                 or req.get('session') != self.session or lease.get('run') != self.prefs[4]
                 or lease.get('halt') != self.prefs[5] or not isinstance(req.get('step'), dict)
                 or lease.get('step') != req['step']):
+            return
+        if focus:
+            # Validate the identical dock snapshot and lease, but never post
+            # the resulting join command. The worker must still verify IME off.
+            self.focus_receipt = {'ticket': ticket, 'state': 'rejected'}
+            if (not self.panel_requested and not self.deadline and self.wait_release is None
+                    and self.selection_entity is not None
+                    and ui.hasComponent(self.selection_entity, self.cc.mods_DataComponent)
+                    and self.allowed_selection(dict(req, action='queue')) is not None):
+                self.release_focus_at = utils.getTimeFromGameStart() + .38
+                self.post_selection({'shipId': 0, 'modeId': 0, 'focusPhase': 1})
+                self.focus_receipt['state'] = 'requested'
+            self.write()
             return
         # Once this ticket is consumed, neither a retained data component
         # nor a replayed file can start another battle.
@@ -833,7 +862,7 @@ class AutoTask(object):
                  'toggle_vk': self.saved, 'key_capture': bool(self.deadline) or self.wait_release is not None,
                  'control_mode': 'external' if self.external else 'internal',
                  'prefs_ready': self.prefs_ready, 'ship_choice': self.ship_choice, 'native_selection': 1,
-                 'native_queue': 1, 'queue_receipt': self.queue_receipt,
+                 'native_queue': 1, 'queue_receipt': self.queue_receipt, 'focus_receipt': self.focus_receipt,
                  'panel_seq': self.panel_seq, 'panel_open': self.panel_requested,
                  'collect_containers': self.collect_containers, 'container_type': self.container_type,
                  'daily_bridge': int(self.daily_bridge),

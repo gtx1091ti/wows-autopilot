@@ -421,7 +421,7 @@ class PortFlow:
             raise RuntimeError('dock route or division changed before queue')
         return current
 
-    def queue_request(self, action, check, reserve, submitted):
+    def queue_request(self, action, check, reserve, submitted, *, ime=None, trace=None):
         """Use the dock's bound action exactly once. Never mix with a pointer click."""
         if (action!=('native_queue',None) or not self.native_queue or not self.duty_step
                 or not self.dock_ticket or 'native_queue' in self.prepared):
@@ -433,6 +433,13 @@ class PortFlow:
                  from_ship=row['ship_id'],from_mode=row['mode_id'],from_type=row['mode_type'])
         if row.get('closed_survey_retained') is True:req['closed_survey']=True
         path=self.task.with_name('port-request.json')
+        if ime is not None:
+            def checked():
+                check()
+                self.recheck(action)
+            self.prepare_input(req, path, ime, checked, trace)
+            checked()
+            req['at']=self.clock()
         tmp=path.with_suffix('.tmp')
         raw=json.dumps(req).encode('ascii')
         tmp.write_bytes(raw)
@@ -469,6 +476,65 @@ class PortFlow:
         # The worker still needs to bind an actual new HUD. An interrupted
         # status write must not abandon a battle that could already be loading.
         return 'unconfirmed'
+
+    def prepare_input(self, req, path, ime, check, trace):
+        """Only a verified dock may lend focus. No queue reservation or click here."""
+        prior=ime.read()
+        if prior is None:
+            if ime.identity() is not None:
+                trace('unreadable')
+                raise PortPreparationBlocked('dock_ime_unreadable')
+            trace('not_applicable')
+            return
+        if not prior.opened:
+            trace('already_closed',conversion=prior.conversion)
+            return
+        # Even conversion=0 is unsafe while open: Shift toggles it back to Chinese.
+        if 'prepare_input' in self.prepared:
+            raise PortPreparationBlocked('dock_ime_repeated')
+        check()
+        trace('prepare',conversion=prior.conversion)
+        raw=json.dumps(dict(req,action='prepare_input',at=self.clock())).encode('ascii')
+        tmp=path.with_suffix('.tmp')
+        try:
+            tmp.write_bytes(raw)
+            check()
+            tmp.replace(path)
+            self.sent_request=(path,raw)
+            self.prepared.add('prepare_input')
+        finally:
+            tmp.unlink(missing_ok=True)
+        started=time.monotonic()
+        released=False
+        closed=None
+        while time.monotonic()-started<2.5:
+            time.sleep(.055)
+            check()
+            if not released:
+                try:
+                    status=json.loads(self.task.read_bytes())
+                except (ValueError,OSError):
+                    continue
+                receipt=status.get('focus_receipt') or {}
+                if (status.get('session')!=self.owner or status.get('battle_seq')!=req['serial']
+                        or receipt.get('ticket')!=self.dock_ticket):
+                    continue
+                if receipt.get('state')=='rejected':
+                    trace('rejected')
+                    raise PortPreparationBlocked('dock_ime_rejected')
+                released=receipt.get('state')=='released'
+                if not released:continue
+            after=ime.read()
+            if after and after[:5]!=prior[:5]:
+                trace('owner_changed')
+                raise PortPreparationBlocked('dock_ime_owner_changed')
+            if after and not after.opened and after==closed:
+                trace('closed',elapsed_ms=round((time.monotonic()-started)*1000),
+                      conversion=after.conversion)
+                return
+            closed=after
+        trace('unconfirmed',released=released)
+        raise PortPreparationBlocked('dock_ime_unconfirmed')
 
     def send_selection(self,action,check):
         if not self.native or action[0] not in ('native_ship','native_mode') or action[0] in self.prepared:

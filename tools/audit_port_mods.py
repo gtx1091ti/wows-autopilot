@@ -6,7 +6,7 @@ import sys
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from solver import BUILD,ROOT,UI_ENTRIES,installed_mode
+from solver import BUILD,ROOT,UI_ENTRIES,FOCUS_ENTRIES,installed_mode
 
 
 def scan(base):
@@ -34,8 +34,13 @@ def scan(base):
         n=registrations.count((tag,value))
         if n!=int(mode=='internal'):
             note('error','registration_count',value,actual=n)
+    if (base.parent/'idx/gui.idx').is_file():
+        for tag,value in FOCUS_ENTRIES:
+            path=base/'gui'/value[3:]
+            if registrations.count((tag,value))!=1 or not path.is_file() or not path.resolve().is_relative_to(base) or path.read_bytes()!=(ROOT/'sandbox/AutoTask/focus'/path.name).read_bytes():
+                note('error','input_bridge_missing_or_changed',value)
     for tag,value in registrations:
-        if tag!='xmlfile' or (tag,value) in UI_ENTRIES:continue
+        if tag!='xmlfile' or (tag,value) in UI_ENTRIES+FOCUS_ENTRIES:continue
         if not value.startswith('../unbound/mods/'):continue
         p=(settings.parent/'unbound'/value).resolve()
         if not p.is_relative_to((base/'gui/unbound/mods').resolve()) or not p.is_relative_to(base):
@@ -43,7 +48,9 @@ def scan(base):
             continue
         name=p.relative_to(base).as_posix()
         try:
-            shared=classes.intersection(e.get('className') for e in xml(p).findall('block'))
+            names={e.get('className') for e in xml(p).findall('block')}
+            if 'SettingsButtonPort' in names:note('warning','input_bridge_overlap',name)
+            shared=classes.intersection(names)
             if shared:note('error' if mode=='internal' else 'info','port_class_overlap',name,classes=sorted(shared))
         except (OSError,ValueError,ET.ParseError):
             note('warning','mod_xml_unreadable',name)

@@ -127,6 +127,75 @@ class NativeEntryTests(TestCase):
                     self.assertEqual(log['origin']['duty_mode'],mode)
                     self.assertEqual(log['selected_ship_id'],SHIP_CHOICES[10])
 
+    def test_focus_is_not_a_queue_and_release_is_rechecked_in_both_modes(self):
+        from wows_autopilot.duty_ime import State
+        for external_mode in (True,False):
+            for conversion in (0,1025):
+                with self.subTest(external=external_mode,conversion=conversion):
+                    self.make_dock(ASYM,10,external_mode)
+                    self.mod.focus_receipt=None
+                    dev=Mock()
+                    initial=State(11,22,33,0x804,44,conversion,True)
+                    closed=initial._replace(conversion=0,opened=False)
+                    dev.read.side_effect=[initial,initial._replace(conversion=0),closed,closed]
+                    self.io.backend.binding=NS(hwnd=11,pid=22)
+                    with patch('wows_autopilot.windows_input.Win32Backend',FakeBackend), \
+                         patch('wows_autopilot.duty_ime.GameIME',return_value=dev):
+                        self.perform()
+                    self.assertEqual([p.get('focusPhase') for p in self.sent if p.get('focusPhase')],[1,2])
+                    self.assertEqual([p['joinBattle'] for p in self.sent if p.get('joinBattle')],[1])
+                    self.assertEqual(dev.read.call_count,4)
+                    self.assertFalse(self.mailbox.exists())
+                    self.io.click.assert_not_called()
+
+    def test_closed_and_unrelated_layout_never_take_focus(self):
+        from wows_autopilot.duty_ime import State
+        for prior in (None,State(11,22,33,0x804,44,0,False)):
+            with self.subTest(prior=prior):
+                self.make_dock(ASYM,10,True)
+                dev=Mock()
+                dev.read.return_value=prior
+                dev.identity.return_value=None
+                self.io.backend.binding=NS(hwnd=11,pid=22)
+                with patch('wows_autopilot.windows_input.Win32Backend',FakeBackend), \
+                     patch('wows_autopilot.duty_ime.GameIME',return_value=dev):
+                    self.perform()
+                self.assertEqual([p['joinBattle'] for p in self.sent],[1])
+                self.assertIsNone(self.mod.focus_receipt)
+
+    def test_dock_focus_is_single_use_and_releases_after_halt(self):
+        self.make_dock(ASYM,10,True)
+        t=self.t
+        request=dict(action='prepare_input',from_ship=SHIP_CHOICES[10],from_mode=t.mode['battleTypeGameParamId'],
+                     from_type=t.mode['type'],session=self.mod.session,ticket=self.ticket,serial=0,
+                     at=t.now,step=t.flow.duty_step)
+        self.mod.submit_battle(request)
+        self.mod.submit_battle(request)
+        self.mod.submit_battle(dict(request,action='queue'))
+        self.assertEqual([p['focusPhase'] for p in self.sent],[1])
+        self.mod.prefs=(*self.mod.prefs[:5],1)
+        self.mod.port_selection(self.mod.release_focus_at+.01)
+        self.mod.submit_battle(dict(request,action='queue'))
+        self.assertEqual([p['focusPhase'] for p in self.sent],[1,2])
+        self.assertFalse(any(p['joinBattle'] for p in self.sent))
+
+    def test_open_english_cannot_pass_or_consume_queue_reservation(self):
+        from wows_autopilot.duty_ime import State
+        self.make_dock(ASYM,10,True)
+        dev=Mock()
+        dev.read.return_value=State(11,22,33,0x804,44,0,True)
+        self.io.backend.binding=NS(hwnd=11,pid=22)
+        clock=iter(i*.1 for i in range(200))
+        with patch('wows_autopilot.windows_input.Win32Backend',FakeBackend), \
+             patch('wows_autopilot.duty_ime.GameIME',return_value=dev), \
+             patch('wows_autopilot.port_flow.time.monotonic',side_effect=lambda:next(clock) if self.mailbox.exists() else 0.):
+            with self.assertRaisesRegex(PortPreparationBlocked,'dock_ime_unconfirmed'):
+                self.perform()
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(self.mailbox.exists())
+        self.assertFalse(any(p['joinBattle'] for p in self.sent))
+        self.assertFalse(self.channel.submitted)
+
     def test_overlay_or_selection_change_on_final_mod_tick_rejects_the_ticket(self):
         for change in ('ship','type','division','reason','overlay','lock','survey','login'):
             with self.subTest(change=change):

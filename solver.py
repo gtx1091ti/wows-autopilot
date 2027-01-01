@@ -29,6 +29,9 @@ CONTROL_FILE='PnFMods/AutoTask/control-mode.json'
 UI_ENTRIES=(('xmlfile','../unbound/mods/AutoTask/port.xml'),('swffile','../unbound/flash/AutoTaskPort.swf'))
 
 
+FOCUS_ENTRIES=(('xmlfile','../unbound/mods/AutoTask/input.xml'),('swffile','../unbound/flash/AutoTaskInput.swf'))
+
+
 def installed_mode(base):
     p=base/CONTROL_FILE
     if not p.exists():return 'internal'
@@ -61,13 +64,19 @@ def install_mod_files(base, *, backup_existing=True, control_mode=None):
     else:
         if settings.exists():
             data=settings.read_bytes()
-            # A fresh external installation must not create or reformat shared XML.
+            # The external entry never loads the plan panel.
             if b'AutoTask' in data:
                 files['gui/uss_settings.xml']=without_task_ui(data)
         for name in ('gui/unbound/mods/AutoTask/port.xml','gui/unbound/flash/AutoTaskPort.swf'):
             p=base/name
             if p.is_file() and p.resolve().is_relative_to(base.resolve()) and p.read_bytes()==(src/'AutoTask'/name).read_bytes():
                 files[name]=None
+    # The input bridge operates in both modes. It only applies to this
+    # client's actual GUI package, never to an unbound staging directory.
+    if (base.parent/'idx/gui.idx').is_file():
+        for tag,entry in FOCUS_ENTRIES:
+            files['gui/'+entry[3:]]=(src/'AutoTask/focus'/Path(entry).name).read_bytes()
+        files['gui/uss_settings.xml']=merged_settings(settings,FOCUS_ENTRIES,files.get('gui/uss_settings.xml'))
     if control_mode is not None:
         files[CONTROL_FILE]=json.dumps(dict(schema=1,mode=mode)).encode('ascii')
     install_probe_files(base,files,src,backup_existing)
@@ -95,8 +104,8 @@ def without_task_ui(data):
     return result
 
 
-def merged_settings(settings):
-    old=settings.read_bytes() if settings.exists() else DEFAULT_USS
+def merged_settings(settings,entries=UI_ENTRIES,old=None):
+    if old is None:old=settings.read_bytes() if settings.exists() else DEFAULT_USS
     text=old.decode('utf-8-sig')
     doc=ET.fromstring(text)
     mods=doc.find('mods')
@@ -105,7 +114,7 @@ def merged_settings(settings):
         import re
         text=re.sub(r'<mods\s*/>', '<mods></mods>',text,count=1)
     if text.count('</mods>')!=1:raise ValueError('unexpected uss_settings.xml layout')
-    for tag,value in UI_ENTRIES:
+    for tag,value in entries:
         if value not in [(v.text or '').strip() for v in mods.findall(tag)]:
             text=text.replace('</mods>',f'<{tag}>{value}</{tag}></mods>')
     ET.fromstring(text)
