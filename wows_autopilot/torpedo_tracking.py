@@ -1,7 +1,11 @@
 """Short tracks for currently visible hostile torpedoes, in arena kilometres."""
 from collections import deque
-from math import hypot
+from math import hypot,isfinite
 from .world_state import number,vector,own_navigation_position
+
+# Same velocity envelope as the observation packet and evasion planner.
+MAX_OBSERVED_KNOTS=150
+KM_PER_SECOND_PER_KNOT=.0026854
 
 class TorpedoTracker:
     """Hostile torpedoes by default; ``own=True`` tracks the torpedoes our own hull launched
@@ -53,6 +57,17 @@ class TorpedoTracker:
                 # The track remains at its measured location. The extra
                 # radius also covers continuing at the previous velocity.
                 error+=hypot(x1+vx*(clock-t1)-x,n1+vn*(clock-t1)-north)
+            # The position gate includes tracking noise. On a short tick
+            # that allowance can be larger than the distance travelled.
+            # Keep the current fix as an unresolved hazard and re-fit
+            # from it. An impossible velocity must never become a frozen
+            # trajectory or cause the other contacts to be discarded.
+            if not self.own and vx is not None:
+                speed=hypot(vx,vn)/KM_PER_SECOND_PER_KNOT
+                if not isfinite(speed) or speed>MAX_OBSERVED_KNOTS:
+                    track.clear()
+                    track.append((clock,x,north))
+                    vx=vn=None
             result.append({'id':list(identity),'x':x,'north':north,'vx':vx,'vn':vn,'type':raw.get('type'),
                            'uncertainty_km':error,'observations':len(track),'velocity_known':vx is not None})
         self.history={i:t for i,t in self.history.items() if i in visible}

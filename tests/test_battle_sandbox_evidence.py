@@ -51,6 +51,30 @@ class BattleSandboxEvidenceTests(unittest.TestCase):
                 'tactical':{'side':1,'angle':38.,'gear':2},
                 'execution':{'fireTarget':'2','steeringProposal':{'gear':2,'rudder':0}}}
 
+    def test_delayed_battery_snapshot_preserves_the_actual_mounts_and_lock_separately(self):
+        from wows_autopilot.director_training_bridge import planning_battery_sample
+        p=self.proposal()
+        packet={'sequence':8,'trainedBattery':{'sourceSequence':8,'alignedMounts':[0],'target':'3'},
+                'bank':[dict(yaw=-156.568,readyAt=116.34,reloadSeconds=22.2,available=True),
+                        dict(yaw=38.71,readyAt=109.,reloadSeconds=21.3,available=False)]}
+        board=BattleSandbox()
+        sample=planning_battery_sample(packet)
+        self.assertEqual(sample,dict(source=8,trained='3',mounts=[[-156.568,116.34,22.2,True],[38.71,109.,21.3,False]]))
+        p['diagnostics']={'planningBattery':sample}
+        r=board.update('test',p,self.world(),self.frame(),{})
+        self.assertEqual(r['planning_battery']['trained'],'3')
+        self.assertEqual(r['target_id'],'2')
+        self.assertEqual(r['decision_source']['sourceSequence'],8)
+        self.assertEqual(r['source_frame'],10)
+        p['sourceSequence']=9
+        self.assertNotIn('planning_battery',board.update('test',p,self.world(),self.frame(),{}))
+        del p['diagnostics']
+        self.assertNotIn('planning_battery',board.update('test',p,self.world(),self.frame(),{}))
+        packet['trainedBattery']['sourceSequence']=7
+        self.assertIsNone(planning_battery_sample(packet)['trained'])
+        packet['bank'][0]['readyAt']=float('nan')
+        self.assertIsNone(planning_battery_sample(packet))
+
     def test_watch_torpedo_and_camera_evidence_survive_target_loss(self):
         from math import pi
         board=BattleSandbox();world=self.world(enemy=False);world.native_unit_km=.03

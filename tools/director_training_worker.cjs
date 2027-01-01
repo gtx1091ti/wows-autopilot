@@ -311,6 +311,11 @@ class DirectorFoundation extends DecisionFoundation {
       this.director?.evasionFireReview:null;
     ctx.waveComparison=this.context===packet.battleId&&this.sequence===packet.sequence?
       this.director?.waveComparison:null;
+    const leg=proposal.strategy?.tacticalProgram?.leg;
+    const anchor=leg&&packet.visibleEnemies?.find(e=>e.id===leg.reference&&e.visible!==false&&e.active!==false);
+    ctx.rejoin=ctx.waveComparison&&leg?.phase==='return_to_battery_range'&&anchor&&
+      leg.status==='temporary'&&Number.isFinite(leg.heading)&&leg.from<=now&&now<leg.until?
+      {heading:leg.heading,left:leg.until-now-ctx.age,id:leg.reference}:null;
     // An overriding programme must clear the full navigation horizon. A
     // deteriorating hold is not evidence of a safe path (Greece, frame 1025).
     const quiet={...ctx,tracks:[]},start=advanceAge(model,ctx);
@@ -328,7 +333,9 @@ class DirectorFoundation extends DecisionFoundation {
     const map = validateMap(packet.publicMap, packet), signature = JSON.stringify(map);
     const allies = packet.visibleAllies || [];
     if (!Array.isArray(allies) || allies.length > 64 || allies.some(a =>
-      !['x','n','h','vx','vn'].every(k => Number.isFinite(a[k]))))
+      !['x','n','h','vx','vn'].every(k => Number.isFinite(a[k]))||
+      a.hull!=null&&(!Array.isArray(a.hull)||a.hull.length!==2||
+        !a.hull.every(v=>Number.isFinite(v)&&v>0&&v<1))))
       throw Error('bounded observed ally tracks required');
     this.currentAllies = clone(allies);
     const torpedoes = packet.observedTorpedoes || [];
@@ -365,7 +372,8 @@ class DirectorFoundation extends DecisionFoundation {
           const threat=this.stopGoal && (interruptsManeuver(obs)||
             obs.enemies.some(e=>e.active&&Math.hypot(e.x-obs.own.x,e.n-obs.own.n)<=(obs.mainRangeKm||16)));
           this.terminalThreat=!!threat;
-          const decision = this.director.decide({...obs, allies: this.currentAllies||[],
+      const decision = this.director.decide({...obs, allies: this.currentAllies||[],
+        controlLag:this.controlLag,
             intentFeedback:this.pendingIntentFeedback||null,
             offlineTransitGoal:this.testTerrainField?this.testDestination:null,
             terminalDestination:this.stopGoal,terminalThreat:this.terminalThreat});
@@ -401,10 +409,18 @@ class DirectorFoundation extends DecisionFoundation {
     // WP7: the verdict on the previous intent, with the Python execution guard's result merged in.
     this.pendingIntentFeedback=this.lastIntentFeedback?{...this.lastIntentFeedback}:null;
     const verdict=packet.navigationVerdict;
+    // Bound the second timing hypothesis to previously observed scheduling,
+    // never change an observation or extend a lease to pay for planning.
+    const lag=verdict?.acceptanceLag;
+    this.controlLag=this.pendingIntentFeedback&&verdict?.sourceSequence===this.pendingIntentFeedback.sequence&&
+      Number.isFinite(lag)&&lag>=0&&lag<=1.5?Math.max(.5,Math.ceil(lag*2)/2):.5;
     if(this.pendingIntentFeedback&&verdict&&verdict.allowed===false&&verdict.sourceSequence===this.pendingIntentFeedback.sequence)
       Object.assign(this.pendingIntentFeedback,{feasible:false,stage:'python_validation',reason:verdict.reason||'navigation_veto',alternative:null});
     this.director.planner.independentHelm=packet.steeringSafetyContext?.independent_helm===true;
     const proposal = super.prepare(packet, now);
+    if(this.model.combatProfile?.solver==='secondary_surface'&&!proposal.strategy?.withholdMainForEmergency&&
+       !proposal.strategy?.urgentContact&&!packet.torpedoViewTarget)
+      this.director.line?.recordFireChoice(now,proposal.execution?.fireTarget,proposal.strategy?.engagementLine);
     if(this.model.combatProfile)proposal.diagnostics.combatProfile=this.model.combatProfile;
     const intentRequested=proposal.execution?.steeringProposal?{telegraph:proposal.execution.steeringProposal.gear,rudder:proposal.execution.steeringProposal.rudder}:null;
     let intentStage=null,intentReason=null;

@@ -72,6 +72,35 @@ def checked_public_map(value):
     return result
 
 
+def planning_battery_sample(packet):
+    """Exact input to the tactical rollout, in solver mount order, for replay only.
+
+    The UI bar can follow another mount during a split salvo. A selected
+    target also need not have acquired the gun lock. Do not infer either
+    from the proposal or from a later action.
+    """
+    bank=packet.get('bank')
+    if not isinstance(bank,list) or not bank or type(packet.get('sequence')) is not int:
+        return None
+    mounts=[]
+    for row in bank:
+        if not isinstance(row,dict) or type(row.get('available')) is not bool:
+            return None
+        values=[row.get(k) for k in ('yaw','readyAt','reloadSeconds')]
+        if not all(type(v) in (int,float) and math.isfinite(v) for v in values) or values[2]<=0:
+            return None
+        mounts.append([*values,row['available']])
+    observed=packet.get('trainedBattery')
+    lock=None
+    if (isinstance(observed,dict) and observed.get('sourceSequence')==packet['sequence']
+            and isinstance(observed.get('target'),str)
+            and isinstance(observed.get('alignedMounts'),list)
+            and any(type(k) is int and 0<=k<len(bank)*256 and k%256==0
+                    for k in observed['alignedMounts'])):
+        lock=observed['target']
+    return {'source':packet['sequence'],'trained':lock,'mounts':mounts}
+
+
 class DirectorWorker(FoundationWorker):
     """JSON-lines worker, reusing the existing bounded response/cleanup methods."""
     response_timeout=3.
@@ -117,7 +146,8 @@ class DirectorWorker(FoundationWorker):
         if self.carrier_search:
             packet['carrierSearch'] = self.carrier_search
         packet['executionFeedback'] = {'mainShot':self.execution_feedback,'secondaryHitAt':self.secondary_hit_at,
-                                       'basePressure':getattr(self,'base_pressure',None)}
+                                       'basePressure':getattr(self,'base_pressure',None),
+                                       'searchAreas':getattr(self,'search_areas',None)}
         packet['navigationVerdict'] = getattr(self,'navigation_verdict',None)
         packet['trainedBattery']=self.trained_target
         packet['publicMap'] = copy.deepcopy(self.public_map)
@@ -142,6 +172,10 @@ class DirectorWorker(FoundationWorker):
         if (incoming is None)!=(occupied is None) or (occupied and set(incoming or [])!=occupied.initial):
             binding.reject('local shoreline identity differs')
             raise ValueError('local shoreline identity differs')
+        if proposal.get('sourceSequence')==sequence and isinstance(proposal.get('diagnostics'),dict):
+            sample=planning_battery_sample(packet)
+            if sample is not None:
+                proposal['diagnostics']['planningBattery']=sample
         return proposal
 
 
@@ -173,10 +207,6 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         public_map = checked_public_map(public_map)
         if type(interval) not in (int, float) or not 0 < interval <= 1.5:
             raise ValueError('proposal refresh interval must be at most 1.5 seconds')
-        # Base initialization owns the catalog, observed history, and explicit
-        # mount interpretation. Replace its idle worker before observing data.
-        super().__init__(root, interval, use_live_weapon_ranges=use_live_weapon_ranges)
-        self.worker.close()
         self.motion_bundle=copy.deepcopy(motion_bundle)
         self.guard_parameters=MotionParameters(**motion_bundle['parameters']) if motion_bundle else None
         self.field_report=offline_terrain_report
@@ -184,13 +214,18 @@ class DirectorTrainingBridge(FoundationReplayBridge):
             from .terrain_field import TerrainBinding
             self.field_binding=TerrainBinding();self.field_descriptor=None
             self.field_manifest=json.loads((client_profile.data_root(root)/'output/wp-reports/C1-field-cache-bindings.json').read_bytes())
-            self.worker=DirectorWorker(root,public_map,motion_bundle,offline_field=True)
-        else:self.worker = DirectorWorker(root, public_map,motion_bundle) if motion_bundle is not None else DirectorWorker(root,public_map)
         self.public_map = public_map
         self.torpedoes = TorpedoTracker()
         self.carrier_search = CarrierSearch()
         self.own_torpedoes = TorpedoTracker(own=True)
         self.ui_schema=json.loads((Path(root)/'assets/ui/13699633/weapon-ui-schema.json').read_text(encoding='utf8'))
+        def start(directory):
+            if offline_terrain_report is not None:
+                return DirectorWorker(directory,public_map,motion_bundle,offline_field=True)
+            if motion_bundle is not None:
+                return DirectorWorker(directory,public_map,motion_bundle)
+            return DirectorWorker(directory,public_map)
+        super().__init__(root, interval, use_live_weapon_ranges=use_live_weapon_ranges, _worker_factory=start)
         self.terminal_destination=None
         self._terminal_veto=False
 
@@ -261,15 +296,23 @@ class DirectorTrainingBridge(FoundationReplayBridge):
             if r.get('ribbon_id')==13 and type(r.get('game_clock')) in (int,float) and r['game_clock']<=world.game_clock),default=None)
         info=component_rows(frame,'battleInfo')
         self.worker.base_pressure=None
+        self.worker.search_areas=None
         coop=(len(info)==1 and info[0].get('battleType')=='CooperativeBattle'
               and info[0].get('battleTypeGameParamsId')==0 and info[0].get('isReplayPlaying') is False)
-        if len(info)==1 and (info[0].get('scenario')=='asymm_2point_coop' or coop):
+        if len(info)==1 and (info[0].get('scenario')=='asymm_2point_coop' or coop or
+                            info[0].get('battleTypeGameParamsId') in (4273843120,4266503088)):
             from .capture_zones import capture_zones
             zones=capture_zones(frame,world)
-            if len(zones)==2:
-                self.worker.base_pressure=[
-                    dict(x=(z['x']-.5)*world.map_width_km,n=(.5-z['y'])*world.map_height_km,
-                         enemy=z['invader']=='enemy',contested=z['contested']) for z in zones]
+            locations=[dict(x=(z['x']-.5)*world.map_width_km,n=(.5-z['y'])*world.map_height_km,
+                            enemy=z['invader']=='enemy',contested=z['contested']) for z in zones
+                       if 0<=z['x']<=1 and 0<=z['y']<=1]
+            if len(zones)==len(locations)==2 and (info[0].get('scenario')=='asymm_2point_coop' or coop):
+                self.worker.base_pressure=locations
+            if len(zones)==len(locations)==3:
+                # Occupation and an active capture carry different evidence.
+                # Preserve the stable zone geometry, never attach a ship id.
+                self.worker.search_areas=[dict(p,owner=z.get('owner'),radius=z.get('radius_km'))
+                                          for p,z in zip(locations,zones)]
         if self.worker.line_layout is None and len(info)==1 and (coop or info[0].get('battleTypeGameParamsId') in (4273843120,4266503088)):
             own=next(s for s in world.ships if s.own)
             team=[s.map_xy for s in world.ships if s.team_id==own.team_id and s.map_xy is not None]

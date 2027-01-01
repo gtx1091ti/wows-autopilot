@@ -1,5 +1,6 @@
 'use strict';
 const {MAIN_LINE_MIN_P}=require('./line_of_fire.js');
+const ACQUIRE_SECONDS=2;
 // WP15 (user ruling 2026-12-13): the one obstruction criterion, computed for every visible ship. Our position when
 // the battery is ready, the ship's predicted position after ready time + shell flight time, and the shell arc
 // between them against the terrain (line.arc). No HUD observation and no comparison between candidates: among
@@ -88,6 +89,52 @@ function windowChoice(ranking,current,held,local=null){
   return steady;
 }
 
+// A masked ship may come round a point during our reload. Compare its
+// return line on the same approach as our first usable gun group. Use a
+// second projection one acquisition later so a single grazing ray cannot
+// pre-empt a clear subject. This is a ranking hint only.
+function opensOnReload(row,e,ship,estimate,incoming,held){
+  const wait=row?.readySeconds;
+  if(!e?.active||e.visible===false||!e.incomingReviewed||!e.incomingBlocked||
+     e.profile?.binding?.mainBatteryAvailable===false||!(e.profile?.range>0)||
+     !Number.isInteger(e.parameterId)||!incoming||!estimate||!ship||ship.obstructed||
+     !Number.isFinite(ship.h+ship.speed+ship.x+ship.n)||row?.blocked!==false||!row.projected||
+     row.requiredCourse||!Number.isFinite(wait)||wait<0||wait>16)return false;
+  // A separately checked mount may retain the existing subject at the
+  // edge of cover. To switch, require a viable alternative course and a
+  // clear lateral probe as well as the predicted centre.
+  if(!held&&(row.courseUncertain||!row.window?.clearSides))return false;
+  if(e.fireCycle?.allFired&&e.fireCycle.guardIn>wait+ACQUIRE_SECONDS)return false;
+  const h=(ship.h-(ship.courseSlip||0))*Math.PI/180;
+  const dx=ship.speed*.0026854*Math.sin(h),dn=ship.speed*.0026854*Math.cos(h);
+  const at=t=>({x:ship.x+t*dx,n:ship.n+t*dn});
+  const clear=lag=>{
+    const from=estimate.positionAt(wait+lag),own=at(lag);
+    if(!from||!(Math.hypot(from.x-own.x,from.n-own.n)<=e.profile.range))return false;
+    return incoming({parameterId:e.parameterId,x:from.x,n:from.n},own,t=>at(lag+t),true)?.clear===true;
+  };
+  return clear(ACQUIRE_SECONDS)&&(clear(0)||clear(ACQUIRE_SECONDS/2));
+}
+
+// Only reconsider an obstructed centre. A mount outside its sector,
+// still reloading or unable to traverse by the projected time cannot help.
+// This evidence guides target selection. It never grants a release.
+function mountWindow(line,weapon,now,wait,origin,point,endM){
+  const mounts=weapon?.mainMounts,bank=weapon?.bank;
+  if(!line.mountArc||!mounts?.length||bank?.length!==mounts.length||
+     !Number.isFinite(origin.h)||!Number.isFinite(wait)||wait<0)return null;
+  const {canBear,destination,signed}=require('./sustained_tactics.js');
+  const rel=signed(Math.atan2(point.x-origin.x,point.n-origin.n)*180/Math.PI-origin.h);
+  const clear=[];
+  for(let i=0;i<mounts.length;i++){
+    const m=mounts[i],g=bank[i];
+    if(!g||g.available!==true||!Number.isFinite(g.readyAt)||g.readyAt>now+wait||
+        !Number.isFinite(g.yaw)||!(m.rotationSpeedDegS>0)||!canBear(m,rel))continue;
+    if(Math.abs(destination(m,rel,g.yaw)-g.yaw)>wait*m.rotationSpeedDegS+1)continue;
+    if(line.mountArc(origin,point,endM,i,weapon.combatProfile?.ship_parameter_id)?.clear)clear.push(256*i);
+  }
+  return clear.length?{clear,weaponReleaseAuthorized:false}:null;
+}
 class FiringLineReview{
   constructor(){this.current=new Map();this.motion=new Map();}
   motionInputs(now,enemies){
@@ -138,7 +185,8 @@ class FiringLineReview{
       const arc=line?.arc?line.arc(origin,point,endM):null;
       const unavailable=!!line?.arc&&!arc;
       const measured=arc||unavailable?null:line?.measure?.(origin,point);
-      const pClear=unavailable?0:arc?(arc.clear?1:0):measured?.pClear??(line&&!line.mainClear(origin,point)?0:1);
+      const groups=arc?.clear===false?mountWindow(line,weapon,now,wait,origin,point,endM):null;
+      const pClear=unavailable?0:arc?(arc.clear||groups?1:0):measured?.pClear??(line&&!line.mainClear(origin,point)?0:1);
       let window;
       if(arc?.clear&&wait>0){
         // Cross-track probes approximate the measured forecast uncertainty,
@@ -154,6 +202,7 @@ class FiringLineReview{
           stable:clearSides===2&&current?.clear!==false};
       }
       this.current.set(e.id,{target:e.id,window,endM,point:{x:point.x,n:point.n},projected:point!==e,
+        ...(groups?{mountWindow:groups,courseUncertain:true}:{}),
         origin:{x:origin.x,n:origin.n},seconds:wait+flight,range,pClear,blocked:pClear<MAIN_LINE_MIN_P,
         rangeAtReviewKm:arc?.rangeKm??Math.hypot(point.x-origin.x,point.n-origin.n),
         terrainBox:arc?.clear===false?arc.blockingBox:null,
@@ -381,4 +430,5 @@ function fireBlocked(obs,e,assessment){
   return obs.blockedFireIds?.has(e.id)||assessment?.terrainBlocked===true||
     (!!obs.lineOfFire&&!obs.lineOfFire.mainClear(obs.own,e));
 }
-module.exports={FiringLineReview,impactHeight,firingPosition,fireBlocked,fireForecast,windowChoice,turningPath,approachShot};
+module.exports={FiringLineReview,impactHeight,firingPosition,fireBlocked,fireForecast,windowChoice,turningPath,approachShot,
+  opensOnReload,ACQUIRE_SECONDS};

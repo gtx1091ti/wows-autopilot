@@ -291,6 +291,83 @@ test('Ring 190: reaching a staging flank can retain a swept second leg without i
   assert.equal(planApproach(obs,d,router,first),first);
   assert.equal(nextApproach(handoff,d,router,leg),null);
 });
+test('Ring: equal openings differ in usable output if the turn at the second one collapses',()=>{
+  const {screenedOutlet}=require('../wows_autopilot/formation_approach');
+  const a={primary:1,secondary:.8,divided:0,trapped:.2,load:1.1};
+  const b={primary:.8,secondary:.8,divided:1.84,trapped:.82,load:2.21};
+  const c={primary:1,secondary:.75,divided:.05,trapped:0,load:.96};
+  const d={primary:1,secondary:.75,divided:.04,trapped:0,load:.95};
+  const ref={centre:a,future:b,score:-1.07},other={centre:c,future:d,score:1.36};
+  assert.ok(screenedOutlet(ref,other));
+  assert.ok(!screenedOutlet({...ref,future:{...b,divided:0}},other));
+  assert.ok(!screenedOutlet({...ref,future:{...b,trapped:0}},other));
+  for(const patch of [{future:{...d,secondary:0}},{centre:{...c,primary:.6}},
+    {centre:{...c,secondary:.1}},{future:{...d,load:2.5}},{score:-2}])
+    assert.ok(!screenedOutlet(ref,{...other,...patch}));
+});
+test('An open two-base middle still compares a reachable firing approach before contact',()=>{
+  const {planApproach,nextApproach}=require('../wows_autopilot/formation_approach');
+  const {createLineOfFire}=require('../wows_autopilot/line_of_fire');
+  const {loadBallisticLine}=require('../wows_autopilot/ballistic_line');
+  const name='IDS_SPACES/14_ATLANTIC',id=3539908432;
+  const own={x:-10.593,n:9.76758,h:135,speed:0,gear:0,yaw:0,rudder:0,power:0};
+  const m=fleet.ownModel(base,null,id,4149199696),square={...map,widthKm:42,heightKm:42};
+  m.motion={...m.motion,turning_radius_km:.87,rudder_rate_per_second:1/4.331,
+    propulsion:{...m.motion.propulsion,max_forward:36.225}};
+  const line=new EngagementLine({spawn:own,teamOrigin:{x:-9.714,n:10.544},
+    objectives:[-8.25,8.25].map(x=>({x,n:-x}))},square);
+  const terrain=new TerrainField(maps,fields[name],{axis:.22398,beam:.03052});
+  const router=new FieldRouter(terrain,{margin:margins.route_clearance_km,trackingKm:margins.envelope_tracking_km,
+    manoeuvreKm:margins.manoeuvre_clearance_km,nearShoreSpeedRatio:margins.near_shore_speed_ratio});
+  const shot=loadBallisticLine(name,undefined,square,4149199696,id);
+  const obs={own,enemies:[],applied:{gear:0,rudder:0},now:5,controlLag:.75,battleId:'demo',
+    allies:[[-13.8,6.4],[-15.93,4.29],[-5.46,14.74],[-2.78,17.53]].map(([x,n])=>({x,n,h:135,vx:0,vn:0})),
+    mainRangeKm:20.1,secondaryRangeKnown:true,secondaryRangeKm:12.5,lineOfFire:createLineOfFire(terrain,[],shot)};
+  const d={model:m,line,map:square,planner:new SustainedPlanner(m)};
+  const leg=planApproach(obs,d,router,null);
+  assert.ok(leg?.follow&&leg.approachPlan.tested>1);
+  assert.equal(leg.approachPlan.weaponReleaseAuthorized,false);
+  assert.ok(leg.approachPlan.selected.entry.secondary>0);
+  const point={...own,x:leg.point.x,n:leg.point.n,h:leg.heading,speed:39,gear:4,power:2.9};
+  const pass=nextApproach({...obs,now:90,own:point,applied:{gear:4,rudder:0}},d,router,leg);
+  assert.ok(pass?.until>pass.at&&pass.battle===obs.battleId);
+  for(const patch of [{enemies:[{active:true}]},{secondaryRangeKnown:false},{grounded:true},{allies:[]}])
+    assert.equal(planApproach({...obs,...patch},d,router,null),null);
+  assert.equal(line.seen.size,0);
+});
+test('A clear screened inlet retains its actual second leg with a late-input sweep',()=>{
+  const {planApproach,nextApproach}=require('../wows_autopilot/formation_approach');
+  const {createLineOfFire}=require('../wows_autopilot/line_of_fire');
+  const {loadBallisticLine}=require('../wows_autopilot/ballistic_line');
+  const name='IDS_SPACES/R01_MILITARY_NAVIGATION',id=3539908432;
+  const own={x:9.049968,n:11.69117,h:225,speed:0,gear:0,yaw:0,rudder:0,power:0};
+  const m=fleet.ownModel(base,null,id,4149199696),square={...map,widthKm:42,heightKm:42};
+  m.motion={...m.motion,turning_radius_km:.87,rudder_rate_per_second:1/4.331,
+    propulsion:{...m.motion.propulsion,max_forward:36.225}};
+  const line=new EngagementLine({spawn:own,teamOrigin:{x:9.77993,n:10.89716},
+    objectives:[-9,0,9].map(x=>({x,n:-x}))},square);
+  const terrain=new TerrainField(maps,fields[name],{axis:.22398,beam:.03052});
+  const router=new FieldRouter(terrain,{margin:margins.route_clearance_km,trackingKm:margins.envelope_tracking_km,
+    manoeuvreKm:margins.manoeuvre_clearance_km,nearShoreSpeedRatio:margins.near_shore_speed_ratio});
+  const shot=loadBallisticLine(name,undefined,square,4149199696,id);
+  const obs={own,enemies:[],applied:{gear:0,rudder:0},now:5,controlLag:.7,
+    allies:[[2.51,18.07],[17.37,3.28],[1.49,19.21],[18.48,2.23]].map(([x,n])=>({x,n,h:225,vx:0,vn:0})),
+    mainRangeKm:20.1,secondaryRangeKnown:true,secondaryRangeKm:12.5,lineOfFire:createLineOfFire(terrain,[],shot)};
+  const d={model:m,line,map:square,planner:new SustainedPlanner(m)};
+  const first={kind:'covered_entry',point:{x:.5123974,n:9.033544},lane:1,heading:252.709,side:-1,direct:true};
+  const leg=planApproach(obs,d,router,first);
+  assert.deepEqual(leg.point,first.point);
+  assert.ok(leg.approachPlan?.tested&&leg.follow?.point.x<first.point.x);
+  assert.equal(leg.approachPlan.weaponReleaseAuthorized,false);
+  const reached={...obs,now:88.4,own:{...own,x:1.90031,n:9.465,h:253.98,speed:43.32,gear:4,power:2.85,
+    boostRemainingS:158.39,cruising:true},applied:{gear:4,rudder:0}};
+  const next=nextApproach(reached,d,router,leg);
+  assert.ok(next?.room>=router.trackingKm&&next.heading>270);
+  assert.equal(nextApproach({...reached,impacts:new Map([[1,[{}]]])},d,router,leg),null);
+  assert.equal(nextApproach({...reached,enemies:[{id:'E',active:true}]},d,router,leg),null);
+  assert.equal(nextApproach(reached,d,{...router,segment:()=>false},leg),null);
+  assert.equal(line.seen.size,0);
+});
 test('Sea of Hope and Greece: a confined middle gets a screened lateral approach before first sight',()=>{
   const {approachInnerLane}=require('../wows_autopilot/engagement_course');
   const {createLineOfFire}=require('../wows_autopilot/line_of_fire');
@@ -371,6 +448,8 @@ test('the same projected salvo can interrupt the turn at a new position, never a
   const shots=new Map([[1,[impact]]]);
   const run=(x,h)=>incomingPass(shots,[[0,0,0],[x,0,h]],hull);
   assert.ok(passesIncoming(run(0,67),run(0,33)));
+  assert.ok(passesIncoming(run(0,78),run(0,55)));
+  assert.ok(!passesIncoming(run(0,55),run(0,78)));
   assert.ok(!passesIncoming(run(0,25),run(0,66)));
   assert.ok(!passesIncoming(run(1,0),run(0,0)));
   assert.ok(passesIncoming(run(1,0),run(1,80)));

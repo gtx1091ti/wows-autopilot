@@ -77,6 +77,55 @@ function pauseFactor(clock,km,t){
   return through>t?clamp(1-(through-t)/2,.08,1):1;
 }
 
+// Compare two alternative routes, with all unlocated batteries kept
+// out of the measured fire clock. A disk is a bound only. It is never
+// an enemy position or a reason to discount a visible weapon.
+function returnAssessment(obs,hull){
+  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.incomingAtImpact||!obs.salvoReview||
+     !(hull?.axis>0&&hull.beam>0))return null;
+  const sources=[],bounds=[];
+  for(const e of obs.enemies){
+    if(!e.active||(e.kind||e.profile?.binding?.kind)!=='Battleship'||
+       e.profile?.binding?.mainBatteryAvailable===false)continue;
+    const limit=e.profile?.range;
+    if(!(finite(limit)&&limit>0&&finite(e.x+e.n)))return null;
+    if(e.visible!==false&&e.exchangeClock&&finite(e.h)){
+      const m=e.motionEstimate,h=e.h*rad;
+      const observed=m?.speedIsMeasured&&finite(m.eastKmPerSecond)&&finite(m.northKmPerSecond);
+      const vx=observed?m.eastKmPerSecond:e.speed*K*Math.sin(h);
+      const vn=observed?m.northKmPerSecond:e.speed*K*Math.cos(h);
+      if(!finite(vx+vn))return null;
+      sources.push({e,c:e.exchangeClock,limit,vx,vn});
+      continue;
+    }
+    const age=e.visible===false?e.lastSeenAge:0;
+    const uncertainty=e.visible===false?e.uncertainty:0;
+    const gun=batteryProfile(e.parameterId);
+    const speed=Math.max(e.profile?.maxSpeed,Math.abs(e.lastSpeed||0))*K;
+    if(!(finite(speed)&&speed>0&&finite(age)&&age>=0&&finite(uncertainty)&&uncertainty>=0&&gun?.rate>0))return null;
+    bounds.push({e,limit,disk:{spread:Math.max(uncertainty,speed*age),speed},
+      power:clamp(gun.rate/referenceRate(),.35,2.5)});
+  }
+  if(!sources.length||obs.lastSeenBattleships?.some(t=>t.operational!==false&&
+    !bounds.some(b=>b.e.id===t.id&&b.e.parameterId===t.parameterId)))return null;
+  return {obs,sources,bounds,hull};
+}
+
+// Price only additional exposure to an unknown battery. A less exposed
+// estimate is not a verified benefit, and cannot make a bad turn pass.
+function additionalPressure(plan,a,b){
+  let sum=0,peak=0;
+  if(!plan.bounds?.length)return 0;
+  for(let i=1;i<a.length;i+=2){
+    let change=0;
+    for(const row of plan.bounds){
+      const before=shadowPressure(row,a[i],i/2).cost,after=shadowPressure(row,b[i],i/2).cost;
+      change+=Math.max(0,after-before);
+    }
+    sum+=change;peak=Math.max(peak,change);
+  }
+  return sum/Math.floor(a.length/2)+.45*peak;
+}
 function prepareExchange(obs,hull,span=16,withShadow=false,wholeTurn=false){
   if(obs.combatProfile?.solver!=='secondary_surface'||!obs.incomingForecast||
      !obs.salvoReview||!(hull?.axis>0&&hull.beam>0))return null;
@@ -103,6 +152,20 @@ function prepareExchange(obs,hull,span=16,withShadow=false,wholeTurn=false){
       // when the same observation has retained its possible water tracks.
       const track=obs.lastSeenBattleships?.find(t=>t.id===e.id&&t.parameterId===e.parameterId);
       const gun=batteryProfile(e.parameterId);
+      // A remote, out-of-sight gun can still constrain the near fight.
+      // It has no point fix or clock. Compare the full reachable disk
+      // instead of discarding the other, measured batteries. Never infer
+      // the disk from a missing or malformed near-contact observation.
+      if(!track&&withShadow&&!wholeTurn&&span<=16&&gun&&distance(obs.own,e)>limit&&
+         finite(age)&&age>=0&&finite(rate)&&rate>0&&finite(e.uncertainty)&&
+         e.uncertainty>=rate*K*age&&finite(e.x+e.n+limit)&&limit>0&&
+         !obs.lastSeenBattleships?.some(t=>t.id===e.id)){
+        const speed=Math.max(rate,Math.abs(e.lastSpeed||0))*K;
+        if(!finite(speed))return null;
+        shadows.push({e,limit,disk:{spread:Math.max(e.uncertainty,speed*age),speed},
+          power:clamp(gun.rate/referenceRate(),.35,2.5)});
+        continue;
+      }
       if(!withShadow||span>16||!gun||!track?.operational||!finite(track.age)||
          track.age<0||track.age>60||track.poses?.length<2*span+1||
          !(track.poses?.[0]?.length>=2)||!finite(e.x+e.n+limit))return null;
@@ -150,6 +213,15 @@ function broadside(a){
 // the receiving hull again. No opening or manoeuvre credit is inferred.
 function shadowPressure(row,ship,t){
   const {e,limit,track,power}=row;
+  if(row.disk){
+    const radius=row.disk.spread+row.disk.speed*t;
+    const d=distance(ship,e),nearest=Math.max(0,d-radius);
+    if(nearest>limit)return {cost:0,angle:0,near:0};
+    const central=axis(Math.atan2(e.x-ship.x,e.n-ship.n)/rad-ship.h);
+    const angle=radius>=d?90:Math.min(90,central+Math.asin(radius/d)/rad);
+    const cost=power*clamp(12/Math.max(.01,nearest),.55,1.9)*broadside(angle);
+    return {cost:cost*(1+.36*(1-clamp((ship.speed||0)/30))),angle,near:nearest<12?angle:0};
+  }
   const poses=track.poses[Math.round(t*2)];
   let worst=0,angle=0,near=0;
   const inspect=p=>{
@@ -471,4 +543,4 @@ function turnPass(plan,v,model,motion,router){
   return {openSamples:spent,reloadSamples:free,maskedSamples:screened,minLeadShift:finite(minimum)?minimum:null,
     leastResponseS:finite(oldest)?oldest:null,lastOpenS:last,span};
 }
-module.exports={setupBattery,protectedThrough,pauseFactor,prepareExchange,pathPressure,coversPass,broadside,timeToLand,turnPass,directionalLoad,insideSweep,maskedAtRelease,jointReserve};
+module.exports={returnAssessment,additionalPressure,setupBattery,protectedThrough,pauseFactor,prepareExchange,pathPressure,coversPass,broadside,timeToLand,turnPass,directionalLoad,insideSweep,maskedAtRelease,jointReserve};

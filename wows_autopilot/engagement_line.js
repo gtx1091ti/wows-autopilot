@@ -332,6 +332,20 @@ class EngagementLine{
     return {phase,progress:{lastEvidence:p.evidence,lastEvidenceAt:p.since,secondsWithoutProgress:idle,
       evaluationWindowSeconds:window,decisionChanges:p.changes,stalled,recovery:this.recovery},recovery:this.recovery};
   }
+  // The final proposed gun subject can differ both from the initial
+  // nomination and from the protected helm reference. Retain an identity
+  // for the next comparison, never an instruction, lock, or shot receipt.
+  recordFireChoice(now,id,review){
+    if(!Number.isFinite(now)||!id||!review?.fireCandidates?.includes(id)||
+       !review.allowedTargetIds?.includes(id)||review.exception)return;
+    const last=this.fireChoice;
+    const since=last?.id===id&&last.at<=now?last.since:now;
+    this.fireChoice={id,at:now,since};
+    this.lastFiringSubject=id;
+    this.lastSubject=id;
+    this.subjectSeenAt=now;
+    this.subjectSince=since;
+  }
   reviewHome(obs,visible){
     const bases=obs.executionFeedback?.basePressure;
     if(!this.home||bases?.length!==2||!bases.every(valid))return null;
@@ -347,11 +361,24 @@ class EngagementLine{
     });
     const occupied=home.enemy===true;
     if(occupied||incoming.length>=2){
-      this.homeAlert={at:obs.now,ids:near.map(e=>e.id),reason:occupied?'enemy_capturing':'multiple_approaching'};
+      const prior=this.homeAlert;
+      // Destruction and capture status are separate observations. Preserve
+      // the last identity only across the short reporting skew, without
+      // refreshing its timestamp from repeated empty occupancy samples.
+      const recent=occupied&&!near.length&&prior?.reason==='enemy_capturing'&&
+        prior.ids.length&&obs.now>=prior.at&&obs.now-prior.seenAt<=1.5;
+      const ids=recent?prior.ids:near.map(e=>e.id);
+      this.homeAlert={at:obs.now,ids,seenAt:recent?prior.seenAt:obs.now,
+        reason:occupied?'enemy_capturing':'multiple_approaching'};
     }
     const alert=this.homeAlert;
-    if(!alert||obs.now<alert.at||obs.now-alert.at>12||
-        (!occupied&&alert.ids.length&&alert.ids.every(id=>this.sunk.has(id))))return null;
+    if(!alert||obs.now<alert.at||obs.now-alert.at>12)return null;
+    const resolved=alert.reason!=='enemy_capturing'||
+      (home.enemy===false&&home.contested===false&&!near.length&&obs.now-alert.seenAt<=1.5);
+    if(!occupied&&resolved&&alert.ids.length&&alert.ids.every(id=>this.sunk.has(id))){
+      this.homeAlert=null;
+      return null;
+    }
     return {home:this.home,reason:alert.reason,contacts:near.map(e=>e.id),
       ageSeconds:obs.now-alert.at,returning:km(obs.own,home)>radius};
   }
@@ -469,8 +496,9 @@ class EngagementLine{
         const age=Math.max(0,e.lastSeenAge||0);
         const uncertainty=Number.isFinite(e.uncertainty)?Math.max(0,e.uncertainty):
           age*K*(e.profile?.maxSpeed||e.policy?.speedUpperKnots||0);
-        const cost=this.waterKm?.(obs.own,e);
-        const water=Number.isFinite(cost)?cost:km(obs.own,e);
+        const fix=obs.searchFixes?.get(e.id)||e;
+        const cost=this.waterKm?.(obs.own,fix);
+        const water=Number.isFinite(cost)?cost:km(obs.own,fix);
         return water+Math.min(this.scale,Math.max(.02*age,uncertainty))*.8;
       };
       const prior=searchPool.find(e=>e.id===this.searchContact);
@@ -501,7 +529,13 @@ class EngagementLine{
     for(const e of inRange)(blocked(e)?obscured:reachable).push(e);
     // A momentary opening on a different course is a weak reason to
     // abandon an existing unobstructed contact. Never suppress the only option.
-    const held=reachable.find(e=>e.id===obs.commitment?.target);
+    // The hull can still be completing a turn around A after the guns
+    // have moved to B. Pair the dwell clock with the same observed
+    // firing subject that started it, never with A's steering order.
+    const retained=obs.combatProfile?.solver==='secondary_surface'&&
+      this.lastSubject!=null&&this.lastSubject===this.lastFiringSubject&&
+      obs.now>=this.subjectSince&&reachable.find(e=>e.id===this.lastSubject);
+    const held=retained||reachable.find(e=>e.id===obs.commitment?.target);
     if(held&&!obs.lineReview?.get(held.id)?.courseUncertain){
       for(let j=reachable.length-1;j>=0;j--){
         const e=reachable[j];
@@ -516,7 +550,7 @@ class EngagementLine{
       (e.kind||e.profile?.binding?.kind)==='Battleship'&&km(obs.own,e)<=10&&
       ownerBearing*estimates.get(e.id)?.ownRelativeBearingDeg<0);
     if(!activePair||defense?.returning||blocked(owner))this.crossfireOwner=null;
-    const previous=reachable.find(e=>e.id===(this.crossfireOwner??obs.commitment?.target));
+    const previous=reachable.find(e=>e.id===(this.crossfireOwner??held?.id));
     const reload=Math.max(1,...(obs.bank||[]).map(b=>b.reloadSeconds||27)),window=reload*1.5;
     const yields=reachable.map(e=>{
       const a=estimates.get(e.id),d=a?.damage;
@@ -581,7 +615,8 @@ class EngagementLine{
     let finishing=!!this.finishing;
     // Rank potential threats first, then compare current access and near-term progress.
     const defenders=defense?reachable.filter(e=>defense.contacts.includes(e.id)):[];
-    const ranked=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked,...rankingBattery(obs)});
+    const ranked=rankTargets(obs.own,defenders.length?defenders:reachable,{mainRangeKm:range,blocked,...rankingBattery(obs),
+      firingWindow:!defenders.length&&obs.combatProfile?.solver==='secondary_surface'?obs.lineReview:null});
     const localBattery=obs.combatProfile?.solver==='secondary_surface'&&obs.secondaryRangeKnown?
       {rangeKm:obs.secondaryRangeKm,yields,fullAtReload:obs.fullAtReload}:null;
     const available=obs.lineReview&&!defenders.length?
@@ -592,8 +627,10 @@ class EngagementLine{
     if(previous)this.subjectSeenAt=obs.now;
     const brieflyLost=!previous&&!visibleIds.has(this.lastSubject)&&this.lastSubject!=null&&this.lastSubject===obs.commitment?.target&&!removed.has(this.lastSubject)&&
       obs.now-(this.subjectSeenAt??-Infinity)<=SUBJECT_LOSS_GRACE_SECONDS&&!globalThis.__WP14_NO_SUBJECT_GRACE;  // switch: SIM A/B only
+    const since=obs.combatProfile?.solver!=='secondary_surface'||previous?.id===this.lastSubject?
+      this.subjectSince:-Infinity;
     const choice=brieflyLost?{focus:this.lastSubject,switch:false,reason:'subject_briefly_unobserved_retained'}:
-      chooseFocus(ranking,previous?.id??null,obs.now,this.subjectSince,{
+      chooseFocus(ranking,previous?.id??null,obs.now,since,{
         yields,secondaryRangeKm:obs.secondaryRangeKm,
         productive:prior?.score>0&&prior.rangeKm<=obs.secondaryRangeKm,
         currentYield:prior?.score,challengerYield:yields.find(y=>y.id===ranking[0]?.id)?.score});
@@ -638,7 +675,23 @@ class EngagementLine{
     const subject=reachable.find(e=>e.id===selected)||(brieflyLost?obs.enemies.find(e=>e.id===selected&&e.active):null)||
       (reachable.length?nearest(obs.own,reachable):null);
     if(subject?.visible!==false&&subject)this.lastFiringSubject=subject.id;
-    const search=this.searchContact?lastSeen[0]:lastSeen.length?nearest(obs.own,lastSeen):null;
+    const missing=this.searchContact?lastSeen[0]:lastSeen.length?nearest(obs.own,lastSeen):null;
+    const fix=missing&&obs.searchFixes?.get(missing.id);
+    let search=fix?{id:missing.id,x:fix.x,n:fix.n,reason:fix.reason}:missing;
+    // The HUD proves a contested area, not the identity of its occupant.
+    // Do not abandon first contact, a nearer fix or a viable weapon lane.
+    if(!defense&&!visible.length&&search&&this.sunk.size&&this.source==='observed_capture_points'&&
+       obs.searchAreas?.length&&obs.combatProfile?.solver==='secondary_surface'){
+      const water=p=>this.waterKm?.(obs.own,p)??km(obs.own,p);
+      const zones=obs.searchAreas.filter(p=>this.lanes.some(q=>km(p,q)<.01)&&
+        km(obs.own,p)>1.5&&Number.isFinite(water(p)));
+      const next=zones.sort((a,b)=>water(a)-water(b))[0];
+      if(next?.reason==='later_enemy_capture'){
+        const covered=knownRemainder&&missing&&missing.uncertainty>=km(obs.own,missing)&&
+          (obs.allies||[]).some(a=>a.active!==false&&km(a,missing)<Math.min(km(obs.own,missing),next.radius*1.5));
+        if(covered)search=next;
+      }else if(next&&water(next)<water(search))search=next;
+    }
     const advanceTarget=(this.visited||resolved)&&local.length?nearest(obs.own,local):null;
     const approach=this.approach(obs.own,resolve);
     const courseContacts=reachable.filter(affectsCourse);
@@ -664,7 +717,9 @@ class EngagementLine{
       !!search&&destination===search);
     const goal=returning?'return_to_home_base':objective.recovery?(courseSubject?'establish_firing_position':'change_approach_waypoint'):courseSubject?'engage_current_line':hint?'search_carrier_flights':blockedApproach?'establish_firing_position':search?'search_current_line':transfer?'transfer_to_remaining_line':'advance_current_line';
     return {phase:objective.phase,task:goal,account,progress:objective.progress,goal,label:anchor.label,source:this.source,anchor:{...anchor},approach:{x:approach.x,n:approach.n},transfer,
-      searchContact:this.searchContact,carrierSearch:hint,courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
+      ...(search?.reason&&destination===search&&!objective.recovery?
+        {searchEvidence:{reason:search.reason,weaponReleaseAuthorized:false}}:{}),
+      searchContact:destination===search&&search?.weaponReleaseAuthorized===false&&search.id==null?null:this.searchContact,carrierSearch:hint,courseSubject:courseSubject?.id??null,fireWhileTransiting:!!subject&&!courseSubject,
       localIds:local.map(e=>e.id),neighborContacts:neighbors.map(e=>e.id),engagementSubject:subject?.id??null,targetPriority:this.priorityReview,
       yieldWindowSeconds:window,estimatedTargetYields:yields,
       ...(this.nextEngagement?{nextEngagement:{...this.nextEngagement}}:{}),

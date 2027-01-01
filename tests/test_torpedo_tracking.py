@@ -21,6 +21,34 @@ class TorpedoTests(unittest.TestCase):
         self.assertEqual(self.tracker.update(self.w,self.f,50,30),[])
         self.assertEqual(self.tracker.history,{})
 
+    def test_noisy_short_tick_remains_a_position_hazard_without_losing_the_other_tracks(self):
+        # Same interval as Sea of Hope source 378. Positions are a
+        # synthetic reproduction of the two different input envelopes.
+        fast=self.f['visible_torpedoes'][0]
+        fast['type']='normal'
+        clean=dict(fast,uiId=4,position=dict(fast['position']))
+        self.f['visible_torpedoes'].append(clean)
+        self.tracker.update(self.w,self.f,50,30)
+        self.w.game_clock=.2645
+        fast['position']['x']+=4.2
+        clean['position']['x']+=1.4
+        spike,other=self.tracker.update(self.w,self.f,50,30)
+        self.assertFalse(spike['velocity_known'])
+        self.assertIsNone(spike['vx'])
+        self.assertIsNone(spike['vn'])
+        self.assertEqual(spike['observations'],1)
+        self.assertAlmostEqual(spike['x'],25.426)
+        self.assertGreaterEqual(spike['uncertainty_km'],.05)
+        self.assertTrue(other['velocity_known'])
+        self.assertAlmostEqual(other['vx'],.042/.2645)
+        self.w.game_clock+=.5
+        fast['position']['x']+=3
+        clean['position']['x']+=2.65
+        fixed,other=self.tracker.update(self.w,self.f,50,30)
+        self.assertTrue(fixed['velocity_known'])
+        self.assertAlmostEqual(fixed['vx'],.18)
+        self.assertEqual(other['observations'],3)
+
     def test_frozen_contact_cannot_turn_into_a_decoy_at_one_third_speed(self):
         # Normal torpedo 119, 28_naval_mission, seq 845-849. Keep its
         # measured speed through two repeated impact positions.

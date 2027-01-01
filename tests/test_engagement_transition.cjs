@@ -45,8 +45,12 @@ test('a dying target keeps its weapons and threat while planning the next statio
 test('a forecast splits output without replacing any incoming fire, current guns, or physical risk',()=>{
   for(const id of [3539908432,4074714928]){
     const {model,obs,front,next,run}=encounter(id);
-    const secondaryAllocator=(_,ships,priority)=>({allocations:ships.some(e=>e.id===priority)?
-      [{targetId:priority,fraction:priority===front.id?1:.4}]:[]});
+      let followCalls=0;
+      const secondaryAllocator=(_,ships,priority)=>{
+        if(priority===next.id)followCalls++;
+        return {allocations:ships.some(e=>e.id===priority)?
+          [{targetId:priority,fraction:priority===front.id?1:.4}]:[]};
+      };
     const planner=new SustainedPlanner(model,{horizon:20,adaptiveHorizon:false,motionFactors:[1],secondaryAllocator});
     obs.own=planner.motion.initial({x:0,n:0,speed:0,h:0});
     Object.assign(next,{x:7,n:2});
@@ -71,6 +75,19 @@ test('a forecast splits output without replacing any incoming fire, current guns
     }
     assert.deepEqual(obs.bank,saved);
     assert.equal(after.weaponReleaseAuthorized,false);
+      const {RolloutMemo}=require('../wows_autopilot/sustained_tactics');
+      const memo=new RolloutMemo(.5,2*model.motion.turning_radius_km+.65);
+      const timeline=enemyForecast(obs.enemies,20,.5,'hold',obs.own);
+      const reused=()=>planner.simulate(obs,c,timeline,{horizonSeconds:20,memo});
+      secondaryAllocator.poseDeterministic=true;
+      assert.deepEqual(reused(),after);
+      const calls=followCalls;
+      assert.ok(calls>0);
+      assert.deepEqual(reused(),after);
+      assert.equal(followCalls,calls);
+      secondaryAllocator.poseDeterministic=false;
+      assert.deepEqual(reused(),after);
+      assert.ok(followCalls>calls);
     obs.torpedoCourse={blocking:true};
     assert.equal(project().followUp,undefined);
   }

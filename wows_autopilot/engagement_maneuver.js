@@ -1,7 +1,7 @@
 'use strict';
 // A water route has a steering reference. Its label alone says nothing
 // about which loaded guns can bear during the next firing opportunity.
-const {bearing,distance,signed,wrap,axis,trainBank,salvoReadiness,RolloutMemo}=require('./sustained_tactics.js');
+const {bearing,distance,signed,wrap,axis,trackBank,salvoReadiness,RolloutMemo}=require('./sustained_tactics.js');
 const {searchPrograms,forecast,pulseOrder,effort,remainingResponse,remember}=require('./short_maneuver');
 const {FiringLineReview}=require('./firing_position.js');
 const {impactExposure}=require('./salvo_cycle.js');
@@ -28,13 +28,14 @@ function projectCourse(planner,obs,program,predict,seconds){
 
 // Recheck both the traverse and the projected projectile arc along the
 // admitted motion. These are planning opportunities, never firing permits.
-function firstShot(planner,obs,points,enemy,predict){
+function firstShot(planner,obs,points,enemy,predict,history=null,after=null){
   const track=predict(enemy);
   if(!track)return null;
-  const bank=obs.bank.map(g=>({...g}));
-  const acquired=obs.trainedTarget===enemy.id?0:2;
+  const begin=after?.index??0;
+  const bank=(after?.bank||obs.bank).map(g=>({...g}));
+  const acquired=after?begin/2+2.5:obs.trainedTarget===enemy.id?0:2;
   let previous;
-  for(let i=0;i<points.length;i++){
+  for(let i=begin;i<points.length;i++){
     const wait=i/2,own=points[i],point=track.positionAt(wait);
     if(!point||![point.x,point.n].every(Number.isFinite))return null;
     const distanceNow=distance(own,point);
@@ -45,7 +46,7 @@ function firstShot(planner,obs,points,enemy,predict){
       if(!aim||![aim.x,aim.n].every(Number.isFinite))return null;
     }
     const rel=signed(bearing(own,aim)-own.h);
-    if(i)trainBank(planner.model,bank,previous,.5);
+    if(i>begin)trackBank(planner.model,bank,previous,rel,.5);
     previous=rel;
     if(wait<acquired||distanceNow>obs.mainRangeKm)continue;
     const guns=salvoReadiness(planner.model,bank,rel,obs.now+wait,2,distanceNow<4);
@@ -55,6 +56,15 @@ function firstShot(planner,obs,points,enemy,predict){
       ()=>({origin:own,wait}),obs);
     const check=forecast.current.get(enemy.id);
     if(!check||check.blocked||check.rangeAtReviewKm>obs.mainRangeKm)return null;
+    if(history){
+      history.bank=bank;
+      history.index=i;
+      for(const j of guns.ready){
+        const period=bank[j].reloadSeconds||planner.model.mounts[j].reloadSeconds;
+        if(!(period>0)){history.bank=null;break;}
+        bank[j].readyAt=obs.now+wait+period;
+      }
+    }
     return {wait,arrival:check.seconds,guns:guns.ready.length,barrels:guns.barrels,range:check.rangeAtReviewKm};
   }
   return null;
@@ -63,7 +73,8 @@ function firstShot(planner,obs,points,enemy,predict){
 function fireOnCourse(planner,obs,decision,predict){
   const s=decision.strategy,line=s.engagementLine,alternative=line?.sameFlankReview;
   if(obs.combatProfile?.solver!=='secondary_surface'||!alternative||
-     !['no_productive_course','only_admissible_alternative'].includes(alternative.reason)||
+     !['no_productive_course','only_admissible_alternative','better_protected_output',
+       'all_productive_courses_exposed'].includes(alternative.reason)||
      !obs.lineOfFire?.arc||!obs.bank?.length||s.withholdMainForEmergency||s.urgentContact||
      s.fireLaneHold||line.exception||line.homeDefense?.returning||
      (s.torpedoPostureHull&&s.torpedoPostureHull.target!==alternative.nominated)||
@@ -88,9 +99,24 @@ function fireOnCourse(planner,obs,decision,predict){
   if(!points)return null;
   const shot=firstShot(planner,obs,points,target,predict);
   if(!shot)return null;
-  const fallback=firstShot(planner,obs,points,reference,predict);
-  // An earlier, actually usable attack elsewhere is a reason to switch.
-  if(fallback&&fallback.arrival<shot.arrival)return null;
+  const spent={};
+  const fallback=firstShot(planner,obs,points,reference,predict,spent);
+  // A small, earlier group is useful if we can still use the main group.
+  // Continue the turn from the simulated turret positions at that shot.
+  // Never transfer the speculative bank or change the protected course.
+  if(fallback&&fallback.arrival<shot.arrival){
+    // A wave can be credited twice only if re-aiming survives the
+    // next observed half-step. An already available shot remains live.
+    if(!spent.bank||fallback.wait===0||fallback.barrels>=shot.barrels||
+       shot.arrival>fallback.arrival+2)return null;
+    const horizon=Math.floor(2*shot.wait)+1;
+    const second=firstShot(planner,obs,points.slice(0,horizon),target,predict,null,spent);
+    if(second&&second.barrels>=shot.barrels&&second.arrival<=shot.arrival)return null;
+  }
+  // The safer course can retain a larger *future* salvo on the other
+  // contact. Do not keep re-aiming the guns at that later opportunity.
+  if(fallback&&alternative.reason==='better_protected_output'&&shot.arrival===fallback.arrival&&
+     shot.barrels<fallback.barrels)return null;
   const heading=turn.mode==='heading'?turn.heading:wrap(bearing(obs.own,reference)-turn.side*turn.angle);
   if(!Number.isFinite(heading))return null;
   return {target:id,side,heading,shot,fallback,steeringReference:other,
@@ -477,7 +503,7 @@ function physicalPrograms(planner,obs,base,normal,rounds,shape,remaining){
   return shortlist;
 }
 
-function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=null){
+function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=null,continuation=null){
   if(obs.combatProfile?.solver!=='secondary_surface'||!obs.impacts?.size||
      obs.own.obstructed||obs.grounded||obs.evasionCommitted||interruptsManeuver(obs)||
      unresolvedNearby(obs)||obs.torpedoViewTarget||!base||base.releaseRudder!=null||
@@ -544,6 +570,7 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
   const after=continuing?previous.release-obs.now:Math.min(6,Math.max(1,Math.round(eta*1.5)/2));
   const resume={after,combo:base};
   let delayedRef,delayedRisk,delayedShot,choice=null,held=null;
+  const finalists=continuation?[]:null;
   const rejected=note.rejected={};
   const reject=key=>{rejected[key]=(rejected[key]||0)+1;};
   const orders=passOrders(ref,base,eta,planner);
@@ -671,13 +698,34 @@ function incomingResponse(planner,obs,base,rollout,room,predict,denied,previous=
       heading:action.heading,gear:action.gear,angle:action.angle,originalTarget:base.target,
       originalMode:base.mode,originalGear:base.gear,courseErrorKm:distance(v.terminalPosition,ref.terminalPosition),
       clearKm:v.minClear,helmErrorDeg:signed(v.terminalHeading-ref.terminalHeading),nextShot:fire?.wait??null}};
+    if(finalists)finalists.push({option,v,later,risk,alternative});
     if(!choice||(!choice.clear&&clear)||choice.clear===clear&&gain>choice.gain)choice=option;
     if(same)held=option;
   }
   if(!choice)return fail('no_robust_gain');
+  // Never trade a proven avoidance for a possible future opportunity.
+  // Among equally safe replies compare the complete continuation from
+  // the actual end pose, including late control and the next exchange.
+  if(finalists){
+    const lead=finalists.find(f=>f.option===choice);
+    const group=finalists.filter(f=>f.option.clear===choice.clear&&
+      f.risk.peak<=lead.risk.peak+1e-6&&f.alternative.peak<=lead.alternative.peak+1e-6&&
+      f.risk.total<=lead.risk.total+1e-6&&f.alternative.total<=lead.alternative.total+1e-6)
+      .sort((a,b)=>b.option.gain-a.option.gain).slice(0,3);
+    let best=-Infinity;
+    for(const {option,v,later} of group){
+      const now=continuation.compare(ref,v),late=continuation.compare(delayedRef,later);
+      const credit=now&&late?Math.min(now.change,late.change):0;
+      option.gain+=credit;option.upper+=credit;
+      if(now&&late)option.note.outlet={usable:now.exit&&late.exit,change:+credit.toFixed(3)};
+      if(option.gain>best){choice=option;best=option.gain;}
+    }
+    if(held&&held!==choice&&!group.some(g=>g.option===held))held=null;
+  }
   // A different command must dominate the previous one across the two
   // input timings. A newly unsafe command was already filtered out.
   if(held&&(!choice.clear||held.clear)&&held.upper>=choice.gain)choice=held;
+  if(continuation)continuation.result=choice.note.outlet;
   choice.note.checked=note.checked;
   choice.note.retained=choice===held;
   choice.program={at:obs.now,waves:continuing?previous.waves:waves,target:base.target,side:base.side,action:choice.action,

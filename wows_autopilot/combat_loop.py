@@ -339,9 +339,17 @@ class CombatLoop:
             targets,opportunities=observed_preparation_inputs(world,frame,assessment,focus_id,self.weapons.ui_schema)
             mark_limit=None
             strategic_mark_target=None
+            allocation={'unified_priority':True} if self.independent_controls else {}
             if foundation is not None:
                 selected=weapon_subject(foundation['proposal'])
                 line=foundation['proposal']['strategy'].get('engagementLine')
+                access=foundation['proposal']['strategy'].get('secondaryAccess') or {}
+                if (self.independent_controls and self.focus_selector is None and
+                        access.get('source')=='secondary_projectile_arc' and
+                        access.get('ship')==getattr(own,'parameter_id',None) and
+                        isinstance(access.get('clear'),list)):
+                    allowed=set(access['clear'])
+                    allocation['secondary_contacts']=tuple(t for t in targets if str(t.id) in allowed)
                 if line is not None:
                     permitted=set(line['allowedTargetIds'])
                     targets=[t for t in targets if str(t.id) in permitted]
@@ -363,7 +371,7 @@ class CombatLoop:
                     locked_secondary=priorities[0] if len(priorities)==1 else None,secondary_range=support.secondary_range,
                     main_target_override=focus_id if foundation is not None else NO_MAIN_OVERRIDE,
                     strategic_mark_target=strategic_mark_target,mark_limit_km=mark_limit,
-                    **({'unified_priority':True} if self.independent_controls else {}))
+                    **allocation)
                 view_orders=[o for o in orders if o.weapon=='main'] if getattr(self.weapons,'exclusive_main_view',False) else orders
                 weapon_report={'orders':[asdict(o) for o in orders],
                     'view_task':choose_view_task(view_orders,targets,world.game_clock+world.age_seconds),
@@ -373,7 +381,7 @@ class CombatLoop:
                     now_game=world.game_clock+world.age_seconds,main_projection_reply=main_projection_reply,
                     main_camera_moving=main_camera_moving,structured_final_lead=main_final_lead,main_target_override=focus_id,
                     strategic_mark_target=strategic_mark_target,mark_limit_km=mark_limit,
-                    **({'unified_priority':True} if self.independent_controls else {}))
+                    **allocation)
             if foundation is not None:
                 secondary_order=next(o for o in weapon_report['orders'] if o['weapon']=='secondary')
                 secondary_focus_id=secondary_order['target_id']
@@ -715,7 +723,12 @@ class CombatLoop:
             if callable(observe_navigation):
                 fb=(((decision.get('foundation') or {}).get('proposal') or {}).get('execution') or {}).get('intentFeedback') or {}
                 hazards=navigation_validation.get('hazards') or []
+                observed_at=(decision.get('execution_acceptance') or {}).get('game_clock')
+                planned_at=(((decision.get('foundation') or {}).get('proposal') or {}).get('issuedAt'))
+                lag=(observed_at-planned_at if isinstance(observed_at,(int,float)) and
+                     isinstance(planned_at,(int,float)) and 0<=observed_at-planned_at<=1.5 else None)
                 observe_navigation({'allowed':bool(navigation_validation['allowed']),
+                    'acceptanceLag':lag,
                     'reason':None if navigation_validation['allowed'] else ((hazards[0] or {}).get('kind') if hazards else 'navigation_veto'),
                     'sourceSequence':fb.get('sequence')})
             if not navigation_validation['allowed']:

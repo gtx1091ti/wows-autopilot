@@ -6,6 +6,40 @@ const E=require('../wows_autopilot/torpedo_evasion.js');
 const {checkPath,steeringSafety}=require('../wows_autopilot/platform_safety.js');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/battle3_torpedo_fan.json')));
 const model=createDynamics(fixture.bundle);
+test('Sleeping Giant 490: only a vanished, bound straight track wholly screened by solid terrain can retire',()=>{
+  const {TerrainField}=require('../wows_autopilot/terrain_field');
+  const fields=require('../output/wp-reports/WP14-packed-fields.json');
+  const field=new TerrainField(path.resolve(__dirname,'../output/map-distance-fields/packed'),
+    fields['IDS_SPACES/47_SLEEPING_GIANT'],{axis:.224,beam:.031});
+  const t={id:[42221,6],x:21+4.364,n:21-2.63,vx:.129,vn:.037,clock:100,uncertainty:.12,linear:true};
+  const q={terrainField:field,width:42,height:42,torpedo_snapshot_complete:true};
+  assert.equal(E.stoppedInLand(q,t,100.5),null);
+  const stop=E.stoppedInLand(q,t,102);
+  assert.ok(stop&&stop.depthKm>stop.errorKm*field.gradientBound);
+  for(const v of [{clock:102},{clock:25},{linear:false},{uncertainty:.6},{x:23.5},{vn:NaN}])
+    assert.equal(E.stoppedInLand(q,{...t,...v},102),null);
+  for(const c of [{width:48},{torpedo_snapshot_complete:false},{terrainField:null},
+    {terrainField:{...field,at:()=>-1,alpha:{...field.alpha,mask:new Uint8Array(field.alpha.mask.length)}}}])
+    assert.equal(E.stoppedInLand({...q,...c},t,102),null);
+  const sim={advance:p=>p},state={x:28,north:20,heading_deg:170,speed_knots:18};
+  const held={telegraph:3,rudder:-1},other={...t,id:[42,4],x:25,n:15};
+  function trial(seen,wave=[t],extra={}){
+    const ev=new E.TorpedoEvasion();
+    ev.fixed='';
+    ev.active={startedAt:99,phases:[{at:0,...held}],horizon:29,wave:new Set(wave.map(a=>JSON.stringify(a.id))),
+      lastTracks:new Map(wave.map(a=>[JSON.stringify(a.id),a])),checks:0,planned:{}};
+    return ev.update(sim,{...q,age:0,initial:state,current:held,tracks:seen,...extra},held,102);
+  }
+  assert.equal(trial([t]).report.state,'committed');
+  assert.equal(trial([], [t],{torpedo_snapshot_complete:false}).report.state,'committed');
+  assert.equal(trial([], [t,other]).report.state,'committed');
+  const closed=trial([]);
+  assert.equal(closed.report.reason,'wave_screened_by_land');
+  assert.equal(closed.order,null);
+  assert.equal(closed.report.planned.shoreStops.length,1);
+  const fresh={...t,id:[551,1],x:28,n:18,vx:0,vn:.25};
+  assert.equal(trial([fresh]).report.state,'planned');
+});
 
 function context(seq){
   const s=fixture.starts[seq];

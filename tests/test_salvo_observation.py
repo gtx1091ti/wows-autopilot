@@ -23,6 +23,23 @@ def salvo(t,gun=0,ammo=4238328784,shooter=47,*,sid=9,speed=836.):
 
 
 class ObservationTests(unittest.TestCase):
+    def test_only_a_unique_current_battery_group_is_exported_for_friendly_coverage(self):
+        def distant(t,barrel,sid,speed=836.,x=300.):
+            b=struct.pack('<BIIiB',1,4238328784,47,20,1)
+            b+=SHELL.pack(100.,.6,210.,.1,speed,x,.5,20.,sid,barrel,12.,0.,215.)
+            return packet(t,127,b)
+        self.tick(1)
+        sample=self.tick(2,distant(2,0,1)+distant(2,32,2))
+        p,=sample['distantGroups']
+        self.assertEqual((p['id'],p['group'],p['mount'],p['x'],p['n']),('512',20,0,9.,.6))
+        self.assertFalse(sample['shells'])
+        self.assertEqual(len(sample['sources'][0]['fired']),1)
+        for i,items in enumerate([[],[(0,3),(0,4)],[(0,5),(32,5)],
+                                  [(0,6),(32,7,770.)],[(0,8),(32,9,836.,380.)]],3):
+            self.assertNotIn('distantGroups',self.tick(i,b''.join(distant(i,*row)for row in items)))
+        self.world.ships=(self.own,)
+        self.assertNotIn('distantGroups',self.tick(8,distant(8,0,10)+distant(8,32,11)))
+
     def test_lost_shooter_needs_every_verified_muzzle_and_never_becomes_a_target(self):
         self.tick(1);self.tick(2)
         self.world.ships=(self.own,)

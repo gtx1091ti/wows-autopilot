@@ -32,7 +32,7 @@ class WeaponCoordinator:
                 main_aim_event=None,main_ship_dimensions=None,main_camera_moving=False,
                 main_final_predictions=None,final_prediction_spread_m=None,
                 main_projection_reply=None,structured_aim_part='auto',structured_final_lead=None,
-                main_target_override=NO_MAIN_OVERRIDE,fast_weapon_observation=None,strategic_mark_target=None,mark_limit_km=None,unified_priority=False):
+                main_target_override=NO_MAIN_OVERRIDE,fast_weapon_observation=None,strategic_mark_target=None,mark_limit_km=None,unified_priority=False,secondary_contacts=None):
         """Opportunity estimates belong to global tactics, not camera state.
 
         Supplied target assessments cannot resurrect a currently unseen, dead
@@ -60,6 +60,7 @@ class WeaponCoordinator:
         secondary_lock=priority[0] if len(priority)==1 else None
         orders=plan_weapon_orders(current_targets,opportunities,context,world.sequence,now,
                                   locked_secondary=secondary_lock,secondary_range=secondary_range,
+                                  secondary_contacts=None if secondary_contacts is None else tuple(t for t in secondary_contacts if t.id in eligible),
                                   main_target_override=main_target_override,strategic_mark_target=strategic_mark_target,mark_limit_km=mark_limit_km,unified_priority=unified_priority)
         main_order=next(o for o in orders if o.weapon=='main')
         if main_lock is None and self.main_lock_decoder is not None:

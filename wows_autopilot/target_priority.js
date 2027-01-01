@@ -68,11 +68,15 @@ function rankTargets(own,enemies,options={}){
     const finish=salvos<=1?o.finishBonus:salvos<=2?1.15:1;
     const outOfRange=Math.max(0,d-mainRange);
     const access=1/(1+o.outOfRangePenaltyPerKm*outOfRange*4);
-    const value=(threat+o.threatFloor)*finish/Math.max(o.minTtkSeconds,ttk)*access*100;
+    // Pre-position the guns for an opening on the next salvo. Keep the
+    // actual threat and the physical incoming mask intact for every route.
+    const opening=e.incomingBlocked&&options.firingWindow?.get(e.id)?.opensOnReload;
+    const opportunity=opening?threatOf(own,{...e,incomingBlocked:false}):threat;
+    const value=(opportunity+o.threatFloor)*finish/Math.max(o.minTtkSeconds,ttk)*access*100;
     rows.push({id:e.id,kind:kindOf(e),rangeKm:+d.toFixed(2),hp:Math.round(health.hp),healthKnown:health.known,
       healthFraction:Number.isFinite(e.hp)?e.hp/100:e.healthFraction??null,
       salvosToKill:salvos,timeToKillSeconds:+ttk.toFixed(1),threat:+threat.toFixed(3),finish,
-      shootable:outOfRange===0,blocked:false,value:+value.toFixed(4)});
+      shootable:outOfRange===0,blocked:false,value:+value.toFixed(4),...(opening?{opensOnReload:true}:{})});
   }
   // Tiers: 0 shootable in the nearest band (or a one-salvo finish, or twice the band's best value),
   // 1 shootable outside the band, 2 not shootable now (nearest first: the one we can bring to bear soonest).

@@ -116,6 +116,29 @@ test('two-base defense follows the home end, suppresses stale detours and expire
     assert.equal(review().homeDefense.reason,'enemy_capturing');
   }
 });
+test('North 809–811: do not erase the last defender when the roster leads the cap by one sample',()=>{
+  for(const sign of [-1,1]){
+    const spawn={...own,x:12,n:15*sign},home={x:0,n:8*sign},away={x:0,n:-8*sign};
+    const foe={...ship('opponent'),n:home.n},other={...ship('next'),n:home.n};
+    function play({gone=true,contest=false,still=false,missing=false,late=false,near=[]}={}){
+      const l=new EngagementLine({spawn,teamOrigin:spawn,objectives:[away,home]},{widthKm:42,heightKm:42});
+      const base={...home,enemy:true,contested:false};
+      const obs={own:spawn,now:1,executionFeedback:{basePressure:[away,base]}};
+      assert.ok(l.reviewHome(obs,[foe])?.returning);
+      if(gone)l.sunk.add(foe.id);
+      obs.now=1.5;
+      assert.ok(l.reviewHome(obs,[])?.returning);
+      obs.now=late?4:2;
+      if(missing)delete base.enemy;
+      else base.enemy=still;
+      base.contested=contest;
+      return l.reviewHome(obs,near);
+    }
+    assert.equal(play(),null);
+    for(const u of [{gone:false},{contest:true},{missing:true},{still:true},{late:true},{near:[other]}])
+      assert.ok(play(u)?.returning);
+  }
+});
 test('transit keeps the selected flank as the bow swings past a waypoint',()=>{
   const d=director();d.hasMadeWay=true;
   for(const side of [-1,1]){

@@ -33,7 +33,7 @@ function allowed(obs,director,router,follow=null){
   const line=director.line;
   return director.model?.combatProfile?.solver==='secondary_surface'&&line?.lanes?.length===3&&
     line.current===1&&!line.sunk?.size&&!line.visited&&!line.cleared&&
-    ((!line.seen?.size&&!obs.enemies?.some(q=>q.active))||outsideApproach(obs,line,director.model,follow))&&
+    !obs.impacts?.size&&((!line.seen?.size&&!obs.enemies?.some(q=>q.active))||outsideApproach(obs,line,director.model,follow))&&
     obs.allies?.length>0&&!obs.terminalDestination&&!obs.terminalThreat&&
     !obs.offlineTransitGoal&&!obs.grounded&&!obs.own.obstructed&&!obs.executionFeedback?.collision&&
     !director.clearanceRecovery&&!interruptsManeuver(obs)&&!unresolvedNearby(obs)&&
@@ -294,53 +294,180 @@ function approachChoices(s,prior){
   };
   sample(ref,true);
   for(const a of [0,20,30,36,44,55,65])for(const sign of a?[1,-1]:[1])sample(moved(stem,theta+a*sign,length),false);
+  const route=options.find(q=>q.original);
+  if(route&&route.future.divided>route.future.secondary&&route.future.trapped>route.centre.trapped){
+    // All azimuths at a single distance can miss the same turning
+    // window. Re-evaluate the promising shoulders one turn earlier;
+    // this does not replace either of the two swept path checks.
+    const shoulders=options.filter(q=>!q.original&&q.future.load<route.future.load&&q.score>route.score)
+      .sort((a,b)=>b.score-a.score).slice(0,3);
+    const sooner=Math.max(.7*range,length-2*r);
+    if(length-sooner>edge)for(const q of shoulders){
+      sample(moved(stem,q.heading,sooner),false);
+      const inner=q.heading-Math.sign(signed(q.heading-theta))*Math.atan2(r,length)/rad;
+      sample(moved(stem,inner,(length+sooner)/2),false);
+    }
+  }
   return options;
 }
+// Count usable firing positions, not the broadside area of a route
+// which has already spent its next turn between two approaching groups.
+// This is a comparison of public water corridors, never a hit probability.
+const usable=(p,k)=>p[k]/(1+p.divided*p.trapped);
+function screenedOutlet(ref,v){
+  const a=ref.centre,b=ref.future,c=v.centre,d=v.future;
+  if(!(b.divided>b.secondary&&b.divided>a.divided&&b.load>Math.max(1,a.load)&&
+       b.trapped>a.trapped&&d.trapped<b.trapped&&d.load<b.load&&
+       c.divided+d.divided<a.divided+b.divided&&v.score>ref.score))return false;
+  if(!(c.primary>=.85*a.primary&&c.secondary>=.85*a.secondary&&d.primary>0&&d.secondary>0))return false;
+  // If pressure is concentrated on one bearing it costs no extra sector.
+  // Only simultaneous crossfire coupled with lost turning room discounts
+  // it. Both branches use precisely the same two observations.
+  return ['primary','secondary'].every(k=>usable(c,k)+usable(d,k)>=usable(a,k)+usable(b,k));
+}
+// A bend in the route to the original station is not evidence
+// that the water beyond it is screened. Compare only two complete,
+// reachable entries. Leave the inside route in charge on a trade-off.
+function betterOutlet(ref,v){
+  if(!ref?.routed||v.original||v.routed||!(v.score>ref.score&&v.eta<=ref.eta&&
+      v.room>=ref.room&&v.traffic<=ref.traffic))return false;
+  const a=ref.centre,b=ref.future,c=v.centre,d=v.future;
+  if(!(c.divided<a.divided&&d.divided<b.divided&&c.trapped<=a.trapped&&
+       d.trapped<=b.trapped&&c.load<=a.load&&d.load<=b.load))return false;
+  return ['primary','secondary'].every(k=>c[k]>0&&d[k]>0&&c[k]+d[k]>=a[k]+b[k]);
+}
+// A lateral approach can already be shooting before reaching the
+// second waypoint. Only waive the forward-distance preference when
+// every sampled firing position retains access at lower pressure.
+function workingTransit(s,ref,v){
+  if(!ref||ref.routed||v.original||v.routed||!(v.score>ref.score&&v.room>=ref.room&&
+     v.traffic<=ref.traffic&&v.entry.primary>=ref.entry.primary&&v.entry.secondary>=ref.entry.secondary))return false;
+  const centre=s.line.offset(s.line.lanes[1]);
+  if((s.line.offset(ref.leg)-centre)*(s.line.offset(v.leg)-centre)<0)return false;
+  const exposure=pose=>pose.divided+pose.trapped;
+  for(const kind of ['centre','future']){
+    const a=ref[kind],b=v[kind];
+    if(!(b.primary>=a.primary&&b.secondary>=a.secondary&&b.load<a.load&&exposure(b)<exposure(a)))return false;
+  }
+  return true;
+}
+// Even a clear tangent can carry us between two converging lines.
+// Pressure may fall slightly while the remaining lines spread apart.
+// Compare fire that survives the crossing, charging for transit time.
+// Traffic is priced in each score after the independent hull checks.
+function lateralOutlet(s,ref,v){
+  if(!ref||ref.routed||v.routed||v.original||!(ref.eta>0&&v.eta>0&&v.score>ref.score&&
+     v.score>0&&Number.isFinite(v.traffic)&&v.entry.primary>=ref.entry.primary))return false;
+  const middle=s.line.offset(s.line.lanes[1]);
+  if((s.line.offset(ref.leg)-middle)*(s.line.offset(v.leg)-middle)<0)return false;
+  const a=ref.centre,b=ref.future;
+  if(!(a.divided>a.secondary&&b.divided>b.secondary&&b.trapped>a.trapped&&Math.min(a.load,b.load)>1))return false;
+  for(const at of ['centre','future']){
+    const x=ref[at],y=v[at];
+    if(!(y.trapped<x.trapped&&y.divided<x.divided&&y.load<x.load))return false;
+    for(const k of ['primary','secondary']){
+      if(!(y[k]>0&&usable(y,k)/v.eta>=usable(x,k)/ref.eta))return false;
+    }
+  }
+  return true;
+}
 function planApproach(obs,director,router,prior){
-  // Keep the existing swept passage through a screened island chain.
-  // It already has a site-specific continuation from the moving hull.
-  if(!prior||!['staging_flank','contact_station','covered_entry'].includes(prior.kind)||
+  if(prior&&!['staging_flank','contact_station','covered_entry','inner_flank'].includes(prior.kind)||
     !allowed(obs,director,router))return prior;
   const line=director.line,depth=along(obs.own,line.lanes[1],line.forward);
   const s=settings(obs,director,router,depth);
   if(!s||depth<s.range*.8)return prior;
   return isolatedForecast(director.planner,()=>{
-    const options=approachChoices(s,prior);
+    // A clear centreline is not a firing plan. If the tangent search
+    // supplied no entry, stop the comparison at first possible contact,
+    // then compare the exits instead of steering straight to the cap.
+    let entry=prior;
+    if(!entry){
+      const h=bearing(obs.own,line.lanes[1]);
+      const intercept=(2*depth-s.range)*s.speed/(s.speed+34*K);
+      const distanceToTurn=Math.min(s.range*.8,intercept);
+      if(!(distanceToTurn>4*s.radius)||Math.abs(signed(h-obs.own.h))>65)return prior;
+      entry={kind:'contact_station',point:moved(obs.own,h,distanceToTurn),lane:1,heading:h,side:1};
+    }
+    const options=approachChoices(s,entry);
     const reference=options.find(c=>c.original);
     const pinched=reference&&reference.future.divided>reference.future.secondary*.75&&
       reference.future.trapped>0&&reference.centre.secondary<reference.future.secondary;
-    if(prior.kind==='covered_entry'&&!pinched)return prior;
-    const rank=q=>q.score+(q.original&&!pinched ? .17 : 0);
+    // A sheltered first waypoint was valued WITH its next firing leg.
+    // Returning just the first waypoint made a second routing decision
+    // at the mouth of the channel send the ship between the batteries.
+    // Keep an indirect/water-route entry with the existing local router.
+    const covered=entry.kind==='covered_entry';
+    const tangent=entry.kind==='inner_flank';
+    if(covered&&!reference)return prior;
+    const split=covered&&
+      reference.future.divided>reference.future.secondary&&
+      reference.future.load>reference.centre.load;
+    const rank=q=>q.score+(q.original&&!pinched&&!split ? .17 : 0);
     for(const v of options.sort((a,b)=>rank(b)-rank(a))){
+      const lateral=(tangent||covered)&&lateralOutlet(s,reference,v);
+      if(tangent&&!lateral)continue;
       if(v.routed)return prior;
       if(!v.original&&reference){
+        const replacesBend=betterOutlet(reference,v);
+        if(reference.routed&&!replacesBend)continue;
+        if(covered&&!pinched&&!split&&!replacesBend&&!lateral)continue;
         const forward=along(obs.own,v.leg,line.forward),committed=along(obs.own,reference.leg,line.forward);
         const lostTime=(committed-forward)/s.speed;
         const saved=reference.centre.divided+reference.future.divided-v.centre.divided-v.future.divided;
-        const improvement=pinched&&v.future.trapped<.5*reference.future.trapped&&
+        const continuous=lateral||(split&&screenedOutlet(reference,v))||(!covered&&workingTransit(s,reference,v));
+        const improvement=continuous||replacesBend||(pinched&&v.future.trapped<.5*reference.future.trapped||
+          split&&v.centre.divided<reference.centre.divided&&v.future.trapped<=reference.future.trapped+.05)&&
           v.future.divided<.5*reference.future.divided&&v.centre.secondary>=reference.centre.secondary&&
           v.future.load<reference.future.load;
+        if(covered&&split&&!pinched&&!improvement)continue;
         if(!improvement&&(lostTime>Math.min(1,saved)*s.radius/s.speed*2||
            v.centre.trapped>reference.centre.trapped+.05||
            v.centre.load>reference.centre.load+.15))continue;
-        if(v.centre.secondary+v.future.secondary<.85*(reference.centre.secondary+reference.future.secondary)||
+        if(!continuous&&(v.centre.secondary+v.future.secondary<.85*(reference.centre.secondary+reference.future.secondary)||
            v.centre.primary+v.future.primary<.85*(reference.centre.primary+reference.future.primary)||
-           v.centre.divided+v.future.divided>reference.centre.divided+reference.future.divided+.05)continue;
+           v.centre.divided+v.future.divided>reference.centre.divided+reference.future.divided+.05))continue;
       }
-      if(!v.original&&!reference&&prior.kind!=='staging_flank'&&prior.kind!=='contact_station')continue;
-      if(!v.original&&v.score<.2)continue;
-      const delayed=pathTo(s,v.leg,null,.5);
+      if(!v.original&&!reference&&entry.kind!=='staging_flank'&&entry.kind!=='contact_station')continue;
+      if((!prior||!v.original)&&v.score<.2)continue;
+      const delayed=pathTo(s,v.leg,null,Math.max(.5,obs.controlLag||0));
       if(!delayed||!pathTo(s,v.point,delayed))continue;
-      const end={point:v.point,heading:bearing(v.leg,v.point),lane:prior.lane,kind:'firing_approach',
-        side:Math.sign(signed(bearing(v.point,line.lanes[1])-v.heading))||prior.side};
-      const data={clock:obs.now,depth,reference:reference?legReport(reference):null,
+      const end={point:v.point,heading:bearing(v.leg,v.point),lane:entry.lane,kind:'firing_approach',
+        side:Math.sign(signed(bearing(v.point,line.lanes[1])-v.heading))||entry.side};
+      const data={battle:obs.battleId,clock:obs.now,depth,reference:reference?legReport(reference):null,
         selected:legReport(v),traffic:v.traffic,tested:options.length,point:v.point,weaponReleaseAuthorized:false};
-      const leg=v.original?prior:{point:v.leg,heading:v.heading,lane:prior.lane,
-        side:Math.sign(signed(bearing(v.leg,line.lanes[1])-v.heading))||prior.side,kind:'staging_flank'};
+      const leg=v.original?entry:{point:v.leg,heading:v.heading,lane:entry.lane,
+        side:Math.sign(signed(bearing(v.leg,line.lanes[1])-v.heading))||entry.side,kind:'staging_flank'};
       return {...leg,approachPlan:data,follow:end};
     }
     return prior;
   });
+}
+
+// A new contact changes how the next leg must be sailed. It does
+// not make a terrain-screened position worthless. Retain only a
+// geographical hypothesis while the unseen formation still matters.
+function openingOutlet(obs,director,route){
+  const plan=route?.approachPlan,follow=route?.kind==='firing_approach'?route:route?.follow;
+  if(!plan?.reference?.entry||!plan.reference.exit||!plan.selected?.entry||!plan.selected.exit||
+     !follow?.point||follow.kind!=='firing_approach'||
+     !obs.battleId||plan.battle!==obs.battleId||obs.combatProfile?.solver!=='secondary_surface'||
+     route.lane!==director.line?.current||route.lane!==1||
+     obs.terminalDestination||obs.terminalThreat||obs.grounded||obs.own.obstructed||
+     obs.engagementLine?.homeDefense?.returning)return null;
+  const {selected:v,reference:r}=plan;
+  const end=Math.min(plan.clock+v.seconds,follow.until??Infinity);
+  if(!(obs.now>=plan.clock&&obs.now<end&&v.value>r.value&&v.entry.secondary>0&&v.exit.secondary>0))return null;
+  const total=obs.engagementLine?.account?.rosterTotal;
+  const unknown=obs.engagementLine?.account?.neverObserved;
+  if(!(total>0&&unknown>0&&unknown<=total))return null;
+  const sector=q=>q.entry.pincer+q.exit.pincer;
+  const benefit=Math.min(sector(r)-sector(v),v.value-r.value);
+  if(!(benefit>0))return null;
+  const offset=signed(bearing(obs.own,follow.point)-follow.heading);
+  if(!Number.isFinite(offset)||Math.abs(offset)>=90)return null;
+  return {...follow,battle:obs.battleId,at:follow.at??plan.clock,until:end,uncertainty:unknown/total,
+    advantage:benefit,weaponReleaseAuthorized:false};
 }
 
 function nextApproach(obs,director,router,leg){
@@ -351,13 +478,14 @@ function nextApproach(obs,director,router,leg){
   const p=leg.follow.point;
   if(!router.segment(obs.own,p,s.edge))return null;
   return isolatedForecast(director.planner,()=>{
-    const good=pathTo(s,p),late=pathTo(s,p,null,.5);
+    const good=pathTo(s,p),late=pathTo(s,p,null,Math.max(.5,obs.controlLag||0));
     if(!good||!late)return null;
     const position=survey(s,{...p,h:good.ship.h},age+good.t);
     if(position.secondary<=0||position.primary<=0)return null;
-    return {...leg.follow,heading:bearing(obs.own,p),room:Math.min(good.clear,late.clear),
+    return {...leg.follow,approachPlan:leg.approachPlan,heading:bearing(obs.own,p),room:Math.min(good.clear,late.clear),
+      battle:obs.battleId,at:obs.now,until:obs.now+Math.max(good.t,late.t),
       projected:summary(position)};
   });
 }
-module.exports={fronts,settings,survey,formationTraffic,pathTo,corridors,approachChoices,planApproach,nextApproach,
-  outsideApproach,routedReference};
+module.exports={fronts,settings,survey,formationTraffic,pathTo,corridors,approachChoices,planApproach,nextApproach,openingOutlet,
+  outsideApproach,routedReference,screenedOutlet,betterOutlet,workingTransit,lateralOutlet};

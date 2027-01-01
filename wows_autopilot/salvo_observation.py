@@ -278,6 +278,7 @@ class SalvoObserver:
         self.unbound={}
         self.defense_rays={}
         self.unseen_mounts={}
+        self.distant_groups={}
         self.friendly=set()
         self.reassigned=set()
         self._review_pending=()
@@ -389,6 +390,23 @@ class SalvoObserver:
             left=stamp+row[7]-clock
             if ray and 0<left<=18 and left+ray['terminal']['dt']>0:shots.append(dict(ray,eta=round(left,3)))
 
+    def _distant_group(self, stamp, source, uid, parameter, count, ammo, group, row, unit):
+        # The full precision stream near the controlled ship has its own
+        # limits. Keep distant *observations* outside that queue. They
+        # contribute neither timers nor extra projectiles to defence.
+        sid,gun,_,_,tx,_,tn,ttl,launch=row
+        if group<0 or gun==UNKNOWN_BARREL or not (0<ttl<=18 and launch[-1]>0):return
+        layout=indexed_main(parameter,count) if count else light_layout(parameter)
+        mount=gun&31
+        if mount>=len(layout) or gun>>5>=layout[mount]['barrels'] or ammo not in layout[mount]['ammo']:return
+        speed=(profiles()['shells'].get(str(ammo)) or {}).get('speed')
+        if not speed or not math.isfinite(launch[2]) or abs(launch[2]-speed)>.1:return
+        key=source,uid,parameter,ammo,group,mount,stamp
+        if len(self.distant_groups)>=48 and key not in self.distant_groups:return
+        shots=self.distant_groups.setdefault(key,{})
+        if sid not in shots and len(shots)<layout[mount]['barrels']:
+            shots[sid]=gun,tx*unit,tn*unit,ttl
+
     def _round(self, stamp, source, ammo, group, row, position, enemies, unit, late=False, recovered=False):
         sid,gun,x,n,tx,ty,tn,ttl,launch=row
         key=(source,sid)
@@ -446,6 +464,9 @@ class SalvoObserver:
                 interval=min(base,prior[1],fire-prior[0]) if prior else base
                 self.turrets[key_gun]=(fire,interval)
         length=math.hypot(tx-x,tn-n)
+        if (not near and length>1 and not self.open_water and not recovered and not late and
+                source in enemies and len(launch)==6):
+            self._distant_group(stamp,source,uid,parameter,count,ammo,group,row,unit)
         if not near or length<=1 or len(self.airborne)>=MAX_ROUNDS:
             return
         y,pitch,speed,left,base_height,dist=launch
@@ -457,6 +478,7 @@ class SalvoObserver:
                             ty*unit*1000,ammo,length*unit,arc,light,late or recovered)
 
     def review(self,packets,now,age,vehicle,position,enemies,unit=.03):
+        self.distant_groups.clear()
         # Match the actual local vehicle ID AND recent positions. Never infer
         # an epoch from file creation time or from an unrelated session.
         current=now+age
@@ -615,6 +637,17 @@ class SalvoObserver:
                 sources.append(dict(id=uid,parameterId=parameter,mounts=count,baseReload=base,fired=bank))
         # Anchor shell endpoints to this same telemetry frame. The map's
         # tactical origin may differ from the client's native space origin.
+        distant=[]
+        for (vehicle_id,uid,param,ammo,group,mount,stamp),rows in self.distant_groups.items():
+            if len(rows)<2 or not 0<=clock-stamp<=MAX_LAG_S:continue
+            barrels,x,n,flight=zip(*rows.values())
+            if len(set(barrels))!=len(rows) or max(flight)-min(flight)>.9:continue
+            eta=sum(flight)/len(rows)-(clock-stamp)
+            if eta<=0 or math.hypot(max(x)-min(x),max(n)-min(n))>1.2:continue
+            distant.append(dict(id=uid,parameterId=param,vehicle=vehicle_id,mount=mount,
+                group=group,ammo=ammo,age=round(clock-stamp,3),eta=round(eta,3),
+                x=round(sum(x)/len(rows),4),n=round(sum(n)/len(rows),4)))
         return dict(state='observed',lag=round(lag,3),clock=now,sources=sources,
                     nativeOwnKm=[position[0]*unit,position[1]*unit],
+                    **({'distantGroups':distant} if distant else {}),
                     shells=shots,aimHints=hints,turretHints=sync,unseenBatteries=unseen,malformed=self.errors)

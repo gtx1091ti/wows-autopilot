@@ -260,15 +260,21 @@ class FoundationWorker:
 
 class FoundationReplayBridge:
     offline_only=True
-    def __init__(self,root,interval=1.5,*,use_live_weapon_ranges=False):
+    def __init__(self,root,interval=1.5,*,use_live_weapon_ranges=False,_worker_factory=None):
         self.root=Path(root);self.interval=interval
         if type(use_live_weapon_ranges) is not bool:raise ValueError('explicit live weapon range flag required')
         self.use_live_weapon_ranges=use_live_weapon_ranges
         self._last_weapon_ranges={}
-        self.catalog_metadata=load_surface_catalog(self.root)
-        self.catalog=self.catalog_metadata['ships']
-        self.worker=FoundationWorker(root)
-        self.model=json.loads((self.root/'output/board-planner-input.json').read_text())['model']
+        # Start exactly one child. It can load its modules while the host
+        # reads the catalog. No input is submitted until both are ready.
+        self.worker=(_worker_factory or FoundationWorker)(root)
+        try:
+            self.catalog_metadata=load_surface_catalog(self.root)
+            self.catalog=self.catalog_metadata['ships']
+            self.model=json.loads((self.root/'output/board-planner-input.json').read_text())['model']
+        except BaseException:
+            self.worker.close()
+            raise
         self.context=None;self.history={};self.reloads={};self.commitment=None;self.cached=None;self.last_call=-1e20;self.signature=None
         self.calls=0;self.bank_audit={'samples':0,'mechanical_violations':0};self.initial_sector=None
         self.previous_map_clock=None
@@ -337,6 +343,7 @@ class FoundationReplayBridge:
         self.history={k:v for k,v in self.history.items() if clock-v.samples[-1][0]<5}
         # Use the same continuous ally estimate as the final navigation
         # guard. Preserve the chord for legacy worlds without that signal.
+        from .fleet_motion import hull_capsule
         allies=[];ally_history=self.ally_history
         for s in world.ships:
             if s.own or s.team_id!=own.team_id or not s.alive or s.map_xy is None or s.heading_degrees is None:continue
@@ -353,7 +360,8 @@ class FoundationReplayBridge:
             course=getattr(s,'allied_course_km_s',None)
             if course is not None and len(course)==2 and all(math.isfinite(v) for v in course):
                 vx,vn=course
-            allies.append({'id':str(s.entity_id),'x':x,'n':n,'h':s.heading_degrees%360,'vx':vx,'vn':vn,'observedAt':clock})
+            allies.append({'id':str(s.entity_id),'x':x,'n':n,'h':s.heading_degrees%360,'vx':vx,'vn':vn,'observedAt':clock,
+                           'hull':hull_capsule(getattr(s,'parameter_id',None))})
         self.ally_history={k:v for k,v in ally_history.items() if clock-v[-1][0]<5}
         self.previous_map_clock=clock
         guns={g['index']:g for g in component_rows(frame,'gun') if g.get('type')==0 and type(g.get('index')) is int}

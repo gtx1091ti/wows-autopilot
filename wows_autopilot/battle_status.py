@@ -78,6 +78,8 @@ def navigation_review(proposal,decision,sequence):
                 release=(nav.get('shore_release') or {}).get('reason'))
     if plan.get('protectedRelease'):
         result['torpedo_exit_review']=plan['protectedRelease']
+    if plan.get('shoreStops'):
+        result['torpedo_shore_stops']=plan['shoreStops']
     terrain=((proposal or {}).get('strategy') or {}).get('terrainModel') or {}
     if terrain:
         result['terrain']={k:terrain.get(k) for k in ('source','field_id','sequence')}
@@ -93,6 +95,10 @@ def navigation_review(proposal,decision,sequence):
     if all(isinstance(v,(float,int)) and isfinite(v) for v in (accepted,issued)) and accepted>=issued:
         result.update(accepted_at=accepted,acceptance_ms=round(1000*(accepted-issued),2))
     if proof.get('source_sequence')==sequence:
+        if proof.get('authorized_axis_keys'):
+            result['checked_keys']=proof['authorized_axis_keys']
+            if proof.get('reachable_controls')!=proof.get('desired_controls'):
+                result['axis_goal']=proof.get('reachable_controls')
         result.update(validation_seq=sequence,held=nav.get('execution_hold'),
                       attempted=proof.get('proposed_key'),allowed=proof.get('allowed'),
                       reasons=sorted({h['kind'] for h in proof.get('hazards') or ()
@@ -191,7 +197,9 @@ def status_snapshot(capture_id,proposal,world,*,reload_view=None):
             'gear':GEARS.get(world.telegraph),'rudder_command':world.rudder_command,'relative_angle_deg':relative},
         'execution_comparison':{'relative_angle_error_deg':(relative-desired_angle+180)%360-180
             if relative is not None and desired_angle is not None else None,
-            'gear_matches':world.telegraph==tactical.get('gear') if tactical.get('gear') is not None else None,
+                                'gear_matches':world.telegraph==controls.get('gear') if controls.get('gear') is not None else None,
+                                **({'base_gear_matches':world.telegraph==tactical.get('gear')}
+                                   if tactical.get('gear') is not None and tactical.get('gear')!=controls.get('gear') else {}),
             'rudder_matches':world.rudder_command==controls.get('rudder') if controls.get('rudder') is not None else None},
         'reload_view':reload_view,'reload_hull_cycle':strategy.get('reloadHullCycle'),
         'opening_departure':strategy.get('openingDeparture'),
@@ -368,6 +376,12 @@ class BattleSandbox:
             self.context=context;self.tracks.clear();self.first_seen.clear();self.last_sequence=None
             self.sunk_positions.clear();self.last_observed.clear();self.torpedo_layer.reset()
         result=status_snapshot(capture_id,proposal,world,reload_view=reload_view)
+        # Scope the evidence to the actual decision, not the more recent
+        # frame which carries it. Unchanged samples use the codec delta.
+        sample=((proposal or {}).get('diagnostics') or {}).get('planningBattery')
+        if (isinstance(sample,dict) and type(sample.get('source')) is int
+                and sample['source']==(proposal or {}).get('sourceSequence')):
+            result['planning_battery']=sample
         result['navigation_review']=navigation_review(proposal,decision,world.sequence)
         collision=collision_danger_snapshot(frame)
         result['collision_warning_level']=warning_level(collision)

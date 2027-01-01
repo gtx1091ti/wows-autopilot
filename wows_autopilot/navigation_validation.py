@@ -283,17 +283,28 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
             actuation = advance(actuation,current,dt) if advance is not None else step(actuation, current, params, dt)
             remaining -= dt
         desired = available_controls(world,current,desired)
-        key, after = next_control(current, desired)
         if parallel_helm:
             from .control_feedback import helm_axis
             issued=parallel_helm['issue'];steps=parallel_helm['steps']
-            if not issued or len(steps)>2 or len({helm_axis(k) for k in steps})!=len(steps) or not set(issued)<=set(steps):
+            if (not issued or len(issued)!=len(set(issued)) or len(steps)>2 or
+                    len({helm_axis(k) for k in steps})!=len(steps) or not set(issued)<=set(steps)):
                 raise ValueError('invalid independent helm steps')
             for k in issued:
                 axis=helm_axis(k);delta=getattr(desired,axis)-getattr(current,axis)
                 if axis in world.jammed_axes or not delta or (k in ('w','e'))!=(delta>0):
                     raise ValueError('helm step does not approach the accepted order')
             result['authorized_axis_keys']=list(issued)
+            # Preserve the accepted order in desired_controls. Only an issued
+            # axis can converge on a single-axis retry. A pending second key
+            # stays in steps and must still be swept in both arrival orders.
+            if len(steps)==1:
+                axis=helm_axis(steps[0])
+                desired=replace(current,**{axis:getattr(desired,axis)})
+        key, after = next_control(current, desired)
+        if parallel_helm and len(issued)==1:
+            from .navigation_receipts import after_key
+            key=issued[0]
+            after=after_key(current,key)
         result.update(proposed_key=key, observed_controls=asdict(current), reachable_controls=asdict(desired),
             post_pulse_controls=asdict(after), observed_motion=asdict(initial),
             observation_age_seconds=age, actuation_motion_estimate=asdict(actuation),
@@ -377,13 +388,22 @@ def validate_navigation(world, frame, motion, desired, params, public_map, torpe
                 result.setdefault('observation_gaps', []).append({'kind': 'torpedo_track_position_stale', 'id': list(identity)})
                 continue
             # Anchor the rollout to current raw position, never a cached point.
-            tracks.append({'id': list(identity), 'x': x, 'n': n, 'vx': track['vx'], 'vn': track['vn'],
-                           'uncertainty': track['uncertainty_km']})
+            sample = {'id': list(identity), 'x': x, 'n': n, 'vx': track['vx'], 'vn': track['vn'],
+                      'uncertainty': track['uncertainty_km']}
+            # Only a bound linear weapon with a measured track can be
+            # projected during a temporary observation gap in an active wave.
+            if (raw.get('type') == track.get('type') == 'normal' and
+                    type(track.get('observations')) is int and track['observations'] >= 2):
+                sample['linear'] = True
+            tracks.append(sample)
         for identity in raw_torpedoes.keys()-seen:
             result.setdefault('observation_gaps', []).append({'kind': 'visible_torpedo_track_missing', 'id': list(identity)})
 
         if platform_context is not None:
             platform_context.update(ownHull=result['assumptions']['own_hull_km'],width=width,height=height,initial=asdict(initial),current=asdict(current),
+                                    torpedo_snapshot_complete=(isinstance(frame.get('visible_torpedoes'), list)
+                                                              and len(raw_torpedoes) == len(tracks)),
+                                    early_helm_ack=(frame.get('probe_sampling') or {}).get('cruise_transition_enabled') is True,
                                     age=age,obstacles=obstacles,contacts=contacts,tracks=tracks,
                                     existingHazards=list(result['hazards']),jammed_axes=sorted(world.jammed_axes),
                                     confirmed_contact=bool(confirmed_contact),source_sequence=world.sequence)

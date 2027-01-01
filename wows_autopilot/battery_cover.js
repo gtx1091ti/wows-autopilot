@@ -3,8 +3,8 @@
 // finishes. Compare the vulnerable area of the moving hull before the
 // discharge. Do not grant a turn, a shot or a target change here.
 const {bearing,distance,axis,wrap,signed,K}=require('./sustained_tactics.js');
-const {prepareExchange,directionalLoad}=require('./exchange_clock.js');
-const {batteryWindow,retainsWindow}=require('./engagement_course.js');
+const {prepareExchange,directionalLoad,pathPressure,coversPass}=require('./exchange_clock.js');
+const {batteryWindow,retainsWindow,batteryOutput}=require('./engagement_course.js');
 const {salvoRisk,continuationSafe,physicalPass,fitsCourse}=require('./engagement_maneuver.js');
 const {impactHull}=require('./impact_hull.js');
 const {salvoPattern,silhouette}=require('./armor_exposure.js');
@@ -199,10 +199,69 @@ function station(planner,obs,path,target,urgent,predict){
   return {guns,secondary:secondary/8,min,end,close,angle};
 }
 
-function safeStation(before,after,range,radius,earlierShot=false){
+// Compare realised mount opportunities on the proposed path. A
+// second contact may keep the same battery in action during a pulse.
+// The primary shot, range and collision constraints stay independent.
+function jointBattery(planner,obs,path,subject,predict){
+  if(!planner.secondaryAllocator?.poseDeterministic||!obs.secondaryRangeKnown||
+      !obs.lineOfFire?.secondaryClear||!predict||!subject||path.points?.length!==33)return null;
+  const range=obs.sustainedSecondaryRangeKm||obs.secondaryRangeKm;
+  const contacts=obs.enemies.filter(e=>e.active&&e.visible===true&&
+    (e.id===subject.id||e.motionEstimate?.speedIsMeasured))
+    .map(e=>[e,predict(e)]).filter(([e,track])=>track);
+  if(contacts.length<=1||!contacts.some(([e])=>e.id===subject.id))return null;
+  let total=0,active=0,through=0,weighted=0;
+  for(let t=2;t<=16;t+=2){
+    const own=path.points[t*2],targets=[];
+    for(const [e,track]of contacts){
+      const p=track.positionAt(t);
+      if(!p||!Number.isFinite(p.x+p.n)||distance(own,p)>range)continue;
+      const projected={...e,...p};
+      if(obs.lineOfFire.secondaryClear(own,projected))targets.push(projected);
+    }
+    if(!targets.length)continue;
+    const v=batteryOutput(planner,own,targets,subject.id,obs.lineOfFire.secondaryClear,
+      e=>clamp((range/Math.max(.1,distance(own,e)))**1.25,1,2));
+    if(!v||!finite(v.weighted))return null;
+    const n=v.total;
+    weighted+=v.weighted;
+    if(!Number.isFinite(n)||n<0)return null;
+    if(n>0){total+=n;active++;if(t>=12)through+=n;}
+  }
+  return {total,active,through,weighted};
+}
+function preservesGroup(before,after){
+  return !!before&&!!after&&after.through>0&&after.total>=before.total&&
+    after.active>=before.active&&after.through>=before.through&&after.weighted>=before.weighted;
+}
+function sharedCover(from,to,reference,trial){
+  if(!from||!to||from.lines.length!==to.lines.length||!(to.value<from.value)||
+     !(trial.cost<reference.cost)||to.squeeze>from.squeeze||to.peak>from.peak)return false;
+  // Never trade an independently critical aimed line for a cheap
+  // improvement against a different ship, or spend a fresh battery.
+  for(let i=0;i<from.lines.length;i++){
+    const a=from.lines[i],b=to.lines[i];
+    if(a.id!==b.id||a.aimed!==b.aimed||a.first==null&&b.first!=null||
+       b.critical>a.critical||a.aimed&&b.peak>a.peak)return false;
+  }
+  return true;
+}
+function retainsExchange(before,after,range,radius,risk){
   if(!before||!after||!retainsWindow(before.guns,after.guns)||
-     before.end<=range&&after.end>range||
-     after.min<Math.min(before.min,.65+2*radius))return false;
+     before.end<=range&&after.end>range||after.min<Math.min(before.min,.65+2*radius)||
+     after.close<before.close||!(after.secondary>0)||!(risk.before>risk.after))return false;
+  // A temporary sector change can cost a small part of the secondary
+  // window. Require more usable output per unit of remaining threat
+  // on the *same* course, including the measured return.
+  return after.secondary/(1+risk.after)>before.secondary/(1+risk.before);
+}
+function retainsPosture(before,after,range,radius){
+  return !!before&&!!after&&retainsWindow(before.guns,after.guns)&&
+    (before.end>range||after.end<=range)&&after.min>=Math.min(before.min,.65+2*radius)&&
+    after.close>=before.close-.001&&after.angle<=Math.max(45,before.angle+1);
+}
+function safeStation(before,after,range,radius,earlierShot=false){
+  if(!retainsPosture(before,after,range,radius))return false;
   if(after.secondary<before.secondary-.001){
     // Compare service time, never exchange an actual shot for a possible
     // later one. A fraction of a broadside buys at most the same fraction
@@ -211,9 +270,7 @@ function safeStation(before,after,range,radius,earlierShot=false){
     if(!earlierShot||a.first==null||b.first==null||!(a.best>0&&after.secondary>0)||
        (a.first-b.first)*Math.min(b.count,a.best)/a.best<16*(before.secondary-after.secondary))return false;
   }
-  // An urgent torpedo-capable contact remains a constraint. Do not
-  // trade a new close broadside or a tighter approach for plating.
-  return after.close>=before.close-.001&&after.angle<=Math.max(45,before.angle+1);
+  return true;
 }
 
 // The time until a centred order actually stops the current swing can
@@ -243,6 +300,14 @@ function coverPulses(planner,obs,base,threat,ref,prior){
     if(!finite(neutral.turned))continue;
     const course=own.h+neutral.turned;
     const step=ref.points[Math.min(32,Math.round(2*span))];
+    if(threat.source?.e&&threat.source.c.aim?.plausible){
+      const q=threat.source,at=Math.min(16,Math.max(0,q.c.until));
+      const line=bearing(own,{x:q.e.x+q.vx*at,n:q.e.n+q.vn*at});
+      const close=wrap(line+(Math.abs(signed(line-own.h))>90?180:0));
+      const end=Math.floor(2*Math.min(life,at+span*.5))/2;
+      add(close,gear,end);
+      add(course+.5*signed(close-course),gear,end);
+    }
     for(const after of new Set([Math.floor(span),Math.max(1,Math.round(span*.8)),Math.ceil(span*.5),Math.min(life,Math.ceil(neutral.seconds))])){
       add(course,gear,after);
       add(course+.5*signed(step.h-course),gear,after);
@@ -267,7 +332,7 @@ function workingQuarter(planner,obs,s,base,target,threat){
   return {target:base.target,side:base.side,mode:'heading',heading,gear:base.gear};
 }
 
-function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,prior,nearby,stance){
+function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,prior,nearby,stance,continuation=null){
   const w=s.engagementWindow;
   if(!program||!w||!(room>0&&w.helm>0&&w.radius>0&&w.cruise>0)||
      obs.combatProfile?.solver!=='secondary_surface'||!obs.battleId||
@@ -289,7 +354,7 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
   const project=(c,next,lag)=>rollout(c,next,lag,true);
   for(const row of plan.shadows){
     const volley=obs.salvoReview.unseenBatteries?.find(q=>q.id===row.e.id&&q.parameterId===row.e.parameterId);
-    if(volley){
+    if(volley&&!row.disk){
       row.muzzle=fastestMuzzle(row.e.parameterId);
       if(row.muzzle)row.until=volley.until;
     }
@@ -358,7 +423,8 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
     readyIn:ready,flight:source.c.flight,turnResponse:threat.effort,
     earliestArrival:eta||ready+source.c.flight,remaining,...(!eta?{trialAmmo:source.c.ammo}:{})});
   const before=[first],hazards=[nominal],ledger=[initial],stations=[];
-  const timelines=[];
+  const timelines=[],allCredits=[];
+  const unseen=plan.shadows.length?{...plan,sources:[]}:null,shadowReference=[];
   const measure=(trial,lag,windowed=false)=>{
     const i=lag?1:0,basePath=before[i]??=reference(lag);
     if(!clear(basePath)||!clear(trial))return 'navigation';
@@ -367,8 +433,16 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
     // heading and retain speed. The turn direction, progress, powers,
     // other shooters, actual weapon windows and hazards still apply.
     const goal=quarter&&Math.abs(signed(trial.terminalHeading-quarter.heading))<=9?quarter.heading:anchor;
+    let proveReturn=false;
     if(windowed){
-      if(!fitsCourse(basePath,trial,room,radius,goal,quarter?.heading))return 'course';
+      if(!fitsCourse(basePath,trial,room,radius,goal,quarter?.heading)){
+        // An ongoing turn need not have regained the reference heading
+        // exactly on second 16. It must have a physically checked outlet.
+        if(!continuation||trial.nearTorpedo>basePath.nearTorpedo||
+           trial.remaining>basePath.remaining+radius||trial.terminalSpeed*basePath.terminalSpeed<0)
+          return 'course';
+        proveReturn=true;
+      }
     }else if(!physicalPass(basePath,trial,room,radius,plan,goal,quarter?.heading))return 'course';
     let changed;
     if(shots.length){
@@ -378,23 +452,47 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
     }
     const a=hazards[i]??=evaluated(basePath,ledger[i]);
     const b=evaluated(trial,changed);
-    if(!a||!b||a.poses.length!==b.poses.length||b.worst.cost>=a.worst.cost||
-       (!windowed&&b.poses.some((q,j)=>q.cost>a.poses[j].cost+.001)))return 'gun_line';
+    if(!a||!b||a.poses.length!==b.poses.length||!(a.cost>0)||
+       (!windowed&&(b.worst.cost>=a.worst.cost||b.poses.some((q,j)=>q.cost>a.poses[j].cost+.001))))return 'gun_line';
     let crossing;
     if(windowed){
       if(b.cost>=a.cost||b.poses[0].cost>a.worst.cost)return 'gun_line';
+      if(unseen){
+        const baseRisk=shadowReference[i]??=pathPressure(unseen,basePath.points);
+        const after=pathPressure(unseen,trial.points);
+        if(!coversPass(baseRisk,after)||after.value>baseRisk.value||after.peak>baseRisk.peak)return 'unseen';
+      }
       const from=timelines[i]??=firingWindows(plan,basePath.points,radius,w.helm);
       const to=firingWindows(plan,trial.points,radius,w.helm);
-      if(!improvesWindows(from,to,source.e.id))return 'overlap';
-      crossing={before:from.value,after:to.value,peakBefore:from.peak,peakAfter:to.peak};
+      if(!from||!to||!(from.value>0))return 'overlap';
+      // The possible launch times are alternatives, not separate salvos.
+      // One shared hull has to reduce total residual exposure, including
+      // every other battery. A later opening cannot be counted twice.
+      const joint=sharedCover(from,to,a,b);
+      if(!joint&&!improvesWindows(from,to,source.e.id))return 'overlap';
+      crossing={before:from.value,after:to.value,peakBefore:from.peak,peakAfter:to.peak,joint};
     }
     const v=stations[i]??=station(planner,obs,basePath,target,urgent,predict);
     const u=station(planner,obs,trial,target,urgent,predict);
-    if(!safeStation(v,u,range,radius,windowed))return 'battery_or_approach';
+    let group;
+    if(!safeStation(v,u,range,radius,windowed)&&
+       !(crossing?.joint&&retainsExchange(v,u,range,radius,crossing))){
+      if(!source.c.aim?.plausible||!retainsPosture(v,u,range,radius)||
+         !(u.secondary<v.secondary))return 'battery_or_approach';
+      const same=allCredits[i]??=jointBattery(planner,obs,basePath,target,predict);
+      const next=jointBattery(planner,obs,trial,target,predict);
+      if(!preservesGroup(same,next))return 'battery_or_approach';
+      group={prior:same.total/8,secondary:next.total/8};
+    }
+    if(proveReturn){
+      const next=continuation.compare(basePath,trial);
+      if(!next?.returned)return 'return_path';
+      crossing.returnGapKm=next.gap;
+    }
     const gain=(a.cost-b.cost)/a.cost;
     const reserve=eta?0:receptionReserve(basePath,trial,a,b,w);
     return {gain,after:b.worst,comparison:b.poses[a.poses.indexOf(a.worst)],reserve,secondary:u.secondary,first:u.guns.first,
-      range:u.end,pressure:trial.batteryCost?.value,crossing};
+      range:u.end,pressure:trial.batteryCost?.value,crossing,group};
   };
   let best,committed;
   const choices=offers(obs.own,base,threat,w,prior,obs.now);
@@ -439,9 +537,8 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
   // A flank can come into view while the closest ship is holding its
   // salvo. Compare short, reversible inputs by their actual shared
   // arrival windows. Unknown tracks never grant authority for a trade.
-  if(!best&&!eta&&!stance?.action&&!urgent&&!plan.shadows.length&&
-     !s.crossfireCourse?.controlled&&!s.engagementCourse?.active&&
-     source.c.aim?.plausible&&source.c.until<=w.helm&&angle>threat.end&&
+  if(!best&&!eta&&!stance?.action&&!urgent&&
+     source.c.aim?.plausible&&source.c.until<=threat.effort&&
      obs.incomingAtImpact&&plan.sources.length){
     const courseCmd=planner.command(obs.own,obs.enemies,base,obs.now,obs.applied);
     const step=(requested,current)=>Math.sign(requested-current);
@@ -454,7 +551,8 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
       const resume={after:until,combo:base},path=project(action,resume,0);
       const a=measure(path,0,true);
       if(typeof a==='string'){refuse('swing_'+a);continue;}
-      const b=measure(project(action,resume,.5),.5,true);
+      const lag=Math.max(.5,obs.controlLag||0);
+      const b=measure(project(action,resume,lag),lag,true);
       if(typeof b==='string'){refuse('swing_late_'+b);continue;}
       const saving=q=>(q.crossing.before-q.crossing.after)/q.crossing.before;
       const gain=Math.min(a.gain,b.gain);
@@ -489,7 +587,7 @@ function prepareCover(planner,obs,s,base,program,rollout,room,predict,denied,pri
     ...(best.until?{crossing:a.crossing,remaining:duration}:{}),
     priorSecondary:stations[0].secondary,secondary:a.secondary,first:a.first,
     powerChangeS:shift?.at,nextGear:shift?.combo.gear,returnQuarter:quarter?.heading,
-    receptionReserveDebit:a.reserve},
+    receptionReserveDebit:a.reserve,...(a.group?{batteryGroup:a.group}:{})},
     action,points:path.points,
     note:{reason:trigger,selected:true,source:source.e.id,originalTarget:base.target,
       gear:action.gear,heading:action.heading,originalGear:base.gear,apBefore:angle,apAfter:a.comparison.angle,
@@ -593,4 +691,4 @@ function settleReturn(planner,obs,s,base,rollout,room,predict,denied,window){
   return best;
 }
 
-module.exports={returnWindow,settleReturn,prepareCover,prospective,forecast,exposure,offers,station,safeStation,coverPulses,receptionReserve};
+module.exports={returnWindow,settleReturn,prepareCover,prospective,forecast,exposure,offers,station,safeStation,coverPulses,receptionReserve,sharedCover,retainsExchange,jointBattery,preservesGroup};

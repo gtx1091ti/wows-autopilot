@@ -5,8 +5,89 @@ const roles=require('../assets/fleet/roles.json').roles;
 const {isolatedForecast,observeBatteries,lightPressure,contactTrack,scene,propagate,
   routeFits,launchWindow,launchPrior,pressure,convergingFire,prospects,stationOrder,contactResponse}=require('../wows_autopilot/engagement_space.js');
 
+test('North: match observed groups to one moving ally without lending a reload or erasing near fire',()=>{
+  const {supportedFlank}=require('../wows_autopilot/engagement_space.js');
+  const enemy=id=>({id,active:true,visible:true,parameterId:4181669840});
+  const ally={id:'neighbor',x:8,n:0,vx:0,vn:.08,observedAt:3};
+  const row={id:1,parameterId:4181669840,vehicle:41,group:9,mount:0,ammo:4238328784,
+    age:.25,eta:5,x:18,n:10.4};
+  const other={...row,id:2,vehicle:42,group:15};
+  const obs={battleId:'test',now:3,own:{x:0,n:0},allies:[ally],enemies:[enemy(1),enemy(2)],
+    salvoObservation:{nativeOwnKm:[10,10],distantGroups:[row,other]},salvoReview:{shells:[hit()]}};
+  const tracks=obs.enemies.map(e=>({e}));
+  let b=observeBatteries(obs);
+  assert.equal(b.fresh.length,2);
+  assert.equal(b.support.get(1).ally,ally.id);
+  assert.equal(b.shots.size,0);
+  assert.deepEqual([...supportedFlank(tracks,b)],[1,2]);
+  assert.equal(obs.enemies[0].fireCycle,undefined);
+  assert.equal(obs.salvoReview.shells.length,1);
+  const expiry=b.support.get(1).until;
+  b=observeBatteries({...obs,now:3.25},b);
+  assert.equal(b.fresh.length,0);
+  assert.equal(b.support.get(1).until,expiry);
+  const one=observeBatteries({...obs,salvoObservation:{...obs.salvoObservation,distantGroups:[row,{...row,group:10}]}});
+  assert.equal(supportedFlank(tracks,one),null);
+  for(const change of [{allies:[ally,{...ally,id:'near',n:.1}]},{allies:[{...ally,observedAt:0}]},
+      {allies:[]},{enemies:obs.enemies.map(e=>({...e,visible:false}))},{salvoReview:null},
+      {salvoObservation:{...obs.salvoObservation,distantGroups:[{...row,age:9},{...other,ammo:55}]}}])
+    assert.equal(observeBatteries({...obs,...change}).support.size,0);
+  assert.equal(observeBatteries({...obs,battleId:'new',salvoObservation:null},b).support.size,0);
+});
+
 const hit=(group=1,ammo=4241474544)=>({source:40164,sourceVehicle:386120,sourceVisible:true,
   light:true,group,shotId:group*4,ammo,eta:6,travelKm:9,x:0,n:0,ux:0,un:-1});
+test('compare a fully checked approach against a turning entry through a channel',()=>{
+  const {betterOutlet}=require('../wows_autopilot/formation_approach');
+  const a={primary:.67,secondary:.67,load:1.82,divided:.73,trapped:.35};
+  const b={primary:1,secondary:1,load:1.23,divided:.83,trapped:.51};
+  const original={routed:true,original:true,score:.09,room:.21,traffic:0,eta:160,centre:a,future:b};
+  const safe={routed:false,original:false,score:1.52,room:.71,traffic:0,eta:145,
+    centre:{primary:1,secondary:1,load:1.22,divided:.07,trapped:.01},
+    future:{primary:.75,secondary:.75,load:.97,divided:.03,trapped:.12}};
+  assert.equal(betterOutlet(original,safe),true);
+  for(const patch of [{eta:175},{traffic:.03},{room:.19},{routed:true},
+    {centre:{...safe.centre,load:2}},{future:{...safe.future,divided:.86}},
+    {centre:{...safe.centre,secondary:0}},{future:{...safe.future,primary:.5}}])
+    assert.equal(betterOutlet(original,{...safe,...patch}),false);
+  assert.equal(betterOutlet({...original,routed:false},safe),false);
+});
+test('Naval Mission: allow a slower arrival on the same wing only if the earlier firing stations work',()=>{
+  const {workingTransit}=require('../wows_autopilot/formation_approach');
+  const s={line:{offset:o=>o.x,lanes:[null,{x:0}]}};
+  const wide={primary:1,secondary:1,load:1.57,divided:.18,trapped:.21};
+  const open={primary:1,secondary:1,load:1.24,divided:.05,trapped:0};
+  const ref={leg:{x:1},entry:{primary:.8,secondary:0},centre:wide,future:wide,room:1.76,traffic:.37,score:1.23,eta:157.5};
+  const good={leg:{x:8},entry:ref.entry,centre:open,future:open,room:3.3,traffic:.16,score:1.54,eta:178.5};
+  assert.equal(workingTransit(s,ref,good),true);
+  for(const patch of [{leg:{x:-8}},{entry:{primary:.72,secondary:0}},{centre:{...open,secondary:.7}},
+      {future:{...open,divided:.65}},{room:.98},{traffic:.42},{routed:true}])
+    assert.equal(workingTransit(s,ref,{...good,...patch}),false);
+});
+test('a nominally covered centre with full arcs can lose both usable exits',()=>{
+  const {lateralOutlet}=require('../wows_autopilot/formation_approach');
+  const s={line:{offset:o=>o.x,lanes:[null,{x:0}]}};
+  // Okinawa. Total pressure decreases while both contact sectors tighten.
+  const centre={load:2.50,divided:1.71,trapped:.23,primary:1,secondary:1};
+  const future={load:2.44,divided:1.97,trapped:.79,primary:1,secondary:1};
+  const ref={leg:{x:1},entry:{primary:.78},centre,future,score:-1.35,eta:140.5};
+  const good={leg:{x:6},entry:{primary:.8},centre:{primary:1,secondary:.9,load:.89,divided:.01,trapped:0},
+    future:{primary:1,secondary:.75,load:.87,divided:0,trapped:0},traffic:.39,score:1.35,eta:167.5};
+  assert.equal(lateralOutlet(s,ref,good),true);
+  for(const patch of [{routed:true},{eta:220},{leg:{x:-6}},{entry:{primary:.6}},
+      {centre:{...good.centre,secondary:.75}},{future:{...good.future,trapped:.82}},
+      {future:{...good.future,primary:0}},{traffic:Infinity},{score:0}])
+    assert.equal(lateralOutlet(s,ref,{...good,...patch}),false);
+  for(const change of [{routed:true},{centre:{...centre,divided:.2}},{future:{...future,trapped:.1}}])
+    assert.equal(lateralOutlet(s,{...ref,...change},good),false);
+  // Neighbors. Retain the original tangent in a non-converging encounter.
+  const r={...ref,centre:{...centre,divided:1.98,trapped:.44},entry:{primary:1},
+    future:{...future,divided:2.17,trapped:1.02},eta:164.5};
+  const side={...good,entry:{primary:1},centre:{...good.centre,secondary:.6},
+    future:{...good.future,primary:.8,secondary:.8},eta:176};
+  assert.equal(lateralOutlet(s,r,side),true);
+  assert.equal(lateralOutlet(s,{...r,centre:{...r.centre,trapped:0,divided:0}},side),false);
+});
 test('the same possible discharge cannot consume a second reload before that battery cycles',()=>{
   const c={until:0,reload:34,aim:{plausible:true,age:.1}};
   const use=launchWindow(c),start=use(0,8,1);
@@ -120,6 +201,46 @@ function scenario(role='secondary_cruiser',id=3539908432){
   const s=scene(o,d,r);
   return {o,d,r,s,foe,c};
 }
+test('base defence must compare a way back when the transit controller has yielded to pressure',()=>{
+  for(const [role,id] of [['secondary_cruiser',3539908432],['secondary_battleship',4074714928]]){
+    const {o,d,r,foe,c}=scenario(role,id);
+    foe.n=16;
+    o.own.h=c.heading=180;
+    o.incomingAtImpact=()=>false;
+    const home={x:-16,n:4};
+    o.engagementLine.homeDefense={returning:true,home};
+    r.costToGo=p=>({toward:home,km:Math.hypot(home.x-p.x,home.n-p.n)});
+    d.navigationRollout=()=>null; // a failed physical test must still withhold the order
+    const decision={combo:c,strategy:{}};
+    assert.equal(stationOrder(o,decision,d,r,home),null);
+    assert.equal(decision.strategy.firingStation,undefined);
+    o.homeApproach={base:home,point:home,contacts:[]};
+    assert.equal(stationOrder(o,decision,d,r,home),null);
+    const pass=decision.strategy.firingStation;
+    assert.equal(pass.baseline.late,0);
+    assert.ok(pass.baseline.homeGain<0);
+    assert.ok(pass.offers>0);
+    assert.equal(pass.weaponReleaseAuthorized,false);
+  }
+});
+test('crossing room follows relative motion, terrain and a real reload, even with one heavy opponent',()=>{
+  const {closingRoom}=require('../wows_autopilot/engagement_space');
+  for(const [role,id]of [['secondary_cruiser',3539908432],['secondary_battleship',4074714928]]){
+    const {o,d,foe,r}=scenario(role,id);
+    foe.n=5;foe.speed=26;
+    const probe=()=>closingRoom(scene(o,d,r));
+    assert.equal(probe().id,foe.id);
+    foe.h=0;assert.equal(probe(),null);
+    foe.h=180;foe.incomingBlocked=true;assert.equal(probe(),null);
+    foe.incomingBlocked=false;foe.x=4;assert.equal(probe(),null);
+    foe.x=0;foe.n=6.5;assert.ok(probe().reserve>probe().separation);
+    foe.exchangeClock.until=40;
+    assert.equal(probe(),null);
+    foe.n=3;
+    assert.ok(probe().separation<1.8);
+    o.own.h=180;assert.equal(probe(),null);
+  }
+});
 test('the same incoming line applies to all secondary roles, independent of weapon preference',()=>{
   let count=0;
   for(const [role,g]of Object.entries(roles))for(const id of g.ships){

@@ -99,6 +99,46 @@ test('battle 6 frame 485: the sole admissible maneuver need not turn guns away f
   decision.strategy.urgentContact='B';
   assert.equal(fireOnCourse(planner,obs,decision,predict),null);
 });
+test('a protected same-flank route still compares the nominated gun window on that very course',()=>{
+  const {a,b,obs,planner,decision,predict}=interceptFixture();
+  for(const reason of ['better_protected_output','all_productive_courses_exposed']){
+    decision.strategy.engagementLine.sameFlankReview.reason=reason;
+    const path=structuredClone(decision.combo);
+    assert.equal(fireOnCourse(planner,obs,decision,predict)?.target,a.id);
+    assert.deepEqual(decision.combo,path);
+    assert.equal(fireOnCourse(planner,{...obs,torpedoViewTarget:b.id},decision,predict),null);
+    assert.equal(fireOnCourse(planner,{...obs,lineReview:new Map([[a.id,{blocked:true}]])},decision,predict),null);
+    assert.equal(fireOnCourse(planner,{...obs,trainedTarget:b.id,
+      bank:[{available:true,yaw:173,readyAt:obs.now}]},decision,predict),null);
+  }
+});
+test('Shards 408: an independent rear group cannot claim the same time as two forward mounts',()=>{
+  for(const role of ['secondary_cruiser','secondary_battleship']){
+    const {obs,planner,decision,predict,a,b}=interceptFixture();
+    Object.assign(a,{x:1,n:6.5});
+    Object.assign(b,{x:6,n:-4});
+    const az=e=>Math.atan2(e.x,e.n)*180/Math.PI;
+    planner.model.mounts=Array.from({length:3},()=>({base:0,sector:[0,0],dead:[],
+      barrels:4,rotationSpeedDegS:7.2,reloadSeconds:22}));
+    obs.combatProfile={...surface,role};
+    obs.bank=[a,a,b].map(e=>({yaw:az(e),readyAt:obs.now+(e===a?4:0),available:true,reloadSeconds:22}));
+    const initial=structuredClone({obs:obs.bank,decision});
+    const retained=fireOnCourse(planner,obs,decision,predict);
+    assert.equal(retained.target,'A');
+    assert.equal(retained.steeringReference,'B');
+    assert.equal(retained.fallback.barrels,4);
+    assert.equal(retained.shot.barrels,8);
+    assert.ok(retained.fallback.arrival<retained.shot.arrival);
+    assert.equal(retained.weaponReleaseAuthorized,false);
+    assert.deepEqual({obs:obs.bank,decision},initial);
+    // At an already trained alternative, a real shot can leave now.
+    assert.equal(fireOnCourse(planner,{...obs,trainedTarget:'B'},decision,predict),null);
+    // Given enough time use both windows. Terrain is never overridable.
+    for(const g of obs.bank.slice(0,2))g.readyAt=obs.now+10;
+    assert.equal(fireOnCourse(planner,obs,decision,predict),null);
+    assert.equal(fireOnCourse(planner,{...obs,lineOfFire:{...obs.lineOfFire,arc:()=>({clear:false})}},decision,predict),null);
+  }
+});
 test('actual ETA interpolates across north; no short forecast or energy trade between incoming groups',()=>{
   const p=poseAt([{x:0,n:0,h:359},{x:1,n:2,h:1}],.25);
   assert.deepEqual(p,{x:.5,n:1,h:0});

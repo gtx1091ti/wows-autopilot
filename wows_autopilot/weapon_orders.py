@@ -89,7 +89,7 @@ def unresolved_conditions(opportunity):
 
 def plan_weapon_orders(targets,opportunities,context,frame,now,locked_secondary=None,
                        secondary_range=12.5,reaction_margin_seconds=2,main_target_override=NO_MAIN_OVERRIDE,
-                       strategic_mark_target=None,mark_limit_km=None,unified_priority=False):
+                        strategic_mark_target=None,mark_limit_km=None,unified_priority=False,secondary_contacts=None):
     """Target allocation consumes global state, never screen position or yaw."""
     valid={t.id:t for t in targets if t.visible and t.enemy and t.alive}
     if main_target_override is not NO_MAIN_OVERRIDE and main_target_override is not None and main_target_override not in valid:
@@ -106,6 +106,15 @@ def plan_weapon_orders(targets,opportunities,context,frame,now,locked_secondary=
         marked=valid.get(locked_secondary)
         selected=valid.get(main_target_override) or valid.get(strategic_mark_target)
         secondary=selected if unified_priority else selected or marked or secondary
+        if unified_priority and secondary_contacts is not None:
+            # A main-battery prediction is neither a veto nor a grant for
+            # the different secondary shell families. Never feed these
+            # supplemental contacts back into the main or torpedo orders.
+            clear={t.id:t for t in secondary_contacts if t.visible and t.alive and t.enemy
+                   and 0<t.distance_km<=secondary_range
+                   and (mark_limit_km is None or t.distance_km<=mark_limit_km)}
+            secondary=(clear.get(main_target_override) or clear.get(strategic_mark_target)
+                       or clear.get(locked_secondary) or min(clear.values(),key=rank,default=None))
         # A change in the main battery's safe firing sector need not interrupt
         # an existing secondary engagement with a visible destroyer in range.
         if (not unified_priority and marked and marked.kind=='Destroyer' and 0<marked.distance_km<=secondary_range

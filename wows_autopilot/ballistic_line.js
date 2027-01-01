@@ -120,6 +120,38 @@ function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
     return result;
   };
 }
+// Re-evaluate a screened planning ray from a calibrated gun. Use the
+// uncompressed physical curve and correct its chord before scene conversion,
+// as in GameVisibility.review_mounts. No optimistic spread or high endpoint.
+function bindMountArc(assets,build,id,ammo,table,columns){
+  if(!id||!revision.calibrated(build,BUILD))return null;
+  const file=path.join(assets,'fleet','muzzle-geometry.json');
+  if(!fs.existsSync(file))return null;
+  const fit=JSON.parse(fs.readFileSync(file,'utf8'));
+  const meta=fit.schema===1&&fit.build===BUILD&&fit.ships?.[id]?.[ammo];
+  if(!meta?.origins||!(meta.shots>0))return null;
+  const heights=table.heightsM;
+  return function mountArc(a,b,endM,index,parameter){
+    const position=meta.origins[index*256];
+    if(parameter!==id||!position||![a.h,a.speed,a.x,a.n,b.x,b.n,endM,...position].every(Number.isFinite))return null;
+    const r=Math.hypot(b.x-a.x,b.n-a.n);
+    if(!(r>0))return null;
+    const h=a.h*Math.PI/180,along=position[0]+a.speed*meta.travel_m_per_kn;
+    const bore={x:a.x+.001*(Math.sin(h)*along+Math.cos(h)*meta.starboard_m+meta.barrel_m*(b.x-a.x)/r),
+      n:a.n+.001*(Math.cos(h)*along-Math.sin(h)*meta.starboard_m+meta.barrel_m*(b.n-a.n)/r)};
+    const d=Math.hypot(b.x-bore.x,b.n-bore.n);
+    if(!(d>=table.rangesKm[0]&&d<=table.rangesKm.at(-1)))return null;
+    const [i,w]=rangeIndex(table,d),left=heights[i-1],right=heights[i];
+    const rise=position[1]-((1-w)*left[0]+w*right[0]);
+    const height=u=>{
+      const k=u*(left.length-1),j=Math.min(left.length-2,Math.floor(k)),v=k-j;
+      return terrainHeight((left[j]+(left[j+1]-left[j])*v)*(1-w)+
+        (right[j]+(right[j+1]-right[j])*v)*w+rise*(1-u)+endM*u);
+    };
+    const ray=surfaceClearance(columns,bore,b,d,height,CALIBRATION.verticalMetresPerRaw,left.length-1);
+    return ray?{clearanceM:ray.clearanceM,clear:ray.clearanceM>CALIBRATION.marginM}:null;
+  };
+}
 // Map name as the public map gives it (IDS_SPACES/54_FAROE); null when this client has no terrain boxes for it.
 function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null,ammoId=4171219760,ownParameter=null,hull){
   if(!Number.isInteger(ammoId)||ammoId<=0)throw Error('bound shell identity required');
@@ -149,8 +181,9 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
   const columns=decodeColumns(model,fs.existsSync(coast)?JSON.parse(fs.readFileSync(coast,'utf8')):null);
   // Only the outgoing main-battery height table is in scope. Do this once
   // at load, outside the candidate loop. Do not modify time of flight.
+  const mountArc=bindMountArc(assets,build,ownParameter,ammoId,table,columns);
   table.heightsM=h.map(row=>row.map(terrainHeight));
-  return {space,arc:createBallisticLine(model,table,CALIBRATION,columns),flightSeconds:km=>flightSeconds(table,km),
+  return {space,mountArc,arc:createBallisticLine(model,table,CALIBRATION,columns),flightSeconds:km=>flightSeconds(table,km),
     secondary:ownParameter==null?null:require('./secondary_arcs').bindSecondary(columns,CALIBRATION.verticalMetresPerRaw,ownParameter,hull),
     incoming:require('./incoming_fire.js').incomingArcs(columns,CALIBRATION.verticalMetresPerRaw)};
 }

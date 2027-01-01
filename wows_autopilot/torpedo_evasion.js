@@ -266,15 +266,69 @@ function summary(c){
   return {phases:c.phases,rawGapKm:c.raw,robustGapKm:c.robust,
     gapsKm:Object.fromEntries(Object.entries(c.byId).map(([k,v])=>[k,{raw:v.raw,robust:v.robust,atSeconds:v.at}]))};
 }
+// A straight track which vanished at a shore cannot continue through
+// the island. Require a complete current snapshot, the signed field
+// and the actual solid mask to agree for the WHOLE error envelope.
+// Never use a future time, a nav circle, or a ship clearance margin.
+function stoppedInLand(ctx,t,now){
+  const f=ctx.terrainField,g=f?.alpha?.grid,mask=f?.alpha?.mask;
+  if(ctx.torpedo_snapshot_complete!==true||t?.linear!==true||!g||!mask||
+     f.width!==ctx.width||f.height!==ctx.height||g.mapWidth!==f.width||g.mapHeight!==f.height||
+     mask.length!==g.width*g.height||!(g.dx>0&&g.dn>0&&f.gradientBound>0)||
+     ![t.clock,now,t.x,t.n,t.vx,t.vn,t.uncertainty,g.x0,g.n0,g.dx,g.dn,f.gradientBound].every(Number.isFinite)||
+     !(t.uncertainty>=0)||!(Math.hypot(t.vx,t.vn)>0)||!(now>t.clock&&now-t.clock<=MAX_PASSAGE_S))return null;
+  const x0=t.x-f.width/2,n0=t.n-f.height/2;
+  // Only a marker already at the bank is eligible. A dropout on open
+  // water remains an unresolved passage even if the extrapolation turns red.
+  if(f.at(x0,n0)>t.uncertainty+Math.hypot(g.dx,g.dn))return null;
+  const age=now-t.clock,x=x0+age*t.vx,n=n0+age*t.vn;
+  const error=t.uncertainty+.01*age;
+  const signedGap=f.at(x,n);
+  if(!(signedGap+f.gradientBound*error<0))return null;
+  const left=Math.floor((x-error-g.x0)/g.dx),right=Math.floor((x+error-g.x0)/g.dx);
+  const top=Math.floor((g.n0-n-error)/g.dn),bottom=Math.floor((g.n0-n+error)/g.dn);
+  if(left<0||top<0||bottom>=g.height||right>=g.width)return null;
+  for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++)if(!mask[j*g.width+i])return null;
+  return {ageSeconds:age,errorKm:error,depthKm:-signedGap};
+}
+
+// A lost observation neither erases a torpedo nor certifies that the
+// previous helm is still the safest way past it. Propagate from the
+// last real fix, never from another prediction. These extra tracks may
+// constrain an exit only. They cannot launch or renew a wave.
+function corridorTracks(tracks,remaining,lastTracks,now){
+  const live=new Map(tracks.map(t=>[JSON.stringify(t.id),t]));
+  const wave=[],projected=[];
+  for(const id of remaining){
+    const current=live.get(id);
+    if(current){wave.push(current);continue;}
+    const t=lastTracks.get(id);
+    if(t?.linear!==true||JSON.stringify(t.id)!==id||![t.clock,t.x,t.n,t.vx,t.vn,t.uncertainty].every(Number.isFinite)||
+       !(t.uncertainty>=0)||!(Math.hypot(t.vx,t.vn)>0))return null;
+    const age=now-t.clock;
+    if(!(age>0&&age<MAX_PASSAGE_S))return null;
+    const bound={...t,x:t.x+t.vx*age,n:t.n+t.vn*age,uncertainty:t.uncertainty+.01*age,
+      extrapolatedSeconds:age};
+    projected.push(bound);wave.push(bound);
+  }
+  return {all:projected.length?tracks.concat(projected):tracks,wave,projected};
+}
 // A commitment owns the entire wave, including its exit. A new course
 // request alone cannot take it over. Recheck the remaining tracks on
 // both paths, including the extra time taken by a delayed command.
-function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed,terrainCheck){
+function revisePassage(model,ctx,a,phases,wish,tracks,waveTracks,remaining,elapsed,terrainCheck){
   const fixed=phases[0],limit=MAX_PASSAGE_S-elapsed;
+  const exit=ctx.rejoin&&Number.isFinite(ctx.rejoin.heading)&&Number.isFinite(ctx.rejoin.left)&&
+    ctx.rejoin.left>ACK_SECONDS?ctx.rejoin:null;
+  const overlap=limit<16+ACK_SECONDS;
+  // An impact forecast is not a lease. Inspect the same full 16 s
+  // even when fewer seconds remain on a fully observed exit.
+  if(overlap&&(!exit||limit<MIN_HORIZON_S+ACK_SECONDS||ctx.torpedo_snapshot_complete!==true||
+       tracks.some(t=>t.linear!==true||t.extrapolatedSeconds)))return null;
   if(typeof ctx.waveComparison!=='function'||!terrainCheck||a.exitReviewed||
      !(Number.isInteger(wish.telegraph)&&wish.telegraph>0&&wish.telegraph<=4)||
-     !Number.isInteger(wish.rudder)||Math.abs(wish.rudder)>2||!observed.length||remaining.length!==observed.length||
-     ctx.jammed_axes?.length||limit<16+ACK_SECONDS)return null;
+     !Number.isInteger(wish.rudder)||Math.abs(wish.rudder)>2||!waveTracks.length||remaining.length!==waveTracks.length||
+     ctx.jammed_axes?.length||!Number.isFinite(elapsed)||elapsed<0)return null;
   const matching=wish.telegraph===fixed.telegraph&&wish.rudder===fixed.rudder;
   const turning=typeof ctx.fireReview==='function'&&fixed.rudder&&fixed.telegraph>0;
   if(matching&&!turning)return null;
@@ -290,7 +344,7 @@ function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed
     const age=ctx.age+delay;
     const start=advanceAge(model,{...ctx,age});
     const span=Math.max(16,a.horizon-elapsed-delay);
-    const passage={tracks:observed,age,hull:ctx.ownHull,limit:limit-delay};
+    const passage={tracks:waveTracks,age,hull:ctx.ownHull,limit:limit-delay};
     const rest=delay?[{...phaseAt(phases,delay),at:0},...phases.filter(q=>q.at>delay).map(q=>({...q,at:q.at-delay}))]:phases;
     const before=project(model,start,ctx.current,rest,span,passage,ctx);
     const ref={age,start,span,passage,before,old:pathGaps(before,tracks,age,ctx.ownHull)};
@@ -310,10 +364,14 @@ function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed
       const gears=new Set([fixed.telegraph,phaseAt(phases,ramp).telegraph,wish.telegraph]);
       for(const power of gears)for(const delay of [0,1,2,3,4]){
         if(delay>=span||power<1||power>4)continue;
-        for(const rudder of [0,-Math.sign(fixed.rudder)]){
+        for(const rudder of [0,-Math.sign(fixed.rudder),-2*Math.sign(fixed.rudder)]){
           const exit=delay?[{...fixed,at:0}]:[];
           exit.push({at:delay,telegraph:power,rudder});
-          if(rudder&&delay+2*ramp<span)exit.push({at:delay+2*ramp,telegraph:power,rudder:0});
+          if(rudder&&delay+2*ramp<span){
+            // Prefer centring when the longer response buys nothing.
+            const neutral={at:delay+2*ramp,telegraph:power,rudder:0};
+            choices.push({phases:[...exit,neutral],returning:true});
+          }
           choices.push({phases:exit,returning:true});
         }
       }
@@ -324,22 +382,36 @@ function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed
     for(const delay of [0,ACK_SECONDS]){
       const {age,start,span,passage,before,old}=baseline(delay);
       const after=project(model,start,ctx.current,proposed,span,passage,ctx);
-      if(observed.some(t=>!passed(after.at(-1),t,age+(after.length-1)*DT,ctx.ownHull)))return null;
+      const end=Math.min(after.length-1,Math.floor((limit-delay)/DT));
+      if(waveTracks.some(t=>!passed(after[end],t,age+end*DT,ctx.ownHull)))return null;
       const next=pathGaps(after,tracks,age,ctx.ownHull);
-      if(old.robust<0||next.robust<0||next.raw<CONTACT_KM)return null;
+      if(next.raw<CONTACT_KM)return null;
+      // The fastest initial cut may be the best available path yet
+      // still be inside the track error margin. In that case only a
+      // strict improvement on BOTH minima is admissible. The per-track
+      // checks below and the delayed input repeat are still mandatory.
+      const uncertain=old.robust<0;
+      if(uncertain){
+        if(old.raw<CONTACT_KM||ctx.torpedo_snapshot_complete!==true||
+           tracks.some(t=>t.extrapolatedSeconds||t.linear!==true)||
+           !(next.raw>old.raw&&next.robust>old.robust))return null;
+      }else if(next.robust<0)return null;
       for(const [id,g] of Object.entries(old.byId)){
         const other=next.byId[id];
-        if(!other||other.raw<Math.min(g.raw,SATURATION_KM)||
-           other.robust<Math.min(g.robust,SATURATION_KM))return null;
+        if(!other||other.raw<(uncertain?g.raw:Math.min(g.raw,SATURATION_KM))||
+           other.robust<(uncertain?g.robust:Math.min(g.robust,SATURATION_KM)))return null;
       }
       if(!terrainCheck(after,proposed,age))return null;
-      const fire=ctx.waveComparison(before,after,DT,age);
+      const turn=exit&&next.robust>=SATURATION_KM&&!uncertain&&ctx.torpedo_snapshot_complete===true&&
+        tracks.every(t=>t.linear===true&&!t.extrapolatedSeconds)&&proposed.at(-1).at+delay<Math.min(exit.left,a.horizon-elapsed)?exit:null;
+      const fire=ctx.waveComparison(before,after,DT,age,turn);
       if(!fire)return null;
       if(!delay)review={...fire,reason:'recover_while_covering_wave',rawBefore:old.raw,
         rawAfter:next.raw,robustBefore:old.robust,robustAfter:next.robust,
         atSeconds:elapsed,from:{telegraph:fixed.telegraph,rudder:fixed.rudder},
         requested:{telegraph:wish.telegraph,rudder:wish.rudder},exitPhases:proposed.map(p=>({...p}))};
       else review.delayedGapKm=next.robust;
+      if(uncertain)review.insideTrackMargin=true;
     }
     return review;
   }
@@ -349,6 +421,7 @@ function revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed
     // the same per-track and impact checks. An auxiliary turn may fill
     // a missing exit, never extend a valid one by taking over its slot.
     if(best&&candidate.returning&&!best.review.coveringExit)break;
+    if(overlap&&candidate.phases.at(-1).at+ACK_SECONDS>=Math.min(limit,a.horizon-elapsed,exit.left))continue;
     const review=verify(candidate.phases);
     if(!review)continue;
     if(candidate.returning)review.coveringExit=true;
@@ -380,12 +453,22 @@ class TorpedoEvasion {
       for(const [id,t] of known)a.lastTracks.set(id,{...t,clock:now});
       const remaining=[...a.wave].filter(id=>{
         const t=a.lastTracks.get(id);if(!t)return false;
+        if(known.has(id))a.screened?.delete(id);
+        else if(ctx.torpedo_snapshot_complete===true){
+          if(a.screened?.has(id))return false;
+          const proof=stoppedInLand(ctx,t,now);
+          if(proof){
+            (a.screened??=new Map()).set(id,{...proof,id:t.id});
+            a.planned={...a.planned,shoreStops:[...a.screened.values()]};
+            return false;
+          }
+        }
         return !passed(start,t,ctx.age+(now-t.clock),ctx.ownHull);
       });
       const elapsed=clock-a.startedAt;
       const observed=remaining.map(id=>known.get(id)).filter(Boolean);
       if(!remaining.length||elapsed>=a.horizon&&!observed.length){
-        const finished=this.finish(remaining.length?'horizon_elapsed':'wave_passed',clock);
+        const finished=this.finish(remaining.length?'horizon_elapsed':a.screened?.size?'wave_screened_by_land':'wave_passed',clock);
         // A new fan can arrive on the same sample that retires the old
         // one. Test the new order before handing back the helm. finish()
         // cleared active, so this can enter the discovery path only once.
@@ -419,8 +502,17 @@ class TorpedoEvasion {
       else if(g.raw<CONTACT_KM)replan='committed_program_predicts_contact';
       if(!replan){
         a.checks++;a.latest={rawGapKm:g.raw,robustGapKm:g.robust};
-        const exit=g.robust>=0&&revisePassage(model,ctx,a,phases,wish,tracks,observed,remaining,elapsed,terrainCheck);
+        const envelope=(g.robust>=0||g.raw>=CONTACT_KM&&observed.length===remaining.length&&
+          ctx.torpedo_snapshot_complete===true)&&!a.exitReviewed&&typeof ctx.waveComparison==='function'&&
+          (remaining.length===observed.length||ctx.torpedo_snapshot_complete===true)&&
+          corridorTracks(tracks,remaining,a.lastTracks,now);
+        const exit=envelope&&revisePassage(model,ctx,a,phases,wish,envelope.all,envelope.wave,
+          remaining,elapsed,terrainCheck);
         if(exit){
+          if(envelope.projected.length){
+            exit.review.coasted=envelope.projected.length;
+            exit.review.maxAgeSeconds=Math.max(...envelope.projected.map(t=>t.extrapolatedSeconds));
+          }
           a.exitReviewed=true;
           a.phases=a.phases.filter(q=>q.at<elapsed).concat(exit.phases.map(q=>({...q,at:elapsed+q.at})));
           a.planned={...a.planned,protectedRelease:exit.review};
@@ -473,5 +565,5 @@ class TorpedoEvasion {
       wave:[...a.wave].map(s=>JSON.parse(s)),planned:a.planned,latest:a.latest}};
   }
 }
-module.exports={TorpedoEvasion,planEvasion,equalContactExit,protectedRelease,counterRudder,revisePassage,project,pathGaps,trackGap,stepGap,axisSegmentDistance,programs,waveHorizon,
+module.exports={TorpedoEvasion,planEvasion,equalContactExit,protectedRelease,counterRudder,revisePassage,corridorTracks,stoppedInLand,project,pathGaps,trackGap,stepGap,axisSegmentDistance,programs,waveHorizon,
   advanceAge,TRIGGER_KM,SATURATION_KM,WAVE_KM,CONTACT_KM,HALF_BEAM,AXIS,ACK_SECONDS,DT,MAX_HORIZON_S,MAX_PASSAGE_S};

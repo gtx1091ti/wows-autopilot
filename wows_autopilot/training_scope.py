@@ -123,6 +123,11 @@ class TrainingLease:
     integration_vetoes: tuple[str, ...]
 
 
+def proposal_fingerprint(proposal):
+    payload=json.dumps(proposal,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
 class BoundedTrainingScope:
     """Camera, navigation, declared main fire and bounded secondary priority.
 
@@ -385,7 +390,7 @@ class BoundedTrainingScope:
         expires = _number(proposal.get('expiresAt'), 'proposal expiry')
         if not source['clock'] <= issued <= source['clock']+self._source_age or not issued < expires <= issued+2:
             raise ValueError('proposal source/issue/expiry invalid')
-        fingerprint = hashlib.sha256(json.dumps(proposal, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+        fingerprint = proposal_fingerprint(proposal)
         old = self._leases.get(sequence)
         if old is not None:
             if fingerprint != old.proposal_sha256:

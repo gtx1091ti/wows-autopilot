@@ -161,29 +161,47 @@ function checkPath(points,ctx,baseline,hold=null){
   }
   return {map,minimumBoundary,ship,shipBy,torpedo,torpedoBy,hazards:[...hazards].sort(),...(waived.length?{waived}:{}),...(ctx.terrainField?{proxy,field}:{})};
 }
+// Bound each observed hull's swept centre line against the area reachable
+// by this ship. A clear coastline says nothing about a crossing ally.
+// This can only request more validation, never waive a contact.
+function trafficInReach(ctx,start,run){
+  if(!ctx.contacts?.length)return false;
+  const own=ctx.ownHull||LEGACY_HULL,t=ctx.age+16;
+  for(const c of ctx.contacts){
+    const [axis,beam]=c.hull??[AXIS,HALF_BEAM];
+    const chord=segment(c.x+c.vx*ctx.age-start.x,c.n+c.vn*ctx.age-start.north,
+      c.x+c.vx*t-start.x,c.n+c.vn*t-start.north);
+    const uncertainty=(c.known ? .01 : .15)*t;
+    // Include the checkPath quarter-second swept segment allowance.
+    const step=(run/16+Math.hypot(c.vx,c.vn))*.125;
+    const limit=run+own.axis+own.beam+axis+beam+ctx.fieldBufferKm+uncertainty+step;
+    if(!(chord>limit))return true;
+  }
+  return false;
+}
 // Independent acknowledgements do not mean both notches arrive together.
-// The executor also checks an immediate key, a lost second axis and a
-// fast convergence. Mirror these on a field-bound transit so a nominally
-// clear course does not keep asking for a key the executor must refuse.
-function transitSteps(model,ctx,start,goal,baseline,hold){
+// Receipt order and loss do not depend on the tactical/transit phase.
+function independentSteps(model,ctx,start,goal,baseline,hold){
   const a=ctx.current;
-  if(!ctx.forwardTransit||!ctx.independent_helm||!ctx.terrainField||!(ctx.fieldBufferKm>0)||
+  if(!ctx.independent_helm||!ctx.terrainField||!(ctx.fieldBufferKm>0)||
      ctx.pending_axes?.length||ctx.pending_navigation||ctx.degradedIntent||ctx.degradedEscape||
      ctx.confirmed_contact||ctx.initial.obstructed||ctx.tracks.length||ctx.existingHazards.length||
      ctx.jammed_axes?.length||a.telegraph===goal.telegraph&&a.rudder===goal.rudder)return [];
   const cap=model.parameters?.propulsion?.max_forward;
   if(!(cap>0)||typeof ctx.terrainField.at!=='function')return [];
   const gap=ctx.terrainField.at(start.x-ctx.width/2,start.north-ctx.height/2);
-  if(gap>16*Math.max(cap,Math.abs(start.speed_knots))*.0026854+.6+ctx.fieldBufferKm)return [];
+  const scale=model.kinematics?.km_per_second_per_knot??model.parameters.km_per_second_per_knot??.0026854;
+  const run=16*Math.max(cap,model.parameters.propulsion.max_reverse||0,Math.abs(start.speed_knots))*scale;
+  if(gap>run+.6+ctx.fieldBufferKm&&!trafficInReach(ctx,start,run))return [];
   const one=(n,m)=>n+Math.sign(m-n);
   const step=(c,g)=>({telegraph:one(c.telegraph,g.telegraph),rudder:one(c.rudder,g.rudder)});
   const next=step(a,goal);
   const branches=[];
-  function check(mode,first,delay,converge=false){
+  function check(mode,first,delay,converge=false,fast=false){
     const points=[start];let applied=first;
     for(let i=0;i<64;i++){
       if(i===delay)applied=next;
-      if(converge&&i>=delay+2&&i%2===0)applied=step(applied,goal);
+      if(converge&&(fast?i>=1:i>=delay+2&&i%2===0))applied=step(applied,goal);
       points.push(model.advance(points.at(-1),applied,.25));
     }
     const proof={mode,...checkPath(points,ctx,baseline,hold),end:points.at(-1)};
@@ -193,6 +211,7 @@ function transitSteps(model,ctx,start,goal,baseline,hold){
   if(!check('immediate_hold',next,0))return branches;
   if(next.rudder!==goal.rudder||next.telegraph!==goal.telegraph){
     if(!check('immediate_convergence',next,0,true)||!check('quick_convergence',a,2,true))return branches;
+    if(ctx.early_helm_ack&&!check('parallel_early_ack',next,0,true,true))return branches;
   }
   if(next.rudder!==a.rudder&&next.telegraph!==a.telegraph){
     for(const k of ['telegraph','rudder']){
@@ -225,7 +244,7 @@ function steeringSafety(model,ctx,desired,keepPath=false,receiptAware=false){
     if(platform)add(name+'_platform',rollout(platform));
   }
   if(branches.every(b=>!b.hazards.length))
-    branches.push(...transitSteps(model,ctx,start,desired,baseline,hold));
+    branches.push(...independentSteps(model,ctx,start,desired,baseline,hold));
   return {allowed:ctx.existingHazards.length===0&&branches.every(b=>!b.hazards.length),branches};
 }
 // A clear full turn is not necessarily reversible. Before spending the
@@ -527,6 +546,8 @@ function selectPlatformControl(model,ctx,order,planned=null) {
   }
   return {state:'no_validated_substitute',selected:null};
 }
-function hullPairGap(ax,an,ah,bx,bn,bh){return hullGap({x:ax,north:an,heading_deg:ah},{h:bh},bx,bn);}
-function hullBoundaryGap(x,n,h,w,ht){return boundaryGap({x,north:n,heading_deg:h},w,ht);}
+function hullPairGap(ax,an,ah,bx,bn,bh,ownHull,otherHull){
+  return hullGap({x:ax,north:an,heading_deg:ah},{h:bh,hull:otherHull},bx,bn,ownHull);
+}
+function hullBoundaryGap(x,n,h,w,ht,hull){return boundaryGap({x,north:n,heading_deg:h},w,ht,hull);}
 module.exports={releaseReserve,checkPath,TORPEDO_GAP_KM,hullPairGap,hullBoundaryGap,alternative,steeringSafety,selectPlatformControl,preferDegraded,projectWithReceipt,ESCAPE_FLOOR_KM,STALL_KN,STALL_S,ESCAPE_REVERSE_HOLD_S};

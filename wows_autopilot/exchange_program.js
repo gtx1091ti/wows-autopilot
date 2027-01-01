@@ -449,7 +449,7 @@ function cycleResponse(planner,obs,s,base,program,rollout,room,predict,denied,pr
 }
 
 function waveComparison(obs,map,model,hull){
-  if(obs.combatProfile?.solver!=='secondary_surface'||!obs.torpedoes?.length||
+  if(obs.combatProfile?.solver!=='secondary_surface'||(!obs.torpedoes?.length&&!obs.evasionCommitted)||
      obs.unresolvedTorpedoCount||!obs.incomingAtImpact||
      !obs.salvoReview||!(map?.widthKm>0&&map.heightKm>0))return null;
   const plan=prepareExchange(obs,hull,16,true);
@@ -458,7 +458,7 @@ function waveComparison(obs,map,model,hull){
   const rounds=[...(obs.impacts?.values()||[]),...(obs.otherGunfire?.values()||[])].flat();
   if(rounds.some(q=>!q.descending||!q.profile||!(q.eta>0&&q.eta<15.75)))return null;
   const shape=impactHull(model.ownParameterId,hull);
-  return (held,proposed,dt,age)=>{
+  return (held,proposed,dt,age,rejoin=null)=>{
     const before=projectedCourse(held,dt,map),after=projectedCourse(proposed,dt,map);
     if(!before||!after||!(age>=0))return null;
     const a=batteryArrivals(plan,before,radius,age);
@@ -485,13 +485,19 @@ function waveComparison(obs,map,model,hull){
     // Counts alone miss a gradual improvement. At unchanged exposure
     // count require at least one worst second of relief, in both runs.
     const recovery=a.stranded>0&&a.load-b.load>a.worst&&after.at(-1).speed>before.at(-1).speed;
-    if(!(b.stranded<a.stranded||b.open<a.open||recovery||bb&&ab&&bb.total<ab.total&&
+    // A protected cut may already have zero heavy-gun exposure. It
+    // can settle earlier toward a current return leg at the same zero
+    // cost. This credit never offsets a shell or an unseen gun.
+    const turn=!!rejoin&&obs.enemies.some(e=>e.id===rejoin.id&&e.active&&e.visible!==false)&&a.open===0&&b.open===0&&!a.load&&!b.load&&!rounds.length&&
+      after.at(-1).speed>=before.at(-1).speed&&after.at(-1).speed>0&&
+      Math.abs(signed(after.at(-1).h-rejoin.heading))+2<Math.abs(signed(before.at(-1).h-rejoin.heading));
+    if(!(turn||b.stranded<a.stranded||b.open<a.open||recovery||bb&&ab&&bb.total<ab.total&&
       bb.contact.some((q,j)=>q<ab.contact[j])))return null;
     if(b.load>a.load||b.worst>a.worst+.02)return null;
     // Credit higher speed only when the proposed course has demonstrably
     // improved arrival posture and has not made another gun line worse.
     if(b.lines.some((v,i)=>v.peak>a.lines[i].peak+.02||v.cost>a.lines[i].cost+.02))return null;
-    return {openBefore:a.open,openAfter:b.open,unrecoverableBefore:a.stranded,
+    return {...(turn?{turnAlongCourse:true}:{}),openBefore:a.open,openAfter:b.open,unrecoverableBefore:a.stranded,
       unrecoverableAfter:b.stranded,inFlightBefore:ab?.total,inFlightAfter:bb?.total,
       loadBefore:a.load,loadAfter:b.load,exitSpeed:after.at(-1).speed,heldSpeed:before.at(-1).speed};
   };
@@ -584,7 +590,7 @@ function guardedPass(planner,obs,request,stop,options,room,rollout){
   return best;
 }
 
-function exchangeProgram(planner,obs,decision,rollout,room,predict,denied,previous){
+function exchangeProgram(planner,obs,decision,rollout,room,predict,denied,previous,continuation=null){
   if(!obs.battleId||previous?.attention?.battle!==obs.battleId)previous=null;
   const order=decision.steeringCombo||decision.combo;
   const attention=fireAttention(obs,planner.torpedoHull,previous?.attention);
@@ -594,7 +600,7 @@ function exchangeProgram(planner,obs,decision,rollout,room,predict,denied,previo
   // A stream of light-gun shells can occupy every observation for
   // several reloads. Compare the normal attack cycle and prospective BB
   // cover first in that case. Heavy rounds in flight still go first.
-  const respond=()=>incomingResponse(planner,{...obs,impacts:nearby},order,rollout,room,predict,denied,previous?.salvo);
+  const respond=()=>incomingResponse(planner,{...obs,impacts:nearby},order,rollout,room,predict,denied,previous?.salvo,continuation);
   const heavy=!!obs.impacts?.size;
   let action=heavy&&nearby?.size?respond():null;
   // A revisited aim flag is not a new reload. Record only that we have
@@ -608,7 +614,7 @@ function exchangeProgram(planner,obs,decision,rollout,room,predict,denied,previo
   const stance=!heavy?
     cycleResponse(planner,obs,decision.strategy,order,program,rollout,room,predict,denied,previous?.cycle,paced.has(program.source)):null;
   const cover=!action?.action&&prepareCover(planner,obs,decision.strategy,order,program,rollout,room,
-    predict,denied,previous?.cover,nearby,stance);
+    predict,denied,previous?.cover,nearby,stance,continuation);
   if(cover?.review)program.cover=cover.review;
   if(!heavy&&nearby?.size&&!cover?.action&&!stance?.action)action=respond();
   let reply=cover?.action?cover:stance?.action?stance:action||stance;

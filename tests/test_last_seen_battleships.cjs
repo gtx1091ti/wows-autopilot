@@ -4,6 +4,19 @@ const field={width:42,height:42,at:()=>1},clear={mainClear:()=>true};
 const own={x:0,n:0,h:0};
 const ship={id:'A',kind:'Battleship',x:7,n:0,active:true,visible:false,lastSeenAge:6,
   motionEstimate:{speedIsMeasured:true,eastKmPerSecond:-.04,northKmPerSecond:0}};
+test('a far firing arc may matter to a short comparison without entering the near-beam set',()=>{
+  const large={...field,width:48,height:48};
+  const far={...ship,parameterId:4074714928,profile:{range:25.5},x:20.65,n:0,lastSeenAge:23};
+  const obs={own,enemies:[far]};
+  assert.equal(waterTracks(obs,large).length,0);
+  assert.equal(waterTracks(obs,large,16).length,0);
+  const extended=waterTracks(obs,large,18);
+  assert.equal(extended.length,1);
+  assert.equal(extended[0].until,0);
+  assert.equal(extended[0].poses.length,33);
+  assert.equal(possibleBeam(own,extended,9,clear),false);
+  assert.equal(waterTracks({...obs,enemies:[{...far,lastSeenAge:90}]},large,18).length,0);
+});
 test('only a measured, unobserved, live battleship generates water tracks',()=>{
   const obs={own,enemies:[ship]};
   const track=waterTracks(obs,field);

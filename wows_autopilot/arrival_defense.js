@@ -1,7 +1,7 @@
 'use strict';
 // Assess the one trajectory that is actually offered, including any planned
 // power change. An unrealized emergency turn must not earn a safety credit.
-const {flight,projectileProfile}=require('./gunnery.js');
+const {flight,projectileProfile,gunFor,dispersion}=require('./gunnery.js');
 const {directionalLoad}=require('./exchange_clock.js');
 const {axis,K,bearing,wrap,signed}=require('./sustained_tactics.js');
 const rad=Math.PI/180,finite=Number.isFinite;
@@ -62,6 +62,26 @@ function receivingPose(line,p,fall,profile,hull,scatter){
     open:profile?.type==='AP'&&normal<=onset&&across<reach};
 }
 
+// Does a possible volley still overlap this actual trajectory? The
+// one-sigma core is useful for ranking, but cannot prove a miss. Use
+// the full installed spread and the projected capsule for the outside
+// limit. Never extrapolate an observed projectile with this prior.
+function arrivalFootprint(ray,source,hull,fall,aspect){
+  const gun=source.e.parameterId&&gunFor(source.e.parameterId,source.c.ammo);
+  const fan=gun&&dispersion(gun,ray.km);
+  if(!fan||!(fan.horizontal>0&&fan.vertical>0&&fall>=0&&fall<90))return 1;
+  const {pose,line}=ray,theta=aspect.side*rad;
+  const lateral=hull.beam+hull.axis*Math.sin(theta);
+  const depth=hull.beam+hull.axis*Math.cos(theta);
+  // Past the water impact the shell is below the receiving hull. On
+  // the near side a high hit remains possible, so do not credit it.
+  const along=(pose.x-line.x)*line.ux+(pose.n-line.n)*line.un;
+  const across=Math.max(0,aspect.across-lateral)*1000/fan.horizontal;
+  const short=Math.max(0,along-depth)*1000*Math.sin(fall*rad)/fan.vertical;
+  const outside=Math.hypot(across,short);
+  return finite(outside)?clamp(1-outside*outside):1;
+}
+
 function batteryArrivals(plan,points,radius,age=0){
   if(!plan||!(radius>0)||points?.length!==33||!finite(age))return null;
   const {obs,hull}=plan,lines=[];
@@ -87,9 +107,11 @@ function batteryArrivals(plan,points,radius,age=0){
       if(!curve)continue;
       const score=receivingPose(f.line,p,curve.fall,profile,hull,c.scatter*f.km/c.d);
       if(!score.exposed)continue;
+      const contact=arrivalFootprint(f,src,hull,curve.fall,score);
+      if(!contact)continue;
       if(obs.incomingAtImpact?.(e,p,f.origin)===false)continue;
       const attention=directionalLoad(c,bearing,f.km,start+age);
-      const danger=c.power*attention*score.exposed;
+      const danger=c.power*attention*score.exposed*contact;
       // How far could the hull possibly turn during this flight at its
       // projected speed? This optimistic bound can add urgency; it cannot
       // authorize an exposed turn or erase a shell already in flight.
@@ -132,7 +154,7 @@ function preservesReception(a,b){
 // the hull so that opposing flanks need not peak simultaneously.
 function firingWindows(plan,points,radius,helm=0){
   if(!plan?.sources?.length||!(radius>0)||!plan.obs.incomingAtImpact||
-     !points||points.length<33||points.length>89)return null;
+     !points||points.length<33||points.length>137)return null;
   const span=(points.length-1)*.5,size=Math.ceil(span)+1;
   const windows=[],overlap=new Float64Array(size),sides=new Uint8Array(size);
   const vulnerableBanks=Array.from({length:size},()=>[]);
@@ -152,11 +174,13 @@ function firingWindows(plan,points,radius,helm=0){
       const arc=flight(c.ammo,km);
       if(!arc)return null;
       const hit=receivingPose(line,pose,arc.fall,profile,plan.hull,c.scatter*km/c.d);
+      const contact=arrivalFootprint(f,q,plan.hull,arc.fall,hit);
+      if(!contact)continue;
       const i=Math.floor(2*arrival),at=points[i];
       const speed=at.speed+(2*arrival-i)*((points[i+1]?.speed??at.speed)-at.speed);
       if(!finite(speed))return null;
       const load=directionalLoad(c,Math.atan2(line.ux,line.un)/rad,km,start);
-      const rating=c.power*Math.max(.55,Math.min(2,12/km))*load;
+      const rating=c.power*Math.max(.55,Math.min(2,12/km))*load*contact;
       // The projected displacement can only reduce exposure if it changes
       // the footprint. A stopped hull cannot earn relief from a future key.
       const across=clamp(1-hit.across/hit.reach);
@@ -286,5 +310,5 @@ function projectedCourse(points,step,map){
   return path;
 }
 
-module.exports={receivingPose,batteryArrivals,preservesReception,retainsPower,projectedCourse,forecast,poseAt,
+module.exports={receivingPose,arrivalFootprint,batteryArrivals,preservesReception,retainsPower,projectedCourse,forecast,poseAt,
   firingWindows,improvesWindows};

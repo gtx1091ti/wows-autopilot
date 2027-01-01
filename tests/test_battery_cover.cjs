@@ -1,6 +1,56 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {prospective,forecast,offers,safeStation}=require('../wows_autopilot/battery_cover');
+test('cover can reuse the real secondaries on another visible ship during a turn',()=>{
+  const {jointBattery,preservesGroup}=require('../wows_autopilot/battery_cover');
+  const active={visible:true,active:true,motionEstimate:{speedIsMeasured:true},x:6,n:0};
+  const a={...active,id:'a'},b={...active,id:'b',x:-6};
+  const targets=[];
+  const allocate=(_o,contact,preferred)=>{
+    targets.push([preferred,contact.map(q=>q.id)]);
+    return {allocations:contact.map(e=>({fraction:.5,targetId:e.id}))};
+  };
+  allocate.poseDeterministic=true;
+  const obs={own:{x:0,n:0},enemies:[a,b],secondaryRangeKnown:true,secondaryRangeKm:12,
+    lineOfFire:{secondaryClear:()=>true}};
+  const points=Array.from({length:33},()=>({...obs.own,h:0}));
+  const measure=patch=>jointBattery({secondaryAllocator:allocate},{...obs,...patch},{points},a,
+     e=>({positionAt:()=>({x:e.x,n:e.n})}));
+  const full=measure();
+  assert.equal(full.total,8);assert.equal(full.through,3);
+  assert.ok(targets.every(([id,v])=>id==='a'&&v.join()==='a,b'));
+  for(const patch of [{active:false},{visible:false},{motionEstimate:null}])
+    assert.equal(measure({enemies:[a,{...b,...patch}]}),null);
+  const inside=measure({lineOfFire:{secondaryClear:(_,e)=>e.id==='a'}});
+  assert.equal(inside.total,4);
+  assert.ok(!preservesGroup(full,inside));
+  assert.ok(preservesGroup(inside,full));
+  for(const change of [{through:0},{weighted:0},{active:2},{total:3}])
+    assert.ok(!preservesGroup(inside,{...full,...change}));
+  allocate.poseDeterministic=false;
+  assert.equal(measure(),null);
+});
+test('a reversible cover window is assessed across the same release times for all ships',()=>{
+  const {sharedCover,retainsExchange}=require('../wows_autopilot/battery_cover');
+  const left={id:1,aimed:true,peak:2,critical:1,first:2};
+  const right={id:2,aimed:true,peak:1,critical:0,first:5};
+  const before={lines:[left,right],peak:3,value:3,squeeze:1};
+  const after={lines:[{...left,peak:.8},right],peak:1.4,value:1,squeeze:0};
+  const trial=x=>sharedCover(before,x,{cost:2},{cost:1});
+  assert.ok(trial(after));
+  assert.ok(!trial({...after,lines:[left]}));
+  assert.ok(!trial({...after,lines:[left,{...right,critical:1}]}));
+  assert.ok(!trial({...after,lines:[left,{...right,peak:2}]}));
+  assert.ok(!trial({...after,squeeze:2}));
+  assert.ok(!trial({...after,value:3}));
+  const a={guns:{first:2,count:4,at:3,best:6},end:9,min:8,secondary:1,close:Infinity};
+  const b={...a,secondary:.88};
+  const verify=(row,benefit=1)=>retainsExchange(a,row,12,.9,{before:3,after:benefit});
+  assert.ok(verify(b));
+  assert.ok(!verify(b,2.9));
+  for(const patch of [{guns:{...a.guns,count:3}},{end:13},{min:1},{secondary:0}])
+    assert.ok(!verify({...b,...patch}));
+});
 const {bindSalvos}=require('../wows_autopilot/salvo_cycle');
 const {physicalPass}=require('../wows_autopilot/engagement_maneuver');
 const {flight}=require('../wows_autopilot/gunnery');
@@ -232,6 +282,11 @@ test('return trim preserves power and waits for the flight to clear, with full c
       };
       return settleReturn(planner,{...o,...patch},s,c,roll,.08,()=>({positionAt:()=>e}),()=>deny,window);
     };
+    // A 9°/s mount can follow the 4°/s untrimmed course. A 3°/s
+    // mount must pay the traverse, and gains time by settling.
+    planner.model.mounts[0].rotationSpeedDegS=9;
+    assert.equal(review(),null);
+    planner.model.mounts[0].rotationSpeedDegS=3;
     const result=review();
     assert.equal(result.note.reason,'settle_after_salvo');
     assert.equal(result.note.firstShot,2);

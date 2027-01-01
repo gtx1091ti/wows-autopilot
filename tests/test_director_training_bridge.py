@@ -45,6 +45,26 @@ def enemy(*, alive=True):
 
 @unittest.skipUnless(shutil.which('node'), 'Node runtime required')
 class DirectorTrainingBridgeTests(unittest.TestCase):
+    def test_launch_only_the_director_worker_and_close_on_catalog_failure(self):
+        from unittest.mock import patch
+        with patch('wows_autopilot.foundation_replay_bridge.FoundationWorker') as idle, \
+             patch('wows_autopilot.director_training_bridge.DirectorWorker') as director:
+            bridge = DirectorTrainingBridge(ROOT, public_map())
+            self.assertIs(bridge.worker, director.return_value)
+            self.assertIn('ships', bridge.catalog_metadata)
+            self.assertIsNone(bridge.context)
+            self.assertEqual(len(bridge.history),0)
+            idle.assert_not_called()
+            director.assert_called_once()
+            bridge.close()
+            director.return_value.close.assert_called_once()
+            director.reset_mock()
+            with patch('wows_autopilot.foundation_replay_bridge.load_surface_catalog', side_effect=ValueError('catalog')):
+                with self.assertRaisesRegex(ValueError, 'catalog'):
+                    DirectorTrainingBridge(ROOT, public_map())
+            director.return_value.close.assert_called_once()
+            idle.assert_not_called()
+
     def make_bridge(self, map_value=None):
         bridge = DirectorTrainingBridge(ROOT, map_value or public_map())
         self.addCleanup(bridge.close)

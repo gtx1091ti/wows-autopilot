@@ -160,6 +160,7 @@ function createLineOfFire(field,obstacles=[],ballistic=null){
     screenedApproach:field?.alpha?(a,b)=>screenedApproach(field,a,b):null,
     torpedoSpread:lanes=>torpedoSpreadTerrain(field,lanes),
     arc:ballistic?.arc??null,
+    mountArc:ballistic?.mountArc??null,
     incoming:ballistic?.incoming??null,
     flightSeconds:ballistic?.flightSeconds??null,
     mainProbability:(a,b)=>{

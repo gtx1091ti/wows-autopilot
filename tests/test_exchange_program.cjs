@@ -110,6 +110,24 @@ test('a common natural turn can spoil two incoming leads, a separate reaction to
   assert.equal(test(one)?.openSamples,1);
 });
 
+test('a distant missing battery contributes its reachable sector without disabling the measured opponent',()=>{
+  const source=obs(3);
+  const hidden={...source.enemies[0],id:'X',x:19.4,n:0,visible:false,lastSeenAge:40,uncertainty:4,
+    profile:{...source.enemies[0].profile,maxSpeed:32},fireCycle:null,exchangeClock:null};
+  const scene={...source,enemies:[...source.enemies,hidden]};
+  const known=prepareExchange(source,hull,16,true);
+  const plan=prepareExchange(scene,hull,16,true);
+  assert.ok(plan?.shadows[0].disk);
+  assert.equal(plan.shadows[0].until,undefined);
+  assert.equal(plan.sources[0].c.until,known.sources[0].c.until);
+  const line=h=>Array.from({length:33},()=>({x:0,n:0,h,speed:19}));
+  assert.ok(pathPressure(plan,line(0)).value>pathPressure(known,line(0)).value);
+  assert.equal(prepareExchange(scene,hull,16,false),null);
+  assert.equal(prepareExchange(scene,hull,20,true),null);
+  for(const patch of [{x:9},{uncertainty:0},{lastSeenAge:-1},{parameterId:0}]){
+    assert.equal(prepareExchange({...source,enemies:[...source.enemies,{...hidden,...patch}]},hull,16,true),null);
+  }
+});
 test('losing one flank preserves the other battery clock without granting the hidden ship a reload',()=>{
   for(const role of ['secondary_cruiser','secondary_battleship']){
     const q=obs(3,role);

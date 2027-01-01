@@ -219,6 +219,124 @@ class TrainingCycleTests(unittest.TestCase):
         self.assertEqual(self.step(1),'return')
         self.io.training_torpedo_click.assert_not_called()
 
+    def split_owner(self):
+        # Fault Line 449-454. The bow-on Hipper remained the gun target
+        # throughout a valid slot handoff to a nearby battleship.
+        from types import SimpleNamespace as NS
+        from wows_autopilot.training_scope import proposal_fingerprint
+        from wows_autopilot.training_execution import ScopedTrainingInput
+        from wows_autopilot.torpedo_slot_exchange import TorpedoSlotExchange
+        from wows_autopilot.windows_input import BoundedInput
+        from wows_autopilot.fleet_weapons import own_id
+        from test_windows_input import FakeBackend
+        gate=Mock()
+        gate.frame=self.frame
+        ship=self.frame['own_ship']
+        contact=next(s for s in self.frame['visible_ships'] if str(s['uiId'])==self.target)
+        ally=NS(own=True,team_id=ship['teamId'],entity_id=ship['uiId'],parameter_id=own_id(self.frame))
+        self.rival=NS(own=False,team_id=contact['teamId'],entity_id=contact['uiId'],parameter_id=4276041424,
+                      kind='Battleship',alive=True,map_xy=(.5,.6),distance_km=3.98)
+        pos=self.entities[str(ally.entity_id)]['mapPosition']['position']
+        ally.map_xy=(pos['x'],pos['y'])
+        gate.world=NS(ships=[ally,self.rival],sequence=self.frame['sequence'],
+                      native_unit_km=.03,map_width_km=36.,map_height_km=36.)
+        gate.decision={'foundation':{'proposal':self.plan}}
+        gate.accepted_focus=79721
+        gate.scope.allowed_actions={'weapon_selection','torpedo_trial'}
+        gate.times.side_effect=lambda:{'now_game':self.frame['game_clock']}
+        gate.reserve.return_value={}
+        self.plan['execution']['fireTarget']=str(gate.accepted_focus)
+        queue=TorpedoSlotExchange()
+        backend=FakeBackend()
+        io=ScopedTrainingInput(gate,BoundedInput(backend))
+        self.assertEqual(io.advance_torpedo_slot(queue,self.target),'waiting_torpedo')
+        self.align()
+        self.frame['sequence']+=1
+        self.frame['game_clock']+=.2
+        for v in self.entities.values():
+            if v is not self.entities[self.target] and 'target' in v:v['target']['flags']=0
+        self.plan['sourceSequence']=self.frame['sequence']
+        self.plan['strategy']['focus']=str(gate.accepted_focus)
+        self.assertEqual(io.advance_torpedo_slot(queue,self.target),'torpedo_selected')
+        gate.lease=NS(source_sequence=self.frame['sequence'],issued_at=self.plan['issuedAt'],
+                      proposal_sha256=proposal_fingerprint(self.plan))
+        self.frame['sequence']+=1
+        gate.world.sequence=self.frame['sequence']
+        self.frame['game_clock']+=.2
+        self.cycle.entry_launchers={1,3}
+        self.cycle.last_frame=self.frame['sequence']
+        backend.events.clear()
+        return gate,queue,backend,io
+
+    def test_marked_battleship_can_keep_its_own_confirmed_slot_while_guns_track_a_cruiser(self):
+        gate,queue,backend,io=self.split_owner()
+        io.training_torpedo_click(self.target,{1},check=self.cycle.click_check)
+        self.assertEqual(backend.events,[('mouse_down','left'),('mouse_up','left')])
+        self.assertTrue(gate.reserve.return_value['input_confirmed'])
+        self.assertEqual(gate.accepted_focus,79721)
+        detail=gate.recorded_input.call_args.kwargs
+        self.assertEqual(detail['torpedo_target_id'],self.target)
+        self.assertNotIn('target_id',detail)
+        self.assertEqual(queue.target,self.target)
+
+    def test_split_target_is_checked_again_at_the_last_pre_press_boundary(self):
+        from wows_autopilot.windows_input import InputPreconditionRejected
+        gate,queue,backend,io=self.split_owner()
+        def cancel(*args):
+            queue.cancelled=True
+            return {}
+        gate.reserve.side_effect=cancel
+        with self.assertRaises(InputPreconditionRejected):
+            io.training_torpedo_click(self.target,{1},check=self.cycle.click_check)
+        self.assertEqual(backend.events,[])
+        gate.reserve.assert_called_once_with('torpedo_trial')
+
+    def test_split_target_rejects_fresh_but_unusable_trajectory_and_stale_intent(self):
+        from wows_autopilot.training_scope import proposal_fingerprint
+        from wows_autopilot.windows_input import InputPreconditionRejected
+        gate,queue,backend,io=self.split_owner()
+        def blocked():
+            gate.lease.proposal_sha256=proposal_fingerprint(self.plan)
+            with self.assertRaises(InputPreconditionRejected):
+                io.training_torpedo_click(self.target,{1},check=self.cycle.click_check)
+            self.assertFalse(backend.events)
+        for field,value in [('side','port'),('turnUncertain',True),('crossSide',True),
+                ('currentCentreLine','blocked'),('runningTorpedoes',1),('rangeKm',4.01),
+                ('launcherPaths',[])]:
+            old=self.detail.get(field)
+            self.detail[field]=value
+            blocked()
+            self.detail[field]=old
+        gate.lease.issued_at-=2
+        blocked()
+        gate.reserve.assert_not_called()
+
+    def test_an_old_slot_or_another_hull_cannot_authorize_a_split_release(self):
+        from wows_autopilot.windows_input import InputPreconditionRejected
+        gate,queue,backend,io=self.split_owner()
+        def reject():
+            with self.assertRaises(InputPreconditionRejected):
+                io.training_torpedo_click(self.target,{1},check=self.cycle.click_check)
+            self.assertFalse(backend.events)
+        for obj,key,bad in [(queue,'cancelled',True),(queue,'target','other'),(queue,'phase','completed'),
+                (self.rival,'alive',False),(self.rival,'distance_km',4.005),
+                (self.rival,'team_id',self.frame['own_ship']['teamId']),(self.rival,'parameter_id',7),
+                (self.rival,'kind','Cruiser'),(self.rival,'map_xy',None),
+                (gate,'torpedo_handoff',None),(gate.lease,'source_sequence',900),
+                (self.cycle,'pending',(1,2)),(self.cycle,'entry_launchers',{3}),
+                (gate.scope,'allowed_actions',{'weapon_selection'})]:
+            with self.subTest(field=key,value=bad):
+                saved=getattr(obj,key)
+                setattr(obj,key,bad)
+                reject()
+                setattr(obj,key,saved)
+        self.entities['79721']={'target':{'flags':4}}
+        reject()
+        del self.entities['79721']
+        self.detail['rangeKm']=3.4
+        reject()
+        gate.reserve.assert_not_called()
+
     def test_scoped_click_rechecks_solution_before_press(self):
         from wows_autopilot.training_execution import ScopedTrainingInput
         from wows_autopilot.windows_input import BoundedInput, InputPreconditionRejected

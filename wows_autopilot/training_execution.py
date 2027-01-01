@@ -44,6 +44,9 @@ class TrainingExecutionGate:
         self.input_events = []
         self.accepted_focus = self.accepted_controls = None
         self.accepted_depth = self.depth_reserved = None
+        # A torpedo slot can have a different owner from the gunner. Never
+        # copy its owner into the main-battery lease or the steering target.
+        self.torpedo_handoff = None
         self.knife_main_check = None
         self.navigation_cutoff = None
         self.navigation_permit = None
@@ -656,7 +659,23 @@ class ScopedTrainingInput:
                     raise InputPreconditionRejected('weapon selection frame superseded')
             self.raw.key_pulse(key,.06,before_press=check_slot)
             self.gate.recorded_input('weapon_slot_key',key=key)
-        return exchange.advance(frame,now,target,send)
+        previous=exchange.phase
+        phase=exchange.advance(frame,now,target,send)
+        if previous=='idle' and phase=='waiting_torpedo':
+            # Only a fresh reviewed entry can start this handoff. The HUD
+            # must acknowledge the same slot before it can ever be used.
+            self.gate.torpedo_handoff=None
+            if target is not None and proposal['strategy'].get('focus')==target:
+                from .training_torpedo_cycle import review_for
+                row=review_for(proposal,target) or {}
+                own=next((v for v in self.gate.world.ships if v.own),None)
+                rival=next((v for v in self.gate.world.ships if str(v.entity_id)==target),None)
+                if own and rival and rival.alive and own.team_id!=rival.team_id:
+                    self.gate.torpedo_handoff=(exchange,exchange.context,target,row.get('side'),
+                        own.parameter_id,rival.parameter_id,frame['sequence'])
+        if phase not in ('waiting_torpedo','torpedo_selected') or exchange.cancelled:
+            self.gate.torpedo_handoff=None
+        return phase
 
     def select_main_mode(self,intent,*,check,armed):
         """Toggle one confirmed two-mode battery using its current native binding."""
@@ -814,6 +833,68 @@ class ScopedTrainingInput:
         gate.recorded_input('depth_charge_key',submarine=intent['submarine'],key=key,
                             ammo=battery.ammo,effect_verified=False)
 
+    def _independent_torpedo(self, proposal, target, launchers, check):
+        """Revalidate a live surface pass while the main battery watches a different ship."""
+        from .fleet_weapons import own_id
+        from .ship_identity import supported_ship
+        from .ship_roles import role_for
+        from .training_torpedo_cycle import (TrainingTorpedoCycle, mode_target, review_for,
+            usable_paths, posture_allows, forecast_blocked, target_low_hp, PLAN_MAX_AGE_S)
+        from .torpedo_slot_exchange import TorpedoSlotExchange
+        gate=self.gate
+        handoff=getattr(gate,'torpedo_handoff',None)
+        if not isinstance(handoff,tuple) or len(handoff)!=7:return False
+        exchange,ctx,bound,side,ship,parameter,started=handoff
+        frame,lease=gate.frame,gate.lease
+        own=frame.get('own_ship') or {}
+        if (not isinstance(exchange,TorpedoSlotExchange) or exchange.phase!='torpedo_selected' or
+                exchange.cancelled or exchange.target!=bound or bound!=target or exchange.context!=ctx or
+                ctx!=(frame.get('session'),frame.get('battle_serial'),own.get('uiId')) or
+                not supported_ship(ship) or ship!=own_id(frame) or role_for(ship).solver!='secondary_surface' or
+                not {'weapon_selection','torpedo_trial'}<=gate.scope.allowed_actions or
+                not frame.get('battle_started') or own.get('alive')!=1):
+            return False
+        cycle=getattr(check,'__self__',None)
+        if (not isinstance(cycle,TrainingTorpedoCycle) or check!=cycle.click_check or
+                cycle.target!=target or cycle.last_frame!=frame.get('sequence') or
+                cycle.reason or cycle.pending or not launchers or
+                not set(launchers)<=(cycle.entry_launchers or set())-set(cycle.reloaded)):
+            return False
+        now=gate.times()['now_game']
+        if (gate.decision['foundation']['proposal'] is not proposal or
+                proposal.get('battleId')!=str(ctx[0])+'/'+str(ctx[1]) or
+                proposal.get('sourceSequence')!=lease.source_sequence or
+                not started<lease.source_sequence<=gate.world.sequence==frame['sequence'] or
+                not 0<=now-frame['game_clock']<=.75 or not 0<=now-lease.issued_at<=PLAN_MAX_AGE_S or
+                now>=cycle.deadline or side not in ('port','starboard')):
+            return False
+        # Reuse the accepted observation's immutable snapshot. Never
+        # backdate the click, substitute a new review or renew its lease.
+        from .training_scope import proposal_fingerprint
+        if proposal_fingerprint(proposal)!=lease.proposal_sha256:return False
+        visible=[s for s in gate.world.ships if str(s.entity_id)==target]
+        if len(visible)!=1:return False
+        rival=visible[0]
+        if (not rival.alive or rival.team_id is None or rival.team_id==own.get('teamId') or
+                rival.parameter_id!=parameter or not parameter or rival.kind!='Battleship' or
+                rival.map_xy is None or not number(rival.distance_km) or not 0<rival.distance_km<=4):
+            return False
+        entities=frame['components']['visible_entities']
+        if [key for key in entities if mode_target(frame,key)]!=[target] or target_low_hp(frame,target):
+            return False
+        strategy=proposal.get('strategy') or {}
+        current=review_for(proposal,target) or {}
+        if (sum(r.get('id')==target for r in strategy.get('torpedoTerrainReview',()))!=1 or
+                current.get('side')!=side or current.get('crossSide') or current.get('turnUncertain') or
+                current.get('currentCentreLine')!='water' or not number(current.get('rangeKm')) or
+                not 0<current['rangeKm']<=4 or not posture_allows(frame,current) or
+                forecast_blocked(current,holding=True)):
+            return False
+        if current.get('runningTorpedoes'):
+            if not cycle.reloaded:return False
+        elif target not in strategy.get('torpedoAttackCandidates',()):return False
+        return set(launchers)<={p['index'] for p in usable_paths(current)}
+
     def training_torpedo_click(self, target, launchers, *, check):
         """One left click for one launcher. ``check(frame, proposal, now, world)`` re-validates the
         2-D firing solution on the latest frame immediately before the press."""
@@ -825,8 +906,10 @@ class ScopedTrainingInput:
 
         def precondition():
             gate.require('torpedo_trial', io=self)
-            if gate.frame is not frame or str(gate.accepted_focus) != target:
-                raise InputPreconditionRejected('training focus changed')
+            if gate.frame is not frame or gate.decision['foundation']['proposal'] is not proposal:
+                raise InputPreconditionRejected('torpedo observation changed')
+            if str(gate.accepted_focus)!=target and not self._independent_torpedo(proposal,target,launchers,check):
+                raise InputPreconditionRejected('torpedo target not confirmed')
             if observed_weapon_mode(frame) != 2 or not mode_target(frame, target):
                 raise InputPreconditionRejected('torpedo HUD changed')
             if not self._current_encounter(frame,proposal,target):
@@ -841,7 +924,8 @@ class ScopedTrainingInput:
         receipt = gate.reserve('torpedo_trial')
         self.raw.click(before_press=precondition)
         receipt['input_confirmed'] = True
-        gate.recorded_input('torpedo_trial_click', launchers=sorted(launchers), effect_verified=False)
+        gate.recorded_input('torpedo_trial_click',launchers=sorted(launchers),torpedo_target_id=target,
+                            main_target_id=gate.accepted_focus,effect_verified=False)
 
     def _bound_button(self,binding,duration,check):
         if getattr(self.gate,'battle_keys',None) is None:
