@@ -10,14 +10,18 @@ import threading
 START_LIMIT = 512 * 1024
 
 
+def installed_version(root):
+    version = root/'version.txt'
+    return version.read_text(encoding='ascii').strip() if version.is_file() else 'dev'
+
+
 def startup(root, stage, **fields):
     """Best-effort, bounded, one line per transition across the task processes."""
     try:
         path = root/'output/auto-task-start.log'
         path.parent.mkdir(exist_ok=True)
-        version = root/'version.txt'
         item = dict(at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'),
-                    version=version.read_text(encoding='ascii').strip() if version.exists() else 'dev',
+                    version=installed_version(root),
                     pid=os.getpid(), request=os.environ.get('WOWS_START_REQUEST',''), stage=stage)
         item.update({k:_clean(v) if isinstance(v,str) else v for k,v in fields.items()})
         raw = (json.dumps(item,ensure_ascii=False,default=str)+'\n').encode('utf8')
@@ -60,8 +64,7 @@ def record(root, event, message='', *, source=None, **context):
             folder = root / 'output'
             folder.mkdir(exist_ok=True)
             path = folder / NAME
-            version = root / 'version.txt'
-            version = version.read_text(encoding='ascii').strip() if version.is_file() else 'dev'
+            version = installed_version(root)
             stamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
             fields = ' '.join(f'{k}={v}' for k,v in context.items())
             header = MARK + _clean(f'{stamp} | {version} | {event} =====\n{fields}\n').encode('utf8','replace')

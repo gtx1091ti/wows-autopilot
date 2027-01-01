@@ -80,10 +80,11 @@ class TrackRebuilder:
 
 class SandboxReplayWriter:
     """Append-only v2 writer. The extension selects Zstd or legacy gzip."""
-    def __init__(self, path, mode='x'):
+    def __init__(self, path, mode='x', *, recorder=None):
         if mode not in ('x', 'w'):
             raise ValueError('replay writer creates a new file')
         self.path = Path(path)
+        self.recorder = recorder  # support metadata, written in key frames and when it changes
         if self.path.name.endswith(ZSTD_SUFFIX):
             import zstandard as zstd
             self.compressor = zstd.ZstdCompressor(level=LIVE_LEVEL, write_checksum=True).compressobj()
@@ -105,6 +106,8 @@ class SandboxReplayWriter:
             sandbox = dict(sandbox)
             recorded = sandbox.pop('tracks', _MISSING)
             frame = dict(frame, sandbox=sandbox)
+        if self.recorder is not None:
+            frame = dict(frame, recorder=self.recorder)
         frame = json.loads(_dumps(frame))
         sandbox = frame.get('sandbox')
         if recorded is not _MISSING:

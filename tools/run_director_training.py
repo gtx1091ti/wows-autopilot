@@ -38,6 +38,7 @@ from wows_autopilot.stop_recovery import StopRecovery
 from wows_autopilot.weapon_ui import decode_main_ui
 from wows_autopilot.secondary_state import SecondaryShutdown,decode_secondary_state
 from wows_autopilot.training_terminal import classify_bound_battle_end,BattleEndTransitionGuard
+from wows_autopilot.log_identity import recorder_identity
 from wows_autopilot.sandbox_replay_codec import REPLAY_NAMES, SandboxReplayWriter
 from wows_autopilot.received_fire import ReceivedFire
 from wows_autopilot.battle_status import BattleSandbox,current_heading_forecast,publish_status
@@ -792,7 +793,8 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     with (paths['events'].open('x', encoding='utf-8') as events,
           paths['frames'].open('x', encoding='utf-8') as frames,
           paths['projections'].open('x', encoding='utf-8') as projections,
-          SandboxReplayWriter(paths['sandbox']) as sandbox_log):
+          SandboxReplayWriter(paths['sandbox'],recorder=recorder_identity(
+              ROOT,SOURCE.parent/'AutoTask'/'auto-task.json',Path(binding.executable).parents[3]/'profile')) as sandbox_log):
         display_dimensions={'build':'13699633','map':map_name,'scenario':scenario,
             'width_km':map_data['widthKm'],'height_km':map_data['heightKm'],
             'source':map_data.get('source','declared Ocean training arena')}

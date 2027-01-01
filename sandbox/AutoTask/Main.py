@@ -133,6 +133,7 @@ class AutoTask(object):
         self.battle_ended = False
         self.error = None
         self.last_write = -1.0
+        self.account = None
         self.external = False
         self.ship_choice = 0
         self.daily_plan = []
@@ -804,8 +805,25 @@ class AutoTask(object):
         except Exception as exc:
             return dict(schema=1, state='unavailable', error=type(exc).__name__)
 
+    def read_account(self):
+        # Numeric id and server for the battle log only. No nickname or stats.
+        # The port owns this entity, so a battle keeps the last port reading.
+        found = None
+        try:
+            rows = dataHub.getEntityCollections('accountSelf') or []
+            if len(rows) == 1:
+                number = int(rows[0][self.cc.accountSimple].dbId)
+                if number > 0:
+                    found = {'id': number, 'realm': None}
+                    found['realm'] = str(rows[0][self.cc.accountRealm].realm)
+        except Exception:
+            pass
+        if found or not self.in_battle:
+            self.account = found
+
     def write(self):
         self.last_write = utils.getTimeFromGameStart()
+        self.read_account()
         login, exit_done, guard, count, run, halt = self.prefs or (False, False, True, 1, 0, 0)
         if self.logged_run != run:
             if self.logged_run is not None or (self.external and run):
@@ -821,7 +839,7 @@ class AutoTask(object):
                  'daily_bridge': int(self.daily_bridge),
                 'daemon_read_error': self.daemon_read_error, 'daily_plan': self.daily_plan,
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
-                 'in_battle': self.in_battle, 'battle_seq': self.battle_seq,
+                 'in_battle': self.in_battle, 'battle_seq': self.battle_seq, 'account': self.account,
                  'session': self.session, 'seq': self.seq, 'at': epoch(), 'error': self.error}
         state['battle_controls'] = self.read_controls()
         # Encode before truncating the live file. A failed conversion must not

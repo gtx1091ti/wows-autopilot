@@ -63,5 +63,5 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8767:127.0.0.1:8766 wows-guest
 | 异常和后台服务 | `WoWSAutopilot\output\auto-task-errors.log`、同目录的 `portable-service.log`。没有异常时可能没有错误日志。 |
 | 点按钮无反应 | `bin\<版本号>\res_mods\PnFMods\AutoTask` 下的 `auto-task-start.json`，局外入口另附 `external-start.json`。 |
 | 安装失败 | 报错窗口标出的 `install.log` |
-| 沙盘回放 | `replays\WoWSAutopilot\*.jsonl.zst`，也可点安装器的「回放文件夹」。兼容旧版 `.jsonl.gz`。 |
+| 沙盘回放 | `replays\WoWSAutopilot\*.jsonl.zst`，也可点安装器的「回放文件夹」。兼容旧版 `.jsonl.gz`。1.1.4 之后的版本会在其中写入程序版本号和游戏账号的数字 ID，不含昵称，公开分享前请留意。 |
 | 游戏原生录像 | `replays\*.wowsreplay`，用对应版本的游戏客户端播放。 |
