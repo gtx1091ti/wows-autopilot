@@ -171,7 +171,7 @@ class ReloadViewCycle:
             source = ('observed_progress_period' if observed else
                       'observed_reload_edges_estimate' if self.durations else self.duration_source)
             self.cycle = {'shot': key, 'shot_at': stamp, 'guns': frozenset(ids), 'phase': 'wide_reload',
-                'salvo': shot.get('fire_mode')=='salvo', 'seen_reload': set(), 'pending_ready': set(),
+                'salvo': shot.get('fire_mode')=='salvo', 'seen_reload': set(), 'pending_ready': set(), 'spare': frozenset(),
                 'not_fired':{int(i) for i in shot.get('ready_without_reload',{})},
                 'estimate': estimate, 'busy_at': None, 'learned': False, 'last_frame': None,
                 'reason': 'confirmed_shot_input', 'remaining_source': source,
@@ -207,6 +207,19 @@ class ReloadViewCycle:
         # This schedules a camera transition only. Actual ready/aligned guns
         # and the existing final-fire checks remain authoritative.
         return max(0.,max(relevant)-(now_game-observation['observed_at'])), c['guns']
+
+    @staticmethod
+    def _spare_awaits_range(ui, cycle):
+        """Opening the scope can carry the cursor past maximum range.
+
+        The game then marks every turret unreachable until the aim comes down
+        to the target. A spare gun that is still loaded and not outside its
+        arc has not taken part in the salvo. Camera only: release keeps its
+        own alignment, range and terrain checks.
+        """
+        return any(g['ui_gun_id'] in cycle['spare'] and g.get('state_name')=='READY' and
+                   g.get('unreachable') is True and g.get('invalid') is False
+                   for g in ui.get('guns',()))
 
     def observe(self, world, ui, now_game, *, reload_observation=None, ready_reopen_allowed=False,
                 maintaining_scope=False, return_cost=None):
@@ -262,9 +275,10 @@ class ReloadViewCycle:
                 c.update(phase='scope_preaim', reason='ready_without_reload')
             elif (ready_reopen_allowed is True and available and
                   (c['busy_at'] is not None or available-c['guns'])):
-                c.update(phase='scope_preaim', reason='available_unfired_guns')
+                c.update(phase='scope_preaim', reason='available_unfired_guns', spare=available)
             elif (c['reason']=='available_unfired_guns' and c['salvo'] and
-                    all(states.get(i)=='RELOAD' for i in c['guns']) and not aimed):
+                    all(states.get(i)=='RELOAD' for i in c['guns']) and not aimed and
+                    not self._spare_awaits_range(ui,c)):
                 c.update(phase='wide_reload',reason='salvo_reload_confirmed')
             ready = bool(c['guns']) and c['busy_at'] is not None and all(states.get(i) == 'READY' for i in c['guns'])
             if ready:

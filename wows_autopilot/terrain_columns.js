@@ -3,6 +3,21 @@
 // a tile max bounds its children but never decides a blockage by itself.
 const {inflateSync}=require('node:zlib');
 const {createHash}=require('node:crypto');
+// The columns are in scene metres. Match shell_path.scene_height before
+// comparing a physical trajectory with them. At 442 observed terrain contacts
+// the median surface of the bilinear grid was 14.7 m above the actual
+// collision point. Only offset the compression, never raise a knot above the
+// original curve. This preserves both endpoints, the calibrated close-range
+// display and the concavity that the tile sweeps below rely on.
+function terrainHeight(h){
+  const y=.98*h;
+  return Math.min(h,y/(1+Math.max(0,y)/740)+14.7);
+}
+// Packed tables hold physical decimetres. Convert once when a curve is
+// loaded, never in the query, and leave the shared source data untouched.
+function sceneTable(raw){
+  return Uint16Array.from(raw,v=>Math.round(terrainHeight(v*.1)*10));
+}
 function decodeColumns(m,coast=null){
   const {size,cellKm,lowerKm,tile,rawPerUnit}=m;
   if(m.schema!==2||m.frame!=='centered_east_north_km'||!Number.isInteger(size)||size<1||size>4096||
@@ -165,4 +180,4 @@ function surfaceClearance(grid,a,b,d,height,scale,segments,clearOnly=false){
   return {clearanceM:worst,blockingBox:box};
 }
 
-module.exports={decodeColumns,columnClearance,surfaceClearance};
+module.exports={decodeColumns,columnClearance,surfaceClearance,terrainHeight,sceneTable};

@@ -3,7 +3,7 @@ const revision=require('./client_revision');
 // Inbound BB shell envelopes. No assumptions about enemy turret yaw, readiness
 // or currently loaded ammunition. Only reject fire blocked for every variant.
 const {inflateSync}=require('node:zlib');
-const {columnClearance}=require('./terrain_columns.js');
+const {columnClearance,sceneTable}=require('./terrain_columns.js');
 const CRUISER_REVIEW_KM=18;
 const loaded=new Map();
 function table(id){
@@ -15,7 +15,7 @@ function table(id){
      item.flight.length!==item.rows||item.flight.some(t=>!(t>0)))throw Error('invalid enemy shell data');
   const bytes=item.rows*cols*2,buf=inflateSync(Buffer.from(item.dm,'base64'),{maxOutputLength:bytes});
   if(buf.length!==bytes)throw Error('invalid incoming height grid');
-  const value={heights:new Uint16Array(buf.buffer,buf.byteOffset,bytes/2),flight:item.flight,
+  const value={heights:sceneTable(new Uint16Array(buf.buffer,buf.byteOffset,bytes/2)),flight:item.flight,
     last:data.ranges_km[item.rows-1],cols};
   loaded.set(id,value);
   return value;

@@ -254,6 +254,36 @@ class ReloadViewCycleTests(unittest.TestCase):
             w=self.world(101.5,4)
             self.assertTrue(c.observe(w,self.ui(w),101.5,ready_reopen_allowed=True)['wide_reload'])
 
+    def test_ipiranga_scope_entry_beyond_range_does_not_close_on_loaded_spares(self):
+        # 2027-01-02, 861.0, 866.9 and 868.8 s. Zooming in carried the cursor
+        # past 17 km and every turret became unreachable for a moment. The
+        # loaded guns were taken for a fired salvo and the scope closed.
+        def run(rows, t0=100.):
+            c=ReloadViewCycle(27.,3.)
+            c.observe_shots([dict(self.shot(),fire_mode='salvo',aimed_ready_guns_before=[0])],self.world(t0),t0)
+            out=[]
+            for i,(states,flags) in enumerate(rows):
+                w=self.world(t0+.5*(i+1),i+2);ui=self.ui(w,states)
+                for gun,(rotated,invalid,unreachable) in zip(ui['guns'],flags):
+                    gun.update(rotated=rotated,invalid=invalid,unreachable=unreachable,
+                               aim_ready_from_ui=rotated and not invalid and not unreachable)
+                ui['ui_ready_and_aimed_gun_ids']=[g['ui_gun_id'] for g in ui['guns']
+                    if g['state_name']=='READY' and g['aim_ready_from_ui']]
+                out.append(c.observe(w,ui,w.game_clock,ready_reopen_allowed=True))
+                self.assertFalse(out[-1]['weapon_release_authorized'])
+            return [v['wide_reload'] for v in out],out[-1]['reason']
+        loaded=('RELOAD','READY');fired=('RELOAD','RELOAD')
+        aimed=[(True,False,False)]*2;far=[(True,False,True)]*2
+        self.assertEqual(run([(loaded,aimed),(loaded,far),(loaded,far),(loaded,aimed)]),
+                         ([False]*4,'available_unfired_guns'))
+        # A spare that did fire still closes the scope, also beyond range.
+        for flags in (aimed,far):
+            self.assertEqual(run([(loaded,aimed),(loaded,far),(fired,flags)]),
+                             ([False,False,True],'salvo_reload_confirmed'))
+        # Out of its arc or still turning is not a range problem.
+        for flags in ((False,False,False),(False,True,False),(False,True,True)):
+            self.assertEqual(run([(loaded,aimed),(loaded,[flags]*2)])[0],[False,True])
+
     def test_trident_1484_previous_clock_cannot_hold_scope_for_a_new_reload(self):
         c = ReloadViewCycle(27., 7.)
         c.observe_shots([dict(self.shot(), aimed_ready_guns_before=[0], fire_mode='salvo')], self.world(100.), 100.)

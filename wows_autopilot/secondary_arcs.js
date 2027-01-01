@@ -2,7 +2,7 @@
 // Predicted low-arc access for secondary guns. The in-game mounts decide
 // when to shoot. This module supplies neither a click nor a damage claim.
 const {inflateSync}=require('node:zlib');
-const {surfaceClearance}=require('./terrain_columns');
+const {surfaceClearance,sceneTable}=require('./terrain_columns');
 const K=.0026854,rad=Math.PI/180;
 const models=new Map();
 
@@ -20,7 +20,7 @@ function profile(ammo){
   const bytes=raw.rows*cols*2;
   const z=inflateSync(Buffer.from(raw.dm,'base64'),{maxOutputLength:bytes});
   if(z.length!==bytes)throw Error('invalid secondary height grid');
-  const p={ammo,cols,flight:raw.flight,heights:new Uint16Array(z.buffer,z.byteOffset,z.length/2),
+  const p={ammo,cols,flight:raw.flight,heights:sceneTable(new Uint16Array(z.buffer,z.byteOffset,z.length/2)),
     maximum:file.ranges_km[raw.rows-1],height:file.height_m};
   models.set(ammo,p);return p;
 }

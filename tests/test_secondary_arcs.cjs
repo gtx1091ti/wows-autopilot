@@ -37,7 +37,8 @@ test('every supported hull and variant binds each secondary projectile to its ow
 });
 test('identical horizontal extent on a low and a high ridge gives different access',()=>{
   const q=3539908432;
-  for(const [height,expected] of [[0,true],[130,true],[380,true],[485,false],[1600,false]]){
+  // The 10 km curve passes the crest at about 275 scene metres.
+  for(const [height,expected] of [[0,true],[130,true],[250,true],[300,false],[485,false],[1600,false]]){
     const clear=bindSecondary(ridge(height),30,q)();
     assert.equal(clear(own,target),expected);
     assert.equal(clear(target,own),expected);
@@ -64,7 +65,7 @@ test('Napoli may use the higher 90 mm trajectory alone and the allocation cache 
   assert.deepEqual(count.slice(3),count.slice(0,2));
   assert.ok(worker.diagnostics().cacheHits>=2);
 });
-test('Faroe f472 can reach Bismarck and Zieten but not Mogami, f914 and f960 need movement during flight',()=>{
+test('Faroe f472 can reach Bismarck and Zieten but not Mogami, a crossing target needs movement during flight',()=>{
   const q=3539908432,ammo=weapons.ships[q].shells.HE.id;
   const b=loadBallisticLine('IDS_SPACES/54_FAROE',undefined,{widthKm:48,heightKm:48},ammo,q);
   const clear=createLineOfFire(null,[],b).secondaryClear;
@@ -73,13 +74,32 @@ test('Faroe f472 can reach Bismarck and Zieten but not Mogami, f914 and f960 nee
   assert.equal(clear(f472,contact(14.19666,-11.22841,.026056,-.020978)),true);
   assert.equal(clear(f472,contact(15.11658,-5.2381,-.040555,-.048832)),true);
   assert.equal(clear(f472,contact(.00678,-.52905,.032242,-.080359)),false);
-  for(const [s,e] of [[{x:-2.305119,n:-1.4048844},contact(-6.25776,9.17337,.021865,-.025601)],
-                      [{x:-1.253927,n:-3.3522},contact(-5.33127,8.37457,.062127,-.051036)]]){
+  const f914=contact(-6.25776,9.17337,.021865,-.025601),f960=contact(-5.33127,8.37457,.062127,-.051036);
+  // At the recorded positions the mountain screens the target already.
+  for(const [s,e] of [[{x:-2.305119,n:-1.4048844},f914],[{x:-1.253927,n:-3.3522},f960]]){
+    assert.equal(clear(s,e),false);
+    assert.equal(clear(s,{x:e.x,n:e.n}),false);
+  }
+  for(const [s,e] of [[{x:-2.51,n:-1.6},f914],[{x:-2.95,n:-2.65},f960]]){
     const stationary={x:e.x,n:e.n};
     assert.equal(clear(s,stationary),true);
     assert.equal(clear(s,e),false);
     assert.equal(clear(s,stationary),true);
   }
+});
+test('Ipiranga battle: the boost key waits until the secondary shells really pass the crest',()=>{
+  // 2027-01-02 on 28_naval_mission. The key was pressed at 906.6 s. The first
+  // secondary round left at 925.5 s. Positions come from the recorded frames.
+  const id=4276041040,W=42,at=(x,y)=>({x:(x-.5)*W,n:(.5-y)*W});
+  const clear=loadBallisticLine('IDS_SPACES/28_naval_mission',undefined,{widthKm:W,heightKm:W},
+    weapons.ships[id].shells.HE.id,id,'A_Hull').secondary();
+  const mounts=weapons.ships[id].hulls?.A_Hull?.secondary?.mounts??weapons.ships[id].secondary.mounts;
+  const small=mounts.find(m=>m.ammoName.includes('127MM')),large=mounts.find(m=>m.ammoName.includes('152MM'));
+  const behind=[at(.35751512,.37670475),at(.2572996,.67560691)];
+  const passed=[at(.33577737,.38625487),at(.26346013,.66333038)];
+  assert.equal(clear(...behind),false);
+  assert.equal(clear(...behind,small),false);assert.equal(clear(...behind,large),false);
+  assert.equal(clear(...passed,small),true);
 });
 test('binary clearance agrees with full interpolated surface on off-axis and boundary shots',()=>{
   const aux=weapons.ships[3539908432].secondary.mounts[0],c=profile(aux.ammoName);

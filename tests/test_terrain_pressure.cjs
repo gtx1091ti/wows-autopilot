@@ -10,12 +10,14 @@ const sample=(id,record)=>({
     parameterId:id,kind:'Battleship',profile,futurePosition:true,incomingReviewed:true,incomingBlocked:false}
 });
 test('real map positions entering and leaving the island shadow give symmetric gun-pressure decisions',()=>{
+  // The exposed positions of the last two cases were moved out of the shadow
+  // (0.3 and 1.3 km). At the recorded ones real shells do not pass the crest.
   const cases=[
     ['54_FAROE',4076812080,[4.9287,-7.896,67.2968,33.915,-17.4714,16.28733,-4.11932,230.44922,11.71268],
       [5.5435,-7.3988,11.4331,19.4073,-2.7821,15.98339,-4.38835,226.93828,11.42998]],
-    ['54_FAROE',4281284304,[-3.2173,-.3306,152.7139,34.8446,-1.8338,-6.51792,9.69679,170.5519,14.2274],
+    ['54_FAROE',4281284304,[-3.22,-.63,152.7139,34.8446,-1.8338,-6.51792,9.69679,170.5519,14.2274],
       [-2.7278,-1.1574,122.5798,25.6789,-3.0811,-6.37996,9.33013,146.80501,11.20352]],
-    ['45_ZIGZAG',4181669872,[7.6865,-.3055,278.004,35.0897,-17.812,-3.58845,-7.06737,144.45812,18.3458],
+    ['45_ZIGZAG',4181669872,[8.24,-1.51,278.004,35.0897,-17.812,-3.58845,-7.06737,144.45812,18.3458],
       [6.6193,-.4644,259.188,32.6186,13.9947,-3.02996,-7.52761,113.78025,0]]
   ];
   for(const [chart,id,a,b] of cases){
