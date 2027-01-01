@@ -19,7 +19,8 @@ def replay_directory():
 
 
 def build_directory():
-    return game_root() / 'bin' / BUILD
+    from .client_data.profile import build
+    return game_root() / 'bin' / build()
 
 
 def game_executable():

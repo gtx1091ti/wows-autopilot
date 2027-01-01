@@ -19,6 +19,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from wows_autopilot.client_data import profile as client_profile
 from wows_autopilot.combat_loop import CombatLoop
 from wows_autopilot.combat_runtime import CombatRuntime
 from wows_autopilot.director_training_bridge import DirectorTrainingBridge
@@ -188,6 +189,9 @@ def current_battle_fields(paused,capture):
 
 def source_hashes():
     names=set(SOURCES)
+    names.update('tools/'+tool+'.py' for tool in ('build_plate_views','build_armor_exposure',
+        'build_aim_policies','build_live_ship_facts','build_tactical_catalog','extract_ship_catalog'))
+    names.update(p.relative_to(ROOT).as_posix() for p in (ROOT/'wows_autopilot/client_data').glob('*.py'))
     for folder in ('assets/fleet','assets/ballistics/13699633','assets/ballistics/13699633/coasts'):
         names.update(p.relative_to(ROOT).as_posix() for p in (ROOT/folder).glob('*.json'))
     for folder in ('plate-views','aim-policies'):
@@ -348,7 +352,7 @@ def validate_asymmetric_plan(plan,args):
     for record in (report.get('image'),report.get('source_manifest')):
         if not isinstance(record,dict):raise ValueError('formal map image and manifest evidence required')
         path=Path(record.get('relative_path',''))
-        if path.is_absolute() or '..' in path.parts or not path.as_posix().startswith('assets/maps/13699633/') or sha(ROOT/path)!=record.get('sha256'):
+        if path.is_absolute() or '..' in path.parts or not path.as_posix().startswith('assets/maps/'+client_profile.build()+'/') or sha(client_profile.data_root(ROOT)/path)!=record.get('sha256'):
             raise ValueError('formal map source artifact changed')
     hashes=validate_installed_sources(plan)
     limits=training_profile_limits(ASYMMETRIC,parameter_id=plan['battle_identity']['own_parameter_id'])
@@ -643,7 +647,7 @@ def combat_stack(plan,formal):
     return choices[role.solver]
 
 
-def main(argv=None,*,battle_mode='training',plan_path=None):
+def main(argv=None,*,battle_mode='training',plan_path=None,contact_ticket=None):
     if battle_mode not in ('training','asymmetric'):raise ValueError('explicit known execution mode required')
     formal=battle_mode=='asymmetric'
     parser = argparse.ArgumentParser(description=__doc__)
@@ -716,9 +720,14 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
     for pattern in ('assets/parameters/13699633/*.json','assets/ui/13699633/*.json','assets/armor/13699633/*.json'):
         archive_inputs.extend(path.relative_to(ROOT).as_posix() for path in ROOT.glob(pattern))
     map_folder=(Path((plan.get('public_map_report') or {}).get('image',{}).get('relative_path','')).parent if formal else Path('assets/maps/13699633/00_CO_ocean'))
-    if formal and (not map_folder.as_posix().startswith('assets/maps/13699633/') or '..' in map_folder.parts):
+    if formal and (not map_folder.as_posix().startswith('assets/maps/'+client_profile.build()+'/') or '..' in map_folder.parts):
         raise ValueError('source-bound formal map asset folder required')
-    archive_inputs.extend(path.relative_to(ROOT).as_posix() for path in (ROOT/map_folder).glob('*') if path.is_file())
+    resources=client_profile.data_root(ROOT) if formal else ROOT
+    if resources!=ROOT:
+        archive_inputs.extend([client_profile.ACTIVE,(resources/'verified.json').relative_to(ROOT).as_posix()])
+        for prefix in ('output/*.json','assets/fleet/*.json','assets/maps/*/*.json','assets/parameters/*/*.json'):
+            archive_inputs.extend(p.relative_to(ROOT).as_posix() for p in resources.glob(prefix))
+    archive_inputs.extend(path.relative_to(ROOT).as_posix() for path in (resources/map_folder).glob('*') if path.is_file())
     archive_sources=snapshot_sources(ROOT,folder,archive_inputs)
     if any(archive_sources[name]['sha256']!=value for name,value in hashes.items()):
         raise ValueError('runtime sources changed while creating battle archive')
@@ -795,7 +804,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
           paths['projections'].open('x', encoding='utf-8') as projections,
           SandboxReplayWriter(paths['sandbox'],recorder=recorder_identity(
               ROOT,SOURCE.parent/'AutoTask'/'auto-task.json',Path(binding.executable).parents[3]/'profile')) as sandbox_log):
-        display_dimensions={'build':'13699633','map':map_name,'scenario':scenario,
+        display_dimensions={'build':client_profile.build() if formal else client_profile.SCHEMA_BUILD,'map':map_name,'scenario':scenario,
             'width_km':map_data['widthKm'],'height_km':map_data['heightKm'],
             'source':map_data.get('source','declared Ocean training arena')}
         display_state={};sandbox_display=BattleSandbox();display_operations=[];display_builder=WorldBuilder(
@@ -1011,7 +1020,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
             else:
                 weapons, actor, acquisition = load_main_pipeline(ROOT, max_shots=args.shots, max_engagement_range_km=main_range,
                     minimum_ready_guns=plan['minimum_ready_guns'], minimum_shot_gap=0, require_fast_weapon=True,
-                    exclusive_main_view=True,formal_ui=formal_ui)
+                    exclusive_main_view=True,formal_ui=formal_ui,contact_ticket=contact_ticket)
                 if hasattr(getattr(actor,'core',None),'sight_deltas'):
                     actor.core.sight_deltas=sight_deltas
             fleet_models=None
@@ -1202,7 +1211,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         actual_consumable_limits={k:min(plan['consumable_limits'][k],v) for k,v in observed_limits.items()}
                     active_start = time.monotonic()
                     scope = BoundedTrainingScope(capture_id=capture, session=context[0], battle_serial=context[1],
-                        build='13699633', own_parameter_id=plan['battle_identity']['own_parameter_id'] if formal else 4074714928,
+                        build=client_profile.build() if formal else client_profile.SCHEMA_BUILD, own_parameter_id=plan['battle_identity']['own_parameter_id'] if formal else 4074714928,
                         own_entity_id=frame['own_ship']['uiId'],
                         map_name=map_name, start_monotonic=active_start, duration_seconds=args.seconds,
                         allowed_actions=(() if args.helm_only else ('camera',))+ (('weapon_selection',) if args.torpedo_slot_trial else ()) +
@@ -1227,7 +1236,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                     if args.navigation and not formal and not args.full_battle:
                         gate.navigation_cutoff = active_start + args.seconds - .5
                     io = gate.wrap(raw_io)
-                    arena = {'build': '13699633', 'map': map_name, 'scenario': scenario, 'width_km': map_data['widthKm'], 'height_km': map_data['heightKm']}
+                    arena = {'build': client_profile.build() if formal else client_profile.SCHEMA_BUILD, 'map': map_name, 'scenario': scenario, 'width_km': map_data['widthKm'], 'height_km': map_data['heightKm']}
                     def navigation_validator(world, current_frame, motion, desired, torpedoes, now_game,*,confirmed_contact=False,parallel_helm=None,torpedo_program=None,ram_target=None):
                         current_model=fleet_models.for_world(world)[0] if fleet_models else shared_motion
                         return validate_navigation(world,current_frame,motion,desired,current_model.parameters,map_data,torpedoes,now_game,dynamics=current_model,confirmed_contact=confirmed_contact,parallel_helm=parallel_helm,
@@ -1236,7 +1245,7 @@ def main(argv=None,*,battle_mode='training',plan_path=None):
                         return validate_navigation_map_binding(plan['public_map_report'],world,current_frame,
                             public_map=map_data,assets=sandbox_display.map_assets)
                     controller = controller_type(motion_profile, arena,
-                        ROOT/'assets/parameters/13699633', binding, lambda x, n: not .5 < x < map_data['widthKm']-.5 or not .5 < n < map_data['heightKm']-.5 or
+                        client_profile.index_path().parent, binding, lambda x, n: not .5 < x < map_data['widthKm']-.5 or not .5 < n < map_data['heightKm']-.5 or
                             any(math.hypot(x-map_data['widthKm']/2-c['x'],n-map_data['heightKm']/2-c['n'])<c['radiusKm']+.4 for c in map_data.get('obstacles',[])),
                         weapon_coordinator=weapons, main_executor=actor, decision_provider=provider, training_gate=gate,
                         navigation_validator=navigation_validator if args.navigation else None,use_live_weapon_ranges=formal,

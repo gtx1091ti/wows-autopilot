@@ -68,19 +68,20 @@ def sections(triangles):
 
 
 def build(game, target):
-    from tools.extract_arena_assets import Resources, inflate
+    from wows_autopilot.client_data.catalogue import InstalledBuild
     raw=(ROOT/'assets/parameters'/BUILD/'GameParams.pickle').read_bytes()
     doc=json.loads((ROOT/'output/live-expanded-ship-catalog.json').read_bytes())
     if doc['source_sha256']!=sha256(raw).hexdigest() or doc['build']!=BUILD:
         raise ValueError('same-build parameter catalog required')
     gp=decode_parameters(raw)
-    # Locate installed hulls without table entries keyed to particular ships.
-    index={}
-    for f in sorted((Path(game)/'bin'/BUILD/'idx').glob('vehicles*.idx')):
-        archive=Resources(game,BUILD,f.stem)
-        for path in archive.files:
-            if '/ship/' in path and path.endswith('.geometry'):
-                index.setdefault(path,archive)
+    result=from_parameters(gp,doc,InstalledBuild(game,BUILD))
+    target.write_bytes((json.dumps(result,sort_keys=True,separators=(',',':'))+'\n').encode('ascii'))
+    print(len(result['ships']),'bound',len(result['sections']),'unique')
+
+
+def from_parameters(gp,doc,client,*,existing=None,compatible=()):
+    # A digest of the same geometry cannot by itself establish the
+    # material assignment. Require matching armour and layout as well.
     templates={}
     by_ship={}
     seen={}
@@ -95,13 +96,14 @@ def build(game, target):
             continue
         model,=models
         path=model.removesuffix('.model')+'.geometry'
-        if path not in index:
-            unavailable[pid]='missing_resource'
-            continue
         try:
             if path not in seen:
-                data=inflate(index[path].read(path))
+                data=client.geometry(path)
                 digest=sha256(data).hexdigest()
+                if existing and pid in compatible and existing['ships'].get(pid)==digest:
+                    templates[digest]=existing['sections'][digest]
+                    by_ship[pid]=digest
+                    continue
                 surfaces=parse_armor(data,variants[0].armor)
                 triangles=[row['vertices'] for group in surfaces for row in group['triangles']
                            if (row.get('thickness_mm') or 0)>0]
@@ -120,14 +122,11 @@ def build(game, target):
             by_ship[pid]=digest
         except (ValueError,TypeError,AttributeError,KeyError,zlib.error) as exc:
             unavailable[pid]=type(exc).__name__
-        if len(by_ship)%100==0 and by_ship:
-            print(len(by_ship),'bound',len(templates),'unique',flush=True)
     if not set(map(str,PORT_SHIPS)).issubset(by_ship):
         raise ValueError('unmeasured duty hulls '+str({k:v for k,v in unavailable.items()if int(k) in PORT_SHIPS}))
-    result=dict(schema=1,build=BUILD,source_sha256=doc['source_sha256'],station_m=STEP,level_m=LEVEL,
+    result=dict(schema=1,build=doc['build'],source_sha256=doc['source_sha256'],station_m=STEP,level_m=LEVEL,
                 ships=by_ship,sections=templates,unavailable=unavailable)
-    target.write_bytes((json.dumps(result,sort_keys=True,separators=(',',':'))+'\n').encode('ascii'))
-    print(len(by_ship),'ships',len(templates),'sections',len(unavailable),'fallbacks',target.stat().st_size,'bytes')
+    return result
 
 
 if __name__=='__main__':

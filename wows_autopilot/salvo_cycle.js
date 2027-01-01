@@ -1,4 +1,5 @@
 'use strict';
+const revision=require('./client_revision');
 const {interruptsManeuver}=require('./torpedo_course.js');
 // Times are local game seconds. A received shot proves that one tube group
 // discharged, not that the rest of a ship or flank is unable to fire.
@@ -65,7 +66,7 @@ function bindSalvos(obs){
     if(!e||clocks.has(e.id)||!Number.isInteger(row.mounts)||row.mounts<1||row.mounts>16||
        !(row.baseReload>=(light?1:3)&&row.baseReload<=120)||!Array.isArray(row.fired)||!row.fired.length)continue;
     if(light){
-      const entry=require('../assets/fleet/fire-profiles.json').ships[e.parameterId];
+      const entry=revision.fleet('fire-profiles').ships[e.parameterId];
       const banks=entry?.groups.filter(g=>g.role==='main');
       if(!banks||entry.kind!==(e.kind||e.profile?.binding?.kind)||banks.length!==1||
          !banks[0].indexed||banks[0].mounts.length!==row.mounts||

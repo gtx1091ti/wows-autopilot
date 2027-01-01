@@ -5,7 +5,7 @@ from functools import lru_cache
 import json
 from math import degrees
 
-from .fleet_motion import catalogue, hull_capsule
+from .fleet_motion import catalogue, hull_capsule, live_catalogue
 from .fleet_weapons import ROOT, BUILD, battery, own_id
 from .knife_geometry import KNOT, XY, difference, rack_heading, unit
 from .knife_policy import Target, Rack
@@ -143,7 +143,7 @@ def size(parameter):
     line=evidence()['waterlines'].get(str(parameter))
     if line:
         return line['half_length_m']/1000.,line['half_beam_m']/1000.
-    if str(parameter) not in catalogue()['ships']:
+    if str(parameter) not in live_catalogue()['ships']:
         return None
     axis,beam=hull_capsule(parameter)
     # Hull dimensions are upper bounds. A smaller amidships patch is used

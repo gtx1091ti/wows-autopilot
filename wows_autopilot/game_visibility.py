@@ -3,6 +3,7 @@
 For the final projected game point there is just one line. Walk its crossed
 cells directly. No HUD flags, subprocess, or terrain data from a previous map.
 """
+from .client_data import profile as client_profile
 import base64
 import hashlib
 import json
@@ -29,7 +30,7 @@ def _terrain_height(h):
 class TerrainColumns:
     """The map binding is independent of the vessel and its ammunition."""
     def __init__(self, root, build):
-        assets = Path(root)/'assets'
+        assets = client_profile.data_root(root)/'assets'
         self.build = str(build)
         self.maps = assets/'maps'/self.build
         self.spaces = {p.name.lower():p for p in self.maps.iterdir() if p.is_dir()}
@@ -126,13 +127,13 @@ class GameVisibility(TerrainColumns):
             if own_parameter is not None and not shell_type(own_parameter,ammo_id):
                 raise ValueError('projectile does not belong to this ship')
             filename=arc_file(ammo_id)
-        table = json.loads((self.coasts.parent/filename).read_bytes())
+        table = json.loads((Path(root)/'assets/ballistics'/client_profile.SCHEMA_BUILD/filename).read_bytes())
         table = table.get('by_ship',{}).get(str(own_parameter),table)
         if development_round is not None:
             physical=tuple(table['shell'][k] for k in ('speed_m_s','mass_kg','caliber_m','air_drag'))
             if not all(math.isclose(a,b,rel_tol=1e-6)for a,b in zip(physical,development_round.physics)):
                 raise ValueError('different physical trajectory for fixed round')
-        if table['build'] != self.build or table['ammo_id'] != curve or not table.get('near_display'):
+        if not client_profile.calibrated(self.build,table['build']) or table['ammo_id'] != curve or not table.get('near_display'):
             raise ValueError('incompatible game curve profile')
         self.ranges = table['rangesKm']
         self.flight_seconds=table.get('flightSeconds',())
@@ -142,7 +143,7 @@ class GameVisibility(TerrainColumns):
         file = Path(root)/'assets/fleet/muzzle-geometry.json'
         if file.is_file():
             data = json.loads(file.read_bytes())
-            if data.get('schema') == 1 and data.get('build') == self.build:
+            if data.get('schema') == 1 and client_profile.calibrated(self.build,data.get('build')):
                 self.mounts = {k:v[str(ammo_id)] for k,v in data['ships'].items() if str(ammo_id) in v}
         self.heights = [[_terrain_height(h) for h in row] for row in table['heightsM']]
 

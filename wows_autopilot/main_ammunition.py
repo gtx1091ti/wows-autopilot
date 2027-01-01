@@ -1,11 +1,12 @@
 """Role-bound main shell selection. A key receipt never counts as loaded ammunition."""
-from .fleet_weapons import BUILD, battery, own_id, shell_type
+from .client_data import profile as client_profile
+from .fleet_weapons import battery, own_id, shell_type
 from .weapon_ui import observed_weapon_mode
 
 
 def selected_shell(frame,parameter):
     """The selfVehicle ammo index can stay zero for both AP and HE."""
-    if str(frame.get('game_version','')).split(',')[-1].strip()!=BUILD or own_id(frame)!=parameter:
+    if str(frame.get('game_version','')).split(',')[-1].strip()!=client_profile.build() or own_id(frame)!=parameter:
         return None
     own=frame.get('own_ship') or {}
     if own.get('alive')!=1 or frame.get('battle_started') is not True or observed_weapon_mode(frame)!=0:

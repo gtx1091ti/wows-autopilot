@@ -4,6 +4,7 @@ The stock 13699633 scheme supplies command names and contexts only. The
 client's mapping table supplies key identities. Do not infer a binding from
 keyboard position, a ship icon or the text shown on a button.
 """
+from .client_data import profile as client_profile
 from dataclasses import dataclass
 from functools import lru_cache
 import json
@@ -170,7 +171,7 @@ def preflight(state,cards):
         raise UnboundControls('当前接管键无效，请确认客户端按键设置')
     ships=plan_ships(cards)
     for pid in ships:resolve(profile,pid,toggle)
-    return dict(schema=1,build=BUILD,session=state['session'],toggle=toggle,ships=ships,profile=profile)
+    return dict(schema=1,build=client_profile.build(),session=state['session'],toggle=toggle,ships=ships,profile=profile)
 
 
 def read_port(source):
@@ -197,7 +198,7 @@ def check_before_queue(source,expected,card):
             raise UnboundControls('当前按键已变化，请重新开始以重新校准')
 
 def verify_plan(proof,pid):
-    if (not isinstance(proof,dict) or proof.get('schema')!=1 or proof.get('build')!=BUILD or
+    if (not isinstance(proof,dict) or proof.get('schema')!=1 or proof.get('build')!=client_profile.build() or
             not proof.get('session') or not isinstance(proof.get('ships'),list) or pid not in proof['ships']
             or type(proof.get('toggle')) is not int or proof['toggle'] not in TOGGLE_KEYS
             or not isinstance(proof.get('profile'),dict)):

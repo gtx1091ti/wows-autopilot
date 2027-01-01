@@ -1,4 +1,5 @@
 """Own live range values, crosschecked against same-frame native/minimap units."""
+from .client_data import profile as client_profile
 from math import isclose
 
 from .world_state import component_rows, number
@@ -32,7 +33,7 @@ def decode_own_weapon_ranges(world, frame, now_game):
     if not isinstance(payload,dict):
         return fail('own_range_payload_unavailable')
     if (frame.get('schema')!=2 or frame.get('battle_started') is not True or
-            str(frame.get('game_version','')).split(',')[-1].strip()!='13699633' or
+            str(frame.get('game_version','')).split(',')[-1].strip()!=client_profile.build() or
             (frame.get('session'),frame.get('battle_serial'),frame.get('sequence'),frame.get('game_clock')) !=
                 (world.source_session,world.battle_serial,world.sequence,world.game_clock)):
         return fail('own_range_frame_context_or_build_mismatch')
@@ -121,7 +122,7 @@ def decode_own_weapon_ranges(world, frame, now_game):
         result['ranges'][name]=decoded
     result['binding']={'capture_id':capture,'session':world.source_session,'battle_serial':world.battle_serial,
         'source_frame':world.sequence,'observed_at':world.game_clock,'read_started_game_clock':started,
-        'read_finished_game_clock':finished,'build':'13699633','own_ui_id':world.own_id,'own_parameter_id':parameter}
+        'read_finished_game_clock':finished,'build':client_profile.build(),'own_ui_id':world.own_id,'own_parameter_id':parameter}
     result['conversion']={'minimap_per_native_unit':scale,'native_unit_km':unit,'sample_count':len(samples),
         'formula':'circle_radius / (minimap_length / world_length_native) * native_unit_km'}
     if any(result[name+'_range_km'] is not None for name in _KEYS):

@@ -4,6 +4,7 @@ This module never sends input. A declared keymap produces a semantic request
 for a caller-owned MockIO or separately authorized adapter. Selection ACK is
 not proof of loaded ammunition, reload completion, aiming or permission to fire.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 
 from .fleet_weapons import BUILD, shell_type
@@ -111,7 +112,7 @@ class AmmunitionFeedback:
         elif parameters.get('id') != selected:
             problem = 'selected_ammo_and_parameters_identity_disagree'
         elif ammo not in ('AP', 'HE') and not (
-                ammo == 'CS' and self.keymap is None and build == BUILD and
+                ammo == 'CS' and self.keymap is None and client_profile.calibrated(build,BUILD) and
                 type(ship_id) is int and (shell_type(ship_id, selected) == ammo or
                     frame_binding(self.ui_schema,frame) is not None)):
             # A catalogued SAP observation carries no AP/HE key binding.

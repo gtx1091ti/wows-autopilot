@@ -3,6 +3,7 @@
 These are the current client UI states: READY0, AT_WORK3, RELOAD4. Older
 ModsAPI documentation lists a different enum and must not decode this source.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 from functools import lru_cache
 import json
@@ -12,7 +13,6 @@ from .ship_identity import (supported_ship, LIMITED_DAMAGE_CONTROL, DUTY_DESTROY
 from .ship_identity import unlimited_damage_control
 from .consumable_keys import observed_control, command_peers, INSTRUCTION_COMMAND
 from .combat_instruction import INSTRUCTION, spec, observe_meter, secondary_window
-from pathlib import Path
 
 from .world_state import component_rows, number
 
@@ -40,7 +40,7 @@ def _tactical_catalog():
     # Reuse extracted public ship facts. No client or network reads; the first
     # proposal warms the cache before any immediate pre-keydown revalidation.
     from .tactics import TacticalEvaluator
-    return TacticalEvaluator(Path(__file__).resolve().parents[1]/'assets/parameters/13699633')
+    return TacticalEvaluator(client_profile.index_path().parent)
 
 
 @lru_cache(maxsize=256)
@@ -224,7 +224,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
     own=frame.get('own_ship') or {}
     if ((frame.get('session'),frame.get('battle_serial'),frame.get('sequence'),frame.get('game_clock')) !=
             (world.source_session,world.battle_serial,world.sequence,world.game_clock) or
-            str(frame.get('game_version','')).split(',')[-1]!='13699633' or
+            str(frame.get('game_version','')).split(',')[-1]!=client_profile.build() or
             not supported_ship((own.get('parameter_binding') or {}).get('parameter_id')) or own.get('uiId')!=world.own_id):
         return unavailable('own_consumable_context_or_build_mismatch')
     if (not number(now_game) or not 0<=now_game-world.game_clock<=.75 or
@@ -273,7 +273,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
         trigger=consumable_trigger(world,frame,name)
         # -1 means repeatable. A new activation requires a fresh, fully
         # charged meter after the previous ACTIVE edge. It is not a slot count.
-        binding=dict(schema=2,index=None,key=key,control=control,build='13699633',ship_parameter_id=parameter,
+        binding=dict(schema=2,index=None,key=key,control=control,build=client_profile.build(),ship_parameter_id=parameter,
             capture_id=(frame.get('probe_sampling',{}).get('capture_limits') or {}).get('id'),
             context=[world.source_session,world.battle_serial],own_id=world.own_id,
             battle_identity={k:info[0].get(k) for k in _BATTLE_IDENTITY_FIELDS},battle_binding=deepcopy(formal),
@@ -334,7 +334,7 @@ def decode_consumable_observation(world, frame, now_game, name, *, battle_bindin
     control,reason=observed_control(ui,peers,frame=frame)
     key=control['key'] if control else None
     ready=state==0 and (charges>0 or charges==-1) and ui['isLocked'] is False
-    binding={'schema':2,'index':index,'key':key,'control':control,'build':'13699633','ship_parameter_id':own['parameter_binding']['parameter_id'],
+    binding={'schema':2,'index':index,'key':key,'control':control,'build':client_profile.build(),'ship_parameter_id':own['parameter_binding']['parameter_id'],
         'capture_id':(frame.get('probe_sampling',{}).get('capture_limits') or {}).get('id'),
         'context':[world.source_session,world.battle_serial],'own_id':world.own_id,
         'battle_identity':{key:info[0].get(key) for key in _BATTLE_IDENTITY_FIELDS},

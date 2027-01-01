@@ -3,6 +3,7 @@
 The observed hull supplies mount count and barrels per mount;
 no unverified static hardpoint/yaw mapping is used to authorize a gun or ETA.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 from math import isfinite
 from .fleet_weapons import fire_preferences
@@ -17,7 +18,7 @@ def number(value):
 
 
 def observed_battery(ui):
-    if not isinstance(ui,dict) or ui.get('state')!='decoded_ui_observation' or ui.get('build')!='13699633' or ui.get('missing'):
+    if not isinstance(ui,dict) or ui.get('state')!='decoded_ui_observation' or ui.get('build')!=client_profile.build() or ui.get('missing'):
         return None
     guns=ui.get('guns',[])
     ship=ui.get('own_parameter_id',SCHLIEFFEN)

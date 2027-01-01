@@ -5,6 +5,7 @@ dimensions need measured coordinate evidence or source-checked static dimensions
 with the current UI crop. A ratio alone never supplies size or square aspect.
 Build once per bound map geometry; do not silently replace an active Director map.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 import hashlib
 import heapq
@@ -281,14 +282,15 @@ def reachable_search_points(mask, rectangle, width, height, circles, own, *, gri
 
 
 class StaticNavigationMapAdapter:
-    def __init__(self, root, build='13699633', *, max_circles=64, target_radius_km=1.5,
+    def __init__(self, root, build=None, *, max_circles=64, target_radius_km=1.5,
                  land_margin_km=.1, route_clearance_km=1.2, grid=128, maximum_search_points=32):
         if type(max_circles) is not int or not 1 <= max_circles <= 128: raise ValueError('1..128 circle budget required')
         if type(grid) is not int or not 32 <= grid <= 256: raise ValueError('bounded connectivity grid required')
         if type(maximum_search_points) is not int or not 1 <= maximum_search_points <= 64: raise ValueError('1..64 search point budget required')
         if not all(finite(v) and v > 0 for v in (target_radius_km, route_clearance_km)) or not finite(land_margin_km) or land_margin_km < 0:
             raise ValueError('finite conservative navigation margins required')
-        self.root, self.build = Path(root).resolve(), str(build)
+        if build is None:build=client_profile.build()
+        self.root, self.build = client_profile.data_root(Path(root).resolve()), str(build)
         self.assets = MapVisualizationAssets(self.root, self.build)
         table = self.root/'assets/maps'/self.build/'static-map-dimensions.json'
         self.static_dimensions = StaticMapDimensions(self.root,self.build) if table.is_file() else None

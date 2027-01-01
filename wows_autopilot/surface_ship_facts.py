@@ -3,11 +3,11 @@
 This module is a staging helper. It does not change a runtime catalog by itself,
 choose an equipped hull, manufacture armor plates, or authorize weapon release.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 import hashlib
 import json
 from math import isfinite
-from pathlib import Path
 
 from .coarse_aim_points import ShipDimensions
 
@@ -38,8 +38,9 @@ def merge_surface_catalogs(detailed, expanded):
         'active_matchmaking_pool_verified': False, 'runtime_connected_by_this_helper': False}
 
 
-def load_surface_catalog(root, *, build='13699633'):
-    root = Path(root)
+def load_surface_catalog(root, *, build=None):
+    root = client_profile.data_root(root)
+    if build is None:build=client_profile.build()
     detailed_path = root/'output/tactical-ship-catalog.json'
     expanded_path = root/'output/live-expanded-ship-catalog.json'
     if not detailed_path.is_file() or not expanded_path.is_file():

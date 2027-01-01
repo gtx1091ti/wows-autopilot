@@ -4,7 +4,9 @@ from ctypes import wintypes as W
 from pathlib import Path,PureWindowsPath
 ROOT=Path(__file__).resolve().parents[1]
 GAME=Path(os.environ.get('WOWS_GAME_ROOT','C:/Games/World_of_Warships'))
-PROBE=GAME/'bin/13699633/res_mods/PnFMods/TelemetryProbe'
+sys.path.insert(0,str(ROOT))
+from wows_autopilot.client_data.profile import build as client_build
+PROBE=GAME/'bin'/client_build()/'res_mods/PnFMods/TelemetryProbe'
 
 
 def configure_guest():
@@ -12,7 +14,6 @@ def configure_guest():
     global RapidOCR,ImageGrab,np,INPUT
     if Path.cwd().resolve()!=ROOT.resolve():
         raise RuntimeError('requires the installed runtime directory')
-    sys.path.insert(0,str(ROOT))
     os.environ['WOWS_GAME_ROOT']=str(GAME)
     from tools.auto_task_daemon import user,process_path,game_window
     from wows_autopilot.windows_input import configure_thread_dpi_api,physical_client_coordinates,INPUT

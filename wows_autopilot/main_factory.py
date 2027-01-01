@@ -1,4 +1,5 @@
 """Load detailed reviewed models plus explicitly coarse surface-ship models."""
+from .client_data import profile as client_profile
 import json
 from dataclasses import replace
 from .coarse_aim_points import ShipDimensions
@@ -110,7 +111,7 @@ def load_fixed_training_pipeline(root,frame,scope,*,clock=None):
 
 def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns=1,clock=None,max_engagement_range_km=None,
                        require_fast_weapon=False,exclusive_main_view=False,reload_wide_tracking=True,
-                       reload_preaim_seconds=DEFAULT_PREAIM_SECONDS,formal_ui=None):
+                       reload_preaim_seconds=DEFAULT_PREAIM_SECONDS,formal_ui=None,contact_ticket=None):
     def read(path):return json.loads((root/path).read_text(encoding='utf-8'))
     parameter=getattr(formal_ui,'parameter_id',SCHLIEFFEN)
     equipment=battery(parameter)
@@ -128,7 +129,7 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
         models=detailed if kind=='AP' else {
             key:(replace(m,armor_selector=None,coarse_dimensions_only=True)
                  if m.armor_selector is not None else m) for key,m in detailed.items()}
-        profiles[entry['id']]=(kind,models,GameVisibility(root,'13699633',entry['id'],own_parameter=parameter))
+        profiles[entry['id']]=(kind,models,GameVisibility(root,client_profile.build(),entry['id'],own_parameter=parameter))
     _,models,visibility=profiles[ammo_id]
     core=StructuredMainAim(models,ammo_id=ammo_id,max_engagement_range_km=max_engagement_range_km,
                            visibility=visibility)
@@ -143,7 +144,7 @@ def load_main_pipeline(root,*,max_shots=0,minimum_shot_gap=30,minimum_ready_guns
             from .destroyer_he import profiles as he_profiles
             he_profiles()  # Never decode the hull table during a shot or helm update.
         core.ammunition_profiles=profiles
-        core.bind_fixed_battery(root,parameter,getattr(formal_ui,'armament',None))
+        core.bind_fixed_battery(root,parameter,getattr(formal_ui,'armament',None),ticket=contact_ticket)
     core.ammo_type=ammo['ammoType']
     ui_schema = read('assets/ui/13699633/weapon-ui-schema.json')
     weapons=WeaponCoordinator(FeedbackConfig(10,2,1,1,.2),ui_schema,

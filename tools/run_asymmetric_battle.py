@@ -39,6 +39,28 @@ def main(argv=None):
     args=parser.parse_args(argv)
     if not args.execute:raise ValueError('explicit --execute required; preparing code does not authorize inputs')
     if args.auto_queue and not args.next_battle:raise ValueError('--auto-queue requires --next-battle')
+    from wows_autopilot.client_data.profile import local_required
+    from wows_autopilot.client_data.worker import VARIABLE,DutyWorker,wait_ready
+    token=os.environ.get(VARIABLE)
+    local=None
+    if local_required(ROOT):
+        if not token:
+            local=DutyWorker(ROOT)
+            token=local.token
+        try:
+            receipt=wait_ready(ROOT,token)
+            print(json.dumps(dict(contact_worker=receipt)),flush=True)
+        except BaseException:
+            if local:local.close()
+            raise
+    else:token=None
+    try:
+        return run_battle(args,token)
+    finally:
+        if local:local.close()
+
+
+def run_battle(args,token):
     if args.await_staged or args.next_battle or args.take_over:
         from tools.prepare_asymmetric_battle import stage,await_binding
         if not 1<=args.queue_wait_seconds<=1800:raise ValueError('bounded prequeue wait required')
@@ -133,7 +155,12 @@ def main(argv=None):
     from wows_autopilot.sandbox_replay_codec import REPLAY_NAMES
     if packing and any((ROOT/'evidence/telemetry/trials'/plan['capture_id']/name).exists() for name in REPLAY_NAMES):
         raise ValueError('replay already exists, cannot reuse capture')
-    report = host.main(call,battle_mode='asymmetric',plan_path=Path(args.plan))
+    from wows_autopilot.client_data.worker import Ticket
+    ticket=Ticket(ROOT,plan,token) if token else None
+    try:
+        report = host.main(call,battle_mode='asymmetric',plan_path=Path(args.plan),contact_ticket=ticket)
+    finally:
+        if ticket:ticket.close()
     if packing and isinstance(report,dict) and report.get('capture_id')==plan.get('capture_id'):
         published={}
         count=compact(ROOT,host.SOURCE,report['capture_id'],previous,published=published)

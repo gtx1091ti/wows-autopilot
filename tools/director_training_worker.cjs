@@ -25,6 +25,7 @@ function measuredRouteClearance(){
 }
 const {TerminalArrival}=require('../wows_autopilot/terminal_arrival.js');
 const intentApi=require('../wows_autopilot/intent.js');
+const revision=require('../wows_autopilot/client_revision');
 const {loadSurfaceShipCatalog} = require('../wows_autopilot/surface_ship_catalog.js');
 const {validateBundle,canBear} = require('../wows_autopilot/secondary_battery.js');
 
@@ -554,8 +555,8 @@ if (require.main === module) {
       // Check on every observation, including a new battle on an existing worker.
       if(bundle){
         const p=request.packet;
-        const modelId=p.build==='13699633'&&p.ownParameterId===fleet.VARIANT&&bundle.identity?.ship_parameter_id===fleet.REFERENCE ? fleet.REFERENCE:p.ownParameterId;
-        if(bundle.schema!==1 || bundle.identity?.ship_parameter_id!==modelId || bundle.identity?.build!==p.build)
+        const modelId=p.build===revision.build&&p.ownParameterId===fleet.VARIANT&&bundle.identity?.ship_parameter_id===fleet.REFERENCE ? fleet.REFERENCE:p.ownParameterId;
+        if(bundle.schema!==1 || bundle.identity?.ship_parameter_id!==modelId || !revision.calibrated(p.build,bundle.identity?.build))
           throw Error('motion model/ship/build mismatch');
       }
       if(request.packet.retryProxySequence!==undefined)throw Error('proxy retry disabled');

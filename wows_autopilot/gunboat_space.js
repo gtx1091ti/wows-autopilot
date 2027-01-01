@@ -1,13 +1,14 @@
 'use strict';
+const revision=require('./client_revision');
 // Threats are priced in time and reachable water. No armor assumption
 // or firing designation is part of a ship's exposure to the enemy fleet.
 const {K,distance,moveControls}=require('./sustained_tactics');
 const {timeFactor}=require('./salvo_cycle');
 const {incomingLine}=require('./incoming_fire');
-const profiles=require('../assets/fleet/fire-profiles.json');
-const arrivals=require('../assets/fleet/gunboat-flight.json');
+const profiles=revision.fleet('fire-profiles');
+const arrivals=revision.fleet('gunboat-flight');
 const {gunFor,dispersion}=require('./gunnery');
-if(arrivals.schema!==1||arrivals.build!=='13699633'||arrivals.step_km!==.5||
+if(arrivals.schema!==1||arrivals.build!==revision.build||arrivals.step_km!==.5||
     profiles.source_sha256!==arrivals.source_sha256)throw Error('unbound gunboat arrival tables');
 const rad=Math.PI/180,step=.5,finite=Number.isFinite;
 const sq=x=>x*x,clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));

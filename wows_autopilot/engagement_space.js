@@ -1,4 +1,5 @@
 'use strict';
+const revision=require('./client_revision');
 // Receding-horizon comparison of firing stations. This layer never sets a
 // weapon target or emits an input. A branch is a measurable way to reach
 // another attack after the next exchange, not a scheduled sequence of keys.
@@ -27,7 +28,7 @@ function isolatedForecast(planner,compare){
 
 function mainProfile(id){
   if(profileCache.has(id))return profileCache.get(id);
-  const data=require('../assets/fleet/fire-profiles.json');
+  const data=revision.fleet('fire-profiles');
   const spec=data.ships[id];
   let best=null;
   for(const g of spec?.groups||[]){

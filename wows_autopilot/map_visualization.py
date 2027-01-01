@@ -3,6 +3,7 @@
 The UI background transform is not a terrain/world collision calibration, and
 terrain chunk counts are never promoted to metric battle dimensions or spawns.
 """
+from .client_data import profile as client_profile
 import hashlib
 import json
 from math import isfinite
@@ -32,8 +33,9 @@ def map_key(name):
 
 
 class MapVisualizationAssets:
-    def __init__(self, root, build='13699633'):
-        self.root = Path(root).resolve()
+    def __init__(self, root, build=None):
+        if build is None:build=client_profile.build()
+        self.root = client_profile.data_root(Path(root).resolve())
         self.build = str(build)
         if not re.fullmatch(r'[0-9]{1,24}', self.build):
             raise ValueError('numeric build identity required')

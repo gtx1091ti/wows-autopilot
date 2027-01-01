@@ -6,7 +6,7 @@ permission, lock semantics, ballistic accuracy or full unattended readiness.
 from collections import Counter
 from math import hypot,sqrt
 from .world_state import component_rows,number,vector
-from .weapon_ui import decode_main_ui, observed_weapon_mode
+from .weapon_ui import decode_reference_ui, observed_weapon_mode
 from .ranging_validation import assess_ranging
 
 
@@ -38,7 +38,7 @@ def inspect_capture(frames,schema,*,capture_id,ship_parameter_id,allowed_ammo_id
         info=component_rows(frame,'battleInfo')
         if len(info)!=1 or info[0].get('battleType')!='TrainingBattle' or frame.get('battle_started') not in (True,1):issues.append('not_active_training_battle')
         if own.get('parameter_binding',{}).get('parameter_id')!=ship_parameter_id:issues.append('wrong_own_ship')
-        ui=decode_main_ui(frame,schema)
+        ui=decode_reference_ui(frame,schema)
         if ui['state']!='decoded_ui_observation' or ui['missing']:reasons.append('own_main_ui_binding')
         ammo=control.get('selected_ammo_ids',{}).get('main');params=control.get('ammo_parameters',{}).get('main',{})
         if type(ammo) is not int or ammo not in allowed_ammo_ids or params.get('id')!=ammo:reasons.append('main_ammo_identity')

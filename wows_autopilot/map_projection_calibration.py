@@ -4,6 +4,7 @@ This module sends no input and never changes a world clock or position. A fresh
 single packet is only a candidate. Several distinct, consistent packets are
 required before a caller may cache dimensions for this bound battle context.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 import hashlib
 import json
@@ -29,7 +30,7 @@ def _unavailable(reason):
 
 
 def fit_owned_map_projection(packet, world, frame, *, capture_id, now_game, expected_request,
-                             build='13699633', max_age_seconds=.25,
+                             build=client_profile.build(), max_age_seconds=.25,
                              max_map_residual=1e-5, max_axis_cross_fraction=.001,
                              max_condition_number=100., minimum_axis_span_km=.05,
                              max_own_crosscheck_km=.05):
@@ -212,7 +213,7 @@ def fit_owned_map_projection(packet, world, frame, *, capture_id, now_game, expe
 
 
 class MapProjectionCalibrator:
-    def __init__(self, capture_id, build='13699633', required_packets=3, *,
+    def __init__(self, capture_id, build=client_profile.build(), required_packets=3, *,
                  consistency_relative_tolerance=.002, origin_tolerance_km=.025):
         if not isinstance(capture_id,str) or not capture_id or not isinstance(build,str) or not build:
             raise ValueError('explicit calibration capture/build required')

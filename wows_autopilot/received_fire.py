@@ -4,6 +4,7 @@ onReceiveShellInfo reports projectile contacts (including zeroes). onReceiveDama
 aggregates changes by attacker over a different time grid. They overlap; never add them.
 """
 from __future__ import annotations
+from .client_data import profile as client_profile
 
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -27,7 +28,7 @@ def positive_id(v):
 
 @lru_cache(maxsize=1)
 def index():
-    doc = json.loads((Path(__file__).resolve().parents[1]/'assets/fleet/impact-index.json').read_bytes())
+    doc = json.loads(client_profile.fleet_asset('impact-index.json').read_bytes())
     if (doc['build'] != BUILD or doc['schema'] != 1 or
             doc['source_sha256'] != profiles()['source_sha256']):
         raise ValueError('incompatible impact data')

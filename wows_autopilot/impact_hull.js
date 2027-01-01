@@ -1,4 +1,5 @@
 'use strict';
+const revision=require('./client_revision');
 // Same local height/length sections as shell_contact.measured_hull.
 // The ship ID is our own. A prospective shooting target cannot alter it.
 const {inflateSync}=require('node:zlib');
@@ -10,10 +11,10 @@ function impactHull(parameter,hull){
   if(!shapes.has(parameter)){
     let shape=null;
     try{
-      const doc=require('../assets/fleet/fire-sections.json');
-      const profiles=require('../assets/fleet/fire-profiles.json');
+      const doc=revision.fleet('fire-sections');
+      const profiles=revision.fleet('fire-profiles');
       const raw=doc.sections[doc.ships[parameter]],q=profiles.ships[parameter]?.hull_m;
-      if(doc.schema===1&&doc.build==='13699633'&&profiles.build===doc.build&&
+      if(doc.schema===1&&doc.build===revision.build&&profiles.build===doc.build&&
         profiles.source_sha256===doc.source_sha256&&doc.station_m===3&&doc.level_m===1&&
         q?.length===3&&q.every(n=>n>0&&Number.isFinite(n))&&
         raw?.rows%2===1&&raw.rows<=513&&raw.cols>0&&raw.cols<=256){

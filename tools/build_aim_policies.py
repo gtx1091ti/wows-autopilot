@@ -1,4 +1,4 @@
-"""Build the fixed-penetration point policies. Development tool, no client IO.
+"""Build the fixed-penetration point policies. Offline or pre-battle preparation, no client IO.
 
 Integrate the same local-face response and dispersion as fixed_aim at
 build time. Runtime needs only a few neighbouring decisions. The plain
@@ -100,7 +100,7 @@ def plan(shells,wide=False):
                     u.copy(),v.copy(),np.asarray(weights),np.asarray(atlas.SLOT),offsets[-1])
 
 
-@njit(nogil=True)
+@njit(nogil=True, cache=True)
 def integrate(shape,ends,plates,incidence,thickness,sections,anchors,values,tiles,jobs,u,v,weights,slot,nrows):
     """One integration per physical hull, battery/fit and grid position."""
     nb=len(slot)
@@ -152,12 +152,12 @@ def integrate(shape,ends,plates,incidence,thickness,sections,anchors,values,tile
     return scores
 
 
-def measure(dim,keys,setup):
-    points=np.array([[_projected(dim,b,h)for h in range(len(atlas.FALL))]
+def measure(dim,keys,setup,root=ROOT):
+    points=np.array([[_projected(dim,b,h,root)for h in range(len(atlas.FALL))]
                         for b in range(atlas.BEARINGS)])
     scores=None
     for key in keys:
-        buffers=atlas._view(ROOT,key)
+        buffers=atlas._view(root,key)
         table=integrate(*buffers[:5],buffers[6],points,*setup)
         scores=table if scores is None else np.minimum(table,scores)
     return scores

@@ -22,9 +22,9 @@ RAMP_KM = .320
 MIN_SHORE = 50  # keep at least 15 m even on one-cell rocks
 
 
-def reconstruct(data):
+def reconstruct(data, *, build_id=BUILD):
     raw = zlib.decompress(base64.b64decode(data['data'], validate=True))
-    if (data['schema'] != 2 or data['build'] != BUILD or data['rawPerUnit'] != .01
+    if (data['schema'] != 2 or data['build'] != build_id or data['rawPerUnit'] != .01
             or hashlib.sha256(raw).hexdigest() != data['digest']):
         raise ValueError('invalid source terrain')
     grid = np.frombuffer(raw, dtype='<u2').reshape((data['size'],)*2)

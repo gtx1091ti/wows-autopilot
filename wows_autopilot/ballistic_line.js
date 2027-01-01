@@ -1,4 +1,5 @@
 'use strict';
+const revision=require('./client_revision');
 // WP15 ballistic line of fire (user ruling 2026-12-13). The one obstruction criterion for the main battery: from our
 // predicted position when the battery is ready to the target's predicted position after the shell's flight, does
 // the shell arc clear the terrain?
@@ -6,7 +7,7 @@
 // projected endpoint is already on the selected game object, no blind end gap.
 const fs=require('node:fs'),path=require('node:path');
 const {decodeColumns,surfaceClearance}=require('./terrain_columns.js');
-const BUILD='13699633';
+const BUILD=revision.schema;
 const CALIBRATION={verticalMetresPerRaw:30,marginM:0,endExclusionKm:0};
 
 // Match shell_path.scene_height before comparing physical trajectories
@@ -123,7 +124,9 @@ function createBallisticLine(model,table,calibration=CALIBRATION,columns=null){
 function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map=null,ammoId=4171219760,ownParameter=null,hull){
   if(!Number.isInteger(ammoId)||ammoId<=0)throw Error('bound shell identity required');
   const key=String(mapName||'').split('/').pop().toLowerCase();
-  const maps=path.join(assets,'maps',BUILD),arcs=path.join(assets,'ballistics',BUILD,ammoId===4171219760?'main-ap-arcs.json':String(ammoId)+'.json');
+  const local=path.resolve(assets)===path.join(revision.root,'assets');
+  const base=local?path.join(revision.home,'assets'):assets,build=local?revision.build:BUILD;
+  const maps=path.join(base,'maps',build),arcs=path.join(assets,'ballistics',BUILD,ammoId===4171219760?'main-ap-arcs.json':String(ammoId)+'.json');
   if(!key||!fs.existsSync(maps)||!fs.existsSync(arcs))return null;
   const space=fs.readdirSync(maps).find(d=>d.toLowerCase()===key);
   if(!space)return null;
@@ -132,7 +135,7 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
   const model=JSON.parse(fs.readFileSync(file,'utf8'));
   const curves=JSON.parse(fs.readFileSync(arcs,'utf8'));
   const table=curves.by_ship?.[ownParameter]??curves;
-  if(model.space!==space||model.build!==BUILD||model.schema!==2||table.build!==BUILD||
+  if(model.space!==space||model.build!==build||model.schema!==2||table.build!==BUILD||
      table.ammo_id!==ammoId||!table.flight_fit)throw Error('incompatible game visibility assets');
   if(map&&(!Number.isFinite(map.widthKm)||!Number.isFinite(map.heightKm)||
       Math.abs(map.widthKm-model.widthKm)>.1||Math.abs(map.heightKm-model.heightKm)>.1))return null;
@@ -142,7 +145,7 @@ function loadBallisticLine(mapName,assets=path.join(__dirname,'..','assets'),map
       r.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(t[i])||t[i]<=0||
         (i&&(v<=r[i-1]||t[i]<=t[i-1]))||h[i].length!==f.length||
         h[i].some(y=>!Number.isFinite(y))))throw Error('invalid game visibility table');
-  const coast=path.join(assets,'ballistics',BUILD,'coasts',space+'.json');
+  const coast=path.join(base,'ballistics',build,'coasts',space+'.json');
   const columns=decodeColumns(model,fs.existsSync(coast)?JSON.parse(fs.readFileSync(coast,'utf8')):null);
   // Only the outgoing main-battery height table is in scope. Do this once
   // at load, outside the candidate loop. Do not modify time of flight.

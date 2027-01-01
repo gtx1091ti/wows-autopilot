@@ -4,6 +4,7 @@ The sandbox records ships by GameParams index name (``PASC710_Salem``).  The cli
 its translations in ``res/texts/<lang>/LC_MESSAGES/global.mo`` keyed ``IDS_<index>``; the
 installed content language is read from ``game_info.xml``.  Nothing here feeds decisions.
 """
+from .client_data import profile as client_profile
 from functools import lru_cache
 from pathlib import Path
 import json
@@ -66,7 +67,7 @@ def catalog():
 @lru_cache(maxsize=1)
 def ship_index():
     try:
-        rows=json.loads((ROOT/'assets/parameters/13699633/ship-index.json').read_text(encoding='utf8'))
+        rows=json.loads(client_profile.index_path().read_text(encoding='utf8'))
     except (OSError,ValueError):return {},{}
     by_param={int(k):v for k,v in rows.items()}
     by_index={v['index']:v for v in rows.values() if v.get('index')}

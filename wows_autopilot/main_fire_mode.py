@@ -3,15 +3,16 @@
 Mode selection cannot create lock, authorize fire or infer loaded state from
 a key press. The executor keeps the gun view and target track throughout.
 """
+from .client_data import profile as client_profile
 from .consumable_keys import FIRE_MODE_COMMAND, command_peers, observed_control
 from .fast_weapon_observation import release_observation_matches
-from .fleet_weapons import BUILD, own_id
+from .fleet_weapons import own_id
 from .weapon_ui import observed_weapon_mode
 
 
 def active_round(frame,pair):
     own=frame.get('own_ship') or {}
-    if (str(frame.get('game_version','')).split(',')[-1]!=BUILD or
+    if (str(frame.get('game_version','')).split(',')[-1]!=client_profile.build() or
             frame.get('battle_started') is not True or own.get('alive')!=1 or
             observed_weapon_mode(frame)!=0):
         return None

@@ -25,15 +25,24 @@ def stage(destination):
     for folder in ('wows_autopilot','tools','schemas','assets/ballistics','assets/fleet','sandbox/AutoTask','sandbox/TelemetryProbe','sandbox/PortObserver'):
         for p in sorted((ROOT/folder).rglob('*')):
             if folder=='sandbox/PortObserver' and p.name!='Main.py':continue
-            plate_data=(p.parent in (ROOT/'assets/fleet/plate-views',ROOT/'assets/fleet/aim-policies')
-                        and p.name in {k+'.bin' for k in (*'0123456789abcdef','panels')})
-            if p.is_file() and '__pycache__' not in p.parts and (plate_data or
-                    p.suffix in ('.py','.js','.cjs','.json','.xml','.swf')):
+            # The complete precomputed tables stay in the development tree as an oracle.
+            if folder=='assets/fleet' and (p.name in ('plate-views.json','aim-policies.json') or
+                    p.parent.name in ('plate-views','aim-policies')):
+                continue
+            if p.is_file() and '__pycache__' not in p.parts and p.suffix in ('.py','.js','.cjs','.json','.xml','.swf'):
                 put(p.relative_to(ROOT).as_posix(),p.read_bytes())
     for name in ('assets/battle-status.html','assets/sustained_lessons.json','requirements-runtime-vm.txt',
                  'requirements-vision-lock.txt','requirements-vision.txt','README.md','FLEET_MOTION.md','FIRE_TRACKING.md','THIRD_PARTY_NOTICES.md',
                  'Start.cmd','Setup.cmd','solver.py'):
         put(name,(ROOT/name).read_bytes())
+    from wows_autopilot.client_data.profile import MARKER,FORMAT
+    kernels={n:sha for n,sha in files.items() if n in (
+        'wows_autopilot/armor_geometry.py','wows_autopilot/section_evidence.py',
+        'wows_autopilot/plate_views.py','wows_autopilot/aim_policies.py','wows_autopilot/fixed_aim.py',
+        'tools/build_plate_views.py','tools/build_armor_exposure.py','tools/build_aim_policies.py')
+        or n.startswith('wows_autopilot/client_data/')}
+    put(MARKER,json.dumps(dict(format=FORMAT,build=BUILD,kernels=kernels),
+                           sort_keys=True,separators=(',',':')).encode('utf8'))
     packs=ROOT/'runtime-data'
     for key,entries in json.loads((packs/'files.json').read_bytes()).items():
         if Path(key).name!=key:raise ValueError('invalid pack name')

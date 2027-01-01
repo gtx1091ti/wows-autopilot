@@ -1,4 +1,5 @@
 """Evidence-backed distinction between UI distance and locked hoop trajectory."""
+from .client_data import profile as client_profile
 import hashlib,json
 from pathlib import Path
 from math import hypot
@@ -49,7 +50,7 @@ class ReviewedRangingSemantics:
                 if observed.get('id')!=current or observed.get('ammoType')!=kind:return False
             allowed=(current,)
         target=next((s for s in frame.get('visible_ships',[]) if s.get('uiId')==target_id),None)
-        return (str(frame.get('game_version','')).split(',')[-1]==r['build'] and
+        return (client_profile.calibrated(str(frame.get('game_version','')).split(',')[-1],r['build']) and
             reviewed_ui_ship(frame,r['own_ship_parameter_id'],r['build'],self.formal_ui) and
             own.get('fire_control',{}).get('selected_ammo_ids',{}).get('main') in allowed and
             len(info)==1 and (self.formal_ui is not None or

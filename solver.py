@@ -18,7 +18,8 @@ def write(path,data):
     tmp.replace(path)
 
 def configure_mods(game, *, control_mode=None):
-    build=game/'bin'/BUILD
+    from wows_autopilot.client_data.profile import build as active_build
+    build=game/'bin'/active_build()
     if not (build/'bin64/WorldOfWarships64.exe').is_file():raise ValueError('unsupported client build or game root')
     if control_mode is None:
         control_mode=os.environ.pop('WOWS_INSTALL_TASK_PANEL',None) or None
@@ -182,8 +183,11 @@ def setup(game):
     run([VISION,'-c','from rapidocr_onnxruntime import RapidOCR;RapidOCR(use_angle_cls=False)'])
     initialize_state()
     run([RUNTIME,'-c','from solver import warm_cache; warm_cache()'])
+    from wows_autopilot.client_data.profile import local_required,build
+    if local_required(ROOT):
+        run([RUNTIME,'-m','wows_autopilot.client_data.migration',str(game)])
     configure_mods(game)
-    write(CONFIG,json.dumps({'game':str(game),'build':BUILD},ensure_ascii=False).encode('utf8'))
+    write(CONFIG,json.dumps({'game':str(game),'build':build()},ensure_ascii=False).encode('utf8'))
 
 def warm_cache():
     from types import SimpleNamespace as NS
@@ -216,6 +220,12 @@ def main():
     parser.add_argument('--listen',default='127.0.0.1')
     parser.add_argument('--port',type=int,default=8766)
     args=parser.parse_args()
+    from wows_autopilot.client_data.profile import build,local_required,read_profile
+    from wows_autopilot.client_data.migration import latest
+    if args.mode not in ('setup','verify','board') and local_required(ROOT):
+        info=read_profile(ROOT,required=True)
+        if (ROOT/'node.exe').is_file() and latest(ROOT.parent)!=info['build']:
+            raise ValueError('游戏已更新，请先在启动器确认迁移')
     if args.control_mode:
         if args.mode!='start' or not (ROOT/'node.exe').is_file():
             parser.error('control mode requires an installed portable copy')
@@ -228,7 +238,7 @@ def main():
     if (ROOT/'node.exe').is_file():
         os.environ['PATH']=str(ROOT)+os.pathsep+os.environ.get('PATH','')
         game=ROOT.parent
-        if args.mode!='verify' and not (game/'bin'/BUILD/'bin64/WorldOfWarships64.exe').is_file():
+        if args.mode!='verify' and not (game/'bin'/build()/'bin64/WorldOfWarships64.exe').is_file():
             raise ValueError('Run Install.cmd to install beside the supported game client')
         os.environ['WOWS_GAME_ROOT']=str(game)
         if args.mode!='verify':

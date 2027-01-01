@@ -1,4 +1,5 @@
 'use strict';
+const revision=require('./client_revision');
 // Projected *first* fixed-hull contact. The plate model cannot see turrets,
 // fuses, hidden layers or a server damage roll. Keep those uncertainties.
 const {inflateSync}=require('node:zlib');
@@ -14,12 +15,12 @@ function armorFor(parameter,hull){
   if(!models.has(parameter)){
     let bound=null;
     try{
-      const doc=require('../assets/fleet/armor-exposure.json');
-      const sections=require('../assets/fleet/fire-sections.json');
-      const facts=require('../assets/fleet/fire-profiles.json');
+      const doc=revision.fleet('armor-exposure');
+      const sections=revision.fleet('fire-sections');
+      const facts=revision.fleet('fire-profiles');
       const link=doc.ships[parameter],data=doc.screens[link?.screen],dims=facts.ships[parameter]?.hull_m;
       const [dx,dy,da]=doc.step;
-      if(doc.schema===1&&doc.build==='13699633'&&sections.build===doc.build&&facts.build===doc.build&&
+      if(doc.schema===1&&doc.build===revision.build&&sections.build===doc.build&&facts.build===doc.build&&
          doc.source_sha256===sections.source_sha256&&facts.source_sha256===doc.source_sha256&&
          link?.hull&&sections.ships[parameter]===link.hull&&data&&dims?.length===3&&
          dx>0&&dy>0&&da>0&&Number.isInteger(180/da)&&data.mm.length<=64&&data.mm.every(n=>finite(n)&&n>=0)&&

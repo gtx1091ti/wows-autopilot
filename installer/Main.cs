@@ -85,7 +85,7 @@ internal class MainWindow : Form {
             detail.Text=version==0?"请选择包含 bin 的游戏目录":"客户端  "+version+"     ·     "+(local==""?"尚未安装":"已安装  v"+local);
             repair.Enabled=!busy && version>0;
             replay.Enabled=version>0;
-            tasks.Enabled=!busy && version==Channel.Build && local!="";
+            tasks.Enabled=!busy && version>0 && version==Setup.ActiveClient(game) && local!="";
             install.Enabled=!busy && version>0;
             update.Enabled=!busy && version>0;
         } catch(Exception) {tasks.Enabled=false;detail.Text="请检查目录权限和路径";}
@@ -116,9 +116,19 @@ internal class MainWindow : Form {
         string game=location.Text.Trim().TrimEnd('\\','/');
         string requested=entry.SelectedIndex==2?"external":entry.SelectedIndex==1?"internal":null;
         try {
+            int target=Setup.Client(game), prior=Setup.ActiveClient(game);
+            if(target>Channel.Build && target!=prior) {
+                string source=(prior>0?prior:Channel.Build).ToString();
+                string prompt="从客户端 "+source+" 迁移到 "+target+"？\n\n"+
+                    "将检查本机的舰船、地图、按键和装备参数，并生成缺少的资料。首次检查可能需要几分钟。"+
+                    "检查通过后才启用新版本，原有值守船池不变。";
+                if(MessageBox.Show(this,prompt,"确认客户端迁移",MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+                    throw new OperationCanceledException("已取消迁移，原版本未变更。");
+            }
             Environment.SetEnvironmentVariable("WOWS_INSTALL_TASK_PANEL",requested);
             status.Text=await Task.Run(()=>Setup.Apply(game,mode,(label,pct)=>BeginInvoke(
-                new Action(()=>{status.Text=label;progress.Value=pct;}))));
+                new Action(()=>{status.Text=label;progress.Value=pct;})),target));
             if(TaskPanel.IsExternal(game))status.Text="当前使用局外控制。打开游戏后使用下方「任务控制」。";
             progress.Value=100;
         } catch(OperationCanceledException ex) {

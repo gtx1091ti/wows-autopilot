@@ -1,4 +1,5 @@
 """Manual combat instructions. Never derive charge from hits or elapsed time."""
+from .client_data import profile as client_profile
 from math import atan2, degrees
 from .consumable_keys import INSTRUCTION_COMMAND
 from .firing_arcs import available
@@ -27,7 +28,7 @@ def observe_meter(frame):
     state=meter.get('state')
     progress=meter.get('currentProgress')
     name=config['rageModeName']
-    if (str(frame.get('game_version','')).split(',')[-1].strip()!='13699633' or
+    if (str(frame.get('game_version','')).split(',')[-1].strip()!=client_profile.build() or
             any(type(v) is not int or v<=0 for v in (vehicle,slot.get('owner_id'),meter.get('ownerId'),
                 slot.get('slot_entity_id'),slot.get('state_entity_id'))) or
             vehicle!=slot['owner_id'] or vehicle!=meter['ownerId'] or

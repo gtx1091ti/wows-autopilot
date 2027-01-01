@@ -4,6 +4,7 @@ The returned weapon_frame is only a compatibility view for reviewed UI/lock/
 ranging decoders. Its global identity and game_clock remain those of the full
 frame. It must never be passed to WorldBuilder as a new battlefield observation.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 from math import isclose
 
@@ -52,7 +53,7 @@ def decode_fast_weapon_observation(reply, world, frame, target_id, now_game, *,
     if payload.get('schema') != 1 or payload.get('state') != 'observed':
         return waiting('own_weapon_unavailable', str(payload.get('reason', '')))
     build = str(frame.get('game_version', '')).split(',')[-1]
-    if str(payload.get('game_version', '')).split(',')[-1] != build or build != ui_schema.get('build'):
+    if str(payload.get('game_version', '')).split(',')[-1] != build or not client_profile.calibrated(build,ui_schema.get('build')):
         raise ValueError('fast weapon build mismatch')
     fast_own = payload.get('own_ship') or {}
     parameter = (own.get('parameter_binding') or {}).get('parameter_id')

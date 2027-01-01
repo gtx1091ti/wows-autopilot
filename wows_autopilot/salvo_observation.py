@@ -4,6 +4,7 @@ Only the live plain packet stream is read. A loaded enemy turret is the
 default. Neither a team's shell ribbon nor a missed observation starts a
 reload timer. The stream can be absent or delayed; that is not a task error.
 """
+from .client_data import profile as client_profile
 from collections import deque
 from functools import lru_cache
 import json
@@ -18,7 +19,7 @@ from .ship_identity import GUNBOATS
 from .shell_path import ShellPath, TIME_SCALE
 from .world_state import component_rows
 
-BUILD = '13699633'
+BUILD = client_profile.build()
 SHELL = struct.Struct('<8fHH3f')
 # Measured against the game clock of the 13699633 Estuary observation.
 FLIGHT_SCALE = 2.7754324584386656
@@ -43,7 +44,7 @@ def main_ammo(parameter):
 
 @lru_cache(maxsize=1)
 def shell_catalog():
-    catalog = json.loads((Path(__file__).resolve().parents[1]/'assets/fleet/incoming-arcs.json').read_bytes())
+    catalog = json.loads(client_profile.fleet_asset('incoming-arcs.json').read_bytes())
     if catalog.get('build') != BUILD or catalog.get('schema') != 1:
         raise ValueError('incompatible incoming ammunition')
     return catalog['ships']

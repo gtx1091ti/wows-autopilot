@@ -1,9 +1,10 @@
 """Read-only source-enum observation; entity ownership remains explicit."""
+from .client_data import profile as client_profile
 LABELS={1:'far',2:'close',3:'very_close',4:'collision'}
 
 
 def collision_danger_snapshot(frame):
-    if str(frame.get('game_version','')).split(',')[-1].strip()!='13699633':
+    if str(frame.get('game_version','')).split(',')[-1].strip()!=client_profile.build():
         return {'state':'unsupported_build','control_authority':False}
     components=(frame.get('components') or {}).get('global',{})
     rows=components.get('collisionDanger')

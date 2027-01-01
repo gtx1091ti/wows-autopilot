@@ -1,13 +1,16 @@
 # WoWS Autopilot
 
-支持 Windows x64、中文客户端 `13699633`，可按计划在非对称战斗和联合作战中换船、切换模式并连续值守。[查看舰船清单与配装说明](FLEET_MOTION.md)。
+支持 Windows x64 中文客户端，校准基线为 `13699633`。可按计划在非对称战斗和联合作战中换船、切换模式并连续值守。[查看舰船清单与配装说明](FLEET_MOTION.md)。
 
 ## 安装与更新
 
 **[下载完整安装器](https://github.com/gtx1091ti/wows-autopilot/releases/latest/download/WoWS-Autopilot-Setup.exe)** · **[下载小型更新器](https://github.com/gtx1091ti/wows-autopilot/releases/latest/download/WoWS-Autopilot-Update.exe)**（最新正式版，增量更新使用 OneDrive）
 
-- **首次安装**　退出游戏，运行安装器，选择包含 `bin` 的游戏根目录，点击「一键安装」。安装后值守服务和沙盘会自动启动。
-- **更新**　停止值守并退出游戏，运行游戏目录下的 `WoWSAutopilot\Update.cmd` 或小型更新器，点击「检查更新」。优先增量更新，本地文件无法复用时会下载完整包。
+- **首次安装**　退出游戏，选择包含 `bin` 的游戏根目录，点击「一键安装」。首次建立本地舰船资料可能需要几分钟，完成后值守服务和沙盘会自动启动。
+- **更新值守程序**　停止值守并退出游戏，运行 `WoWSAutopilot\Update.cmd` 或小型更新器，点击「检查更新」。优先使用增量包，文件缺失或校验失败时回退到完整包。
+- **游戏版本更新后**　保持游戏关闭，用最新版安装器或小型更新器点击「修复或迁移」，核对版本号后确认。程序会检查地图、舰船和控制接口，复用未变的资料，通过后才启用新版本。新增敌舰资料不改变可选值守船池。
+
+匹配后按本局名单和配装预先计算瞄点，连打时复用。任务结束或中止后清除临时数据，保留本地版本资料。
 
 ## 启动值守
 
@@ -62,6 +65,6 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8767:127.0.0.1:8766 wows-guest
 | 启动过程和任务状态 | `WoWSAutopilot\output\auto-task-start.log`、同目录的 `auto-task-status.json` |
 | 异常和后台服务 | `WoWSAutopilot\output\auto-task-errors.log`、同目录的 `portable-service.log`。没有异常时可能没有错误日志。 |
 | 点按钮无反应 | `bin\<版本号>\res_mods\PnFMods\AutoTask` 下的 `auto-task-start.json`，局外入口另附 `external-start.json`。 |
-| 安装失败 | 报错窗口标出的 `install.log` |
+| 安装或迁移 | 报错窗口标出的 `install.log`，本地资料检查结果见 `WoWSAutopilot\output\client-migration.json` |
 | 沙盘回放 | `replays\WoWSAutopilot\*.jsonl.zst`，也可点安装器的「回放文件夹」。兼容旧版 `.jsonl.gz`。1.1.4 之后的版本会在其中写入程序版本号和游戏账号的数字 ID，不含昵称，公开分享前请留意。 |
 | 游戏原生录像 | `replays\*.wowsreplay`，用对应版本的游戏客户端播放。 |

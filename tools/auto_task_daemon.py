@@ -683,6 +683,9 @@ class Daemon:
                 self.note('input_method',result='restore_unavailable')
             finally:
                 lease.close()
+        # Restore the user's input method first. Do not remove a match
+        # directory until the last reader has finished its controlled stop.
+        if getattr(self,'child',None) is None:self.close_contacts()
         self.result = result
         self.task = None
         self.join=None
@@ -762,6 +765,14 @@ class Daemon:
             record(ROOT,'rebind',result.stdout+'\n'+result.stderr,code=result.returncode)
         return ok
 
+    def close_contacts(self):
+        worker=self.__dict__.pop('contact_worker',None)
+        if worker is not None:
+            try:
+                worker.close()
+            except (OSError,subprocess.SubprocessError) as exc:
+                self.note('contact_cleanup_failed',reason=str(exc))
+
     def launch(self, kind):
         if self.task and self.task.get('stop_after_battle') and kind!='take_over':
             self.end_task(f"已按 {self.task['stop_key']}，本局后停止自动任务")
@@ -786,6 +797,20 @@ class Daemon:
                            WOWS_FOCUS_SESSION=self.session or '',
                            WOWS_FOCUS_RUN=str(self.run_seen if self.run_seen is not None else 0),
                            WOWS_FOCUS_HALT=str(self.halt_seen if self.halt_seen is not None else 0))
+        from wows_autopilot.client_data.worker import VARIABLE,DutyWorker
+        from wows_autopilot.client_data.profile import local_required
+        environment.pop(VARIABLE,None)
+        if kind in ('next_battle','take_over') and local_required(ROOT):
+            worker=getattr(self,'contact_worker',None)
+            try:
+                if worker is None or worker.process.poll() is not None:
+                    self.close_contacts()
+                    self.contact_worker=worker=DutyWorker(ROOT)
+                environment[VARIABLE]=worker.token
+            except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                self.note('contact_preflight_failed',reason=str(exc))
+                self.end_task('本地舰船资料不可用，请在启动器修复或迁移')
+                return
         environment.pop('WOWS_DUTY_STEP',None)
         environment.pop(HANDOFF_ENV,None)
         environment.pop(IME_ENV,None)
@@ -901,6 +926,7 @@ class Daemon:
         self.note('run_exit', run=kind, code=code, completion=completion, graceful_stop=graceful,
                   captures=captures, tail=None if code == 0 else tail[-300:])
         self.child = self.child_kind = None
+        if self.task is None:self.close_contacts()
         STOP.unlink(missing_ok=True)
         # Clean pipeline: only the verified structured replay survives a run.
         # The runner verifies and compacts the matching capture. Do not
@@ -1488,4 +1514,8 @@ class Daemon:
 if __name__ == '__main__':
     from wows_autopilot.service_guard import own_children
     own_children()
-    Daemon().run()
+    daemon=Daemon()
+    try:
+        daemon.run()
+    finally:
+        daemon.close_contacts()

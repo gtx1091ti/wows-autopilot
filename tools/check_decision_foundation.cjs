@@ -23,6 +23,7 @@ check(()=>{
   const adapter=new DirectorFoundation(model,loadSurfaceShipCatalog());
   function input(id,session,seq){
     const p=packet(100+seq,seq,session);
+    p.build=require('../wows_autopilot/client_revision').build;
     p.ownParameterId=id;
     p.visibleEnemies=[];
     p.publicMap={...p.map,mapName:'test',source:'synthetic fixture',obstacles:[],searchWaypoints:[{x:0,n:5}]};

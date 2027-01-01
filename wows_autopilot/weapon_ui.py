@@ -1,4 +1,5 @@
 """Decode versioned own-battery UI state; never authorize a shot from it alone."""
+from .client_data import profile as client_profile
 from .world_state import component_rows, number
 
 
@@ -46,10 +47,20 @@ def _gun_progress(gun,entity,identity):
 
 
 def decode_main_ui(frame,schema):
+    """Live receipts must belong to the activated client."""
+    return _decode(frame,schema,client_profile.calibrated)
+
+
+def decode_reference_ui(frame,schema):
+    """Decode a pinned review against its own historic schema, never the live client."""
+    return _decode(frame,schema,lambda observed,reference: observed==reference)
+
+
+def _decode(frame,schema,version_matches):
     result={'state':'unavailable','guns':[],'missing':[],'weapon_release_authorized':False,
             'firing_solution_valid':None,'main_lock_semantics_live_verified':False}
     build=str(frame.get('game_version','')).split(',')[-1]
-    if build!=schema['build']:
+    if not version_matches(build,schema['build']):
         result['missing'].append('schema_build_mismatch');return result
     own=frame.get('own_ship') or {};camera=component_rows(frame,'camera')
     self_rows=frame.get('components',{}).get('global',{}).get('selfVehicle',[])

@@ -3,6 +3,7 @@
 The selected projectile, not a local F keypress, identifies an alternate
 shell. No observation here is a reload receipt or permission to fire.
 """
+from .client_data import profile as client_profile
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import json
@@ -149,7 +150,7 @@ def sap_pair(ship,root=ROOT):
 
 def observed_round(frame, installed=None, *, root=ROOT, range_km=None):
     """Bind on a real own-shell observation, including an observed alternative mode."""
-    if str(frame.get('game_version','')).split(',')[-1]!=BUILD:
+    if str(frame.get('game_version','')).split(',')[-1]!=client_profile.build():
         return None
     own=frame.get('own_ship') or {}
     fc=own.get('fire_control') or {}

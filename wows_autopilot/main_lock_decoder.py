@@ -3,7 +3,7 @@ import hashlib,json
 from pathlib import Path
 from .fire_trial_validation import inspect_capture
 from .main_fire_control import MainLockObservation
-from .weapon_ui import decode_main_ui, observed_weapon_mode
+from .weapon_ui import decode_main_ui,decode_reference_ui, observed_weapon_mode
 from .world_state import component_rows
 from .ship_identity import reviewed_ui_ship
 
@@ -49,7 +49,7 @@ class ReviewedMainLockDecoder:
                 if (str(f.get('game_version','')).split(',')[-1]!=review['build'] or own['parameter_binding']['parameter_id']!=review['own_ship_parameter_id'] or
                     len(info)!=1 or info[0].get('battleType')!=review['battle_type'] or info[0].get('scenario')!=review['scenario'] or len(visible)!=3 or
                     segment['expected_target_id'] not in [s['uiId'] for s in visible] or
-                    decode_main_ui(f,self.schema)['main_lock_candidate_ids']!=[segment['expected_target_id']]):raise ValueError('multi-target lock evidence changed')
+                    decode_reference_ui(f,self.schema)['main_lock_candidate_ids']!=[segment['expected_target_id']]):raise ValueError('multi-target lock evidence changed')
         self.multi_target_review=review
         self.evidence_source+='; multi-target sha256:'+review['source_sha256']
 

@@ -195,7 +195,8 @@ def configure_wake(remove=False):
 
 
 def wake_client():
-    from solver import BUILD
+    from wows_autopilot.client_data.profile import build
+    BUILD=build()
     from wows_autopilot.windows_session import local_game_pid, process_start_ns
     data = subprocess.check_output(['tasklist', '/fi', 'IMAGENAME eq WorldOfWarships64.exe',
                                     '/fo', 'csv', '/nh'], creationflags=subprocess.CREATE_NO_WINDOW,
@@ -390,6 +391,33 @@ def restore_access(folder):
 
 
 def enable(expected=None):
+    from wows_autopilot.client_data import migration,profile
+    if not profile.local_required(ROOT):
+        return _enable(expected)
+    os.environ['WOWS_GAME_ROOT']=str(ROOT.parent)
+    os.environ['NUMBA_CACHE_DIR']=str(profile.local_path(ROOT,'kernels'))
+    def progress(label):
+        print('CLIENT_CHECK '+label,flush=True)
+    try:
+        if b'worldofwarships64.exe' in subprocess.check_output(['tasklist','/fo','csv']).lower():
+            raise RuntimeError('Exit the game before migrating')
+        _,_,approved=review_startup(ROOT,expected)
+        stop_for_update(ROOT)
+        with migration.activate(ROOT.parent,ROOT,progress=progress) as check:
+            if b'worldofwarships64.exe' in subprocess.check_output(['tasklist','/fo','csv']).lower():
+                raise RuntimeError('检查期间客户端已启动，请关闭游戏后重试')
+            previous=check.get('previous_build') or migration.previous_client(ROOT.parent,check['build'])
+            mode,settings=migration.migration_settings(ROOT.parent,check['build'],previous,
+                os.environ.get('WOWS_INSTALL_TASK_PANEL') or None)
+            if mode:os.environ['WOWS_INSTALL_TASK_PANEL']=mode
+            progress('舰船和地图检查通过，正在注册组件')
+            return _enable(approved,settings)
+    except Exception as error:
+        print('CLIENT_CHECK_ERROR '+str(error)[:360],file=sys.stderr,flush=True)
+        raise
+
+
+def _enable(expected=None,settings=None):
     from solver import configure_mods
     restore_access(ROOT)
     value = subprocess.list2cmdline(command())
@@ -401,6 +429,10 @@ def enable(expected=None):
     if previous:
         stop_for_update(previous, migrating=True)
     configure_mods(ROOT.parent)
+    if settings:
+        from wows_autopilot.client_data.profile import atomic
+        target,saved=settings
+        if not target.exists():atomic(target,saved)
     if ready():
         commit_startup(original, value)
         register_wake()
@@ -457,8 +489,11 @@ def disable():
 
 
 def supported(game):
-    from solver import BUILD
-    return (game/'bin'/BUILD/'bin64/WorldOfWarships64.exe').is_file()
+    from wows_autopilot.client_data.migration import requested
+    try:
+        return bool(requested(game,ROOT))
+    except (ValueError,OSError):
+        return False
 
 
 def locate_game(args):
@@ -595,6 +630,8 @@ def install_inside(target, review=None):
         if existing:
             (target/'output').mkdir(exist_ok=True)
             stop_for_update(target)
+            from wows_autopilot.client_data.migration import copy_cache
+            copy_cache(target,stage)
         backup = backup_root/('version-'+str(time.time_ns()))
         moved, installed = [], []
         try:
@@ -639,6 +676,8 @@ def install(game):
         shutil.copytree(ROOT,stage,ignore=shutil.ignore_patterns('__pycache__'))
         if target.exists():
             stop_for_update(target)
+            from wows_autopilot.client_data.migration import copy_cache
+            copy_cache(target,stage)
             previous = game/('WoWSAutopilot-backup-'+str(time.time_ns()))
             move_idle_install(target, previous)
         try:

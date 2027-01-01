@@ -3,6 +3,7 @@
 Every physical pose and mount sample comes from the recorded frame. Previous
 proposals persist as *offline intent*, not as a claim that their controls ran.
 """
+from .client_data import profile as client_profile
 import json,math,queue,shutil,subprocess,threading
 from collections import deque
 from pathlib import Path
@@ -439,7 +440,7 @@ class FoundationReplayBridge:
             if (not shell_type(own.parameter_id,main_id) or main_type!=shell_type(own.parameter_id,main_id)
                     or detail.get('id')!=main_id or (loadout or {}).get('modeConfirmed') is False):
                 main_id,main_type=None,'unknown'
-        packet={'schema':1,'build':'13699633','ownParameterId':own.parameter_id,'units':'km_degrees_knots_game_seconds',
+        packet={'schema':1,'build':client_profile.build(),'ownParameterId':own.parameter_id,'units':'km_degrees_knots_game_seconds',
             'battleId':context,'sequence':world.sequence,'gameClock':clock,
             'map':{'frame':'centered_east_north_km','calibrationId':world.map_name+f'/{width}/{height}','widthKm':width,'heightKm':height},
             'own':{'x':motion.x-width/2,'n':motion.north-height/2,'h':motion.heading_deg%360,'speed':motion.speed_knots,

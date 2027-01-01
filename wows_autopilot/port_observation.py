@@ -1,4 +1,5 @@
 """Read-only interpretation of the PortObserver snapshot. Never authorizes input."""
+from .client_data import profile as client_profile
 from math import isfinite
 from .ship_identity import supported_ship
 from .duty_plan import ASYM, MODE_LABELS, dock_matches, allowed_ship
@@ -280,7 +281,7 @@ def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
     def outcome(phase, reason):
         return dict(info, phase=phase, reason=reason)
 
-    if build != '13699633' or not isinstance(snapshot, dict) or snapshot.get('schema') != 1:
+    if build != client_profile.build() or not isinstance(snapshot, dict) or snapshot.get('schema') != 1:
         return outcome('unknown', 'unsupported_source')
     if not _number(session) or snapshot.get('session') != session or snapshot.get('read_only') is not True:
         return outcome('unknown', 'session_mismatch')

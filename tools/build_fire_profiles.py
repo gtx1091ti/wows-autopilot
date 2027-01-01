@@ -38,6 +38,10 @@ def compile_profiles(reference):
     if facts['build'] != BUILD or digest != facts['source_sha256']:
         raise ValueError('catalog does not describe this build')
     params = decode_parameters(src)
+    return from_parameters(params,facts,layouts,pinned)
+
+
+def from_parameters(params,facts,layouts,pinned):
     shells, ships = {}, {}
 
     def ammunition(mount):
@@ -100,7 +104,7 @@ def compile_profiles(reference):
             sizes.append((dims['halfLengthKm']*1000,dims['halfBeamKm']*1000,2*positive(deck)))
         hull=[round(max(col),4) for col in zip(*sizes)] if sizes else None
         ships[pid] = dict(kind=fact['kind'], groups=groups,hull_m=hull)
-    return dict(schema=1, build=BUILD, source_sha256=digest, reference_sha256=pinned,
+    return dict(schema=1, build=facts['build'], source_sha256=facts['source_sha256'], reference_sha256=pinned,
                 ships=ships, shells=shells)
 
 

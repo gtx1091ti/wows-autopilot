@@ -37,7 +37,14 @@ def build(section_path):
     if (not all(x['build']==BUILD and x['source_sha256']==digest for x in (sections,motion))
             or (sections['station_m'],sections['level_m'])!=(3,1)):
         raise ValueError('incompatible ship or section data')
-    gp=decode_parameters(raw)
+    result=from_parameters(decode_parameters(raw),motion,sections,hashlib.sha256(section_path.read_bytes()).hexdigest())
+    profiles=result['ships']
+    (fleet/'knife-targets.json').write_text(json.dumps(result,separators=(',',':'),sort_keys=True)+'\n',
+                                          encoding='utf8',newline='\n')
+    print(len(profiles),'hulls,',sum('profile'in x for x in profiles.values()),'measured waterlines')
+
+
+def from_parameters(gp,motion,sections,section_hash):
     profiles={}
     for key,item in motion['ships'].items():
         ship=gp[item['parameter_name']]
@@ -60,11 +67,9 @@ def build(section_path):
             if profile:
                 r['profile']=profile
         profiles[key]=r
-    result=dict(build=BUILD,schema=1,source_sha256=digest,
-                sections_sha256=hashlib.sha256(section_path.read_bytes()).hexdigest(),ships=profiles)
-    (fleet/'knife-targets.json').write_text(json.dumps(result,separators=(',',':'),sort_keys=True)+'\n',
-                                          encoding='utf8',newline='\n')
-    print(len(profiles),'hulls,',sum('profile'in x for x in profiles.values()),'measured waterlines')
+    result=dict(build=motion['build'],schema=1,source_sha256=motion['source_sha256'],
+                sections_sha256=section_hash,ships=profiles)
+    return result
 
 
 if __name__=='__main__':

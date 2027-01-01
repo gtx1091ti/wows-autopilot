@@ -1,4 +1,5 @@
 """Offline signed distance to alpha-pixel shoreline edges, in map kilometres."""
+from .client_data import profile as client_profile
 import math
 import hashlib
 import json
@@ -101,6 +102,7 @@ def passive_field_observation(root,visual,world,own,validation,*,track=(),build=
     result=dict(bow_km=None,stern_km=None,field_would_allow=None,evaluated_execution_candidates=0,
                 diagnostic_buffer_km=.300,control_authority=False)
     width,height=world.map_width_km,world.map_height_km
+    root=client_profile.data_root(root)
     path=field_cache_path(root,visual,width,height)
     if path is None or not path.is_file():return dict(result,state='field_unavailable')
     field=read_cached_field(path)

@@ -65,6 +65,8 @@ def verify(client):
         if not path.is_relative_to(ROOT):raise ValueError('invalid manifest path')
         with path.open('rb') as fp:
             if hashlib.file_digest(fp,'sha256').hexdigest()!=expected:raise ValueError(f'file hash mismatch: {name}')
+    from wows_autopilot.client_data.profile import active,verify_files
+    if active():verify_files(ROOT)
     hashes=source_hashes()
     if any(manifest['files'].get(n)!=digest for n,digest in hashes.items()):raise ValueError('unpackaged runtime dependency')
     probe_hash=manifest['files']['sandbox/TelemetryProbe/Main.py']

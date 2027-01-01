@@ -4,6 +4,7 @@ Only the sandbox recorder reads this output. No second file tail, no work on
 the JS request path and no waiting for a trajectory before making an order.
 """
 from __future__ import annotations
+from .client_data import profile as client_profile
 
 from collections import deque
 import math
@@ -12,7 +13,6 @@ import queue
 import threading
 import time
 
-from .artillery_packets import BUILD
 from .fire_ledger import Contact, FireLedger
 from .shell_contact import measured_hull
 from .game_visibility import TerrainColumns
@@ -70,7 +70,7 @@ class ObservationSession:
         if self.identity != identity:
             self.clear()
             hull = hull_for(own.parameter_id,self.catalog)
-            self.field = TerrainColumns(self.root,BUILD)
+            self.field = TerrainColumns(self.root,client_profile.build())
             self.ledger = FireLedger(own.replicated_entity_id,field=self.field,hull=hull)
             self.identity = identity
         self.last_frame = world.game_clock

@@ -4,6 +4,7 @@ This is an observation adapter, not authority to control a client. In particular
 the inherited turret/yaw correspondence and reload estimates remain unverified.
 A separate, bounded training scope must validate any eventual input request.
 """
+from .client_data import profile as client_profile
 import copy
 import json
 import math
@@ -182,7 +183,7 @@ class DirectorTrainingBridge(FoundationReplayBridge):
         if offline_terrain_report is not None:
             from .terrain_field import TerrainBinding
             self.field_binding=TerrainBinding();self.field_descriptor=None
-            self.field_manifest=json.loads((Path(root)/'output/wp-reports/C1-field-cache-bindings.json').read_bytes())
+            self.field_manifest=json.loads((client_profile.data_root(root)/'output/wp-reports/C1-field-cache-bindings.json').read_bytes())
             self.worker=DirectorWorker(root,public_map,motion_bundle,offline_field=True)
         else:self.worker = DirectorWorker(root, public_map,motion_bundle) if motion_bundle is not None else DirectorWorker(root,public_map)
         self.public_map = public_map

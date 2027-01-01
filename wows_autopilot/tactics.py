@@ -3,9 +3,9 @@
 Produces assessments, not keyboard actions. Raw equipment alternatives and unknown
 modifiers are retained; base range is never treated as a guaranteed safe boundary.
 """
+from .client_data import profile as client_profile
 import json
 from math import atan2,degrees,hypot
-from pathlib import Path
 
 
 def relative_angle(bearing,heading):
@@ -62,7 +62,7 @@ class TacticalEvaluator:
         self.catalog=ShipCatalog(catalog_directory)
         self.profiles={}
         self._expanded_facts=None
-        root=Path(__file__).resolve().parents[1]
+        root=client_profile.data_root()
         if (self.catalog.directory.resolve()==root/'assets/parameters'/self.catalog.build and
                 (root/'output/live-expanded-ship-catalog.json').is_file()):
             from .surface_ship_facts import load_surface_catalog
@@ -75,8 +75,14 @@ class TacticalEvaluator:
         item=self.catalog.index.get(str(parameter_id))
         if item is None:return None
         file=self.catalog.directory/(item['parameter_name']+'.json')
+        if client_profile.data_root()!=client_profile.ROOT and self.catalog.directory==client_profile.index_path().parent:
+            # Four complete calibrated bundles remain immutable. Migration
+            # separately verified every contributing hull and projectile.
+            from .client_data.compatibility import DETAILED
+            if parameter_id in DETAILED:
+                file=client_profile.ROOT/'assets/parameters'/client_profile.SCHEMA_BUILD/(item['parameter_name']+'.json')
         if not file.is_file():
-            root=Path(__file__).resolve().parents[1]
+            root=client_profile.data_root()
             if self.catalog.directory.resolve()!=root/'assets/parameters'/self.catalog.build:return None
             if self._expanded_facts is None:return None
             fact=self._expanded_facts.get(str(parameter_id))

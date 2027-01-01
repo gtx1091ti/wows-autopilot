@@ -4,11 +4,11 @@ This helper sends no input and does not waive lock, projection, mount, ammunitio
 or path checks. The host must retain its durable fire ledger. Reservations here
 are process-local, consumed before input, and never refunded after partial IO.
 """
+from .client_data import profile as client_profile
 from dataclasses import dataclass
 import hashlib
 import json
 from math import isfinite
-from pathlib import Path
 
 from .world_state import component_rows
 from .duty_plan import ASYM, COOP, COOP_SOURCE, check_mode, dock_matches
@@ -47,7 +47,7 @@ def validate_asymmetric_battle_binding(binding, *, build, map_name, catalog=None
     elif type(mode) is not int or mode not in _ASYMMETRIC_MODES or binding['battleType']=='CooperativeBattle':
         raise ValueError('unsupported asymmetric mode parameter')
     if catalog is None:
-        payload = (Path(__file__).resolve().parents[1]/'output/map-catalog.json').read_bytes()
+        payload = (client_profile.data_root()/'output/map-catalog.json').read_bytes()
         catalog = json.loads(payload)
     else:
         payload = json.dumps(catalog, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
@@ -57,7 +57,7 @@ def validate_asymmetric_battle_binding(binding, *, build, map_name, catalog=None
         # Ordinary Co-op is a built-in client mode, not an event in GameParams.
         # Never borrow event scenarios to make it pass. Require the exact local
         # map and pin the live scenario for every subsequent HUD and input check.
-        if not isinstance(map_name,str) or str(build)!='13699633':
+        if not isinstance(map_name,str) or str(build)!=client_profile.build():
             raise ValueError('unsupported co-op map/build')
         key=canonical_space(map_name)
         entry=(catalog.get('maps') or {}).get(key) or {}
@@ -235,7 +235,7 @@ class BoundedTrainingScope:
         if switches:
             from .fixed_ammo import sap_pair
             if ((caps.name!=RAPID and not open_water) or modes!={'salvo'}
-                    or not {'camera','fire'}<=actions or build!='13699633'
+                    or not {'camera','fire'}<=actions or build!=client_profile.build()
                     or not sap_pair(own_parameter_id)):
                 raise ValueError('explicit switchable SAP training battery required')
             self._limits['main_mode_keys']=switches

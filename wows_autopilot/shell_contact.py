@@ -4,19 +4,18 @@ The caller can supply any predicted helm path through pose_at(seconds).
 No firing, navigation or dodge decision is made by this module.
 """
 from __future__ import annotations
+from .client_data import profile as client_profile
 import base64
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
 import json
 import math
-from pathlib import Path
 import zlib
 
 import numpy as np
 
 from .game_visibility import TerrainColumns
-from .artillery_packets import BUILD
 from .shell_path import ShellPath, PathPoint, TIME_SCALE, scene_height
 
 # The longest observed post-entry advance of eight Estuary AP samples
@@ -155,8 +154,8 @@ class Sections:
 
 @lru_cache(maxsize=1)
 def _sections():
-    data=json.loads((Path(__file__).resolve().parents[1]/'assets/fleet/fire-sections.json').read_bytes())
-    if (data.get('build')!=BUILD or data.get('schema')!=1 or
+    data=json.loads(client_profile.fleet_asset('fire-sections.json').read_bytes())
+    if (data.get('build')!=client_profile.build() or data.get('schema')!=1 or
             data.get('station_m')!=3 or data.get('level_m')!=1):
         raise ValueError('incompatible collision measurements')
     return data

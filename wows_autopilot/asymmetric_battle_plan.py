@@ -1,4 +1,5 @@
 """One-shot formal battle plan binding. No client deployment or input calls."""
+from .client_data import profile as client_profile
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -21,7 +22,7 @@ from .fleet_weapons import initial_ammo, gun_count, shell_type
 
 EXPERIMENT = 'director_asymmetric_battle'
 OWN_PARAMETER = SCHLIEFFEN
-BUILD = '13699633'
+BUILD = client_profile.build()
 BATTLE_FIELDS = ('battleType','battleTypeGameParamsId','mapName','scenario','isReplayPlaying')
 
 

@@ -34,6 +34,10 @@ def extract(source):
     raw=(source/'GameParams.pickle').read_bytes()
     params=decode_parameters(raw)
     index=json.loads((source/'ship-index.json').read_bytes())
+    return from_parameters(params,index,source.name,hashlib.sha256(raw).hexdigest())
+
+
+def from_parameters(params,index,build,checksum):
     equipment={}
     for name,entry in sorted(params.items()):
         if not name.startswith(('PCM','PCEF')):continue
@@ -79,7 +83,7 @@ def extract(source):
             missing[str(error)]+=1
             continue
         ships[ship_id]=dict(**meta,**variants,boosts=boosts)
-    result=dict(schema=1,build=source.name,source_sha256=hashlib.sha256(raw).hexdigest(),
+    result=dict(schema=1,build=build,source_sha256=checksum,
                 equipment=equipment,ships=ships)
     return result,missing
 

@@ -1,4 +1,5 @@
 """Read-only visual checks for the ResultsScreen layout observed on build 13699633."""
+from .client_data import profile as client_profile
 from .viewport_contract import ClientRect, validate_stage_client_mapping
 
 
@@ -139,7 +140,7 @@ def measure_spectator_return(grab, snapshot, binding, *, now, build):
     """
     from .continuation import review_terminal
     from .port_observation import inspect_continuation
-    if str(build) != '13699633' or not snapshot or snapshot.get('in_battle') is not True:
+    if str(build) != client_profile.build() or not snapshot or snapshot.get('in_battle') is not True:
         return None
     view = inspect_continuation(snapshot, session=snapshot.get('session'), now=now, build=build)
     if view.get('phase') != 'sunk' or not review_terminal(

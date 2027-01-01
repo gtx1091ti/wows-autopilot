@@ -45,7 +45,7 @@ function bindProfile(catalog,parameterId,policy,referenceId=4074714928){
 }
 class DecisionFoundation{
   constructor(model,catalog){
-    if(String(model.build)!==String(catalog.build))throw Error('own model/catalog build mismatch');
+    if(!require('./client_revision').calibrated(String(catalog.build),String(model.build)))throw Error('own model/catalog build mismatch');
     this.model=model;this.catalog=catalog;this.context=null;this.sequence=null;this.lastClock=null;this.memory=new Map();this.planner=null;this.mapSignature=null;
   }
   validateShipIdentity(packet){

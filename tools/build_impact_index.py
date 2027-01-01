@@ -19,8 +19,12 @@ def compile_index():
     guns = json.loads((ROOT/'assets/fleet/fire-profiles.json').read_bytes())
     if guns['build'] != BUILD or source != guns['source_sha256']:
         raise ValueError('impact and gun parameters must use the same source')
+    return from_parameters(decode_parameters(data),guns)
+
+
+def from_parameters(params,guns):
     table, artillery = {}, {}
-    for v in decode_parameters(data).values():
+    for v in params.values():
         identity = getattr(v, 'typeinfo', None)
         if getattr(identity, 'type', None) != 'Projectile' or not getattr(v, 'ammoType', None):
             continue
@@ -36,7 +40,7 @@ def compile_index():
                                   ricochet=v.bulletRicochetAt,guaranteed=v.bulletAlwaysRicochetAt)
     if not guns['shells'].keys() <= table.keys():
         raise ValueError('gun catalog not covered')
-    return dict(schema=1, build=BUILD, source_sha256=source, projectiles=table, artillery=artillery)
+    return dict(schema=1, build=guns['build'], source_sha256=guns['source_sha256'], projectiles=table, artillery=artillery)
 
 
 if __name__ == '__main__':

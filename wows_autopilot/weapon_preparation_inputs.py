@@ -1,4 +1,5 @@
 """Convert observed combat state into preparation requests, without invented clearance."""
+from .client_data import profile as client_profile
 from .weapon_orders import Target,Opportunity
 from .weapon_ui import decode_main_ui
 from .world_state import number,component_rows
@@ -20,7 +21,7 @@ def observed_preparation_inputs(world,frame,assessment,focus_id,schema):
         ui=decode_main_ui(frame,schema);ready=tuple(ui.get('ready_ui_gun_ids',[]))
         height={};info=component_rows(frame,'battleInfo')
         if (len(info)==1 and info[0].get('scenario')=='ST_Test' and info[0].get('battleType')=='TrainingBattle' and
-            str(frame.get('game_version','')).split(',')[-1]=='13699633' and ammo==4171219760 and
+            str(frame.get('game_version','')).split(',')[-1]==client_profile.build() and ammo==4171219760 and
             frame['own_ship'].get('parameter_binding',{}).get('parameter_id')==4074714928):
             height={'aim_height_native':0.,'aim_reference_id':'target_center_at_observed_sea_plane',
                     'aim_height_source':'manual ST_Test water queries observed native Y=0; chosen waterline reference, not a verified hull intersection'}

@@ -39,7 +39,10 @@ def build():
     checksum=hashlib.sha256(binary).hexdigest()
     if checksum!=catalogue()['source_sha256']:
         raise ValueError('loadout and motion sources differ')
-    gp=decode_parameters(binary)
+    return from_parameters(decode_parameters(binary),checksum)
+
+
+def from_parameters(gp,checksum):
     equipment={}
     for name,row in catalogue()['equipment'].items():
         obj=gp[name]

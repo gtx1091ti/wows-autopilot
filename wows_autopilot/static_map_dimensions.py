@@ -3,6 +3,7 @@
 The chunk inset is a documented space-size formula, not a square-map guess.
 Native origin remains a renderer convention until checked against owned points.
 """
+from .client_data import profile as client_profile
 import copy
 import hashlib
 import json
@@ -20,8 +21,9 @@ FORMULA_SOURCE = 'https://github.com/landaire/wows-toolkit/blob/main/crates/mini
 ORIGIN_SOURCE = 'https://github.com/landaire/wows-toolkit/blob/main/crates/minimap-renderer/src/map_data.rs'
 UNIT_SOURCE = 'https://github.com/landaire/wows-toolkit/blob/main/docs/BALLISTICS.md'
 
-def load_default_static_maps(build='13699633'):
-    root=Path(__file__).resolve().parents[1]
+def load_default_static_maps(build=None):
+    if build is None:build=client_profile.build()
+    root=client_profile.data_root()
     path=root/'assets/maps'/str(build)/'static-map-dimensions.json'
     return StaticMapDimensions(root,build) if path.is_file() else None
 
@@ -85,8 +87,9 @@ def build_static_map_dimensions(root, build='13699633'):
 
 
 class StaticMapDimensions:
-    def __init__(self, root, build='13699633'):
-        self.root = Path(root).resolve()
+    def __init__(self, root, build=None):
+        if build is None:build=client_profile.build()
+        self.root = client_profile.data_root(Path(root).resolve())
         self.build = str(build)
         if not re.fullmatch(r'[0-9]{1,24}', self.build):
             raise ValueError('numeric build identity required')

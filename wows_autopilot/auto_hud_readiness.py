@@ -1,4 +1,5 @@
 """Pure first-HUD observation marker; never grants input or starts a sampler."""
+from .client_data import profile as client_profile
 from datetime import datetime, timezone
 from math import isfinite
 from pathlib import PureWindowsPath
@@ -85,7 +86,7 @@ def classify_hud_readiness(plan,frame,window_binding,now_utc):
         validate_profile_capture(profile,observed)
         if not isinstance(capture,str) or not capture or declared.get('id')!=capture or _limits(observed)!=_limits(declared):
             raise ValueError('hud_capture_binding_mismatch')
-        if plan.get('build')!='13699633' or str(frame.get('game_version','')).split(',')[-1].strip()!=plan['build']:
+        if plan.get('build')!=client_profile.build() or str(frame.get('game_version','')).split(',')[-1].strip()!=plan['build']:
             raise ValueError('hud_build_mismatch')
         if frame.get('schema')!=2 or frame.get('battle_started') is not True:raise ValueError('battle_hud_not_active')
         session,serial,sequence,game_clock=(frame.get(k) for k in ('session','battle_serial','sequence','game_clock'))

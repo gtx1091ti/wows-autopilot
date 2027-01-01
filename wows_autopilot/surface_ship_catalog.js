@@ -1,3 +1,4 @@
+const revision=require('./client_revision');
 /* Versioned surface facts. Reviewed four-ship records override whole records. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,6 +21,7 @@ function readCatalog(file) {
 }
 
 function loadSurfaceShipCatalog(root=path.resolve(__dirname,'..')) {
+  if(path.resolve(root)===revision.root)root=revision.home;
   const expanded = readCatalog(path.join(root,'output/live-expanded-ship-catalog.json'));
   const reviewed = readCatalog(path.join(root,'output/tactical-ship-catalog.json'));
   if (expanded.catalog.build !== reviewed.catalog.build) throw Error('surface catalog builds disagree');

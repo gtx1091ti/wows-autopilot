@@ -1,13 +1,15 @@
 """Per-contact evidence, never a licence to turn broadside or to fire."""
 from __future__ import annotations
+from .client_data import profile as client_profile
 
 from dataclasses import dataclass
 from functools import lru_cache
 import json
 import math
-from pathlib import Path
 
-from .artillery_packets import BUILD, aim_estimate, UNKNOWN_BARREL
+from .artillery_packets import aim_estimate, UNKNOWN_BARREL
+
+BUILD=client_profile.build()
 
 MAX_AIM_AGE = 2.5
 MAX_SYNC_AGE = 1.5
@@ -20,7 +22,7 @@ def delta(a,b):
 
 @lru_cache(maxsize=1)
 def profiles():
-    path = Path(__file__).resolve().parents[1]/'assets/fleet/fire-profiles.json'
+    path = client_profile.fleet_asset('fire-profiles.json')
     doc = json.loads(path.read_bytes())
     if doc.get('build') != BUILD or doc.get('schema') != 1 or not doc.get('ships') or not doc.get('shells'):
         raise ValueError('incompatible fire profiles')

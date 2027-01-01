@@ -55,6 +55,11 @@ def main():
     result = dict(schema=1, build=BUILD, source_sha256=digest, ships=entries)
     (out/'knife-depth.json').write_bytes((json.dumps(result, indent=2)+'\n').encode())
     # Hull geometry for collision checks, not a fleet-motion entry or a duty role.
+    supplement=submarine_hulls(params,BUILD,digest)
+    (out/'submarine-hulls.json').write_bytes((json.dumps(supplement,sort_keys=True,indent=2)+'\n').encode())
+
+
+def submarine_hulls(params,build,digest):
     sizes = {}
     for record in params.values():
         kind = getattr(record, 'typeinfo', None)
@@ -66,8 +71,7 @@ def main():
                 or str(record.id) in sizes):
             raise ValueError('unverified submarine dimensions')
         sizes[str(record.id)] = sorted(set(hulls))
-    supplement = dict(schema=1, build=BUILD, source_sha256=digest, hulls_m=sizes)
-    (out/'submarine-hulls.json').write_bytes((json.dumps(supplement,sort_keys=True,indent=2)+'\n').encode())
+    return dict(schema=1, build=build, source_sha256=digest, hulls_m=sizes)
 
 
 if __name__ == '__main__':

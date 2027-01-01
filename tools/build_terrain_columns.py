@@ -18,18 +18,19 @@ MAPS = ROOT / 'assets/maps' / BUILD
 TILE = 16
 
 
-def build(folder, dims):
+def build(folder, dims, *, build_id=BUILD, heights_raw=None):
     meta = json.loads((folder / 'manifest.json').read_bytes())
     desc = meta['decoded_grid']
     count, padded = desc['header_low16'], desc['header_high16']
     inner = padded - 3
     size = count * inner
-    if (meta['space'] != folder.name or meta['build'] != BUILD or inner not in (64, 128)
+    if (meta['space'] != folder.name or meta['build'] != build_id or inner not in (64, 128)
             or desc['width'] != count*padded or desc['height'] != count*padded
             # Five maps store an extra ring of chunks outside the nominal bounds.
             or count - dims['chunk_count_x'] not in (0, 2) or dims['chunk_count_x'] != dims['chunk_count_y']):
         raise ValueError('incompatible terrain layout ' + folder.name)
-    raw = np.fromfile(folder/'heights.f32', dtype='<f4').reshape(count, padded, count, padded)
+    raw = (np.fromfile(folder/'heights.f32', dtype='<f4') if heights_raw is None else
+           np.asarray(heights_raw,dtype=np.float32)).reshape(count,padded,count,padded)
     cell = dims['chunk_size_native'] * NATIVE_KM / inner
     half = cell * size / 2
     # The samples at offsets 0,1 are repeated at the previous chunk's end.
@@ -51,7 +52,7 @@ def build(folder, dims):
     if after is not None and after < .7:
         raise ValueError('check map orientation ' + folder.name)
     payload = heights.tobytes()
-    model = dict(schema=2, build=BUILD, space=folder.name, frame='centered_east_north_km',
+    model = dict(schema=2, build=build_id, space=folder.name, frame='centered_east_north_km',
                  size=size, cellKm=cell, lowerKm=-half-cell/2, tile=TILE, rawPerUnit=.01,
                  widthKm=dims['width_km'], heightKm=dims['height_km'],
                  sourceSha256=meta['resources']['terrain.bin']['sha256'],

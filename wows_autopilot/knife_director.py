@@ -1,4 +1,5 @@
 """One-battle tactical owner for the knife destroyer role. No input calls."""
+from .client_data import profile as client_profile
 from dataclasses import replace
 import json
 from math import isclose
@@ -32,7 +33,7 @@ class KnifeDirector:
         self.public_map=checked_public_map(public_map)
         self.field_report=offline_terrain_report
         self.use_live_weapon_ranges=use_live_weapon_ranges
-        self.field_manifest=json.loads((self.root/'output/wp-reports/C1-field-cache-bindings.json').read_bytes())
+        self.field_manifest=json.loads((client_profile.data_root(self.root)/'output/wp-reports/C1-field-cache-bindings.json').read_bytes())
         self.field_binding=TerrainBinding()
         self.water=None
         self.parameter=motion_bundle['identity']['ship_parameter_id']

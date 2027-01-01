@@ -70,13 +70,14 @@ internal sealed class TaskPanel : Form {
         return item;
     }
     internal static bool IsExternal(string game) {
-        string path=Path.Combine(game,"bin",Channel.Build.ToString(),@"res_mods\PnFMods\AutoTask\control-mode.json");
+        string path=Path.Combine(game,"bin",Setup.ActiveClient(game).ToString(),@"res_mods\PnFMods\AutoTask\control-mode.json");
         return File.Exists(path) && (string)Read(path)["mode"]=="external";
     }
     internal TaskPanel(string game) {
-        if(Setup.Client(game)!=Channel.Build)throw new IOException("游戏版本不匹配");
+        int client=Setup.ActiveClient(game);
+        if(client<=0 || Setup.Client(game)!=client)throw new IOException("请先完成客户端迁移");
         root=Path.Combine(game,"WoWSAutopilot");
-        folder=Path.Combine(game,"bin",Channel.Build.ToString(),@"res_mods\PnFMods\AutoTask");
+        folder=Path.Combine(game,"bin",client.ToString(),@"res_mods\PnFMods\AutoTask");
         config=Path.Combine(folder,"external-task.json");
         if(!File.Exists(Path.Combine(root,"solver.py")) ||
            !File.ReadAllText(Path.Combine(root,"solver.py")).Contains("--control-mode"))

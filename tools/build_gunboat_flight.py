@@ -20,33 +20,50 @@ def build(path):
     if (src['schema']!=1 or src['build']!=BUILD or src['source_sha256']!=fleet['source_sha256']
             or src['reference_sha256']!=fleet['sector_reference']['sha256']):
         raise ValueError('mismatched projectile data')
+    document=from_profiles(src)
+    path.write_bytes((json.dumps(document,separators=(',',':'),allow_nan=False)+'\n').encode('ascii'))
+    print(len(document['ships']),'ships',len(document['curves']),'earliest arrival windows')
+
+
+def _groups(src):
     groups={}
     for pid,ship in src['ships'].items():
         groups[pid]=sorted({str(i) for g in ship['groups'] if g['role']=='main'
                             for m in g['mounts'] for i in m['ammo']})
     rows={key:tuple(projectile[k] for k in ('speed','mass','caliber','drag'))
           for key,projectile in src['shells'].items()}
-    keys=sorted({rows[k] for guns in groups.values() for k in guns})
+    return {pid:tuple(sorted(set(rows[k] for k in guns))) for pid,guns in groups.items() if guns}
+
+
+def from_profiles(src,*,reference=None,profiles=None):
+    groups=_groups(src)
+    known={}
+    if reference is not None and profiles is not None:
+        if reference['source_sha256']!=profiles['source_sha256']:
+            raise ValueError('mismatched flight profiles')
+        for pid,key in _groups(reference).items():
+            if pid in profiles['ships']:
+                known[key]=tuple(profiles['curves'][profiles['ships'][pid][0]])
+    keys=sorted({row for params in set(groups.values())-known.keys() for row in params})
     times={}
     for i in range(0,len(keys),12):
         chunk=keys[i:i+12]
         for key,profile in zip(chunk,curves(chunk),strict=True):
             times[key]=profile['seconds']
     seen,records,table={}, {}, []
-    for pid,ids in sorted(groups.items()):
-        if not ids:continue
-        alternatives=[times[rows[ammo]] for ammo in ids]
-        combined=tuple(min(col) for col in zip(*alternatives))
+    for pid,params in sorted(groups.items()):
+        if params in known:
+            combined=known[params]
+        else:
+            combined=tuple(min(col) for col in zip(*(times[k] for k in params)))
         if not combined or any(a>=b for a,b in zip(combined,combined[1:])):
             raise ValueError('invalid flight table for '+pid)
         if combined not in seen:
             seen[combined]=len(table)
             table.append(combined)
-        records[pid]=[seen[combined],max(rows[ammo][0] for ammo in ids)]
-    document=dict(schema=1,build=BUILD,source_sha256=src['source_sha256'],
-                  step_km=.5,ships=records,curves=table)
-    path.write_bytes((json.dumps(document,separators=(',',':'),allow_nan=False)+'\n').encode('ascii'))
-    print(len(records),'ships',len(keys),'trajectories',len(table),'earliest arrival windows')
+        records[pid]=[seen[combined],max(k[0] for k in params)]
+    return dict(schema=1,build=src['build'],source_sha256=src['source_sha256'],
+                step_km=.5,ships=records,curves=table)
 
 
 if __name__=='__main__':

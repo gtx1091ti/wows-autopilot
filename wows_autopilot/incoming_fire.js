@@ -1,4 +1,5 @@
 'use strict';
+const revision=require('./client_revision');
 // Inbound BB shell envelopes. No assumptions about enemy turret yaw, readiness
 // or currently loaded ammunition. Only reject fire blocked for every variant.
 const {inflateSync}=require('node:zlib');
@@ -7,8 +8,8 @@ const CRUISER_REVIEW_KM=18;
 const loaded=new Map();
 function table(id){
   if(loaded.has(id))return loaded.get(id);
-  const data=require('../assets/fleet/incoming-arcs.json');
-  if(data.schema!==1||data.build!=='13699633'||data.fractions!==51)throw Error('incoming trajectory catalogue mismatch');
+  const data=revision.fleet('incoming-arcs');
+  if(data.schema!==1||data.build!==revision.build||data.fractions!==51)throw Error('incoming trajectory catalogue mismatch');
   const item=data.curves[id],cols=data.fractions;
   if(!item||!Number.isInteger(item.rows)||item.rows<2||item.rows>data.ranges_km.length||
      item.flight.length!==item.rows||item.flight.some(t=>!(t>0)))throw Error('invalid enemy shell data');
@@ -26,7 +27,7 @@ function incomingArcs(grid,scale){
     if(!Number.isInteger(parameter)||!grid)return null;
     let curves=models.get(parameter);
     if(!curves){
-      const entries=require('../assets/fleet/incoming-arcs.json').ships[String(parameter)];
+      const entries=revision.fleet('incoming-arcs').ships[String(parameter)];
       if(!entries)return null;
       curves=[...new Map(Object.entries(entries).map(([ammo,i])=>[i,{ammo:Number(ammo),...table(i)}])).values()];
       models.set(parameter,curves);

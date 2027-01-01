@@ -56,7 +56,7 @@ def zones(material,normals):
     return z|(groups[material]<<4)
 
 
-@njit(nogil=True)
+@njit(nogil=True, cache=True)
 def survey(hits,pixels):
     """Report the typical visible plate for each part, not added hit area.
 

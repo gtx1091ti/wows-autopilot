@@ -68,7 +68,7 @@ def _read(root,identity):
     k=plate_views.BEARINGS*2*n
     he=array[:,:2*k].reshape(2,2,2,plate_views.BEARINGS,n)
     sap=array[:,2*k:].reshape(2,2,8,plate_views.BEARINGS,m)
-    if he[:,:,0].max()>7:
+    if n and he[:,:,0].max()>7:
         raise ValueError('invalid HE point')
     return he,sap
 

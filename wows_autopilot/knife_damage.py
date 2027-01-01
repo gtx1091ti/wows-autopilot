@@ -3,20 +3,20 @@
 All positions are game kilometres. A hit-section classification is a
 geometric proxy, not a server receipt. No flooding is credited in advance.
 """
+from .client_data import profile as client_profile
 from dataclasses import dataclass
 from functools import lru_cache
 import json
 from math import radians
 
-from .fleet_motion import catalogue
-from .fleet_weapons import BUILD, ROOT
+from .fleet_motion import live_catalogue as catalogue
 from .knife_geometry import XY, unit, origin, contact_ray
 
 
 @lru_cache(maxsize=1)
 def _cards():
-    doc=json.loads((ROOT/'assets/fleet/knife-targets.json').read_bytes())
-    if (doc['schema']!=1 or doc['build']!=BUILD or
+    doc=json.loads(client_profile.fleet_asset('knife-targets.json').read_bytes())
+    if (doc['schema']!=1 or doc['build']!=client_profile.build() or
             doc['source_sha256']!=catalogue()['source_sha256']):
         raise ValueError('unbound torpedo protection data')
     return doc['ships']

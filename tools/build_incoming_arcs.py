@@ -60,7 +60,10 @@ def build():
     catalog=json.loads((ROOT/'output/live-expanded-ship-catalog.json').read_bytes())
     if catalog['build']!=BUILD or catalog['source_sha256']!=hashlib.sha256(raw).hexdigest():
         raise ValueError('ship catalog and projectile parameters differ')
-    gp=decode_parameters(raw)
+    return from_parameters(decode_parameters(raw),catalog)
+
+
+def from_parameters(gp,catalog,*,known=()):
     profiles={}
     ships={}
     for parameter,ship in sorted(catalog['ships'].items()):
@@ -76,12 +79,19 @@ def build():
                     options[str(obj.id)]=index
         if options:ships[parameter]=options
     rows=list(profiles)
-    curves=[c for i in range(0,len(rows),8) for c in calculate(rows[i:i+8])]
-    data=dict(schema=1,build=BUILD,source_sha256=catalog['source_sha256'],gun_height_m=HEIGHT_M,
+    reuse={tuple(c['params']):c for c in known}
+    missing=[p for p in rows if p not in reuse]
+    for i in range(0,len(missing),8):
+        for curve in calculate(missing[i:i+8]):
+            reuse[tuple(curve['params'])]=curve
+    curves=[reuse[key] for key in rows]
+    data=dict(schema=1,build=catalog['build'],source_sha256=catalog['source_sha256'],gun_height_m=HEIGHT_M,
               ranges_km=RANGES.tolist(),fractions=len(FRACTIONS),ships=ships,curves=curves)
+    return data
+
+
+if __name__=='__main__':
+    data=build()
     path=ROOT/'assets/fleet/incoming-arcs.json'
     path.write_text(json.dumps(data,separators=(',',':'))+'\n',encoding='ascii')
-    print(len(ships),'hulls',len(curves),'unique curves',path.stat().st_size,'bytes')
-
-
-if __name__=='__main__':build()
+    print(len(data['ships']),'hulls',len(data['curves']),'unique curves',path.stat().st_size,'bytes')

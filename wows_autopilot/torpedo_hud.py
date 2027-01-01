@@ -1,4 +1,5 @@
 """Read-only World of Warships launcher and selected-slot observations."""
+from .client_data import profile as client_profile
 from functools import lru_cache
 import json
 from math import atan2, cos, degrees, hypot, isfinite, sin
@@ -144,7 +145,7 @@ def torpedo_ui_snapshot(frame, sequence, range_km):
         identity = entry['entity_id']
         markers[identity] = None if identity in markers else entry['data']
     build, names = gun_state_names()
-    matches_build = str(frame.get('game_version', '')).split(',')[-1] == build
+    matches_build = client_profile.calibrated(str(frame.get('game_version', '')).split(',')[-1],build)
     own = frame.get('own_ship') or {}
     launchers = observed_torpedo_battery(frame)
     count=len(launchers)

@@ -70,7 +70,12 @@ def build(reference,output=ROOT/'assets/fleet/gunnery.json'):
     catalog=json.loads((ROOT/'output/live-expanded-ship-catalog.json').read_bytes())
     if catalog['build']!=BUILD or catalog['source_sha256']!=hashlib.sha256(raw).hexdigest():
         raise ValueError('parameter catalogue mismatch')
-    gp=decode_parameters(raw)
+    out=from_parameters(decode_parameters(raw),catalog,reference_ships,verified)
+    output.write_bytes((json.dumps(out,allow_nan=False,separators=(',',':'))+'\n').encode('ascii'))
+    print(len(out['ships']),'ships',len(out['shells']),'shells',len(out['curves']),'curves')
+
+
+def from_parameters(gp,catalog,reference_ships,verified,*,existing=None):
     fleet=weapons_catalog()
     guns,projectiles,types={},{},{}
     def add_round(item):
@@ -122,12 +127,20 @@ def build(reference,output=ROOT/'assets/fleet/gunnery.json'):
         if not {v['id'] for v in arm['shells'].values()}<=bound:
             raise ValueError('incomplete tactical ammunition '+pid)
     params=list(types)
-    table=[c for start in range(0,len(params),12) for c in curves(params[start:start+12])]
-    out=dict(schema=1,build=BUILD,source_sha256=catalog['source_sha256'],sector_reference=verified,ships=guns,
+    cached={}
+    if existing is not None:
+        for shell in existing['shells'].values():
+            key=tuple(float(shell[k]) for k in FIELDS[:4])
+            cached[key]=existing['curves'][shell['curve']]
+    missing=[p for p in params if p not in cached]
+    for start in range(0,len(missing),12):
+        subset=missing[start:start+12]
+        cached.update(zip(subset,curves(subset),strict=True))
+    table=[cached[key] for key in params]
+    out=dict(schema=1,build=catalog['build'],source_sha256=catalog['source_sha256'],sector_reference=verified,ships=guns,
              shells=projectiles,step_km=.5,curves=table)
     out['pressure_reference']=[int(pid) for pid in guns if catalog['ships'][pid]['kind']!='Destroyer']
-    output.write_bytes((json.dumps(out,allow_nan=False,separators=(',',':'))+'\n').encode('ascii'))
-    print(len(guns),'ships',len(projectiles),'shells',len(table),'curves')
+    return out
 
 
 if __name__=='__main__':

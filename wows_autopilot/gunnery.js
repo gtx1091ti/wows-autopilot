@@ -1,9 +1,10 @@
 'use strict';
+const revision=require('./client_revision');
 // Game-space shell profiles for tactical forecasting and the offline range.
 // Nominal guns only. Sigma and the ellipse do not reveal the actual random
 // seed, enemy build, fuse outcome, saturation or server hit registration.
-const data=require('../assets/fleet/gunnery.json');
-if(data.schema!==1||data.build!=='13699633'||data.step_km!==.5)throw Error('unsupported gunnery profiles');
+const data=revision.fleet('gunnery');
+if(data.schema!==1||data.build!==revision.build||data.step_km!==.5)throw Error('unsupported gunnery profiles');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 function gunFor(ship,ammo){
   return data.ships[ship]?.find(b=>b.ammo.includes(ammo));
@@ -34,7 +35,7 @@ function projectileProfile(ammo){
   if(s?.ammoType)return {type:s.ammoType,alpha:s.alphaDamage,caliber:s.bulletDiametr,
     ricochet:s.bulletRicochetAt,guaranteed:s.bulletAlwaysRicochetAt};
   if(!Number.isInteger(ammo)||ammo<=0)return null;
-  const extras=require('../assets/fleet/impact-index.json');
+  const extras=revision.fleet('impact-index');
   return extras.schema===1&&extras.build===data.build?extras.artillery?.[ammo]??null:null;
 }
 // Fixed for the entire build. Adding a masked or far-away contact must

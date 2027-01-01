@@ -1,4 +1,5 @@
 """Schema-bound delayed measurements joined to freshly visible UI ship IDs."""
+from .client_data import profile as client_profile
 from math import isfinite
 import struct
 
@@ -10,7 +11,7 @@ class ReplicatedMotion:
             10:('engineDir','b'),25:('serverSpeedRaw','H'),38:('maxServerSpeedRaw','I'),40:('ruddersAngle','f')}
 
     def __init__(self,build):
-        if build!='13699633':raise ValueError('unverified replica schema build')
+        if build!=client_profile.build():raise ValueError('unverified replica schema build')
         self.context=None;self.stream=None;self.visible={};self.states={};self.last_ui_clock=None;self.last_sequence=None
 
     def bind_visible(self,world,stream_identity):

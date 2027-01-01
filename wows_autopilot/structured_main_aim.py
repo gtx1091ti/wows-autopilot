@@ -3,6 +3,7 @@
 Global orders supply target identity. A request-bound projection supplies camera
 geometry. Continuous trajectories and shot insertion belong to the executor.
 """
+from .client_data import profile as client_profile
 from dataclasses import dataclass,replace
 from copy import deepcopy
 from math import hypot,isfinite,isclose,pi
@@ -40,11 +41,11 @@ class StructuredAimModel:
 
 
 class StructuredMainAim:
-    def __init__(self, models, *, build='13699633', ammo_id=4171219760,max_engagement_range_km=None,visibility=None):
+    def __init__(self, models, *, build=None, ammo_id=4171219760,max_engagement_range_km=None,visibility=None):
         if not models or any(key != model.dimensions.parameter_id for key, model in models.items()):
             raise ValueError('parameter-bound ship models required')
         self.models = dict(models)
-        self.build, self.ammo_id = build, ammo_id
+        self.build, self.ammo_id = client_profile.build() if build is None else build, ammo_id
         self.ammo_type='AP'
         self.cruiser_he=False
         self.destroyer_he=False
@@ -55,6 +56,8 @@ class StructuredMainAim:
         self.fixed_profiles={}
         self.sap_modes=()
         self.impact_root=None
+        self.point_root=None
+        self.point_ticket=None
         self.surface_round=None
         self.impact_wait=False
         self.visibility = visibility
@@ -67,11 +70,13 @@ class StructuredMainAim:
         self.observation_subject=None
         self.reset()
 
-    def bind_fixed_battery(self, root, parameter, installed=None):
+    def bind_fixed_battery(self, root, parameter, installed=None, *, ticket=None):
         """Bind every supported HE/SAP mode before the first camera sample."""
         from .fixed_ammo import fixed_round,sap_pair
         from .plate_views import manifest
         self.impact_root=root
+        self.point_root=root
+        self.point_ticket=ticket
         self.battery_parameter=parameter
         self.installed_battery=installed
         self.fixed_profiles={}
@@ -83,7 +88,11 @@ class StructuredMainAim:
                 self.fixed_profiles[aid]=base
         if self.fixed_profiles:
             from .fixed_aim import variance_gap
-            manifest(root)
+            from .client_data.profile import local_required
+            if ticket is not None or local_required(root):
+                self.point_root=None
+            else:
+                manifest(root)
             for shot in self.fixed_profiles.values():variance_gap(shot.sigma)
         pair=sap_pair(parameter,root) if self.fixed_profiles else ()
         self.sap_modes=pair if all(s.ammo in self.fixed_profiles for s in pair) else ()
@@ -91,9 +100,14 @@ class StructuredMainAim:
         self.surface_round=selected.fitted(installed,root=root) if selected else None
         self.impact_wait=False
 
+    def _points_ready(self):
+        if self.point_root is None and self.point_ticket is not None:
+            self.point_root=self.point_ticket.get()
+        return self.point_root is not None
+
     def _live_surface(self,kind):
         return (self.surface_round is not None and self.ammo_id==self.surface_round.ammo
-                and self.build=='13699633' and self.battery_parameter==self.surface_round.ship
+                and self.build==client_profile.build() and self.battery_parameter==self.surface_round.ship
                 and self.ammo_type==self.surface_round.kind
                 and kind in ('Battleship','Cruiser','AirCarrier','AircraftCarrier'))
 
@@ -342,9 +356,9 @@ class StructuredMainAim:
                 self.projection_tracks[key]=entry
             self.model,self.track=model,entry['track']
             self.selection, self.selection_at = None, float('-inf')
-            if self._live_surface(target.kind):
+            if self._live_surface(target.kind) and self._points_ready():
                 from .aim_policies import warm
-                warm(self.impact_root,model.dimensions)
+                warm(self.point_root,model.dimensions)
         fast_required=fast_weapon_observation is not None and not observe_only
         weapon_observation=None
         if fast_required and fast_weapon_observation.get('state')==FAST_STATE:
@@ -385,7 +399,7 @@ class StructuredMainAim:
         surface=contact and target.kind in ('Destroyer','Cruiser','Battleship','AirCarrier','AircraftCarrier')
         try:
             measurement = reconstruct_target(reply['projection'],allow_wide=observe_only,
-                surface_unit_km=unit if surface and self.build=='13699633' else None)
+                surface_unit_km=unit if surface and self.build==client_profile.build() else None)
         except CameraCalibrationRejected as error:
             if observe_only:return dict(result,state='acquisition_motion_unavailable',reason=str(error))
             return dict(result,state=WAIT_STATE if fast_required else 'waiting_for_new_projection',
@@ -456,6 +470,11 @@ class StructuredMainAim:
             return dict(result, state='waiting_for_flight_time')
         result['flight_time_game_s'] = flight_time
         live_point=aim_part=='auto' and self._live_surface(target.kind)
+        if live_point:
+            if not self._points_ready():
+                return dict(result,state=WAIT_STATE,waiting_reasons=['waiting_for_verified_contact_data'])
+            if self.point_ticket is not None and target.parameter_id not in self.point_ticket.targets:
+                return dict(result,state=WAIT_STATE,waiting_reasons=['contact_outside_verified_roster'])
         if self.impact_wait:
             return dict(result,state=WAIT_STATE,waiting_reasons=['fixed_round_unconfirmed'])
         if frozen_lead is not None:
@@ -489,21 +508,22 @@ class StructuredMainAim:
         if self.ammo_type!='HE':return None
         if self.destroyer_he:
             from .destroyer_he import region
-            return region(kind,pose,self.model.dimensions,ammo_id=self.ammo_id,build=self.build,
+            return region(kind,pose,self.model.dimensions,ammo_id=self.ammo_id,build=client_profile.SCHEMA_BUILD,
                           fit=self.he_fit,battery_parameter=self.battery_parameter)
         elif self.cruiser_he:
             region=cruiser_he_region
         else:
             return None
-        return region(kind,pose,self.model.dimensions,ammo_id=self.ammo_id,build=self.build,fit=self.he_fit)
+        return region(kind,pose,self.model.dimensions,ammo_id=self.ammo_id,build=client_profile.SCHEMA_BUILD,fit=self.he_fit)
 
     def _region(self,kind,pose,previous,*,motion=None):
         if self._live_surface(kind):
+            if not self._points_ready():raise ValueError('contact data not ready')
             from .fixed_aim import select_region
             dim=self.model.dimensions
             factors=self.section_evidence.factors(self.context[2] if self.context else None,dim.parameter_id)
             selected=select_region(self._round(),kind,pose,dim,previous=previous,
-                                   root=self.impact_root,factors=factors,motion=motion)
+                                   root=self.point_root,factors=factors,motion=motion)
             if selected is not None:
                 return selected
         if self.ammo_type=='CS':

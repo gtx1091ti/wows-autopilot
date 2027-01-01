@@ -3,6 +3,7 @@
 A catalogue entry permits offline prediction only. It is not authorization
 to send inputs, select the ship, or participate in a particular mode.
 """
+from .client_data import profile as client_profile
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 import hashlib
@@ -123,7 +124,7 @@ def resolve(ship_id, equipment=(), *, hull=None, engine=None, units=(), boost=Fa
 
 
 def from_frame(frame, *, root=ROOT, active_boost=None):
-    if str(frame.get('game_version','')).split(',')[-1]!=BUILD:
+    if str(frame.get('game_version','')).split(',')[-1]!=client_profile.build():
         raise ValueError('unsupported frame build')
     own=frame.get('own_ship') or {}
     parameter_id=(own.get('parameter_binding') or {}).get('parameter_id')
@@ -427,11 +428,21 @@ def replay_motion_model(recipe,root=ROOT):
 
 
 @lru_cache(maxsize=1)
+def live_catalogue():
+    if client_profile.build()==BUILD:return catalogue()
+    data=json.loads(client_profile.fleet_asset('motion.json').read_bytes())
+    if (data.get('schema')!=1 or data.get('build')!=client_profile.build() or
+            data.get('source_sha256')!=client_profile.active()['source']):
+        raise ValueError('unverified live motion data')
+    return data
+
+
+@lru_cache(maxsize=1)
 def _submarine_hulls():
     """Geometry only. Submarines are absent from the surface propulsion catalogue."""
-    data=json.loads((ROOT/'assets/fleet/submarine-hulls.json').read_bytes())
-    if (data['schema']!=1 or data['build']!=BUILD or
-            data['source_sha256']!=catalogue()['source_sha256']):
+    data=json.loads(client_profile.fleet_asset('submarine-hulls.json').read_bytes())
+    if (data['schema']!=1 or data['build']!=client_profile.build() or
+            data['source_sha256']!=live_catalogue()['source_sha256']):
         raise ValueError('submarine hull geometry build mismatch')
     return data['hulls_m']
 
@@ -440,7 +451,7 @@ def _submarine_hulls():
 # hull modules uses the union bound (longest axis and widest beam).
 @lru_cache(maxsize=2048)
 def hull_capsule(parameter):
-    record=catalogue()['ships'].get(str(parameter)) if type(parameter) is int else None
+    record=live_catalogue()['ships'].get(str(parameter)) if type(parameter) is int else None
     sizes=([row['fields']['size'] for row in record['hull'].values()] if record else
            _submarine_hulls().get(str(parameter)) if type(parameter) is int and parameter>0 else None)
     if not sizes:return .28205-.0336,.0336

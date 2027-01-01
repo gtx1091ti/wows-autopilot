@@ -1,4 +1,5 @@
 """Bound shoreline field and conservative capsule queries for offline cutover validation."""
+from .client_data import profile as client_profile
 from dataclasses import dataclass
 import hashlib
 import math
@@ -215,7 +216,7 @@ class TerrainBinding:
         try:
             identity=self._verify(report,arena,world,frame)
             if self.field is None:
-                root=Path(root);visual=MapVisualizationAssets(root).resolve(world.map_name,frame=frame)
+                root=client_profile.data_root(root);visual=MapVisualizationAssets(root).resolve(world.map_name,frame=frame)
                 w,h=arena['widthKm'],arena['heightKm'];path=field_cache_path(root,visual,w,h)
                 if path is None:raise ValueError('no bound shoreline field')
                 entries=[e for e in manifest if e['map']==world.map_name and (root/e['field']).resolve()==path.resolve()]

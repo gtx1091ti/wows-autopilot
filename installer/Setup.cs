@@ -18,6 +18,18 @@ internal static class Setup {
         }
         return newest;
     }
+    internal static int ActiveClient(string game) {
+        string path=Path.Combine(game,@"WoWSAutopilot\output\client-profile.json");
+        if(!File.Exists(path)) return Channel.Build;
+        try {
+            if(new FileInfo(path).Length>8192) return 0;
+            var json=new System.Web.Script.Serialization.JavaScriptSerializer {MaxJsonLength=8192};
+            var row=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path,Encoding.UTF8));
+            int id;
+            return row!=null && (int)row["format"]==1 && Int32.TryParse((string)row["build"],out id)
+                && id>=Channel.Build && ((string)row["proof"]).Length==64 ? id : 0;
+        } catch(Exception) {return 0;}
+    }
     internal static string Detect() {
         var candidates=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var p in Process.GetProcessesByName("WorldOfWarships64")) {
@@ -61,9 +73,9 @@ internal static class Setup {
             return true;
         } catch(UnauthorizedAccessException) {return false;}
     }
-    static string[] Locations(string game) {
+    static string[] Locations(string game,int build) {
         return new []{Path.Combine(game,"WoWSAutopilot"),
-                      Path.Combine(game,"bin",Channel.Build.ToString(),"res_mods"),
+                      Path.Combine(game,"bin",build.ToString(),"res_mods"),
                       Path.Combine(game,@"replays\WoWSAutopilot")};
     }
     static void CheckLocal(string path) {
@@ -77,7 +89,7 @@ internal static class Setup {
         }
     }
     internal static int Prepare(string[] argv) {
-        if(argv.Length!=4 || argv[1]!="--prepare-folders") return 2;
+        if((argv.Length!=4 && argv.Length!=5) || argv[1]!="--prepare-folders") return 2;
         try {
             var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
             if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(
@@ -85,7 +97,9 @@ internal static class Setup {
                     identity.User.Value!=argv[3]) return 3;
             string game=Path.GetFullPath(argv[2]);
             CheckLocal(game);
-            if(Client(game)!=Channel.Build || Process.GetProcessesByName("WorldOfWarships64").Length>0) return 4;
+            int build=Channel.Build;
+            if((argv.Length==5 && !Int32.TryParse(argv[4],out build)) || build<Channel.Build ||
+               Client(game)!=build || Process.GetProcessesByName("WorldOfWarships64").Length>0) return 4;
             var access=new System.Security.AccessControl.DirectorySecurity();
             access.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
                 identity.User,System.Security.AccessControl.FileSystemRights.Modify,
@@ -93,7 +107,7 @@ internal static class Setup {
                 System.Security.AccessControl.InheritanceFlags.ObjectInherit,
                 System.Security.AccessControl.PropagationFlags.None,
                 System.Security.AccessControl.AccessControlType.Allow));
-            foreach(string path in Locations(game)) {
+            foreach(string path in Locations(game,build)) {
                 CheckLocal(path);
                 if(Directory.Exists(path)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -102,8 +116,10 @@ internal static class Setup {
             return 0;
         } catch(Exception) { return 5; }
     }
-    internal static bool EnsureAccess(string game,Action<string,int> report) {
-        string[] dirs=Locations(game);
+    internal static bool EnsureAccess(string game,Action<string,int> report,int build=0) {
+        if(build!=0 && Client(game)!=build) throw new IOException("客户端已发生变化，请重新确认。");
+        if(build==0) build=Channel.Build;
+        string[] dirs=Locations(game,build);
         bool useContainer=!Writable(game);
         if(!Array.TrueForAll(dirs,Writable)) {
             foreach(string path in dirs) {
@@ -116,7 +132,7 @@ internal static class Setup {
                     System.Security.Principal.WindowsBuiltInRole.Administrator)) {
                 report("目录不可写，正在申请权限创建安装目录",81);
                 var start=new ProcessStartInfo(Application.ExecutablePath,
-                    "--prepare-folders \""+game+"\" "+identity.User.Value);
+                    "--prepare-folders \""+game+"\" "+identity.User.Value+" "+build);
                 start.UseShellExecute=true;
                 start.Verb="runas";
                 start.WorkingDirectory=Environment.SystemDirectory;
@@ -142,6 +158,8 @@ internal static class Setup {
     internal static string InstallationError(string error) {
         string detail=null;
         foreach(string line in error.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)) {
+            if(line.StartsWith("CLIENT_CHECK_ERROR ",StringComparison.Ordinal))
+                return line.Substring(19);
             if(line.StartsWith("MigrationCancelled: ",StringComparison.Ordinal))
                 throw new OperationCanceledException(line.Substring("MigrationCancelled: ".Length));
             if(line.StartsWith("StartupConflict: ",StringComparison.Ordinal))
@@ -181,7 +199,7 @@ internal static class Setup {
         }
     }
 
-    static void Run(string root,string args,bool inside=false) {
+    static void Run(string root,string args,int build,Action<string,int> report,bool inside=false) {
         var start=new ProcessStartInfo(Path.Combine(root,@".venv-runtime\Scripts\python.exe"),"-B portable_service.py "+args);
         start.WorkingDirectory=root;
         start.UseShellExecute=false;
@@ -190,8 +208,15 @@ internal static class Setup {
         start.RedirectStandardError=true;
         start.EnvironmentVariables["PYTHONUTF8"]="1";
         start.EnvironmentVariables["WOWS_INSTALL_INSIDE"]=inside?"1":"0";
+        start.EnvironmentVariables["WOWS_CONFIRMED_MIGRATION"]=build.ToString();
         start.StandardErrorEncoding=Encoding.UTF8;
+        start.StandardOutputEncoding=Encoding.UTF8;
         using(var process=Process.Start(start)) {
+            int progress=83;
+            process.OutputDataReceived+=(sender,e)=>{
+                if(e.Data!=null && e.Data.StartsWith("CLIENT_CHECK ",StringComparison.Ordinal))
+                    report(e.Data.Substring(13),Math.Min(97,progress+=2));
+            };
             process.BeginOutputReadLine();
             string error=process.StandardError.ReadToEnd();
             process.WaitForExit();
@@ -217,7 +242,7 @@ internal static class Setup {
             }
         }
     }
-    internal static string Apply(string game,string mode,Action<string,int> report) {
+    internal static string Apply(string game,string mode,Action<string,int> report,int approved=0) {
         game=Path.GetFullPath(game);
         int build=Client(game);
         if(build<=0) throw new IOException("请选择包含 bin 文件夹的游戏根目录。");
@@ -227,22 +252,30 @@ internal static class Setup {
         Channel.Entry cloud=null;
         bool repair=mode=="repair";
         bool onlineOnly=Array.IndexOf(typeof(Channel).Assembly.GetManifestResourceNames(),"bundle")<0;
-        if(mode=="update" || build>Channel.Build || onlineOnly) {
+        if(build<Channel.Build) throw new IOException("客户端早于当前版本的校准基线。");
+        if(approved!=0 && build!=approved) throw new IOException("客户端已发生变化，请重新确认。");
+        if(build>Channel.Build && build!=approved && build!=ActiveClient(game))
+            throw new OperationCanceledException("请先确认客户端迁移。");
+        bool prepared=File.Exists(Path.Combine(root,@"assets\fleet\local-contact.json"));
+        bool localRepair=repair && build>Channel.Build && prepared && current==version && BundledServiceMatches(root);
+        if(mode=="update" || onlineOnly && !localRepair) {
             report("正在读取 OneDrive 签名清单",5);
             cloud=Channel.Latest();
             version=cloud.version;
-            if(cloud.build!=build) throw new IOException("客户端 "+build+" 仍待适配。当前发布支持 "+cloud.build+"。");
-            if(mode=="update" && current!="" && new Version(current)>=new Version(version))
+            if(cloud.build>build) throw new IOException("完整包需要更新的游戏客户端 "+cloud.build+"。");
+            if(mode=="update" && current!="" && new Version(current)>=new Version(version)
+               && (build==Channel.Build || prepared && ActiveClient(game)==build))
                 return "已是最新版本  "+current;
             if(!onlineOnly && version==Channel.VersionText && mode!="update") cloud=null;
-        } else if(build!=Channel.Build) throw new IOException("此客户端版本暂未适配。");
+        }
         if(Process.GetProcessesByName("WorldOfWarships64").Length>0)
             throw new IOException("请先退出游戏，再继续安装或迁移。");
         if(current!="" && new Version(current)>new Version(version)) throw new IOException("已安装更新版本，请使用检查更新。");
-        if(!repair && current==version && BundledServiceMatches(root)) {
+        if(localRepair || !repair && current==version && BundledServiceMatches(root) &&
+            (build==Channel.Build || prepared)) {
             report("正在校验本体并合并港口组件",65);
-            EnsureAccess(game,report);
-            Run(root,"repair");
+            EnsureAccess(game,report,build);
+            Run(root,"repair",build,report);
         } else {
             string tmp=Path.Combine(Path.GetTempPath(),"WoWS-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tmp);
@@ -265,13 +298,17 @@ internal static class Setup {
                         Unpack(input,stage,p=>report("正在展开安装文件  "+p+"%",55+p/4));
                     if(Installed(stage)!=version) throw new IOException("完整包版本不一致");
                 }
-                bool inside=EnsureAccess(game,report);
+                if(build>Channel.Build && !File.Exists(Path.Combine(stage,@"WoWSAutopilot\assets\fleet\local-contact.json")))
+                    throw new IOException("安装包不支持本地版本检查，请更新启动器。");
+                bool inside=EnsureAccess(game,report,build);
                 report("正在注册模组、启动沙盘和自动任务",83);
-                Run(Path.Combine(stage,"WoWSAutopilot"),"install \""+game+"\"",inside);
+                Run(Path.Combine(stage,"WoWSAutopilot"),"install \""+game+"\"",build,report,inside);
             } finally {
                 try {Directory.Delete(tmp,true);} catch(IOException) { }
             }
         }
+        if(build>Channel.Build && ActiveClient(game)!=build)
+            throw new IOException("新客户端未通过本地资料检查，未启用本次迁移。");
         File.WriteAllText(Path.Combine(Application.LocalUserAppDataPath,"game.txt"),game);
         return (repair?"已完成组件迁移与校验":"安装完成")+"   ·   开启游戏，在港口点击「自动任务」";
     }

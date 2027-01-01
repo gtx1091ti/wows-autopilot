@@ -4,6 +4,7 @@ No client, filesystem, or OS API is used here. The host supplies observations,
 the original raw input owner, a monotonic clock, and its emergency predicate.
 The component binding/polarity remains a live-validation requirement.
 """
+from .client_data import profile as client_profile
 from copy import deepcopy
 from math import isfinite
 import time
@@ -59,7 +60,7 @@ def decode_secondary_state(frame):
         return result
     result.update(state='decoded_secondary_state', enabled=bool(value), own_ui_id=identity,
         binding_source='unique shipATBA entity equals own uiId; selfVehicle and observed-own camera agree')
-    if (str(frame.get('game_version', '')).split(',')[-1].strip() == '13699633' and
+    if (str(frame.get('game_version', '')).split(',')[-1].strip() == client_profile.build() and
             (own.get('parameter_binding') or {}).get('parameter_id') == SCHLIEFFEN):
         result.update(component_binding_live_verified=True, enabled_polarity_live_verified=True,
             validation_evidence='director-training-20261205T121409Z: secondary-off-before/on-observed/off-after')

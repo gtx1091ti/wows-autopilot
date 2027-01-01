@@ -1,4 +1,4 @@
-"""Measure first-contact armour from installed hulls. Developer tool only.
+"""Measure first-contact armour from installed hulls. Used only during data preparation.
 
 Build in the development environment with numpy and numba. The output is
 a lookup of projected thickness, incidence and coarse zone. No model files,
@@ -20,7 +20,7 @@ from numba import njit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from tools.extract_arena_assets import Resources, inflate
+from wows_autopilot.client_data.client_resources import Resources, inflate
 from wows_autopilot.armor_geometry import parse_armor
 from wows_autopilot.artillery_packets import BUILD, METRES
 from wows_autopilot.gameparams import decode_parameters
@@ -30,7 +30,7 @@ FALL = (0, 3, 5, 7, 9, 12, 16, 21, 27, 34)
 UNKNOWN = 7 << 13
 
 
-@njit(nogil=True)
+@njit(nogil=True, cache=True)
 def first_faces(tri, normal, codes, bearing, descent, port, nx, ny, dx=DX, dy=DY, behind=None, part_ids=None, hits=None, freeboard=0., length=0., hit_depth=None):
     """Project triangles perpendicular to a descending ray. Retain nearest face."""
     a = math.radians(bearing)
