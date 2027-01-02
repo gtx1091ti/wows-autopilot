@@ -30,7 +30,7 @@ class PlanMarkupTests(TestCase):
         def holders(name):
             return [parents[b] for b in self.modal.iter('bind')
                     if b.get('name')=='instance' and b.get('value','').startswith("'"+name+"'")]
-        hits=holders('AutoTaskSettingHit')
+        hits=[h for h in holders('AutoTaskSettingHit') if "'apTgl" in bindings(h,'instance')[0]]
         self.assertEqual(len(hits),4)
         for hit in hits:
             self.assertEqual(hit.find('styleClass').get('value'),'$FullsizeAbsolute')
@@ -50,7 +50,7 @@ class PlanMarkupTests(TestCase):
         self.assertEqual(sum(px(n,'width') for n in choices),924)
         self.assertEqual(px(strip,'width'),924)
         self.assertEqual(px(strip,'height'),72)
-        self.assertIn("'hitTest'; !apPlan && apDCollect",bindings(parents[strip],'style'))
+        self.assertIn("'hitTest'; apSet && apDCollect",bindings(parents[strip],'style'))
         for n,(node,icon) in enumerate(zip(choices,('ecoboost','signals','coal','random')),1):
             self.assertIs(parents[node],strip)
             config=bindings(node,'instance')[0]
@@ -70,15 +70,15 @@ class PlanMarkupTests(TestCase):
         self.assertIn('rollOver',bindings(radio[1],'transition')[0])
         self.assertIn('_active',bindings(radio[2],'transition')[0])
 
-    def test_same_modal_one_plan_and_four_options(self):
+    def test_same_modal_four_pages_and_four_options(self):
         names = bindings(self.modal, 'instance')
-        self.assertEqual(len([s for s in names if "'AutoTaskTab'" in s]), 2)
+        self.assertEqual(len([s for s in names if "'AutoTaskTab'" in s]), 4)
         fields = self.modal.findall(".//block[@className='text_input_stepper']")
-        self.assertEqual(len(fields), 1)
-        self.assertEqual(bindings(fields[0],'name'), ["'AutoTaskPlanCountInput'"])
+        self.assertEqual([bindings(f,'name')[0] for f in fields],
+                         ["'AutoTaskPlanCountInput'","'AutoTaskCountCap'","'AutoTaskCountPlay'","'AutoTaskCountRest'"])
         self.assertEqual([s.split("_title: ")[1].split(',')[0] for s in names if "'AutoTaskTab'" in s],
-                         ["'每日计划'","'基本设置'"])
-        self.assertEqual(sum("AutoTaskSettingHit" in n for n in names),4)
+                         ["'每日计划'","'自选任务'","'研发任务'","'基本设置'"])
+        self.assertEqual(sum("AutoTaskSettingHit" in n for n in names),6)
         self.assertEqual(sum("'AutoTaskBoxOption'" in n for n in names),4)
         removals = [n for n in names if 'btn_remove_mode_' in n]
         self.assertEqual(len(removals),2)
@@ -89,32 +89,39 @@ class PlanMarkupTests(TestCase):
             self.assertIn(f"'pvRemoveMode{m}' : 'pvRestoreMode{m}'",b)
             self.assertIn("? '移除' : '撤销'",b)
         self.assertNotIn("_qty > 0 ? '移除' : '撤销'",bindings(self.parts['AutoTaskPlanMode'],'text'))
-        self.assertFalse(any('全部移除' in n or '撤销移除' in n for n in names))
+        self.assertFalse(any('DefaultButton' in n and '全部移除' in n or '撤销移除' in n for n in names))
         self.assertFalse(any('快捷值守' in n for n in names))
         for f in fields:
-            self.assertEqual(bindings(f,'maxValue'), ['999'])
             self.assertIn(bindings(f,'text')[0], bindings(f,'sync')[0])
+        self.assertEqual([bindings(f,'maxValue') for f in fields], [['999'],['999'],['720'],['720']])
         self.assertTrue(any('Number(pvInput) > 1' in b for b in names))
         self.assertTrue(any('apRunning || apCanStart' in b for b in names))
 
-    def test_footer_geometry_and_labels(self):
+    def test_command_bar_of_every_page(self):
         bar, = [block for block in self.modal.iter('block') if any(
             'btn_ap_start' in b.get('value','') for b in block.findall('block/bind'))]
-        cells = bar.findall('block')
-        self.assertEqual(len(cells),4)  # text followed by exactly three buttons
-        buttons = [bindings(c, 'instance')[0] for c in cells[1:]]
-        for b, name, caption in zip(buttons, ['start','save','cancel'], ['开始','保存','关闭']):
-            self.assertIn('btn_ap_'+name, b)
-            self.assertIn("'"+caption+"'", b)
         def px(block, name):
-            tag = block.find('style/'+name)
-            return int(tag.get('value').removesuffix('px')) if tag is not None else 0
-        self.assertEqual([px(c,'width') for c in cells[1:]], [139]*3)
-        self.assertEqual([px(c,'marginRight') for c in cells[1:]], [16,16,0])
-        self.assertEqual(sum(px(c,'width')+px(c,'marginRight') for c in cells), px(bar,'width'))
-        self.assertNotIn('清空',str(buttons))
-        self.assertIn('apCanStart && apOnline',buttons[0])
-        self.assertIn("apOnline ? 'apStart' : 'apOffline'",buttons[0])
+            return int(block.find('style/'+name).get('value').removesuffix('px'))
+        cells = [c for c in bar.findall('block') if bindings(c,'instance')]
+        names = [bindings(c,'instance')[0].split("_name: '")[1].split("'")[0] for c in cells]
+        self.assertEqual(names,['btn_ap_restart','btn_ap_start','btn_rs_next','btn_rs_save','btn_ap_save','btn_ap_cancel'])
+        pages = {'btn_ap_restart':{1},'btn_ap_start':{1},'btn_rs_next':{3},'btn_rs_save':{3},'btn_ap_save':{2,4},'btn_ap_cancel':{1,2,3,4}}
+        for page in (1,2,3,4):
+            shown = [c for c,n in zip(cells,names) if page in pages[n]]
+            for c,n in zip(cells,names):
+                rule = bindings(c,'visible')
+                self.assertEqual(f'apPage == {page}' in rule[0] if rule else True, page in pages[n], (page,n))
+            # Three seats of equal size, never two buttons in one of them.
+            self.assertEqual({px(c,'width') for c in shown},{139})
+            places = [px(c,'left') for c in shown]
+            self.assertEqual(places,sorted(set(places)))
+            self.assertLessEqual(set(places),{475,630,785})
+        buttons = dict(zip(names,(bindings(c,'instance')[0] for c in cells)))
+        self.assertIn("apRunning ? '中断' : dyMore ? '继续' : '开始'",buttons['btn_ap_start'])
+        self.assertIn('apCanStart && apOnline',buttons['btn_ap_start'])
+        self.assertIn("apOnline ? 'apStart' : 'apOffline'",buttons['btn_ap_start'])
+        self.assertIn('_enabled: rsReady && !rsSame',buttons['btn_rs_save'])
+        self.assertIn('dyMore && apOnline && apCanStart && !apRunning',buttons['btn_ap_restart'])
         self.assertFalse(any(s.startswith("'apOffline';") for s in bindings(self.modal,'dispatch')))
         self.assertTrue(any('Start.cmd' in s for s in bindings(self.modal,'text')))
 
@@ -128,9 +135,9 @@ class PlanMarkupTests(TestCase):
                     b'navigateTo',b"'apStart'",b"'apHalt'"):
             self.assertNotIn(key,preview)
         actions=bindings(root,'action')
-        self.assertEqual(len(actions),57)
+        self.assertEqual(len(actions),59)  # 57 of the plan, two of its order
         for action in actions:
-            self.assertRegex(action,r"^'(click|apSave|apCommitClose)'; 'setUserPref'; "
+            self.assertRegex(action,r"^'(click|apSave|apCommitClose|dyKeep)'; ([^;]+ \? )?'setUserPref'( : null)?; "
                                     r"\{name: 'chatBoxWidth', subName: 'gtxpp_ui_[A-Za-z0-9]+', value: [^;]+\}$")
         start,=[b for b in bindings(root,'instance') if 'btn_ap_start' in b]
         self.assertIn('_enabled: false',start)
@@ -308,7 +315,10 @@ class PlanMarkupTests(TestCase):
                 self.assertEqual(text.find('style/left').get('value'),'74px')
             self.assertEqual(int(y.find('style/top').get('value')[:-2])-int(x.find('style/top').get('value')[:-2]),6)
         self.assertEqual({key for key,part in self.parts.items() if bindings(part,'draggableWindow')},
-                         {'AutoTaskPlanCard','AutoTaskPlanRow'})
+                         {'AutoTaskPlanCard','AutoTaskPlanRow','AutoTaskDutyGrip','AutoTaskDutyPlate'})
+        # An empty name stops the client from building the window at all.
+        for part in self.parts.values():
+            self.assertLessEqual(set(bindings(part,'draggableWindow')),{"'this'"})
         self.assertTrue(any("btn_plan_cancel" in x and "pvBack" in x for x in bindings(self.modal,'instance')))
         self.assertTrue(any("btn_plan_apply" in x and "pvApply" in x for x in bindings(self.modal,'instance')))
 

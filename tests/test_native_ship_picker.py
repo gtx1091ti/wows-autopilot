@@ -36,6 +36,9 @@ class ShipPickerTests(TestCase):
             self.assertIn('evUpdateLock',lock)
             self.assertIn('apOwnedShips.evAdded',lock)
             self.assertIn('apOwnedShips.evRemoved',lock)
+            mine = next(v for v in self.bindings(self.panel,'watchDH') if v.startswith(f"'apMine{slot}'"))
+            self.assertIn(f'apOwn{slot} != null',mine)
+            self.assertNotIn('isLocked',mine)
             expected=f'(pvEdit == 2 ? apHas{slot} : false)' if ship in (4179507024,3445503824,3435018064) else f'apHas{slot}'
             self.assertIn(f"'pvHas{slot}'; {expected}",self.bindings(self.panel,'watch'))
             self.assertEqual(self.bindings(items[i],'visible'),[f'pvShow{slot}'])
@@ -64,7 +67,7 @@ class ShipPickerTests(TestCase):
         self.assertTrue(any('pathTinyIcon' in v for v in self.bindings(face,'style')))
         self.assertFalse(self.bindings(face,'action'))
         self.assertTrue(any('apRunning || apCanStart' in v for v in self.bindings(self.panel,'instance')))
-        self.assertTrue(any(v.startswith("'apCanStart'; apHasFleet") for v in self.bindings(self.panel,'watch')))
+        self.assertTrue(any(v.startswith("'apCanStart'; pvReady && (pvTotal > 0 ? pvTotal == (") for v in self.bindings(self.panel,'watch')))
         saves = [v for v in self.bindings(self.panel,'action') if 'gtxap_ship' in v]
         self.assertEqual(len(saves),2)
         self.assertTrue(all('value: apDShip' in v and 'apCanStart' in v for v in saves))
@@ -72,8 +75,11 @@ class ShipPickerTests(TestCase):
     def test_original_caption_rail_and_one_scroll_axis(self):
         def px(node,attr):
             return int(node.find('style/'+attr).get('value').removesuffix('px'))
-        fleet, = [b for b in self.panel.iter('block')
-                  if b.find("styleClass[@value='$DefaultScrollBar']") is not None]
+        areas = [b for b in self.panel.iter('block')
+                 if b.find("styleClass[@value='$DefaultScrollBar']") is not None]
+        self.assertEqual([self.bindings(a,'scrollController')[0].split(';')[0] for a in areas],
+                         ["'pvFleet'","'rsLines'","'rsMen'"])
+        fleet = areas[0]
         self.assertEqual(self.bindings(fleet,'scrollController'),["'pvFleet'; 68; 1"])
         self.assertIn("'height'; (pvViewHeight) + 'px'",self.bindings(fleet,'style'))
         self.assertIn("'height'; (pvPoolRows * 68) + 'px'",self.bindings(fleet,'style'))
@@ -192,7 +198,7 @@ class ShipPickerTests(TestCase):
         self.assertEqual(ui.FILTERS['Weapon'][1],('副炮','穿甲主炮','高爆主炮','鱼雷'))
 
     def test_count_input_and_buttons_share_one_numeric_preference(self):
-        field, = self.panel.findall(".//block[@className='text_input_stepper']")
+        field = self.panel.find(".//block[@className='text_input_stepper']")
         params = {item.get('name'):item.get('value') for item in field.findall('params/param')}
         self.assertEqual((params['restrict'],params['maxChars']),('0-9','3'))
         self.assertEqual(self.bindings(field,'maxValue'),['999'])

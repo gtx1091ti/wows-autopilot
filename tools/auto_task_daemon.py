@@ -45,13 +45,14 @@ from wows_autopilot.replay_finalizer import ReplayFinalizer
 from wows_autopilot.operator_presence import OperatorInput, TaskStopKeys
 from wows_autopilot.windows_input import (GUITHREADINFO, POINT, RECT,
     configure_thread_dpi_api, physical_client_coordinates)
-from wows_autopilot.error_log import record, startup
+from wows_autopilot.error_log import installed_version, record, startup
 from wows_autopilot.continuation import Continuation, review_results, unposted_continuation
 from wows_autopilot.port_flow import PortFlow
 from wows_autopilot.duty_handoff import DutyHandoff, ENV as HANDOFF_ENV
 from wows_autopilot.duty_ime import ImeLease, ENV as IME_ENV
 from wows_autopilot.daily_containers import DailyCollection, selected_type
-from wows_autopilot.duty_plan import freeze_plan, task_step, requires_switch, label as duty_label
+from wows_autopilot.duty_plan import freeze_plan, sailable, task_step, requires_switch, label as duty_label
+from wows_autopilot.duty_course import Course, saved_cards
 from wows_autopilot.windows_session import (console_session, current_json, local_game_pid,
                                            local_process, process_start_ns)
 
@@ -72,6 +73,7 @@ WINDOW_REVIEW_SECONDS = 3.0
 GRACE_SECONDS = 20.0
 LOGIN_WINDOW_SECONDS = 600.0
 MAX_TAKEOVERS_PER_BATTLE = 3
+ABSENT_SECONDS, UNKNOWN_SECONDS = 3.0, 20.0
 DEAD_EXIT_SETTLE_SECONDS = 10.0
 CONTINUE_WAIT_SECONDS = 600.0
 FAILURE_BACKOFF = (15, 30, 60, 120, 300)
@@ -290,6 +292,7 @@ class Daemon:
         self.child_log = None
         self.stop_sent = None
         self.task = None
+        self.course = None
         self.collection = self.collection_port = None
         self.result = '未开始'
         self.start_problem = False
@@ -371,7 +374,7 @@ class Daemon:
                     'duty_step','battle_entered','client_evidence_lost','operator_intervention',
                     'continue_receipt','daemon_start','daemon_step_error','final_port_receipt','daily_containers',
                     'reentry_via_port','reentry_port_verified','window_review','window_restored',
-                    'departure_unconfirmed','input_method'):
+                    'departure_unconfirmed','input_method','card_skipped'):
             safe={k:v for k,v in fields.items() if k in ('origin','completed','count','mode','ship_choice',
                 'result','reason','code','run','completion','battle_seq','verified','input','box_type',
                 'window_present','heartbeat_present','process_present')}
@@ -399,6 +402,9 @@ class Daemon:
     def outside_play(self):
         # Read only on a takeover edge. The child named next_battle owns both
         # the queue and the match, so its name alone cannot decide the phase.
+        if self.resting():
+            # The player may use the computer meanwhile. Only the game's own window counts.
+            return True if self.play_hwnd and user.GetForegroundWindow()==self.play_hwnd else None
         state=read_json(STATE)
         if (not isinstance(state,dict) or state.get('session')!=self.session
                 or type(state.get('in_battle')) is not bool):
@@ -484,6 +490,9 @@ class Daemon:
     def outside_intervention(self, state):
         """An operator click/key press while the task is outside a battle (port, queue, post-battle)."""
         now = time.monotonic()
+        if self.resting():
+            self.outside_since = None
+            return None
         outside = not state.get('in_battle') or self.child_kind in ('dead_exit','final_port')
         if not outside:
             self.outside_since = None
@@ -623,9 +632,65 @@ class Daemon:
         except OSError as exc:
             self.trace('progress_write_failed', reason=repr(exc))
 
+    def resting(self):
+        course = getattr(self, 'course', None)
+        return bool(course and course.rest and getattr(self, 'task', None))
+
+    def next_label(self):
+        """What the task does after the present battle or return."""
+        course = getattr(self, 'course', None)
+        if course and not self.task.get('research_card') and course.due(self.task['completed']):
+            return '研发任务'
+        step = task_step(self.task)
+        return duty_label(step) if step else ''
+
+    def fought(self):
+        course = getattr(self, 'course', None)
+        return self.task['completed']-(course.skipped() if course else 0)
+
+    def tally(self, research=0):
+        """Battles really played. Passed over ones are named, not counted."""
+        left = self.task['completed']-self.fought()
+        return '已完成 %d 局' % (self.fought()+research)+('，跳过 %d 局' % left if left else '')
+
+    def skip_absent(self, state):
+        """Pass over a card whose ship is no longer in port. True while the next step is not settled."""
+        step = task_step(self.task)
+        absent = state.get('absent', ())
+        if step is None or absent is not None and sailable(step, absent):
+            self.absent_since = None
+            return False
+        # The dock publishes its ships one by one after a login. Until it has any, nothing is known.
+        now, unknown = time.monotonic(), absent is None
+        if (getattr(self, 'absent_since', None) or (None,))[0] is not unknown:
+            self.absent_since = unknown, now
+        waited = now-self.absent_since[1]
+        if unknown or waited < ABSENT_SECONDS:
+            return waited < UNKNOWN_SECONDS
+        self.absent_since = None
+        fresh = self.task['completed'] == self.task.get('resumed')
+        rest = step['count']-step['offset']
+        self.task['completed'] += rest
+        if fresh:
+            self.task['resumed'] = self.task['completed']
+        self.course.skip(self.task['completed'], step, rest)
+        self.note('card_skipped', mode=step['mode'], ship_choice=step['ship_choice'], count=rest, reason='ship_absent')
+        self.save_progress()
+        return True
+
+    def unfinished(self):
+        course = getattr(self, 'course', None)
+        if course is None:
+            return self.task['completed'] < self.task['count']
+        return course.pending(self.task['completed'], self.task['count'])
+
     def start_task(self, state, origin):
+        research = state.get('research')
+        playable = isinstance(research, dict) and (research.get('unknown') or not research['done'] and not research['missing'])
         try:
-            cards = freeze_plan(state)
+            # The research part may stand alone. Without it an empty plan stays an error.
+            cards = [] if playable and saved_cards(state) == [] else freeze_plan(dict(state, daily_plan=saved_cards(state))
+                                                                                 if 'daily_plan' in state else state)
         except ValueError as error:
             self.start_problem=True
             self.result = '值守计划为空或无效，请在港口重新保存'
@@ -637,7 +702,7 @@ class Daemon:
         if state.get('schema')==3 or 'battle_controls' in state:
             from wows_autopilot.battle_keys import preflight,UnboundControls
             try:
-                checked=preflight(state,cards)
+                checked=preflight(state,cards) if cards else dict(ships=())
             except UnboundControls as error:
                 self.start_problem=True
                 self.result='按键校准失败，'+str(error)
@@ -648,10 +713,13 @@ class Daemon:
         self.collection = self.collection_port = None
         self.collection_owner = (state.get('session'), state.get('control_mode'),
                                  state.get('run_token'), state.get('halt_token'))
+        if getattr(self, 'course', None) is None:
+            self.course = Course()
         self.task = dict(origin=origin, started=now_iso(), count=sum(card['count'] for card in cards),
-                         completed=0, daily_plan=cards, container_type=selected_type(state),
+                         completed=self.course.begin(cards, state), daily_plan=cards, container_type=selected_type(state),
                          stop_after_battle=False,
                          guard=state.get('guard') is not False, exit_when_done=state.get('exit_when_done') is True)
+        self.task['resumed'] = self.task['completed']
         self.__dict__.setdefault('start_status',{}).pop('binding',None)
         self.binding_since=None
         self.window_review_until=None
@@ -721,9 +789,100 @@ class Daemon:
                       completed=visit.confirmed, count=visit.target-(visit.initial.collected if visit.initial else 0),
                       box_type=visit.kind)
         if visit.done:
-            result='已完成 %d 局，%s' % (self.task['completed'],visit.status())
+            result='%s，%s' % (self.tally(),visit.status())
             self.end_task(result,window if visit.safe_exit else None,
                           exit_game=visit.safe_exit and self.task['exit_when_done'])
+
+    def complete(self, state, ok):
+        """The whole plan is over and the client is back in port: collect, report, then leave if asked."""
+        course = getattr(self, 'course', None)
+        problem = course.research['problem'] if course and course.research else None
+        whole = ok and not problem and not self.unfinished()
+        # A plan without a single ship left is no finished day, so the game stays open.
+        idle = not self.fought() and self.task['completed'] > 0 and not (course and course.research)
+        if course and whole:
+            course.reset() if idle else course.finish()
+        # Only the last card, with the original running owner, can collect.
+        if (ok and self.task.get('container_type') and self.exit_origin
+                and not self.task.get('stop_after_battle') and not self.unfinished()):
+            if (not state or self.exit_origin != (state.get('session'),state.get('battle_seq'))
+                    or self.collection_owner != (state.get('session'),state.get('control_mode'),
+                                                 state.get('run_token'),state.get('halt_token'))
+                    or state.get('in_battle') is not False
+                    or state.get('run_token')!=self.run_seen or state.get('halt_token')!=self.halt_seen
+                    or selected_type(state)!=self.task['container_type']):
+                self.end_task('已回港，任务或补给箱设置已改变，未领取')
+                return
+            try:
+                self.collection=DailyCollection(state,time.time())
+            except ValueError:
+                self.end_task('已回港，补给箱设置无效，未领取')
+                return
+            self.collection_port=PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
+            self.note('daily_containers',reason='review',battle_seq=self.exit_origin[1])
+            return
+        battles = self.tally(course.research['battles'] if course and course.research else 0)
+        result='%s，%s' % (battles,'已返回港口' if ok else '未能确认回港，已停止')
+        if problem:
+            self.start_problem=True
+            result='%s，研发任务未完成：%s' % (battles,problem)
+        elif idle:
+            self.start_problem=True
+            result='计划中的舰船均不可用'
+        self.end_task(result,game_window() if ok else None,
+                      exit_game=whole and not idle and self.task['exit_when_done'])
+
+    def take_card(self, state, card):
+        if card is None:
+            return False
+        try:
+            from wows_autopilot.battle_keys import preflight, UnboundControls
+            preflight(state, [card])
+        except UnboundControls as error:
+            self.course.block('按键校准失败，'+str(error))
+            return False
+        self.task['research_card'] = card
+        return True
+
+    def between_battles(self, state):
+        """In port with nothing running: pauses, and the research part. True while neither is ready."""
+        course = getattr(self, 'course', None)
+        if course is None:
+            return False
+        pace = state.get('pace') or {}
+        was, in_battle = course.rest, bool(state.get('in_battle'))
+        # A match already running is played first. A pause may only begin in port.
+        if (was is not None or not in_battle) and course.hold(pace, in_battle):
+            if was is None:self.note('rest_started', reason=course.rest['kind'])
+            return True
+        if was is not None:
+            self.note('rest_finished', reason=was['kind'])
+            self.task_started_at, self.outside_since = time.monotonic(), None
+        if self.task.get('research_card'):
+            return False
+        if in_battle:
+            # Started during a match: it is taken over like one of any other card.
+            return course.due(self.task['completed']) and not self.take_card(state, course.adopt(state))
+        if course.due(self.task['completed']):
+            before = course.research['stage']
+            info = state.get('research')
+            if (before=='prepare' and isinstance(info,dict) and info.get('covered') and state.get('research_ticket')==course.research['ticket']
+                    and course.research.get('returns',0)<2):
+                # The day's reward page lies over the port. The verified return closes it, as before any battle.
+                self.battle_key = self.battle_key or (state.get('session'),state.get('battle_seq'))
+                course.research.update(since=time.monotonic(),returns=course.research.get('returns',0)+1)
+                self.return_before_reentry('reward_page')
+                return True
+            card = course.prepare(state, self.task['completed'])
+            if course.research['stage'] != before:
+                self.note('research_stage', reason=course.research['problem'] or course.research['stage'],
+                          ship_choice=card and card['ship_choice'])
+            return not self.take_card(state, card)
+        if not self.unfinished():
+            self.complete(state, True)
+            return True
+        # The saved cards return to the heartbeat once the research lease is gone.
+        return state.get('research_ticket') is not None or self.skip_absent(state)
 
     def finish_closing(self):
         if self.closing is None:
@@ -996,6 +1155,9 @@ class Daemon:
                         self.exit_origin==(self.session,receipt.get('battle_serial'))):
                     verified=True
             ok=code==0 and verified
+            if self.task.get('reentry_via_port')=='reward_page':
+                # Another mode may be selected here. What counts is that the page is gone.
+                ok=ok or ((state or {}).get('research') or {}).get('covered') is False
             self.note('final_port_receipt',verified=ok)
             if self.task.get('departure_blocked'):
                 self.end_task('本局起步始终无船钟回执，%s，已停止值守' % ('已回港' if ok else '未能确认回港'))
@@ -1006,39 +1168,19 @@ class Daemon:
                 via_port=self.task.get('reentry_via_port')
                 if (not state or self.exit_origin!=(state.get('session'),state.get('battle_seq'))
                         or state.get('in_battle') is not False or self.task.get('stop_after_battle')
-                        or self.task['completed']>=self.task['count'] or self.battle_key!=self.exit_origin):
+                        or not self.unfinished() or self.battle_key!=self.exit_origin):
                     self.end_task('回港时任务或对局已改变，未继续排队')
                     return
-                for field in ('switch_port','final_port','return_started','reentry_via_port'):
+                for field in ('switch_port','final_port','return_started','reentry_via_port') + (
+                        () if via_port else ('research_card',)):
                     self.task.pop(field,None)
                 self.dead_exit = self.continuation = self.continuation_flow = None
                 self.failures = 0
                 self.settle_until = self.next_launch = time.monotonic()+1.
                 self.note('reentry_port_verified' if via_port else 'card_changed',
-                          completed=self.task['completed'], next=duty_label(task_step(self.task)))
+                          completed=self.task['completed'], next=self.next_label())
                 return
-            # A change of ship or mode uses the same return worker. Only
-            # the last card, with the original running owner, can collect.
-            if (ok and self.task.get('container_type') and self.task.get('final_port')
-                    and not self.task.get('stop_after_battle') and self.task['completed']==self.task['count']):
-                if (not state or self.exit_origin != (state.get('session'),state.get('battle_seq'))
-                        or self.collection_owner != (state.get('session'),state.get('control_mode'),
-                                                     state.get('run_token'),state.get('halt_token'))
-                        or state.get('in_battle') is not False
-                        or state.get('run_token')!=self.run_seen or state.get('halt_token')!=self.halt_seen
-                        or selected_type(state)!=self.task['container_type']):
-                    self.end_task('已回港，任务或补给箱设置已改变，未领取')
-                    return
-                try:
-                    self.collection=DailyCollection(state,time.time())
-                except ValueError:
-                    self.end_task('已回港，补给箱设置无效，未领取')
-                    return
-                self.collection_port=PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
-                self.note('daily_containers',reason='review',battle_seq=self.exit_origin[1])
-                return
-            result='已完成 %d 局，%s' % (self.task['completed'],'已返回港口' if ok else '未能确认回港，已停止')
-            self.end_task(result,game_window() if ok else None,exit_game=ok and self.task['exit_when_done'])
+            self.complete(state,ok)
             return
         if kind in ('dead_exit','results_exit'):
             self.dead_exit = None
@@ -1056,7 +1198,7 @@ class Daemon:
                 if (not reason or graceful or not state or self.task.get('stop_after_battle')
                         or self.exit_origin!=self.battle_key or self.exit_origin[0]!=self.session
                         or self.exit_origin!=(state.get('session'),state.get('battle_seq'))
-                        or self.task['completed']>=self.task['count']):
+                        or not self.unfinished()):
                     self.end_task('再战回执或会话未确认，已停止重复排队')
                     return
                 self.return_before_reentry(reason)
@@ -1068,12 +1210,19 @@ class Daemon:
             key = self.battle_key or ('run', captures[0] if captures else now_iso())
             if key not in self.counted:
                 self.counted.add(key)
-                self.task['completed'] += 1
+                course=getattr(self,'course',None)
+                step=task_step(self.task)
+                if self.task.get('research_card'):
+                    course.research['battles'] += 1
+                    course.battle(self.task['completed'],'研发任务 · '+duty_label(step).rsplit(' ',1)[0].split(' · ',1)[1]+' 第 %d 局' % course.research['battles'])
+                else:
+                    self.task['completed'] += 1
+                    if course:course.battle(self.task['completed'],duty_label(step) if step else '完成 1 局')
                 self.save_progress()
             self.takeovers = MAX_TAKEOVERS_PER_BATTLE
             if self.task.get('stop_after_battle'):
                 self.dead_exit=None
-                self.end_task('已完成 %d 局，因局内按过 %s，自动任务已停止' % (self.task['completed'],self.task['stop_key']))
+                self.end_task('%s，因局内按过 %s，自动任务已停止' % (self.tally(),self.task['stop_key']))
                 return
             if state and self.battle_key == (state.get('session'),state.get('battle_seq')):
                 # onBattleQuit may already have fired while ResultsScreen is still on top.
@@ -1086,10 +1235,13 @@ class Daemon:
                 self.task['departure_blocked']=True
                 self.note('departure_unconfirmed',battle_seq=key[1],reason='no_telegraph_receipt')
                 record(ROOT,'departure_unconfirmed',json.dumps(departure),run=kind,code=code)
-            switch = not self.task.get('departure_blocked') and requires_switch(self.task)
-            if switch or self.task.get('departure_blocked') or self.task['completed'] >= self.task['count']:
+            course=getattr(self,'course',None)
+            switch = not self.task.get('departure_blocked') and self.unfinished() and bool(
+                self.task.get('research_card') or requires_switch(self.task)
+                or course and (course.due(self.task['completed']) or course.limit((state or {}).get('pace') or {})))
+            if switch or self.task.get('departure_blocked') or not self.unfinished():
                 if not state or not self.battle_key or self.battle_key!=(state.get('session'),state.get('battle_seq')):
-                    self.end_task('已完成 %d 局，回港会话已变更' % self.task['completed'])
+                    self.end_task('%s，回港会话已变更' % self.tally())
                     return
                 if switch:self.task['switch_port']=True
                 self.task['final_port']=True
@@ -1133,7 +1285,7 @@ class Daemon:
 
     def maintain_foreground(self, window):
         task=self.task
-        if (not window or not task or not task.get('guard') or self.stop_keys.signal.is_set()
+        if (not window or not task or self.resting() or not task.get('guard') or self.stop_keys.signal.is_set()
                 or not bound_game_window(window)):
             return
         join=getattr(self,'join',None)
@@ -1171,7 +1323,7 @@ class Daemon:
             remaining=deadline-time.monotonic()
             if remaining<=0:return
             task=self.task
-            guarded=task and task.get('guard') and self.play_hwnd
+            guarded=task and task.get('guard') and self.play_hwnd and not self.resting()
             if self.stop_keys.signal.wait(min(.1,remaining) if guarded else remaining):return
             if not guarded or self.task is not task:return
             if user.GetForegroundWindow()==self.play_hwnd and not user.IsIconic(self.play_hwnd):continue
@@ -1305,7 +1457,7 @@ class Daemon:
             # A card change and a completed task both require verified return.
             if (self.battle_key!=(state.get('session'),state.get('battle_seq')) or
                     time.monotonic()>=self.final_port_deadline):
-                self.end_task('已完成 %d 局，回港超时或会话已变更' % self.task['completed'])
+                self.end_task('%s，回港超时或会话已变更' % self.tally())
             elif self.child is None and not self.task.get('return_started') and self.rebind(window):
                 self.consume_stop_key()
                 if self.task is not None:
@@ -1338,10 +1490,12 @@ class Daemon:
                 self.settle_until = 0.0
         if self.child is not None or time.monotonic() < self.next_launch:
             return state, window
+        if self.dead_exit is None and self.between_battles(state):
+            return state, window
         if not self.rebind(window):
             # Bound only the initial port wait. A battle already in progress
             # must not be abandoned because focus takes time to recover.
-            if not in_battle and not self.task['completed'] and self.battle_key is None:
+            if not in_battle and self.task['completed']==self.task.get('resumed',0) and self.battle_key is None:
                 if getattr(self,'binding_since',None) is None:
                     self.binding_since=time.monotonic()
                 elif time.monotonic()-self.binding_since>=30:
@@ -1387,19 +1541,26 @@ class Daemon:
     def card_status(self, state):
         if self.task is None:
             return self.result if self.result != '运行中' else '未开始'
-        done = self.task['completed']
-        total = '%d/%d' % (done, self.task['count'])
+        done = self.fought()
+        course=getattr(self,'course',None)
+        research=self.task.get('research_card')
+        total = ('%d/%d' % (done, self.task['count']) if self.task['count'] and not research
+                 else '%d 局' % (course.research['battles'] if course and course.research else done))
         guard = ' · 前台守护' if self.task['guard'] else ''
         if getattr(self,'collection',None) is not None:
             return '已完成 %s · %s' % (total, self.collection.status())
-        if self.task.get('switch_port'):
-            return '已完成 %s · 回港切换至%s' % (total,duty_label(task_step(self.task)))
+        if self.task.get('switch_port') and not research:
+            return '已完成 %s · 回港切换至%s' % (total,self.next_label() or '下一项')
         if self.task.get('reentry_via_port'):
             return '已完成 %s · 正在回港继续值守%s' % (total,guard)
         if self.task.get('final_port'):
             return '已完成 %s · 正在返回港口%s' % (total,guard)
         if self.task.get('stop_after_battle'):
             return '已完成 %s · 本局后停止%s' % (total,guard)
+        if self.resting():
+            return '%s · %s' % (total,course.rest_label())
+        if course and not research and course.due(self.task['completed']):
+            return '研发任务 · 准备%s' % (((state or {}).get('research') or {}).get('phase') or '中')
         if self.continuation is not None:
             label = PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state, duty_step=task_step(self.task))
             phase = '已请求继续，' + (label or '等待新对局确认')
@@ -1408,7 +1569,9 @@ class Daemon:
         elif self.child_kind == 'take_over':
             phase = '接管当前战斗'
         elif self.child_kind == 'next_battle':
+            over = self.__dict__.get('battle_key')
             phase = ('战斗中' if state and state.get('in_battle') else
+                     '正在结算' if state and over and over==(state.get('session'),state.get('battle_seq')) and over not in self.counted else
                      PortFlow.queue_label(STATE.parent.parent/'TelemetryProbe', state, duty_step=task_step(self.task)) or '等待匹配确认')
         elif self.__dict__.get('start_status',{}).get('binding') in ('waiting_for_foreground','window_binding_mismatch','helper_failed','window_changed','receipt_mismatch'):
             phase='等待游戏回到前台' if self.start_status['binding']=='waiting_for_foreground' else '游戏窗口绑定失败，正在重试'
@@ -1418,9 +1581,21 @@ class Daemon:
             phase = '等待本局结束'
         else:
             phase = '准备排队'
+        if research:
+            return '研发任务 · %s · %s' % (duty_label(task_step(self.task)).rsplit(' ',1)[0].split(' · ',1)[1],phase)
         if len(self.task.get('daily_plan',()))>1 or (task_step(self.task) or {}).get('mode')==2:
             return '%s · %s · %s' % (total,duty_label(task_step(self.task)),phase)
         return '已完成 %s · %s%s' % (total, phase, guard)
+
+    def standing(self, state):
+        """Progress of the saved plan, and whether it was finished."""
+        if self.task is not None:
+            return self.task['completed'], False
+        try:
+            cards=freeze_plan(dict(state,daily_plan=saved_cards(state)))
+        except (ValueError,KeyError,TypeError):
+            return 0, False
+        return self.course.standing(cards,state.get('restart_token') or 0)
 
     def publish(self, state, window):
         text = self.card_status(state)
@@ -1446,6 +1621,21 @@ class Daemon:
             card['dock_start']=dict(ticket=ticket,serial=self.join[1],run=self.run_seen,
                                     halt=self.halt_seen,step=task_step(self.task))
         card_key += (ticket if 'dock_start' in card else None,)
+        course=getattr(self,'course',None)
+        if state:
+            if course is None:self.course=course=Course()
+            pace=state.get('pace') or {}
+            done,finished=self.standing(state)
+            card['duty']=course.report(pace,running=self.task is not None,done=done,finished=finished)
+            if self.task is None and done and not finished:
+                card['completed']=done
+            lease=course.lease(self.run_seen,self.halt_seen) if self.task and not self.task.get('reentry_via_port') else None
+            if lease:card['research']=lease
+            if self.resting():card['idle_turn']=course.idle_turn
+            card_key+=(json.dumps(card['duty'],sort_keys=True),card['completed'],card.get('idle_turn'),
+                       (lease or {}).get('ticket'),(lease or {}).get('stage'))
+            if lease and lease['stage']=='prepare':
+                card_key+=(int(card['at']),)  # the mod acts only on a card of the last seconds
         visit = getattr(self,'collection',None)
         if self.task and visit is not None:
             if visit.lease and not self.stop_keys.signal.is_set():
@@ -1463,7 +1653,7 @@ class Daemon:
                 if getattr(self,'start_status',{}).get('card_write') == 'failed':
                     self.trace('card_reconnected')
                     self.start_status.pop('card_write')
-        status = dict(daemon_pid=os.getpid(), card=text, task=self.task, result=self.result, mod_state=state,
+        status = dict(version=installed_version(ROOT), daemon_pid=os.getpid(), card=text, task=self.task, result=self.result, mod_state=state,
                       game_window=int(window[0]) if window else None, run=self.child_kind,
                       run_pid=self.child.pid if self.child else None, consecutive_failures=self.failures,
                       focus_restores=self.focus_restores, focus_attempts=self.focus_attempts, events=self.events)
@@ -1482,6 +1672,7 @@ class Daemon:
 
     def run(self):
         self.note('daemon_start', state_file=str(STATE), operator_input=self.operator_error or 'hooked')
+        self.course = Course(STATUS.with_name('duty-progress.json'))
         shutdown = ROOT/'output/installer-stop.json'
         while True:
             try:

@@ -57,16 +57,22 @@ def feed(v,seq,*args,state=None,**kw):
 
 
 def build_panel(root, image=None):
+    exe=compile_panel(root,'ContainerSettings')
+    subprocess.run([exe,Path(root)/'offline']+([image] if image else []),check=True,timeout=20)
+
+
+def compile_panel(root, main):
+    """One test program around the real window."""
     folder=Path(root)
     compiler=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     source=ROOT/'installer'
-    exe=folder/'box-panel-test.exe'
-    subprocess.run([compiler,'/nologo','/codepage:65001','/nowarn:0649','/out:'+str(exe),
+    exe=folder/(main+'.exe')
+    subprocess.run([compiler,'/nologo','/codepage:65001','/nowarn:0649','/main:'+main,'/out:'+str(exe),
         '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
         '/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll',
-        source/'Setup.cs',source/'Channel.cs',source/'Delta.cs',source/'TaskPanel.cs',
-        ROOT/'tests/ContainerSettings.cs'],check=True)
-    subprocess.run([exe,folder/'offline']+([image] if image else []),check=True,timeout=20)
+        source/'Setup.cs',source/'Channel.cs',source/'Delta.cs',source/'TaskPanel.cs',source/'ResearchPage.cs',
+        ROOT/'tests/ContainerSettings.cs',ROOT/'tests/ResearchSettings.cs'],check=True,stdout=subprocess.DEVNULL)
+    return exe
 
 
 

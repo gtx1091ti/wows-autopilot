@@ -11,6 +11,7 @@ def _number(value):
 
 CHOOSER_ROUTES=('battle_type_chooser_show','battle_type_chooser_hide')
 SUBPAGES=('custom_ship_preview','management','exterior','profile')
+RESULT_SETTLED_SECONDS=30.
 
 
 def _route_veto(flags):
@@ -49,6 +50,12 @@ def _one(fields, name, *, selected=False):
     return rows[0]
 
 
+def _idle_dock(fields):
+    """The dock page itself is the foreground, without the mode chooser."""
+    flags=(fields.get('port_routes') or {}).get('flags') or {}
+    return flags.get('main') is True and chooser_hidden(flags)
+
+
 def _closed_result_proof(snapshot, changes, results, quit_event):
     """An old, unchanged result is not a visible ResultsScreen.
 
@@ -59,8 +66,7 @@ def _closed_result_proof(snapshot, changes, results, quit_event):
     """
     final=changes[-1]
     fields=final['fields']
-    flags=(fields.get('port_routes') or {}).get('flags') or {}
-    if flags.get('main') is not True or not chooser_hidden(flags):return None
+    if not _idle_dock(fields):return None
     prior_ship=_one(fields,'battleResultsStructured').get('shipId')
     active=fields.get('active_ship')
     shown=next((e for e in reversed(snapshot.get('transitions',[])[:-1]) if
@@ -376,9 +382,15 @@ def inspect_port(snapshot, *, session, now, build, duty_mode=ASYM):
             return outcome('review','battleResultsStructured')
         if result['shipId']!=info.get('active_ship'):
             retained=None
-            if (top=='ChatNotificationsPanel' and supported_ship(result['shipId'])
-                    and verified_routes(snapshot,port=True)):
-                retained=_closed_result_proof(snapshot,changes,results,quit_event)
+            if top=='ChatNotificationsPanel' and verified_routes(snapshot,port=True):
+                # The client keeps the last result until it restarts, while the
+                # proofs below leave the eight-record ring after a few clicks in
+                # the dock. Long after the quit nothing can still be opening,
+                # whichever ship fought and whatever was done in port since.
+                if at-quit_event['at']>=RESULT_SETTLED_SECONDS and _idle_dock(fields):
+                    retained='settled_dock'
+                elif supported_ship(result['shipId']):
+                    retained=_closed_result_proof(snapshot,changes,results,quit_event)
             if not retained:
                 return outcome('review','battleResultsStructured')
             info['retained_result_basis']=retained

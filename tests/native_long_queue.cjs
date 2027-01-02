@@ -8,7 +8,7 @@ let init;
 for (const [name,src] of bindings){
   if (name==='var'){init=run(src);continue}
   const [ev,body,val]=src.split(';'),key=ev.trim().slice(1,-1);
-  if(name==='watch' && /^(pv|apD|apCanStart|apNext)/.test(key))reads.push([key,run(body)]);
+  if(name==='watch' && /^(pv|apD|apCanStart|apNext|apPlan|apSet|rsRun|rsGo)/.test(key))reads.push([key,run(body)]);
   if(name==='catch')commands[key]=run(body);
   if(name==='action'&&key==='apSave')write.push([run(body),run(val)]);
 }
@@ -17,9 +17,9 @@ const seatReceivers=places.zones.map(run),rowReceivers=heads.zones.map(run);
 const prefs={};
 const selected=Array.from({length:N},(_,i)=>i+1);
 function create(w=1280,h=720){
-  const v={apSection:prefs,apHasFleet:true,stageWidth:w,stageHeight:h,apRunning:false};
-  for(const i of selected) v['apHas'+i]=true;
-  Object.assign(v,init(v));
+  const v={apSection:prefs,apHasFleet:true,stageWidth:w,stageHeight:h,apRunning:false,apData:null};
+  for(const i of selected) v['apCrew'+i]=v['apMine'+i]=v['apHas'+i]=true;
+  Object.assign(v,init(v),{apPage:2});
   const tick=()=>{ for (const [k,get] of reads)v[k]=get(v); };
   tick();
   const send=(...events)=>{

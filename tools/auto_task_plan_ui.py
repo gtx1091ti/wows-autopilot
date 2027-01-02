@@ -119,7 +119,7 @@ def cell_map():
 CELLS = cell_map()
 UP = 'SC.Common.UBSCOPE_EVENT_DIRECTIONS.UP'
 NONE = 'SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE'
-TEAL, WHITE, DIM, GOLD = ('$FontColorTurquoise','$FontColorWhite','$FontColorStrongBlueish','$FontColorGolden')
+TEAL, WHITE, DIM, GOLD, WARN = ('$FontColorTurquoise','$FontColorWhite','$FontColorStrongBlueish','$FontColorGolden','$FontColorOrange')
 
 
 def quoted(text):
@@ -179,7 +179,12 @@ def rect(w,h,x,y,color,visible=None):
 
 EASE = 'SC.Common.EASING_FUNCTIONS'
 WIDTH = 924
+TAB_WIDTH = 146
+PAGES = ('每日计划', '自选任务', '研发任务', '基本设置')
 ACTIVE = "0xFF72EAD8"
+LIFTED = "0xFF0D2435"   # below a row in the hand, whose own colour lets the rows under it show
+TALLEST = 696  # header, the highest page and the command bar
+HIGHEST = 568  # the highest page alone
 
 
 def tween(when, initial, final, duration=0.16, delay=0, back=None):
@@ -231,12 +236,12 @@ def emblem(asset, dim=48, x=16, y=8):
 
 def tab_tile():
     body = interactive()
-    body += shade(174, 44, '0xBD18525B', '_active')
-    body += shade(174, 44, '0x294AB7CC', 'rollOver')
-    body += shade(174, 44, '0x38011321', 'mouseDown')
+    body += shade(TAB_WIDTH, 44, '0xBD18525B', '_active')
+    body += shade(TAB_WIDTH, 44, '0x294AB7CC', 'rollOver')
+    body += shade(TAB_WIDTH, 44, '0x38011321', 'mouseDown')
     body += label('_title', 'TextDefaultBold19NM', position='absolute', left=0,
-                  top=13, width=174, textAlign='center')
-    return block(body, style(width=174, height=44, backgroundColor='0xA3081D2A'), cls='AutoTaskTab')
+                  top=13, width=TAB_WIDTH, textAlign='center')
+    return block(body, style(width=TAB_WIDTH, height=44, backgroundColor='0xA3081D2A'), cls='AutoTaskTab')
 
 
 def centered(content, width, height, x=0, y=0):
@@ -276,7 +281,7 @@ def mode_tile():
     return block(body,style(width=w,height=h,backgroundColor='0xDA0D263A'),cls='AutoTaskPlanMode')
 
 
-def reorder_bindings():
+def reorder_bindings(lift='pvLift', end='pvEnd'):
     """Use the client's offset-preserving same-layer gesture.
 
     In 13699633 'draggable' always pins its bitmap's top-left to the
@@ -284,26 +289,28 @@ def reorder_bindings():
     stage-space grab offset (and does not save a window position). Only
     the transparent child inside a fixed seat is movable. Reset its local
     translation on *all* stops; the outer rank animation owns the layout.
+    A name that is ever empty stops the client from building the whole
+    window, so a part that may not move needs a class without this.
     """
     return (bind('var','{pvWasDrag: false}')
             + bind('draggableWindow', "'this'")
             + hook('mouseDown',dict(pvWasDrag='false'))
             + bind('catch', "'dragging' + varChanged; {pvWasDrag: dragging || pvWasDrag}")
             + bind('catchProperty', "'dragging' + varChanged; dragging ? null : {x: 0, y: 0}")
-            + bind('dispatch', f"'dragging' + varChanged; dragging ? 'pvLift' + _key : ''; {{}}; {UP}")
+            + bind('dispatch', f"'dragging' + varChanged; dragging ? '{lift}' + _key : ''; {{}}; {UP}")
             # The manager issues accept before stop. Let the receiver consume
             # the gesture ID first, including on a release in the same tick.
-            + bind('dispatch', f"'dragging' + varChanged; !dragging && pvWasDrag ? 'pvEnd' + _key : ''; {{}}; {UP}; 0"))
+            + bind('dispatch', f"'dragging' + varChanged; !dragging && pvWasDrag ? '{end}' + _key : ''; {{}}; {UP}; 0"))
 
 
-def drop_bindings(target, guard):
+def drop_bindings(target, guard, event='pvMove'):
     # Window drags carry no user payload or type. Only accept them while
     # our own source is alive, and derive its lane from this panel's state.
     kinds = "(_receiving ? [null] : [])"
     body = bind('droppable',f"'this'; {kinds}; {kinds}; 'dropResult'")
     body += bind('dispatch',f"'dropResult' + varChanged; dropResult == 'accept' && "
                  f"dropResultData == null && _receiving && _origin > 0 && ({guard}) ? "
-                 f"'pvMove' + _origin + 'To' + {target} : ''; {{}}; {UP}")
+                 f"'{event}' + _origin + 'To' + {target} : ''; {{}}; {UP}")
     return body+bind('style',"'hitTest'; _receiving")
 
 
@@ -353,20 +360,25 @@ def ship_face():
                               multiline='false'), text=True)
     body += block(tween('_qty > 0', dict(alpha=0, top=4), dict(alpha=1, top=0), .15) + badge,
                   style(position='absolute', left=0, width=64, height=60, hitTest='false'))
+    # A planned ship that has left the port stays in its seat, marked. 2: in port, but without a commander.
+    cover = style(position='absolute', left=0, top=0, width=222, height=60, hitTest='false')
+    body += block(tween('_gone == 1', dict(alpha=0), dict(alpha=1), .15)+rect(222, 60, 0, 0, '0xA0051220'), cover)
+    body += block(tween('_gone > 0', dict(alpha=0), dict(alpha=1), .15)+rect(60, 25, 38, 4, '0xC8051220')
+                  + label("_gone == 2 ? '无舰长' : '不可用'", 'TextDefaultBold17NM', WARN, position='absolute', left=44, top=5), cover)
     return block(body, style(width=222, height=60, overflow='hidden', hitTest='false'),
                  cls='AutoTaskPlanFace')
 
 
-def face_props(s, qty):
+def face_props(s, qty, gone='0'):
     param = SLOTS[s] or SCHLIEFFEN
     tier=TIERS[catalogue()['ships'][str(param)]['level']] if SLOTS[s] else ''
     return dict(_param=f'{param}.0', _title=quoted(PORT_SHIPS.get(SLOTS[s], '任意舰船')),
                 _any='true' if SLOTS[s] is None else 'false', _qty=qty,
-                _tier=quoted(tier))
+                _tier=quoted(tier), _gone=gone)
 
 
 def ship_tile(*, drag, fixed=False):
-    face = instance('AutoTaskPlanFace', _param='_param', _title='_title', _any='_any', _qty='_qty',_tier='_tier')
+    face = instance('AutoTaskPlanFace', _param='_param', _title='_title', _any='_any', _qty='_qty',_tier='_tier',_gone='_gone')
     css = style(width=CARD_WIDTH,height=CARD_HEIGHT,hitTest='false')
     if drag:
         name = 'AutoTaskPlanFixedCard' if fixed else 'AutoTaskPlanCard'
@@ -412,8 +424,9 @@ def mode_line():
         rank = f'_rank{s}'
         qty = f'_qty{s}'
         key = f'_id{s}'
-        props.update({rank:rank,qty:qty,key:key})
-        face = instance('AutoTaskPlanFace',**face_props(s,qty))
+        gone = f'_gone{s}'
+        props.update({rank:rank,qty:qty,key:key,gone:gone})
+        face = instance('AutoTaskPlanFace',**face_props(s,qty,gone))
         image = block(bind('alpha',f'_held == {key} ? 0.22 : 1')+face,
                       style(width=CARD_WIDTH,height=CARD_HEIGHT,hitTest='false'),visible=f'{rank} > 0')
         images += slide(rank,image)
@@ -425,7 +438,7 @@ def mode_line():
     handle = (reorder_bindings() +
               interactive("!pvWasDrag && !dragging && !_busy && _overview ? _press : ''") +
               block(instance('AutoTaskPlanBand',**props),
-                    style(position='absolute',left=0,top=0,width=WIDTH,height=QUEUE_HEIGHT,hitTest='false'),
+                    style(position='absolute',left=0,top=0,width=WIDTH,height=QUEUE_HEIGHT,hitTest='false',backgroundColor=LIFTED),
                     visible='dragging'))
     return face+block(handle,style(width=WIDTH,height=QUEUE_HEIGHT,backgroundColor='0x01000000'),cls='AutoTaskPlanRow')
 
@@ -533,22 +546,22 @@ def queue_fields():
     return out
 
 
-def available_for_mode(slot, mode):
+def available_for_mode(slot, mode, field='apHas'):
     """An any-ship option needs at least one available hull in this mode."""
     def eligible(pid):
         # Unregistered preview cards can be rendered in the layout simulator.
         # Only real SHIP_CHOICES are allowed to start a task (plan_fields).
         return pid not in PORT_SHIPS or allowed_ship(pid,mode)
     if SLOTS[slot] is None:
-        return '(' + ' || '.join(f'apHas{s}' for s,p in SLOTS.items()
+        return '(' + ' || '.join(f'{field}{s}' for s,p in SLOTS.items()
                                    if p is not None and eligible(p)) + ')'
-    return f'apHas{slot}' if eligible(SLOTS[slot]) else 'false'
+    return f'{field}{slot}' if eligible(SLOTS[slot]) else 'false'
 
 
 def plan_fields():
     # Stored cell = rank * 1000 + 1..999 matches. Absent = 0. rank is normalized
-    # from owned, available cells on read, so losing a ship never leaves a gap.
-    data = dict(apPlan='true', apClosingNow='false', pvEdit=f'{pref("first")} == 2 ? 2 : 1',
+    # on read. A ship that left the port keeps its card: it is marked and passed over.
+    data = dict(apPage=1, apClosingNow='false', pvEdit=f'{pref("first")} == 2 ? 2 : 1',
                 pvFocus=0, pvDrag=0, pvInput=1, pvEditing='false', pvOrder=starting_order(),
                 pvExpanded='false', pvFilterOpen='false', pvJustSaved='false')
     for m in MODES:
@@ -578,7 +591,8 @@ def plan_fields():
         legacy = f'apSection && apSection.gtxap_{key} != null ? apSection.gtxap_{key} : {initial}'
         data['apD'+suffix] = f'{pref(key, legacy)} == 1'
     data['apDBox'] = choose(pref('box', 3), {i:i for i in BOX_TYPES}, 3)
-    out = bind('var', expr(data)) + watch('pvFirst', 'pvOrder == 213 ? 2 : 1')
+    out = bind('var', expr(data)) + watch('apPlan', 'apPage == 2') + watch('apSet', 'apPage == 4')
+    out += watch('pvFirst', 'pvOrder == 213 ? 2 : 1')
     out += watch('pvInputValid', 'Number(pvInput) >= 1 && Number(pvInput) <= 999 && Number(pvInput) % 1 == 0')
     out += watch('pvCount', 'pvInputValid ? Number(pvInput) : 1')
     for s in SLOTS:
@@ -588,7 +602,8 @@ def plan_fields():
     for m in MODES:
         for s in SLOTS:
             c = cell_id(m, s)
-            out += watch(f'pvRaw{c}', f'{available_for_mode(s,m)} && pvCode{c} >= 1001 && pvCode{c} < {(len(SLOTS)+1)*1000} && '
+            mine = available_for_mode(s, m, 'apMine')
+            out += watch(f'pvRaw{c}', f'{"false" if mine == "false" else "true"} && pvCode{c} >= 1001 && pvCode{c} < {(len(SLOTS)+1)*1000} && '
                          f'pvCode{c} % 1 == 0 && pvCode{c} % 1000 > 0 ? pvCode{c} - pvCode{c} % 1000 : 0')
         for s in SLOTS:
             c = cell_id(m, s)
@@ -598,8 +613,11 @@ def plan_fields():
             out += watch(f'pvQty{c}', f'pvRank{c} > 0 ? (pvEdit == {m} && pvFocus == {s} && '
                          f'pvInputValid ? pvCount : pvCode{c} % 1000) : 0')
             out += watch(f'pvLive{c}', f'pvRank{c} + pvQty{c}')
+            bare = f'!apCrew{s}' if SLOTS[s] else 'false'
+            out += watch(f'pvGone{c}', f'pvRank{c} <= 0 ? 0 : !({available_for_mode(s, m, "apMine")}) ? 1 : {bare} ? 2 : 0')
         out += watch(f'pvSum{m}', ' + '.join(f'pvQty{m}{s}' for s in SLOTS))
         out += watch(f'pvSize{m}', ' + '.join(f'(pvRank{m}{s} > 0 ? 1 : 0)' for s in SLOTS))
+        out += watch(f'pvLost{m}', ' + '.join(f'(pvGone{m}{s} == 1 ? 1 : 0)' for s in SLOTS))
         # Ranks are permanent. Offscreen cards have no local seat or hit
         # target, but remain part of the total and of the saved plan.
         if len(SLOTS) > VISIBLE:
@@ -620,7 +638,7 @@ def plan_fields():
     out += watch('pvTotal', 'pvSum1 + pvSum2')
     out += watch('pvRow1', 'pvSum1 == 0 && pvSum2 > 0 ? 2 : pvSum2 == 0 && pvSum1 > 0 ? 1 : pvFirst')
     out += watch('pvFocused', 'pvEdit > 0 && pvFocus > 0 && ' +
-                 choose('pvFocus', {s:f'pvHas{s}' for s in SLOTS}, 'false'))
+                 choose('pvFocus', {s:f'(pvHas{s} || (pvEdit == 1 ? pvRank1{s} : pvRank2{s}) > 0)' for s in SLOTS}, 'false'))
     out += watch('pvSheet', 'apPlan && pvExpanded')
     out += queue_fields()
     out += watch('pvIndex', 'pvEdit == 1 ? pvSelected1 : pvSelected2')
@@ -638,7 +656,10 @@ def plan_fields():
     out += watch('apDCount', head(lambda m,s,v: f'pvQty{m}{s}'))
     out += watch('apDShip', head(lambda m,s,v: v))
     allowed = ' + '.join(f'pvQty{m}{s}' for m,s,_ in heads)
-    out += watch('apCanStart', 'apHasFleet && pvTotal > 0 && pvReady && pvTotal == (' + allowed + ')')
+    # The research duty may also sail alone.
+    out += watch('rsRun', 'apData && apData.research ? apData.research : null')
+    out += watch('rsGo', 'rsRun != null && !rsRun.done && rsRun.missing.length == 0')
+    out += watch('apCanStart', 'pvReady && (pvTotal > 0 ? pvTotal == (' + allowed + ') && (apHasFleet && pvLost1 + pvLost2 < pvSize1 + pvSize2 || rsGo) : rsGo)')
     for name in ('run', 'halt'):
         out += watch('apNext'+name.title(), f'(apSection && apSection.gtxap_{name} > 0 ? '
                      f'apSection.gtxap_{name} : 0) % 1000 + 1')
@@ -798,15 +819,13 @@ def mode_removal(m):
 
 def events():
     done = dict(saved_cells(), pvEditing='false', pvExpanded='false', pvFocus=0, pvDrag=0)
-    out = hook('apOptionsPage', dict(apPlan='false', pvEditing='false', pvDrag=0))
-    out += hook('apPlanPage', dict(apPlan='true'))
-    out += hook('startHide', dict(apClosingNow='true'))
+    out = hook('startHide', dict(apClosingNow='true'))
     for suffix, _, _ in OPTIONS:
         key = 'apD'+suffix
         out += hook('apTgl'+suffix, {key: f'!{key}', 'pvJustSaved':'false'})
     for kind in BOX_TYPES:
-        out += hook('apBox'+str(kind), dict(apDBox=f'!apPlan && apDCollect ? {kind} : apDBox',
-                    pvJustSaved='!apPlan && apDCollect ? false : pvJustSaved'))
+        out += hook('apBox'+str(kind), dict(apDBox=f'apSet && apDCollect ? {kind} : apDBox',
+                    pvJustSaved='apSet && apDCollect ? false : pvJustSaved'))
     out += hook('pvDecrease', dict(pvEditing='false', pvInput='pvCount > 1 ? pvCount - 1 : 1', pvJustSaved='false'))
     out += hook('pvIncrease', dict(pvEditing='false', pvInput='pvCount < 999 ? pvCount + 1 : 999', pvJustSaved='false'))
     out += filter_events()
@@ -871,8 +890,8 @@ def task_actions(done):
         out += user_write(ev, 'gtxap_login', 'apCanStart && apDLogin ? 1 : 0')
         out += user_write(ev, 'gtxap_exit', 'apDExit ? 1 : 0')
         out += user_write(ev, 'gtxap_guard', 'apDGuard ? 1 : 0')
-        out += user_write(ev, 'gtxap_count', 'Number(apDCount)', 'apCanStart')
-        out += user_write(ev, 'gtxap_ship', 'apDShip', 'apCanStart')
+        out += user_write(ev, 'gtxap_count', 'Number(apDCount)', 'apCanStart && pvTotal > 0')
+        out += user_write(ev, 'gtxap_ship', 'apDShip', 'apCanStart && pvTotal > 0')
     out += user_write('apStart', 'gtxap_run', 'apNextRun', 'apOnline && apCanStart && !apRunning && !apClosingNow')
     out += user_write('apHalt', 'gtxap_halt', 'apNextHalt', 'apRunning && !apClosingNow')
     out += user_write('apCommitClose', 'gtxap_open', 0)
@@ -887,17 +906,19 @@ def task_actions(done):
 
 def header():
     buttons = ''
-    for title, ev, active in [('每日计划', 'apPlanPage', 'apPlan'), ('基本设置', 'apOptionsPage', '!apPlan')]:
-        buttons += block(instance('AutoTaskTab', _title=quoted(title), _press=quoted(ev),
-                                  _active=active, _blocked='false'), style(width=174, height=44))
-    underline = block(tween('!apPlan', dict(left=0), dict(left=174), .21),
-                      style(position='absolute', top=42, width=174, height=2,
-                            hitTest='false', backgroundColor=ACTIVE))
-    status = label("'当前状态'", 'TextDefault17NM', DIM, marginLeft=18, width=122)
+    for page, title in enumerate(PAGES, 1):
+        buttons += block(instance('AutoTaskTab', _title=quoted(title), _press=quoted(f'apPage{page}'),
+                                  _active=f'apPage == {page}', _blocked='pvDrag > 0 || dyDrag > 0'), style(width=TAB_WIDTH, height=44))
+    # One step per page, all with the same clock, so the line glides across any distance.
+    underline = rect(TAB_WIDTH, 2, 0, 0, ACTIVE)
+    for page in range(len(PAGES), 1, -1):
+        underline = block(tween(f'apPage >= {page}', dict(left=0), dict(left=TAB_WIDTH), .21) + underline,
+                          style(position='absolute', top=0 if page > 2 else 42, width=TAB_WIDTH, height=2, hitTest='false'))
+    status = label("'当前状态'", 'TextDefault17NM', DIM, marginLeft=18, width=78)
     status += block('<styleClass value="$TextDefault17NM"/>'
                     + bind('class', "apRunning ? '$FontColorTurquoise' : '$FontColorWhite'")
                     + bind('text', 'apStatus'),
-                    style(multiline='false', width=408, textAlign='right', hitTest='false'), text=True)
+                    style(multiline='false', width=228, textAlign='right', hitTest='false'), text=True)
     body = buttons + underline + status
     return reveal(body, 0, width=WIDTH, height=44, flow='horizontal', align='middle',
                   backgroundColor='0xA60B2132', marginBottom=12)
@@ -1154,10 +1175,10 @@ def order_row(m,*,base=False):
     for s in SLOTS:
         c=cell_id(m,s)
         rank=f'pvSeat{c}' if len(SLOTS)>VISIBLE else f'pvRank{c}'
-        sorter.update({f'_id{s}':c,f'_qty{s}':f'pvQty{c}',f'_rank{s}':rank})
+        sorter.update({f'_id{s}':c,f'_qty{s}':f'pvQty{c}',f'_rank{s}':rank,f'_gone{s}':f'pvGone{c}'})
         if base:
             continue
-        props=dict(**face_props(s,f'pvQty{c}'),_key=c,_blocked='false',
+        props=dict(**face_props(s,f'pvQty{c}',f'pvGone{c}'),_key=c,_blocked='false',
                    _busy='pvDrag > 0 || !pvReady',_active=f'pvSheet && pvEdit == {m} && pvFocus == {s}',
                    _press=quoted(f'pvModify{c}'))
         can_drag=f'pvReady && pvSize{m} > 1 && {rank} > 0'
@@ -1261,11 +1282,11 @@ def box_strip(ui):
     choices = ''.join(block(instance('AutoTaskBoxOption', _title=quoted(title),
                     _asset=quoted(BOX_ICONS[kind]), _first='true' if kind == 1 else 'false',
                     _press=quoted('apBox'+str(kind)), _active=f'apDBox == {kind}',
-                    _blocked='apPlan || !apDCollect'), style(width=BOX_WIDTH, height=BOX_HEIGHT))
+                    _blocked='!apSet || !apDCollect'), style(width=BOX_WIDTH, height=BOX_HEIGHT))
                     for kind,title in BOX_TYPES.items())
     row = block(choices, style(width=WIDTH, height=BOX_HEIGHT, flow='horizontal'))
-    strip = (bind('style', "'hitTest'; !apPlan && apDCollect")
-             + tween('!apPlan && apDCollect', dict(height=0,alpha=0),
+    strip = (bind('style', "'hitTest'; apSet && apDCollect")
+             + tween('apDCollect', dict(height=0,alpha=0),
                      dict(height=BOX_STRIP_HEIGHT,alpha=1), .18)
              + ui.DIVIDER + row)
     return block(strip, style(width=WIDTH, height=0, overflow='hidden'))
@@ -1274,7 +1295,7 @@ def box_strip(ui):
 def options(ui):
     hints = [
         ('Login', '登录后自动值守', '登录并进入港口后，自动开始可执行的每日计划。'),
-        ('Exit', '完成后退出游戏', '完成全部局数并返回港口后，自动退出游戏。'),
+        ('Exit', '完成后退出游戏', '全部计划完成并返回港口后，自动退出游戏。'),
         ('Guard', '前台守护', "保持游戏在前台。按 ' + (apData != null &amp;&amp; apData.toggleKey ? "
          "apData.toggleKey : 'Insert') + ' 停止任务，匹配和战斗中切换接管。"),
         ('Collect', '自动收集补给箱', '计划完成回港后领取，不自动开箱。'),
@@ -1284,42 +1305,32 @@ def options(ui):
         if n:
             body += ui.DIVIDER
         line = ui.check_row('apD'+key, 'apTgl'+key, title, hint, width=WIDTH)
-        lift = tween('!apPlan', dict(alpha=0, top=6), dict(alpha=1, top=0),
-                     .16, f'apPlan ? 0 : {0.05+n*.035:.3f}')
+        lift = tween('apSet', dict(alpha=0, top=6), dict(alpha=1, top=0),
+                     .16, f'apSet ? {0.05+n*.035:.3f} : 0')
         body += block(lift+line, style(width=WIDTH))
-    return block(body + box_strip(ui), style(width=WIDTH, backgroundColor='0xD30A2032'))
+    from tools.auto_task_research_ui import pace_rows
+    return block(body + box_strip(ui) + pace_rows(ui), style(width=WIDTH, flow='vertical', backgroundColor='0xD30A2032'))
 
 
 def pages(ui):
-    # Only one page participates in layout. Settings and plan share the
-    # same draft, but never share click targets or reserve duplicate rows.
-    settings = (bind('style', "'hitTest'; !apPlan") +
-                tween('!apPlan', dict(alpha=0, left=10), dict(alpha=1, left=0), .15)
-                + options(ui))
-    settings = block(settings,style(width=WIDTH,marginBottom=8),visible='!apPlan')
-    plan = (bind('style', "'hitTest'; apPlan")
-            + tween('apPlan',dict(alpha=0,left=-10),dict(alpha=1,left=0),.16)
-            + mode_tabs()+editor(ui)+timeline())
-    plan = block(plan,style(width=WIDTH,flow='vertical',marginBottom=8),visible='apPlan')
-    return reveal(settings+plan,1.1,width=WIDTH,flow='vertical')
+    """All pages start at the same place. Only the open one is drawn and takes clicks."""
+    from tools import auto_task_research_ui as research
+    bodies = (research.plan_page(), mode_tabs()+editor(ui)+timeline(), research.research_page(), options(ui))
+    out = ''
+    for page, body in enumerate(bodies, 1):
+        when = f'apPage == {page}'
+        motion = (bind('style', f"'hitTest'; {when}")
+                  + tween(when, dict(alpha=0, left=-10 if page == 1 else 10), dict(alpha=1, left=0), .16))
+        out += block(motion+body, style(position='absolute', top=0, width=WIDTH, flow='vertical'), visible=when)
+    # The command bar follows the height of the open page.
+    # Without a height of its own the client would not lay the page out by the tween.
+    return reveal(block(research.glide('height', 'apHeight')+out, style(width=WIDTH, height=300)), 1.1, width=WIDTH)
 
 
 def footer(ui):
-    # 3 × 139 + 2 × 16 = 449. Put the gap on the outside of each native button
-    # once. No extra action slots appear on settings or when a row is removed.
-    commands = ui.button("apRunning ? '停止' : '开始'", "apRunning ? 'apHalt' : apOnline ? 'apStart' : 'apOffline'",
-                         'btn_ap_start', 2, enabled='apRunning || apCanStart &amp;&amp; apOnline')
-    commands += ui.button("'保存'", "'apSave'", 'btn_ap_save', 3, enabled='pvReady')
-    commands += ui.button("'关闭'", "'apCancel'", 'btn_ap_cancel', 4, margin='0px')
-    help_text = ("!apOnline ? '请运行游戏目录中 WoWSAutopilot 下的 Start.cmd' : "
-                 "pvJustSaved ? '已保存' : !pvReady ? '请输入 1 至 999 局' : "
-                 "pvTotal == 0 ? '请选择战斗模式和舰船' : "
-                 "!apCanStart ? '请选择舰船并确认值守局数。' : "
-                 "apPlan ? '' : '共 ' + pvTotal + ' 局'")
-    feedback = label(help_text, 'TextDefault17NM', DIM, width=WIDTH-449)
-    row = block(feedback + commands, style(width=WIDTH, height=36, align='middle',
-                                            flow='horizontal', marginTop=14))
-    return reveal(ui.DIVIDER + row, 3.7, width=WIDTH, marginTop=12)
+    from tools.auto_task_research_ui import commands
+    row = block(commands(), style(width=WIDTH, height=36, marginTop=14))
+    return reveal(ui.DIVIDER + row, 3.7, width=WIDTH, marginTop=20)
 
 
 def contents(ui):
@@ -1327,13 +1338,17 @@ def contents(ui):
     # transforms have to agree, otherwise small screens click the wrong card.
     viewport = ('<bind name="stageSize"/>\n'
                 + watch('pvWidthScale', 'stageWidth < 956 ? stageWidth / 956 : 1')
-                + watch('pvHeightScale', 'stageHeight < 688 ? (stageHeight > 64 ? (stageHeight - 64) / 624 : stageHeight / 688) : 1')
+                + watch('pvHeightScale', f'stageHeight < {TALLEST+64} ? (stageHeight > 64 ? (stageHeight - 64) / {TALLEST} : stageHeight / {TALLEST+64}) : 1')
                 + watch('pvScale', 'pvWidthScale < pvHeightScale ? pvWidthScale : pvHeightScale')
                 + ''.join(bind(prop, 'pvScale') for prop in ('scaleX','scaleY','ubScaleX','ubScaleY')))
-    controls = (viewport + ui.ship_bindings() + plan_fields() + events()
+    from tools import auto_task_research_ui as research
+    controls = (viewport + ui.ship_bindings() + plan_fields() + research.fields() + events() + research.events()
                 + bind('style', "'hitTest'; !apClosingNow") + style(width=WIDTH, align='center')
-                + header() + pages(ui) + footer(ui))
+                + header() + pages(ui) + footer(ui)
+                # The client centres the window. Keep its height, so the tabs never move.
+                + block(research.glide('height', f'apHeight < {HIGHEST} ? {HIGHEST} - apHeight : 0'),
+                        style(width=1, height=HIGHEST-300, hitTest='false')))
     return (controls + '</block>\n' + tab_tile() + box_option() + mode_tile() + ship_face()
             + ''.join(filter_tile(g) for g in FILTERS) + picker_arrow(True) + picker_arrow(False)
             + ship_tile(drag=False) + ship_tile(drag=True) + ship_tile(drag=True,fixed=True)
-            + mode_line() + mode_drop() + drop_zone())
+            + mode_line() + mode_drop() + drop_zone() + research.parts() + research.duty_extras())

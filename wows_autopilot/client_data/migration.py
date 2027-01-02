@@ -261,11 +261,26 @@ def migration_settings(game,build,old,preference=None):
     if settings.get('daily_plan')!=[]:
         freeze_plan(settings)
     keys=('schema','ship_choice','count','daily_plan','guard','collect_containers',
-          'container_type','login_start','exit_when_done')
+          'container_type','login_start','exit_when_done','research','research_after','pace','restart')
     clean={k:settings[k] for k in keys if k in settings}
     if any(type(clean.get(k)) is not bool for k in ('guard','login_start','exit_when_done')):
         raise ValueError('invalid previous task settings')
     return mode,(target,dict(clean,action='save',session=None,battle_seq=0,at=0))
+
+
+def migration_record(game,build,old):
+    """Finished rounds of the research plan. Without them its consent to a reset is void."""
+    if not old or old==build or not all(v.isascii() and v.isdigit() and 6<=len(v)<=10 for v in (old,build)):
+        return None
+    src,dst=(Path(game).resolve()/'bin'/v/'res_mods/PnFMods/AutoTask/research-record.json' for v in (old,build))
+    if dst.exists() or not src.is_file() or src.resolve()!=src or src.stat().st_size>4096:
+        return None
+    try:
+        row=json.loads(src.read_bytes())
+        keys=('stamp','line','cycles','open','lost')
+        return (dst,{k:row[k] for k in keys}) if all(type(row[k]) is int and row[k]>=0 for k in keys) else None
+    except (ValueError,KeyError,TypeError):
+        return None
 
 
 if __name__=='__main__':

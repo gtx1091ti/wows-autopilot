@@ -1,8 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -24,9 +26,22 @@ internal sealed class TaskPanel : Form {
         ship.Items.Clear();
         for(int x=0;x<ShipCount(selectedMode);x++)ship.Items.Add(ShipNames[x]);
     }
-    readonly Label mode, status;
-    readonly Button toggle, save, start, stop;
-    readonly NumericUpDown count;
+    readonly Label mode, status, pace, log;
+    readonly Button toggle, save, start, stop, again, earlier, later;
+    readonly NumericUpDown count, cap, play, rest;
+    readonly CheckBox capped, timed;
+    readonly TabControl pages;
+    readonly ListBox order;
+    readonly ResearchPage research=new ResearchPage{Dock=DockStyle.Fill};
+    Control page;
+    // Position of the research part among the cards, and the last progress the service reported.
+    int after, done;
+    bool finished;
+    // Ship choices that are not in port, and the battles passed over for them.
+    HashSet<int> absent=new HashSet<int>(),bare=new HashSet<int>();
+    Dictionary<string,object> skips;
+    DateTime factsAt;
+    Dictionary<string,object> facts;
     readonly ComboBox ship, battle, container;
     readonly ListBox queue;
     readonly Button add, up, down, remove;
@@ -65,9 +80,26 @@ internal sealed class TaskPanel : Form {
         } finally {if(File.Exists(temp))File.Delete(temp);}
     }
     T Put<T>(T item,int x,int y,int w,int h) where T:Control {
-        item.Bounds=new Rectangle(x,y,w,h);
-        Controls.Add(item);
+        item.Bounds=seats[item]=new Rectangle(x,y,w,h);
+        (page ?? this).Controls.Add(item);
         return item;
+    }
+    readonly Dictionary<Control,Rectangle> seats=new Dictionary<Control,Rectangle>();
+    internal static void Seat(Dictionary<Control,Rectangle> seats,float k) {
+        foreach(var s in seats)
+            s.Key.Bounds=Rectangle.Round(new RectangleF(s.Value.X*k,s.Value.Y*k,s.Value.Width*k,s.Value.Height*k));
+    }
+    TabPage Page(string title) {
+        var tab=new TabPage(title){BackColor=BackColor,Padding=new Padding(0)};
+        pages.TabPages.Add(tab);
+        return tab;
+    }
+    CheckBox Limit(string text,int y,string unit,int low,int high,int by,int initial,out NumericUpDown value) {
+        var box=Put(new CheckBox{Text=text},16,y,180,30);
+        var number=value=Put(new NumericUpDown{Minimum=low,Maximum=high,Increment=by,Value=initial,Enabled=false,AccessibleName=text},210,y,90,30);
+        Put(new Label{Text=unit,ForeColor=Color.SlateGray},308,y+4,60,24);
+        box.CheckedChanged+=(s,e)=>number.Enabled=box.Enabled && box.Checked;
+        return box;
     }
     internal static bool IsExternal(string game) {
         string path=Path.Combine(game,"bin",Setup.ActiveClient(game).ToString(),@"res_mods\PnFMods\AutoTask\control-mode.json");
@@ -88,7 +120,7 @@ internal sealed class TaskPanel : Form {
         SuspendLayout();
         Text="WoWS Autopilot  ·  任务控制";
         Font=new Font("Microsoft YaHei UI",10);
-        ClientSize=new Size(550,610);
+        ClientSize=new Size(764,708);
         BackColor=Color.FromArgb(244,248,250);
         FormBorderStyle=FormBorderStyle.FixedDialog;
         StartPosition=FormStartPosition.CenterParent;
@@ -97,35 +129,51 @@ internal sealed class TaskPanel : Form {
         AutoScroll=true;
         MinimizeBox=MaximizeBox=false;
         mode=Put(new Label{ForeColor=Color.FromArgb(15,36,56)},22,19,294,28);
-        toggle=Put(new Button(),340,11,188,36);
+        toggle=Put(new Button(),554,11,188,36);
         Put(new Label{Text="切换入口前请退出游戏。两种入口的计划独立保存。",
-            ForeColor=Color.SlateGray},22,54,506,28);
-        Put(new Label{Text="每日计划",ForeColor=Color.FromArgb(15,36,56)},22,90,105,28);
-        add=Put(new Button{Text="添加"},238,83,70,32);
-        up=Put(new Button{Text="上移"},311,83,70,32);
-        down=Put(new Button{Text="下移"},384,83,70,32);
-        remove=Put(new Button{Text="移除"},457,83,71,32);
-        queue=Put(new ListBox{IntegralHeight=false,HorizontalScrollbar=true},22,122,506,137);
-        var modeLabel=Put(new Label{Text="战斗模式"},22,272,134,26);
-        Put(new Label{Text="出战舰船"},176,272,180,26);
-        Put(new Label{Text="值守局数"},423,272,106,26);
-        battle=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},22,299,144,32);
+            ForeColor=Color.SlateGray},22,52,506,24);
+        pages=Put(new TabControl(),10,80,744,552);
+        page=Page("每日计划");
+        Put(new Label{Text="执行顺序",ForeColor=Color.FromArgb(15,36,56)},12,16,105,28);
+        earlier=Put(new Button{Text="上移"},580,9,70,32);
+        later=Put(new Button{Text="下移"},654,9,70,32);
+        order=Put(new ListBox{IntegralHeight=false,HorizontalScrollbar=true,AccessibleName="执行顺序"},12,48,712,300);
+        Put(new Label{Text="实施情况",ForeColor=Color.FromArgb(15,36,56)},12,364,105,28);
+        pace=Put(new Label{ForeColor=Color.SlateGray,TextAlign=ContentAlignment.TopRight},300,364,424,28);
+        log=Put(new Label{ForeColor=Color.SlateGray},12,396,712,90);
+        page=Page("自选任务");
+        add=Put(new Button{Text="添加"},434,9,70,32);
+        up=Put(new Button{Text="上移"},507,9,70,32);
+        down=Put(new Button{Text="下移"},580,9,70,32);
+        remove=Put(new Button{Text="移除"},653,9,71,32);
+        queue=Put(new ListBox{IntegralHeight=false,HorizontalScrollbar=true,AccessibleName="自选任务"},12,48,712,372);
+        Put(new Label{Text="战斗模式"},12,436,134,26);
+        Put(new Label{Text="出战舰船"},186,436,180,26);
+        Put(new Label{Text="值守局数"},619,436,106,26);
+        battle=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},12,463,160,32);
         battle.Items.AddRange(new object[]{"非对称战斗","联合作战"});
-        ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},176,299,237,32);
+        ship=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},186,463,419,32);
         ShipOptions(1);
-        ship.DropDownWidth=Math.Max(ship.Width,320);
-        count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},423,299,105,32);
-        Put(new Label{Text="基本设置",ForeColor=Color.FromArgb(15,36,56)},22,342,125,25);
-        guard=Put(new CheckBox{Text="保持前台",Checked=true},22,370,123,30);
-        login=Put(new CheckBox{Text="登录游戏后自动开始"},149,370,194,30);
-        exit=Put(new CheckBox{Text="完成后退出游戏"},348,370,184,30);
-        collect=Put(new CheckBox{Text="自动收集补给箱"},22,408,157,30);
-        container=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="每日补给箱种类"},185,407,155,31);
+        count=Put(new NumericUpDown{Minimum=1,Maximum=999,Value=1},619,463,105,32);
+        page=Page("研发任务");
+        page.Controls.Add(research);
+        page=Page("基本设置");
+        guard=Put(new CheckBox{Text="保持前台",Checked=true},16,16,240,30);
+        login=Put(new CheckBox{Text="登录游戏后自动开始"},16,52,240,30);
+        exit=Put(new CheckBox{Text="全部计划完成后退出游戏"},16,88,260,30);
+        collect=Put(new CheckBox{Text="自动收集补给箱"},16,124,180,30);
+        container=Put(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="每日补给箱种类"},210,124,155,31);
+        capped=Limit("单日最大局数",176,"局",1,999,1,20,out cap);
+        timed=Limit("单次游玩上限",212,"分钟",10,720,10,120,out play);
+        Put(new Label{Text="休息时间"},33,252,160,26);
+        rest=Put(new NumericUpDown{Minimum=5,Maximum=720,Increment=5,Value=30,Enabled=false,AccessibleName="休息时间"},210,248,90,30);
+        Put(new Label{Text="分钟",ForeColor=Color.SlateGray},308,252,60,24);
+        timed.CheckedChanged+=(s,e)=>rest.Enabled=timed.Enabled && timed.Checked;
+        page=null;
         container.Items.AddRange(new object[]{"更多经济奖励","更多信号旗","更多煤炭","试试您的运气"});
         container.SelectedIndex=2;
         collect.CheckedChanged+=(s,e)=>container.Enabled=collect.Enabled && collect.Checked;
-        Put(new Label{Text="仅在最终回港后领取",ForeColor=Color.SlateGray},352,414,183,25);
-        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97)},22,458,506,77);
+        status=Put(new Label{ForeColor=Color.FromArgb(0,98,97),TextAlign=ContentAlignment.MiddleLeft},16,636,400,62);
         Shown+=(s,e)=>{
             var area=Screen.FromControl(this).WorkingArea;
             if (Width>area.Width || Height>area.Height){
@@ -133,10 +181,12 @@ internal sealed class TaskPanel : Form {
                                      Math.Min(area.Width,Width),Math.Min(area.Height,Height));
             }
         };
-        save=Put(new Button{Text="保存设置"},22,546,152,42);
-        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},198,546,154,42);
-        stop=Put(new Button{Text="停止任务"},376,546,152,42);
+        save=Put(new Button{Text="保存设置"},424,646,78,42);
+        again=Put(new Button{Text="从头开始"},506,646,78,42);
+        start=Put(new Button{Text="开始任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},588,646,82,42);
+        stop=Put(new Button{Text="停止"},674,646,78,42);
         bool retired=false;
+        Dictionary<string,object> duty=null;
         if(File.Exists(config)){
             var s=Read(config);
             guard.Checked=(bool)s["guard"];
@@ -162,7 +212,14 @@ internal sealed class TaskPanel : Form {
                 else plan.Add(new Card{mode=1,ship_choice=preferred,count=Math.Max(1,Convert.ToInt32(s["count"]))});
             }
             if(retired)login.Checked=false;
-        } else plan.Add(new Card{mode=1,ship_choice=0,count=1});
+            duty=Part(s,"research");
+            var limits=Part(s,"pace");
+            Apply(capped,cap,limits,"capped","cap");Apply(timed,play,limits,"timed","play");Apply(null,rest,limits,null,"rest");
+            restart=(int)ResearchPage.Number(s,"restart");
+            after=(int)Math.Max(0,Math.Min(plan.Count,ResearchPage.Number(s,"research_after",plan.Count)));
+        } else {plan.Add(new Card{mode=1,ship_choice=0,count=1});after=1;}
+        facts=Stock();
+        research.Load(duty,Progress(),facts);
         queue.SelectedIndexChanged+=(s,e)=>LoadCard();
         battle.SelectedIndexChanged+=(s,e)=>{
             if(filling || battle.SelectedIndex<0)return;
@@ -182,32 +239,147 @@ internal sealed class TaskPanel : Form {
         count.ValueChanged+=(s,e)=>EditCard();
         up.Click+=(s,e)=>MoveCard(-1);
         down.Click+=(s,e)=>MoveCard(1);
+        earlier.Click+=(s,e)=>MoveRow(-1);
+        later.Click+=(s,e)=>MoveRow(1);
+        order.SelectedIndexChanged+=(s,e)=>EditState();
+        research.save.Click+=(s,e)=>KeepResearch(true);
+        research.drop.Click+=(s,e)=>KeepResearch(false);
         add.Click+=(s,e)=>AddCard();
         remove.Click+=(s,e)=>{
             int i=queue.SelectedIndex;if(i<0)return;
-            plan.RemoveAt(i);ShowPlan(Math.Min(i,plan.Count-1));
+            plan.RemoveAt(i);if(i<after)after--;ShowPlan(Math.Min(i,plan.Count-1));
         };
         ShowPlan(plan.Count>0?0:-1);
         toggle.Click+=(s,e)=>ChangeMode();
         save.Click+=(s,e)=>Send("save");
         start.Click+=(s,e)=>Send("start");
+        again.Click+=(s,e)=>{restart=restart%1000000+1;Send("start");};
         stop.Click+=(s,e)=>Send("stop");
         timer.Tick+=(s,e)=>RefreshState();
         FormClosed+=(s,e)=>timer.Dispose();
         RefreshState();
         ResumeLayout(true);
-        // WinForms ListBox can independently scale its preferred height.
-        // Keep the next control row clear even at fractional display DPI.
-        queue.Height=modeLabel.Top-queue.Top-Math.Max(6,modeLabel.Height/2);
-        AutoScrollMinSize=new Size(stop.Right+queue.Left,stop.Bottom+queue.Left);
+        // WinForms scales labels, lists and nested pages twice at a fractional
+        // display DPI. Put every control back on the one scale of the window.
+        Seat(seats,ClientSize.Width/764f);
+        research.Seat(ClientSize.Width/764f);
+        AutoScrollMinSize=new Size(stop.Right+pages.Left,stop.Bottom+pages.Left);
         timer.Start();
         if(retired)Shown+=(s,e)=>MessageBox.Show(this,
             "原计划包含已停用的舰船。面板已移除对应船卡并关闭登录自启，请确认其余船卡后重新保存。",
             "检查值守计划",MessageBoxButtons.OK,MessageBoxIcon.Information);
     }
+    int restart;
+    static Dictionary<string,object> Part(Dictionary<string,object> row,string key) {
+        object value;
+        return row!=null && row.TryGetValue(key,out value)?value as Dictionary<string,object>:null;
+    }
+    static void Apply(CheckBox box,NumericUpDown number,Dictionary<string,object> row,string flag,string key) {
+        long value=ResearchPage.Number(row,key,(long)number.Value);
+        if(value>=number.Minimum && value<=number.Maximum)number.Value=value;
+        if(box!=null)box.Checked=ResearchPage.Number(row,flag)==1;
+    }
+    Dictionary<string,object> Stock() {
+        // Written by the mod in port. The last one stays valid while the game is closed.
+        string path=Path.Combine(folder,"research-facts.json");
+        try {
+            if(!File.Exists(path) || File.GetLastWriteTimeUtc(path)==factsAt)return facts;
+            var stamp=File.GetLastWriteTimeUtc(path);
+            var row=Read(path);factsAt=stamp;
+            return row;
+        } catch(Exception) {return facts;}
+    }
+    Dictionary<string,object> Progress() {
+        try {return Part(Read(Path.Combine(folder,"auto-task.json")),"research");}
+        catch(Exception) {return null;}
+    }
+    void Fleet() {
+        try {
+            object rows,idle;
+            var port=Read(Path.Combine(folder,"auto-task.json"));
+            // In battle nothing is known, and the last port view stays.
+            if(!port.TryGetValue("absent",out rows) || !(rows is IEnumerable))return;
+            port.TryGetValue("bare",out idle);
+            var now=new HashSet<int>(((IEnumerable)rows).OfType<int>());
+            var alone=new HashSet<int>(idle is IEnumerable?((IEnumerable)idle).OfType<int>():new int[0]);
+            if(now.SetEquals(absent) && alone.SetEquals(bare))return;
+            absent=now;bare=alone;
+            filling=true;
+            try{for(int i=0;i<plan.Count;i++)queue.Items[i]=Describe(i);}finally{filling=false;}
+        } catch(Exception) {}
+    }
+    bool Gone(Card c) {
+        return c.ship_choice>0?absent.Contains(c.ship_choice):Choices.Take(ShipCount(c.mode)).Skip(1).All(absent.Contains);
+    }
+    string Mark(Card c) {
+        return Gone(c)?"不可用":bare.Contains(c.ship_choice)?"无舰长":"";
+    }
+    // ---- order of the whole plan -------------------------------------------
+    // Rows are the cards in their order with the research part between them.
+    string Row(int i,bool duty) {
+        if(duty)return "  "+research.Standing();
+        int before=0;
+        for(int j=0;j<i;j++)before+=plan[j].count;
+        int played=finished?plan[i].count:Math.Max(0,Math.Min(plan[i].count,done-before));
+        played-=Math.Min(played,(int)ResearchPage.Number(skips,"m"+plan[i].mode+"s"+plan[i].ship_choice));
+        return String.Format("  {0} · {1}      {2} / {3}{4}",battle.Items[plan[i].mode-1],ShipNames[ShipIndex(plan[i].ship_choice)],
+                             played,plan[i].count,played==plan[i].count?"  已完成":Mark(plan[i])==""?"":"  "+Mark(plan[i]));
+    }
+    void ShowOrder() {
+        int selected=order.SelectedIndex;
+        bool duty=research.Saved;
+        after=Math.Max(0,Math.Min(after,plan.Count));
+        var rows=new List<string>();
+        for(int i=0;i<=plan.Count;i++) {
+            if(duty && i==after)rows.Add(Row(i,true));
+            if(i<plan.Count)rows.Add(Row(i,false));
+        }
+        bool same=rows.Count==order.Items.Count;
+        for(int i=0;same && i<rows.Count;i++)same=(string)order.Items[i]==rows[i];
+        if(same)return;
+        order.BeginUpdate();
+        order.Items.Clear();
+        foreach(string row in rows)order.Items.Add(row);
+        order.SelectedIndex=Math.Min(selected,rows.Count-1);
+        order.EndUpdate();
+    }
+    void MoveRow(int by) {
+        int i=order.SelectedIndex,j=i+by;
+        if(i<0 || j<0 || j>=order.Items.Count)return;
+        int at=research.Saved?after:-1;
+        if(i==at)after+=by;
+        else if(j==at)after-=by;
+        else {
+            int a=at>=0 && i>at?i-1:i, b=at>=0 && j>at?j-1:j;
+            var item=plan[a];plan[a]=plan[b];plan[b]=item;
+            ShowPlan(queue.SelectedIndex);
+        }
+        ShowOrder();
+        order.SelectedIndex=j;
+    }
+    void KeepResearch(bool keep) {
+        try {
+            if(!external)throw new InvalidOperationException("请先切换到局外控制");
+            int minute=ResearchPage.Minute();
+            var values=keep?research.Values(minute):null;
+            var row=File.Exists(config)?Read(config):(Dictionary<string,object>)Settings("save",null,0);
+            if(keep && !research.Saved && !row.ContainsKey("research_after"))after=plan.Count;
+            row["research"]=values;
+            row["research_after"]=Math.Min(after,((ICollection)row["daily_plan"]).Count);
+            row["action"]="save";row["session"]=null;row["battle_seq"]=0;row["at"]=Now();
+            // A new plan starts its own count of rounds. The game may be closed for hours before it reads it.
+            if(keep && values["stamp"]==minute)
+                Store(Path.Combine(folder,"research-record.json"),new {stamp=minute,line=values["line"],cycles=0,open=0,lost=0});
+            Store(config,row);
+            var saved=keep?Json.Deserialize<Dictionary<string,object>>(Json.Serialize(values)):null;
+            research.Load(saved,keep?Progress():null,facts);
+            ShowOrder();
+            RefreshState();
+        } catch(Exception ex) {MessageBox.Show(this,ex.Message,"研发任务");}
+    }
     string Describe(int i){
         var c=plan[i];
-        return String.Format("  {0:00}     {1}     ·     {2}    × {3}",i+1,battle.Items[c.mode-1],ShipNames[ShipIndex(c.ship_choice)],c.count);
+        return String.Format("  {0:00}     {1}     ·     {2}    × {3}{4}",i+1,battle.Items[c.mode-1],ShipNames[ShipIndex(c.ship_choice)],c.count,Mark(c)==""?"":"     "+Mark(c));
     }
     void ShowPlan(int i){
         filling=true;
@@ -218,6 +390,7 @@ internal sealed class TaskPanel : Form {
             queue.SelectedIndex=i;
         }finally{queue.EndUpdate();filling=false;}
         LoadCard();
+        ShowOrder();
     }
     void LoadCard(){
         if(filling)return;
@@ -237,6 +410,8 @@ internal sealed class TaskPanel : Form {
         remove.Enabled=battle.Enabled=ship.Enabled=count.Enabled=external && i>=0;
         up.Enabled=external && i>0;
         down.Enabled=external && i>=0 && i+1<plan.Count;
+        earlier.Enabled=external && order.SelectedIndex>0;
+        later.Enabled=external && order.SelectedIndex>=0 && order.SelectedIndex+1<order.Items.Count;
     }
     void EditCard(){
         int i=queue.SelectedIndex;
@@ -244,6 +419,7 @@ internal sealed class TaskPanel : Form {
         plan[i]=new Card{mode=battle.SelectedIndex+1,ship_choice=Choices[ship.SelectedIndex],count=(int)count.Value};
         filling=true;
         try{queue.Items[i]=Describe(i);queue.SelectedIndex=i;}finally{filling=false;}
+        ShowOrder();
     }
     void MoveCard(int by){
         int i=queue.SelectedIndex,j=i+by;
@@ -257,13 +433,18 @@ internal sealed class TaskPanel : Form {
             for(int i=0;i<ShipCount(next);i++){
                 int choice=Choices[i];
                 if(plan.Exists(c=>c.mode==next && c.ship_choice==choice))continue;
+                if(after==plan.Count)after++;
                 plan.Add(new Card{mode=next,ship_choice=choice,count=1});ShowPlan(plan.Count-1);return;
             }
         }
     }
     Dictionary<string,object> Live(out bool running,out string text) {
+        Dictionary<string,object> card;
+        return Live(out running,out text,out card);
+    }
+    Dictionary<string,object> Live(out bool running,out string text,out Dictionary<string,object> card) {
         var s=Read(Path.Combine(folder,"auto-task.json"));
-        var card=Read(Path.Combine(folder,"auto-task-daemon.json"));
+        card=Read(Path.Combine(folder,"auto-task-daemon.json"));
         ValidateReceipt(s,card,Now());
         using(var here=Process.GetCurrentProcess())
         using(var daemon=Process.GetProcessById((int)card["daemon_pid"]))
@@ -289,19 +470,43 @@ internal sealed class TaskPanel : Form {
         mode.Text=external?"当前入口    局外控制":"当前入口    游戏内控制";
         toggle.Text=external?"切换到游戏内":"切换到局外";
         queue.Enabled=guard.Enabled=login.Enabled=exit.Enabled=save.Enabled=external;
-        collect.Enabled=external;
-        container.Enabled=external && collect.Checked;
-        EditState();
-        start.Enabled=stop.Enabled=false;
-        if(!external){status.Text="当前通过港口的「自动任务」设置。两种入口的设置独立保存。";return;}
+        SetBasics(external);
+        research.Enabled=external;
+        facts=Stock();
+        research.Observe(Progress(),facts);
+        Fleet();
+        start.Enabled=stop.Enabled=again.Enabled=false;
+        if(!external){status.Text="当前通过港口的「自动任务」设置。两种入口的设置独立保存。";ShowOrder();EditState();return;}
         try{
-            bool running; string text;
-            var state=Live(out running,out text);
+            bool running; string text; Dictionary<string,object> card;
+            var state=Live(out running,out text,out card);
             status.Text=text;stop.Enabled=running;save.Enabled=!running;
-            collect.Enabled=!running;
-            container.Enabled=!running && collect.Checked;
-            start.Enabled=plan.Count>0 && !running && !(bool)state["in_battle"];
+            SetBasics(!running);
+            var duty=Part(card,"duty");
+            done=(int)ResearchPage.Number(duty,"done");finished=ResearchPage.Number(duty,"finished")==1;
+            skips=Part(duty,"skips");
+            bool more=done>0 && !finished;
+            start.Text=more?"继续任务":"开始任务";
+            start.Enabled=(plan.Exists(c=>!Gone(c)) || research.Playable) && !running && !(bool)state["in_battle"];
+            again.Enabled=start.Enabled && more;
+            Report(duty);
         } catch(Exception){status.Text="等待游戏和任务服务就绪。可以先保存设置。";}
+        ShowOrder();
+        EditState();
+    }
+    void SetBasics(bool on) {
+        collect.Enabled=capped.Enabled=timed.Enabled=on;
+        container.Enabled=on && collect.Checked;
+        cap.Enabled=on && capped.Checked;
+        play.Enabled=rest.Enabled=on && timed.Checked;
+    }
+    void Report(Dictionary<string,object> duty) {
+        long most=ResearchPage.Number(duty,"cap"),limit=ResearchPage.Number(duty,"play"),spent=ResearchPage.Number(duty,"played");
+        pace.Text=(most>0?"今日 "+ResearchPage.Number(duty,"today")+" / "+most+" 局":"")+(most>0 && limit>0?" · ":"")
+            +(limit>0?String.Format("本次 {0}:{1:00} / {2}:{3:00}",spent/60,spent%60,limit/60,limit%60):"");
+        object rows;
+        if(duty!=null && duty.TryGetValue("log",out rows) && rows is IEnumerable)
+            log.Text=String.Join("\n",((IEnumerable)rows).OfType<string>().Take(3));
     }
     void ChangeMode() {
         try {
@@ -329,9 +534,14 @@ internal sealed class TaskPanel : Form {
     }
     internal object Settings(string action, string session, int serial) {
         var first=plan.Count==0?new Card{count=1}:plan[0];
-        return new {schema=1,ship_choice=first.ship_choice,count=first.count,daily_plan=plan,guard=guard.Checked,
-            collect_containers=collect.Checked,container_type=container.SelectedIndex+1,
-            login_start=login.Checked && plan.Count>0,exit_when_done=exit.Checked,action,session,battle_seq=serial,at=Now()};
+        object duty=null;
+        try{if(File.Exists(config))duty=Part(Read(config),"research");}catch(Exception){}
+        return new Dictionary<string,object>{{"schema",1},{"ship_choice",first.ship_choice},{"count",first.count},{"daily_plan",plan},
+            {"guard",guard.Checked},{"collect_containers",collect.Checked},{"container_type",container.SelectedIndex+1},
+            {"login_start",login.Checked && (plan.Count>0 || duty!=null)},{"exit_when_done",exit.Checked},
+            {"research",duty},{"research_after",Math.Min(after,plan.Count)},{"restart",restart},
+            {"pace",new {capped=capped.Checked?1:0,cap=(int)cap.Value,timed=timed.Checked?1:0,play=(int)play.Value,rest=(int)rest.Value}},
+            {"action",action},{"session",session},{"battle_seq",serial},{"at",Now()}};
     }
     void Send(string action) {
         if(action=="start") StartReceipt("clicked");
@@ -352,7 +562,7 @@ internal sealed class TaskPanel : Form {
                 live["battle_seq"]=seq;live["at"]=Now();Store(config,live);
             }else{
                 EditCard();
-                if(action=="start" && plan.Count==0)throw new InvalidOperationException("请先添加船卡");
+                if(action=="start" && plan.Count==0 && !research.Playable)throw new InvalidOperationException("请先添加船卡或保存研发任务");
                 var seen=new HashSet<int>();
                 foreach(var c in plan)if(!seen.Add(c.mode*100+c.ship_choice))
                     throw new InvalidOperationException("同一模式的同一舰船只需一张船卡，请合并局数。");

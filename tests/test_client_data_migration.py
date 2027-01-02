@@ -91,6 +91,19 @@ class Migration(unittest.TestCase):
         profile.atomic(target,{'user':'keep'})
         self.assertEqual(migration.migration_settings(self.game,NEXT,BUILD,'internal'),('internal',None))
 
+    def test_research_rounds_migrate_once(self):
+        source=self.game/'bin'/BUILD/'res_mods/PnFMods/AutoTask/research-record.json'
+        row=dict(stamp=1055000,line=2,cycles=1,open=0,lost=0)
+        self.assertIsNone(migration.migration_record(self.game,NEXT,BUILD))
+        profile.atomic(source,dict(row,extra='x'))
+        target,saved=migration.migration_record(self.game,NEXT,BUILD)
+        self.assertEqual((target.parts[-5],saved),(NEXT,row))
+        profile.atomic(source,dict(row,cycles='1'))
+        self.assertIsNone(migration.migration_record(self.game,NEXT,BUILD))
+        profile.atomic(source,row)
+        profile.atomic(target,dict(row,cycles=2))
+        self.assertIsNone(migration.migration_record(self.game,NEXT,BUILD))
+
     def test_generated_paths_never_reach_installation(self):
         for invalid in ('','..','../next','../'+'1'*32,'duty-'+'x'*32,'duty-'+'0'*32+'/foo'):
             with self.assertRaises(ValueError):_folder(self.root,invalid)

@@ -62,5 +62,175 @@
             <style><width value="16px"/><height value="16px"/><hitTest value="false"/></style>
         </block>
     </block>
+
+    <block>
+        <style><position value="absolute"/><width value="1px"/><height value="1px"/><alpha value="0"/><hitTest value="false"/></style>
+        <bind name="primaryEntityDH" value="'apCmdOwner'; CC.mods_DataComponent; 'autotask.command'"/>
+        <bind name="watchDH" value="'apCmd'; ['apCmdOwner.mods_DataComponent.evDataChanged']; apCmdOwner &amp;&amp; apCmdOwner.mods_DataComponent ? apCmdOwner.mods_DataComponent.data : null"/>
+        <bind name="watch" value="'apCmdSeq'; apCmd &amp;&amp; apCmd.seq ? apCmd.seq : 0"/>
+        <bind name="watch" value="'apCmdKind'; apCmd &amp;&amp; apCmd.host == 1 ? apCmd.kind : 0"/>
+        <bind name="watch" value="'apCmdName'; apCmd &amp;&amp; apCmd.name ? apCmd.name : null"/>
+        <bind name="watch" value="'apCmdArgs'; apCmd &amp;&amp; apCmd.args ? apCmd.args : null"/>
+        <bind name="changeDispatch" value="apCmdSeq; 'apCmdRun'"/>
+        <bind name="action" value="'apCmdRun'; apCmdKind == 1 ? apCmdName : null; apCmdArgs"/>
+        <bind name="request" value="'apCmdRun'; apCmdKind == 2 ? apCmdName : null; apCmdArgs"/>
+    </block>
+</block>
+<block className="SmallModalWindow">
+		<styleClass value="$Fullsize"/>
+		<style>
+			<align value="center"/>
+		</style>
+		<bind name="lag" value="'lagAfterAddedToStage'; null; true; 0.4; 'addedToStage'; 3; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+		<bind name="primaryEntityDH" value="'_blurEntity'; CC.preference; 'graphics.GUI.blur'"/>
+		<bind name="watchDH" value="'isBlurOptionEnabled'; ['_blurEntity.preference.evValueChanged']; _blurEntity.preference.value"/>
+		<styleClass value="$FullsizeAbsolute"/>
+		<block>
+			<bind name="visible" value="!isBlurOptionEnabled"/>
+			<styleClass value="$FullsizeAbsolute"/>
+			<bind name="appear" value="'startShow'; 0.2; 0.1; 	{alpha: 0}; {alpha: 1}"/>
+			<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+			<style>
+				<backgroundImage value="url:../bg/nations_tree_v2.jpg"/>
+				<backgroundSize value="cover"/>
+			</style>
+		</block>
+		<block>
+			<bind name="visible" value="isBlurOptionEnabled"/>
+			<styleClass value="$FullsizeAbsolute"/>
+			<block className="DeclareBlurLayer">
+				<bind name="primaryEntityDH" value="'isBlurEnabledEntity'; CC.preference; 'graphics.GUI.blur'"/>
+				<bind name="watchDH" value="'isBlurEnabled'; ['isBlurEnabledEntity.preference.evValueChanged']; isBlurEnabledEntity.preference.value"/>
+				<bind name="visible" value="isBlurEnabled"/>
+				<block className="transparentPixel" type="native">
+					<bind name="blurLayer" value="0"/>
+				</block>
+				<style>
+					<position value="absolute"/>
+				</style>
+			</block>
+			<block className="mc_blurmap_medium" type="native">
+				<styleClass value="$FullsizeAbsolute"/>
+				<bind name="appear" value="'startShow'; 0.2; 0.1; 	{alpha: 0}; {alpha: 1}"/>
+				<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+				<bind name="blurMap" value="0"/>
+			</block>
+			<block>
+				<styleClass value="$FullsizeAbsolute"/>
+				<bind name="appear" value="'startShow'; 0.2; 0.1; 	{alpha: 0}; {alpha: 1}"/>
+				<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+				<style>
+					<backgroundColor value="0x80000700"/>
+				</style>
+			</block>
+		</block>
+		<block>
+			<styleClass value="$EyeLevelVAligned"/>
+			<block>
+				<bind name="appear" value="'addedToStage'; 0; 0; {alpha: 0}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+				<bind name="appear" value="'lagAfterAddedToStage'; 0.15; 1*0.075; {alpha: 0, top: 10}; {alpha: 1, top: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD"/>
+				<bind name="appear" value="'startHide'; 0.15; 1 * 0.055; {alpha: 1, top: 0}; {alpha: 0, top: -10}; SC.Common.EASING_FUNCTIONS.IN_QUAD"/>
+				<style>
+					<width value="100%"/>
+				</style>
+				<bind name="style" value="'marginBottom'; _hideDivider ? '16px' : 0"/>
+				<bind name="instance" value="'ModalWindowShortHeader'; { _header: _headerText,
+														_unifiedStatus: _unifiedStatus,
+														_hideDivider: _hideDivider}"/>
+			</block>
+			<block>
+				<bind name="instance" value="_contentElement; {}"/>
+			</block>
+		</block>
+    <block>
+        <style><position value="absolute"/><width value="1px"/><height value="1px"/><alpha value="0"/><hitTest value="false"/></style>
+        <bind name="primaryEntityDH" value="'apCmdOwner'; CC.mods_DataComponent; 'autotask.command'"/>
+        <bind name="watchDH" value="'apCmd'; ['apCmdOwner.mods_DataComponent.evDataChanged']; apCmdOwner &amp;&amp; apCmdOwner.mods_DataComponent ? apCmdOwner.mods_DataComponent.data : null"/>
+        <bind name="watch" value="'apCmdSeq'; apCmd &amp;&amp; apCmd.seq ? apCmd.seq : 0"/>
+        <bind name="watch" value="'apCmdKind'; apCmd &amp;&amp; apCmd.host == 2 ? apCmd.kind : 0"/>
+        <bind name="watch" value="'apCmdName'; apCmd &amp;&amp; apCmd.name ? apCmd.name : null"/>
+        <bind name="watch" value="'apCmdArgs'; apCmd &amp;&amp; apCmd.args ? apCmd.args : null"/>
+        <bind name="changeDispatch" value="apCmdSeq; 'apCmdRun'"/>
+        <bind name="action" value="'apCmdRun'; apCmdKind == 1 ? apCmdName : null; apCmdArgs"/>
+        <bind name="request" value="'apCmdRun'; apCmdKind == 2 ? apCmdName : null; apCmdArgs"/>
+        <bind name="dispatch" value="'apCmdRun'; apCmdKind == 5 ? 'click' : null; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+        <block><bind name="instance" value="apCmdKind == 4 || apCmdKind == 5 ? 'DefaultButton' : null; {_name: 'btn_ok', _label: 'IDS_YES', _enabled: true, _defaultFocused: false}"/></block>
+        <bind name="request" value="'apCmdRun'; apCmdKind == 3 ? 'setModernizations' : null; {shipId: apCmdArgs.shipId, slotId: apCmdArgs.slotId, modAdd: apCmdArgs.modAdd, mountFlag: apCmdArgs.mountFlag ? apCmdArgs.mountFlag : $root.mountFlag, unmountFlag: apCmdArgs.unmountFlag}"/>
+    </block>
+</block>
+<block className="ModalWindowParagonsDropBranch">
+		<bind name="primaryEntityDH" value="'_blurEntity'; CC.preference; 'graphics.GUI.blur'"/>
+		<bind name="watchDH" value="'isBlurOptionEnabled'; ['_blurEntity.preference.evValueChanged']; _blurEntity.preference.value"/>
+		<styleClass value="$FullsizeAbsolute"/>
+		<block>
+			<bind name="visible" value="!isBlurOptionEnabled"/>
+			<styleClass value="$FullsizeAbsolute"/>
+			<bind name="appear" value="'startShow'; 0.2; 0.1; 	{alpha: 0}; {alpha: 1}"/>
+			<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+			<style>
+				<backgroundImage value="url:../bg/nations_tree_v2.jpg"/>
+				<backgroundSize value="cover"/>
+			</style>
+		</block>
+		<block>
+			<bind name="visible" value="isBlurOptionEnabled"/>
+			<styleClass value="$FullsizeAbsolute"/>
+			<block className="DeclareBlurLayer">
+				<bind name="primaryEntityDH" value="'isBlurEnabledEntity'; CC.preference; 'graphics.GUI.blur'"/>
+				<bind name="watchDH" value="'isBlurEnabled'; ['isBlurEnabledEntity.preference.evValueChanged']; isBlurEnabledEntity.preference.value"/>
+				<bind name="visible" value="isBlurEnabled"/>
+				<block className="transparentPixel" type="native">
+					<bind name="blurLayer" value="0"/>
+				</block>
+				<style>
+					<position value="absolute"/>
+				</style>
+			</block>
+			<block className="mc_blurmap_medium" type="native">
+				<styleClass value="$FullsizeAbsolute"/>
+				<bind name="appear" value="'startShow'; 0.2; 0.1; 	{alpha: 0}; {alpha: 1}"/>
+				<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+				<bind name="blurMap" value="0"/>
+			</block>
+			<block>
+				<styleClass value="$FullsizeAbsolute"/>
+				<bind name="appear" value="'startShow'; 0.2; 0.1; 	{alpha: 0}; {alpha: 1}"/>
+				<bind name="appear" value="'startHide'; 0.2; 0.2; 	{alpha: 1}; {alpha: 0}"/>
+				<style>
+					<backgroundColor value="0x80000700"/>
+				</style>
+			</block>
+		</block>
+		<bind name="action" value="'addedToStage'; !(isSeenParagonInShipTree) ? 'ServerUIDataUSS.setUserTaskExecuted' : null; {taskId: SC.Common.USER_TASKS_FLAGS.KNOWS_ABOUT_PARAGONS_IN_SHIP_TREE}"/>
+		<bind name="dispatch" value="'addedToStage'; startShow ? null : 'showEv'; {}; false; 0.4"/>
+		<bind name="catch" value="'showEv'; {startShow: true}"/>
+		<block>
+			<styleClass value="$FullsizeAbsolute"/>
+			<bind name="instance" value="'ModalWindowParagonsDropBranchContent'; startShow ? {} : null"/>
+		</block>
+		<block type="text">
+			<bind name="appear" value="startShow ? 'nullEvent' : 'addedToStage'; 0.15; 0.15; {alpha: 0, top: 10}; {alpha: 1, top: 0}"/>
+			<bind name="appear" value="'statsLoaded'; 0.15; 0; {alpha: 1, top: 0}; {alpha: 0, top: 10}"/>
+			<styleClass value="$MiddleAligned"/>
+			<styleClass value="$TextAccentBold"/>
+			<bind name="class" value="'$FontColorBlueish'"/>
+			<style>
+				<top value="33%"/>
+				<hitTest value="false"/>
+			</style>
+			<bind name="text" value="toUpperCase(tr('IDS_WAITING_SCREEN_LOADING_DATA'))"/>
+		</block>
+    <block>
+        <style><position value="absolute"/><width value="1px"/><height value="1px"/><alpha value="0"/><hitTest value="false"/></style>
+        <bind name="primaryEntityDH" value="'apCmdOwner'; CC.mods_DataComponent; 'autotask.command'"/>
+        <bind name="watchDH" value="'apCmd'; ['apCmdOwner.mods_DataComponent.evDataChanged']; apCmdOwner &amp;&amp; apCmdOwner.mods_DataComponent ? apCmdOwner.mods_DataComponent.data : null"/>
+        <bind name="watch" value="'apCmdSeq'; apCmd &amp;&amp; apCmd.seq ? apCmd.seq : 0"/>
+        <bind name="watch" value="'apCmdKind'; apCmd &amp;&amp; apCmd.host == 3 ? apCmd.kind : 0"/>
+        <bind name="watch" value="'apCmdName'; apCmd &amp;&amp; apCmd.name ? apCmd.name : null"/>
+        <bind name="watch" value="'apCmdArgs'; apCmd &amp;&amp; apCmd.args ? apCmd.args : null"/>
+        <bind name="changeDispatch" value="apCmdSeq; 'apCmdRun'"/>
+        <bind name="action" value="'apCmdRun'; apCmdKind == 1 ? apCmdName : null; apCmdArgs"/>
+        <bind name="request" value="'apCmdRun'; apCmdKind == 2 ? apCmdName : null; apCmdArgs"/>
+    </block>
 </block>
 </ui>

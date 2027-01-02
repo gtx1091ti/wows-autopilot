@@ -138,7 +138,7 @@ def finish_in_port(serial, flow, io, backend, check, terminal, read_screen, meas
                    pause=time.sleep, clock=time.time, timeout=75, measure_exit=None, passive_sunk_wait=0):
     """Terminal path with no matchmaking capability. A menu click is not a port receipt."""
     from tools.queue_asymmetric_port import process_port, port_reader
-    if flow is None or type(serial) is not int or serial<=0:
+    if flow is None or type(serial) is not int or serial<0:
         raise RuntimeError('missing final battle binding')
     if type(passive_sunk_wait) is not int or not 0<=passive_sunk_wait<=600:
         raise ValueError('invalid post-sinking observation budget')

@@ -26,9 +26,12 @@ def isolated_markup(source):
             elif name == 'watchDH' and value.startswith("'apData';"):
                 b.set('name', 'watch')
                 b.set('value', "'apData'; {nonce: 1, online: true, running: false, status: '界面预览 · 不会出航', toggleKey: 'Insert'}")
+            elif name == 'watchDH' and value.startswith("'apFacts';"):
+                b.set('name', 'watch')
+                b.set('value', "'apFacts'; null")
             elif name == 'action' and (value.startswith(("'apStart';", "'apHalt';")) or 'gtxpp_ui_quick_' in value):
                 panel.remove(b)
-            elif name == 'dispatch' and value.startswith(("'apStart';", "'apHalt';")):
+            elif name == 'dispatch' and value.startswith(("'apStart';", "'apHalt';", "'apRestart';")):
                 panel.remove(b)
     for b in root.iter('bind'):
         name, value = b.get('name'), b.get('value', '')

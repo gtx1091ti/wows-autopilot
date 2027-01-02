@@ -411,13 +411,13 @@ def enable(expected=None):
                 os.environ.get('WOWS_INSTALL_TASK_PANEL') or None)
             if mode:os.environ['WOWS_INSTALL_TASK_PANEL']=mode
             progress('舰船和地图检查通过，正在注册组件')
-            return _enable(approved,settings)
+            return _enable(approved,settings,migration.migration_record(ROOT.parent,check['build'],previous))
     except Exception as error:
         print('CLIENT_CHECK_ERROR '+str(error)[:360],file=sys.stderr,flush=True)
         raise
 
 
-def _enable(expected=None,settings=None):
+def _enable(expected=None,*carried):
     from solver import configure_mods
     restore_access(ROOT)
     value = subprocess.list2cmdline(command())
@@ -429,9 +429,8 @@ def _enable(expected=None,settings=None):
     if previous:
         stop_for_update(previous, migrating=True)
     configure_mods(ROOT.parent)
-    if settings:
+    for target,saved in filter(None,carried):
         from wows_autopilot.client_data.profile import atomic
-        target,saved=settings
         if not target.exists():atomic(target,saved)
     if ready():
         commit_startup(original, value)

@@ -13,19 +13,28 @@ for (const [verb,src] of binding) {
   if (verb === 'catch') handlers.set(name,compile(body));
   if (verb === 'dispatch') {reveal.set(name,compile(action));canReveal.set(name,compile(body));}
   if (verb === 'style' && name==='height') pickerExtents.push(compile(body));
-  if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext)/.test(name)) watches.push([name,compile(body)]);
+  if (verb === 'watch' && /^(pv|apHasFleet|apCanStart|apD|apNext|apPlan|apSet|rsRun|rsGo)/.test(name)) watches.push([name,body]);
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
 const legacy=[1,2,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19,20];
 const gunboats=[21,22,23,24],fleet=legacy.concat(gunboats);
 const coopOnly=[9,19,20];
 const groups=[[1,2,4,11,18,10,17,16],[5,6,7,15,14,13,12],gunboats,coopOnly,[3]];
+// All watches in their order, as one function over plain locals. Sweeps run it a million times.
+let settle=scope=>{
+  const names=[...new Set([...Object.keys(scope),...watches.map(w=>w[0])])];
+  settle=Function('scope','let {'+names.join(',')+'}=scope;'+watches.map(([k,body])=>k+'=('+body+');').join('\n')
+    +watches.map(([k])=>'scope.'+k+'='+k+';').join(''));
+  settle(scope);
+};
 function modal(prefs={}, owned=[true,true]){
-  const scope={stageWidth:1920,stageHeight:1080,apSection:prefs,apRunning:false,apOnline:true};
-  fleet.forEach((slot,i)=>scope['apHas'+slot]=!!owned[i]);
-  const refresh=()=>{ for (const [key,watch] of watches) scope[key]=watch(scope); };
+  const scope={stageWidth:1920,stageHeight:1080,apSection:prefs,apRunning:false,apOnline:true,apData:null,apFacts:null};
+  fleet.forEach((slot,i)=>scope['apCrew'+slot]=scope['apMine'+slot]=scope['apHas'+slot]=!!owned[i]);
+  const refresh=()=>{ settle(scope); };
   for(const f of fields) Object.assign(scope,f(scope));
   refresh();
+  assert.equal(scope.apPage,1);
+  scope.apPage=2; refresh(); // the picker lives on the page of the free tasks
   const act=(...events)=>{
     for (const event of events) {
       for(const rule of writes)if(event===rule.event&&rule.op(scope)==='setUserPref'){
@@ -97,7 +106,7 @@ function modal(prefs={}, owned=[true,true]){
  act('pvPick7',{pvInput:2},'pvPick1',{pvInput:4},'pvToggleStyle1','pvToggleWeapon3');
  assert.deepEqual([scope.pvMatches,scope.pvQty27,scope.pvQty21,scope.pvTotal],[3,2,4,7]);
  assert.equal(scope.pvFocused,true);
- act('pvIncrease','pvFilterToggle','apOptionsPage','apPlanPage');
+ act('pvIncrease','pvFilterToggle','apPage4','apPage2');
  assert.equal(scope.pvQty21,5);
  assert.equal(scope.pvFilterOpen,true);
  act('pvOpen1');
@@ -150,9 +159,9 @@ function modal(prefs={}, owned=[true,true]){
      assert.deepEqual(rows(v),[other,first,9,true]);
      assert.equal(v.pvDrag,0);
      assert.equal(prefs.gtxap_plan_order,code);
-     e.act('apOptionsPage');
+     e.act('apPage4');
      assert.deepEqual(rows(v),[0,0,9,false]);
-     e.act('apPlanPage','pvOpen2');
+     e.act('apPage2','pvOpen2');
      assert.deepEqual(rows(v),[2,0,5,false]);
      assert.equal(v.pvVisible1,false);
      e.act('pvMove1To2','pvBack');
@@ -311,7 +320,8 @@ for(const mode of [1,2]){
   assert.equal(reveal.get('pvModify'+mode+'3')(page),5);
   assert.equal(page.pvQty11,1);
 }
-// Inventory updates change the live pool and compact ranks. Merely
+// Inventory updates change the live pool, never the plan: a ship that left
+// the port keeps its seat and its count, marked until it is back. Merely
 // losing/receiving an entity never writes a pref or starts a duty.
 for(const mode of [1,2]){
   const prefs={gtxap_plan_first:mode,['gtxap_plan_c'+mode+'17']:1002,['gtxap_plan_c'+mode+'1']:2001};
@@ -319,17 +329,29 @@ for(const mode of [1,2]){
   const {scope:v,act:change}=modal(prefs,fleet.map(s=>s===1||s===17));
   change('pvOpen'+mode);
   assert.equal(v.pvTotal,3);
-  change({apHas17:false});
-  assert.equal(v.pvTotal,1);
-  assert.equal(v['pvRank'+mode+'1'],1000);
-  change({apHas18:true,apHas16:true});
-  assert.deepEqual([v.pvGroupSize1,v.pvTotal,v.pvPicker18,v.pvPicker16],[3,1,0,0]);
-  change({apHas1:false,apHas16:false,apHas18:false});
+  const marks=()=>[v['pvGone'+mode+'17'],v['pvGone'+mode+'1'],v['pvLost'+mode]];
+  assert.deepEqual(marks(),[0,0,0]);
+  change({apHas17:false}); // only locked, like a ship still in a battle
+  assert.deepEqual([...marks(),v.pvTotal],[0,0,0,3]);
+  change({apMine17:false,apHasFleet:true});
+  assert.deepEqual([...marks(),v.pvTotal,v['pvRank'+mode+'17'],v['pvRank'+mode+'1'],v.pvShow17],[1,0,1,3,1000,2000,false]);
+  assert.equal(v.apCanStart,true,'the other ship can still sail');
+  change('pvModify'+mode+'17');
+  assert.equal(v.pvFocused,true,'a marked card can still be changed or removed');
+  change({apHas18:true,apMine18:true,apHas16:true,apMine16:true});
+  assert.deepEqual([v.pvGroupSize1,v.pvTotal,v.pvPicker18,v.pvPicker16],[3,3,0,0]);
+  change({apHas1:false,apMine1:false,apHas16:false,apMine16:false,apHas18:false,apMine18:false});
   assert.equal(v.pvHas3,false);
+  assert.deepEqual([...marks(),v.pvTotal],[1,1,2,3]);
   assert.equal(v.apCanStart,false);
   assert.equal(JSON.stringify(prefs),prior);
-  change({apHas17:true,apHas1:true});
-  assert.equal(v.pvTotal,3);
+  change({apHas17:true,apMine17:true,apHas1:true,apMine1:true});
+  assert.deepEqual([...marks(),v.pvTotal,v.apCanStart],[0,0,0,3,true]);
+  change({apCrew17:false}); // no commander: marked, and still sails
+  assert.deepEqual([...marks(),v.pvTotal,v.apCanStart],[2,0,0,3,true]);
+  change({apCrew17:true});
+  change('pvModify'+mode+'17','pvClear');
+  assert.deepEqual([v.pvTotal,v['pvRank'+mode+'1']],[1,1000]);
 }
 const changing=modal({},fleet.map(()=>true));
 changing.act({stageHeight:720},'pvOpen1','pvPick3','pvIncrease','pvOpen2','pvPick1');
@@ -338,12 +360,12 @@ assert.equal(changing.scope.pvOverflow,true);
 changing.act({stageHeight:864});
 assert.equal(changing.scope.pvRowsShown,3);
 assert.equal(changing.scope.pvOverflow,true);
-changing.act(Object.fromEntries(fleet.slice(2).map(k=>['apHas'+k,false])));
+changing.act(Object.fromEntries(fleet.slice(2).flatMap(k=>[['apHas'+k,false],['apMine'+k,false]])));
 assert.equal(changing.scope.pvPoolRows,2);
 assert.equal(changing.scope.pvOverflow,false);
 assert.deepEqual([changing.scope.pvTotal,changing.scope.pvFocus,changing.scope.pvEdit],[3,1,2]);
 const {act,scope:s}=modal(prefs);
-act('apPlanPage','pvOpen1','pvPick1','pvIncrease','pvIncrease','pvPick3',{pvInput:'4'});
+act('apPage2','pvOpen1','pvPick1','pvIncrease','pvIncrease','pvPick3',{pvInput:'4'});
 assert.deepEqual([s.pvLive11,s.pvLive13,s.pvTotal],[1003,2004,7]);
 act('pvOpen2','pvPick3','pvIncrease');
 assert.deepEqual([s.pvQty23,s.pvTotal,s.pvRow1],[2,9,1]);
@@ -362,7 +384,7 @@ act('pvOpen2','pvPick1',{pvInput:'0'},'pvDecrease');
 assert.equal(s.pvCount,1);
 act({pvInput:'999'},'pvIncrease');
 assert.equal(s.pvCount,999);
-act('pvClear','apOptionsPage','apTglLogin','apPlanPage','apSave');
+act('pvClear','apPage4','apTglLogin','apPage2','apSave');
 assert.equal(s.apDLogin,true);
 assert.equal(s.apDGuard,false);
 assert.equal(s.apCanStart,true);
@@ -394,7 +416,7 @@ for (const ship of [0,1,2,3,4,5,6,9,10,11,12,13,14,15,16,17,20,21,22,23]){
   const before={gtxap_ship:ship,gtxap_count:7,gtxap_guard:1,gtxap_exit:1};
   const mig=modal(before,fleet.map(()=>true));
   assert.deepEqual([mig.scope.apPlan,mig.scope.apCanStart,mig.scope.apDCount,mig.scope.apDShip],[true,true,7,ship]);
-  mig.act('apOptionsPage','apTglExit','apSave');
+  mig.act('apPage4','apTglExit','apSave');
   assert.deepEqual([before.gtxap_count,before.gtxap_ship,before.gtxap_exit],[7,ship,0]);
 }
 assert.equal(modal({gtxap_count:0}).scope.apDCount,1);
@@ -405,13 +427,13 @@ for (const n of [1,2,3,4]) {
   const u=modal(config,[true,true,true,true,true,true]);
   assert.equal(u.scope.apDCollect,false);
   assert.equal(u.scope.apDBox,3);
-  u.act('apOptionsPage','apBox1');
+  u.act('apPage4','apBox1');
   assert.equal(u.scope.apDBox,3);
   u.act('apTglCollect','apBox'+n);
   assert.equal(u.scope.apDCollect,true);
-  u.act('apPlanPage','apBox'+(n%4+1));
+  u.act('apPage2','apBox'+(n%4+1));
   assert.equal(u.scope.apDBox,n);
-  u.act('apOptionsPage');
+  u.act('apPage4');
   assert.equal(config.gtxap_plan_box,undefined);
   u.act('apSave');
   assert.equal(config.gtxap_plan_box,n);
@@ -419,14 +441,16 @@ for (const n of [1,2,3,4]) {
   const reopened=modal(config,[true,true,true,true,true,true]);
   assert.equal(reopened.scope.apDCollect,true);
   assert.equal(reopened.scope.apDBox,n);
-  reopened.act('apOptionsPage','apTglCollect','apStart');
+  reopened.act('apPage4','apTglCollect','apStart');
   assert.equal(config.gtxap_plan_box,n);
   assert.equal(config.gtxap_plan_collect,0);
 }
 const three={gtxap_plan_c11:1008,gtxap_plan_c12:2005,gtxap_plan_c13:3002};
 let gap=modal(three,[false,true]).scope;
-assert.deepEqual([gap.pvLive11,gap.pvLive12,gap.pvLive13,gap.pvTotal],[0,1005,2002,7]);
-assert.equal(modal(three,[false,false]).scope.pvTotal,0);
+assert.deepEqual([gap.pvLive11,gap.pvLive12,gap.pvLive13,gap.pvTotal],[1008,2005,3002,15]);
+assert.deepEqual([gap.pvGone11,gap.pvGone12,gap.pvGone13,gap.pvLost1],[1,0,0,1],'any ship still has one');
+gap=modal(three,[false,false]).scope;
+assert.deepEqual([gap.pvTotal,gap.pvLost1,gap.apCanStart],[15,3,false]);
 for (const a of [1,2,3]) for (const b of [1,2,3]){
  if(a===b) continue;
  let instance=modal({...three});
@@ -438,8 +462,8 @@ for (const a of [1,2,3]) for (const b of [1,2,3]){
 
 for (const [width,height] of [[640,480],[854,480],[1024,768],[1280,720],[1440,900],[1600,900],[1920,1080],[3840,2160],[7680,4320]]){
   const d=modal({...three}),b=d.act({stageWidth:width,stageHeight:height});
-  assert(b.pvScale>0 && b.pvScale<=1 && 924*b.pvScale<=width && 648*b.pvScale<=height);
-  if (width>=1024 && height>=688) assert.equal(b.pvScale,1);
+  assert(b.pvScale>0 && b.pvScale<=1 && 924*b.pvScale<=width && 696*b.pvScale<=height);
+  if (width>=1024 && height>=760) assert.equal(b.pvScale,1);
   d.act('pvModify12','pvEarlier','pvEarlier');
   assert.deepEqual([b.pvIndex,b.pvLive12,b.pvLive11,b.pvLive13],[1000,1005,2008,3002]);
   d.act('pvLater','pvLater','pvLater');

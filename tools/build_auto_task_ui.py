@@ -126,11 +126,11 @@ def check_row(var, event, label, hint, width):
             <align value="middle"/></style>
         <block>
             <style><width value="{inner}px"/><flow value="horizontal"/><align value="middle"/><marginLeft value="{inset}px"/></style>
-            {field_caption(label,hint,inner-20)}
             <block>
-                <style><width value="20px"/><height value="20px"/><hitTest value="false"/></style>
+                <style><width value="20px"/><height value="20px"/><marginRight value="14px"/><hitTest value="false"/></style>
                 <bind name="instance" value="'CheckBox'; {{_isChecked: {var}}}"/>
             </block>
+            {field_caption(label,hint,inner-34)}
         </block>
         <block>
             <styleClass value="$FullsizeAbsolute"/>
@@ -184,7 +184,7 @@ COUNT_KEY = """
 """
 
 
-def count_control():
+def count_control(key='pvInput', low=1, high=999, less='pvDecrease', more='pvIncrease', editing='pvEditing'):
     """Single finite Armory-style counter with native digit entry."""
     control = """
         <block>
@@ -236,6 +236,12 @@ def count_control():
             </block>
         </block>
 """
+    name = key[2:]
+    for old, new in (('btn_pv_decrease', 'btn_'+less), ('btn_pv_increase', 'btn_'+more), ('AutoTaskPlanCountInput', 'AutoTaskCount'+name),
+                     ('pvDecrease', less), ('pvIncrease', more), ('pvEditing', editing), ('pvInput', key),
+                     ('&gt; 1,', '&gt; %d,' % low), ('999', str(high))):
+        if key != 'pvInput':
+            control = control.replace(old, new)
     return control
 
 
@@ -258,6 +264,8 @@ def ship_bindings():
         items.append(f"""
     <bind name="primaryEntityDH" value="'apOwn{slot}'; CC.ownShip; {ship}.0"/>
     <bind name="watchDH" value="'apHas{slot}'; ['apOwnedShips.evAdded', 'apOwnedShips.evRemoved', 'apOwn{slot}.ownShip.evUpdateLock']; apOwn{slot} != null &amp;&amp; apOwn{slot}.ownShip != null &amp;&amp; apOwn{slot}.ownShip.isLocked == false"/>
+    <bind name="watchDH" value="'apMine{slot}'; ['apOwnedShips.evAdded', 'apOwnedShips.evRemoved']; apOwn{slot} != null &amp;&amp; apOwn{slot}.ownShip != null"/>
+    <bind name="watchDH" value="'apCrew{slot}'; ['apOwnedShips.evAdded', 'apOwnedShips.evRemoved', 'apOwn{slot}.ownShip.evCrewChanged']; apOwn{slot} != null &amp;&amp; apOwn{slot}.ownShip != null &amp;&amp; apOwn{slot}.ownShip.crewId &gt; 0"/>
 """)
     available = ' || '.join(f'apHas{s}' for s, _ in ships)
     items.append(f"""
@@ -343,6 +351,34 @@ def build(markup):
             + plan.contents(sys.modules[__name__]) + SETTING_HIT + COUNT_KEY + modal + '\n</ui>\n')
 
 
+def command_host(place):
+    """Forward one port command of the research duty. 1 is the port bar, 2 an open confirmation window,
+    3 the full-screen view of a line reset, which stays open below its confirmation.
+
+    The client accepts a submission only from inside its own window, so all are needed.
+    """
+    # Two questions before a battle have no command of their own, only a button that the client knows
+    # by its name. One like it, out of sight, gets the same click as the key bound to the real one.
+    slot = '' if place != 2 else """
+        <bind name="dispatch" value="'apCmdRun'; apCmdKind == 5 ? 'click' : null; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.DOWN"/>
+        <block><bind name="instance" value="apCmdKind == 4 || apCmdKind == 5 ? 'DefaultButton' : null; {_name: 'btn_ok', _label: 'IDS_YES', _enabled: true, _defaultFocused: false}"/></block>
+        <bind name="request" value="'apCmdRun'; apCmdKind == 3 ? 'setModernizations' : null; {shipId: apCmdArgs.shipId, slotId: apCmdArgs.slotId, modAdd: apCmdArgs.modAdd, mountFlag: apCmdArgs.mountFlag ? apCmdArgs.mountFlag : $root.mountFlag, unmountFlag: apCmdArgs.unmountFlag}"/>"""
+    return f"""
+    <block>
+        <style><position value="absolute"/><width value="1px"/><height value="1px"/><alpha value="0"/><hitTest value="false"/></style>
+        <bind name="primaryEntityDH" value="'apCmdOwner'; CC.mods_DataComponent; 'autotask.command'"/>
+        <bind name="watchDH" value="'apCmd'; ['apCmdOwner.mods_DataComponent.evDataChanged']; apCmdOwner &amp;&amp; apCmdOwner.mods_DataComponent ? apCmdOwner.mods_DataComponent.data : null"/>
+        <bind name="watch" value="'apCmdSeq'; apCmd &amp;&amp; apCmd.seq ? apCmd.seq : 0"/>
+        <bind name="watch" value="'apCmdKind'; apCmd &amp;&amp; apCmd.host == {place} ? apCmd.kind : 0"/>
+        <bind name="watch" value="'apCmdName'; apCmd &amp;&amp; apCmd.name ? apCmd.name : null"/>
+        <bind name="watch" value="'apCmdArgs'; apCmd &amp;&amp; apCmd.args ? apCmd.args : null"/>
+        <bind name="changeDispatch" value="apCmdSeq; 'apCmdRun'"/>
+        <bind name="action" value="'apCmdRun'; apCmdKind == 1 ? apCmdName : null; apCmdArgs"/>
+        <bind name="request" value="'apCmdRun'; apCmdKind == 2 ? apCmdName : null; apCmdArgs"/>{slot}
+    </block>
+"""
+
+
 def build_focus(markup):
     # Independent of PortSwitcher, the task button and the ship carousel.
     # Preserve the client's settings button, including its hit target and layout.
@@ -369,7 +405,10 @@ def build_focus(markup):
         </block>
     </block>
 """
-    return ('<ui>\n'+host.rsplit('</block>',1)[0].rstrip()+insert+'</block>\n</ui>').encode('utf-8')
+    window, preview = vanilla_block(markup, 'SmallModalWindow'), vanilla_block(markup, 'ModalWindowParagonsDropBranch')
+    return ('<ui>\n'+host.rsplit('</block>',1)[0].rstrip()+insert+command_host(1)+'</block>\n'
+            +window.rsplit('</block>',1)[0].rstrip()+command_host(2)+'</block>\n'
+            +preview.rsplit('</block>',1)[0].rstrip()+command_host(3)+'</block>\n</ui>').encode('utf-8')
 
 
 def write_focus(markup):

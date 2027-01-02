@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .ship_identity import PORT_SHIPS, desired_ship, supported_ship, KNIFE_SHIPS
+from .ship_identity import PORT_SHIPS, SHIP_CHOICES, desired_ship, supported_ship, KNIFE_SHIPS
 
 ASYM = 1
 COOP = 2
@@ -67,6 +67,16 @@ def freeze_plan(state):
     return result
 
 
+def sailable(card, absent):
+    """A card can still be played: its ship is in port, or any eligible one for a free card.
+
+    absent holds the ship choices this account does not own, as the mod reads them in port.
+    """
+    wanted = desired_ship(card['ship_choice'])
+    return any(allowed_ship(ship, card['mode']) for i, ship in enumerate(SHIP_CHOICES)
+               if ship is not None and i not in absent and wanted in (None, ship))
+
+
 def plan_token(cards):
     data = json.dumps(cards, separators=(',', ':'), sort_keys=True).encode('ascii')
     return hashlib.sha256(data).hexdigest()
@@ -106,6 +116,8 @@ def step_matches(state, step):
 
 
 def task_step(task):
+    if task and task.get('research_card'):
+        return step_at([task['research_card']], 0)
     if task and task.get('daily_plan'):
         return step_at(task['daily_plan'], task['completed'])
     return None

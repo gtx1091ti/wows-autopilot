@@ -17,7 +17,7 @@ from wows_autopilot.operator_control import hud_layout, OperatorControl, layout
 from wows_autopilot.port_observation import inspect_port, known_survey
 from wows_autopilot.port_preparation import native_selection
 from wows_autopilot.ship_identity import (SHIP_CHOICES, SCHLIEFFEN, VON_ZUCKERHOFF,
-                                         LIBERTAD, NAPOLI, NAPOLI_B, LATOUCHE_TREVILLE)
+                                         LIBERTAD, NAPOLI, NAPOLI_B, LATOUCHE_TREVILLE, IPIRANGA, LOS_ANDES)
 from wows_autopilot.training_profile import ASYMMETRIC, consumable_profile_limits
 from wows_autopilot.windows_input import WindowBinding
 
@@ -204,6 +204,43 @@ class SwitchTests(TestCase):
         self.assertEqual(review().get('retained_result_basis'),'unchanged_across_dock_selections')
         p['changes'][-1]['fields']['windowManager']['rows'][0]['windows']['top']='ResultsScreen'
         self.assertEqual(review()['phase'],'review')
+
+    def test_changing_the_ship_by_hand_never_blocks_the_next_start(self):
+        """Report of 2027-01-02: two Ipiranga battles, then Los Andes bought and fitted. Every start
+        waited 90 s and ended with "无法确认港口或加入战斗按钮" until the client was restarted."""
+        for fought in (IPIRANGA,4288591856):                      # also an own battle in a ship outside the roster
+            t=dock.PreparePortTests();t.setUp();self.addCleanup(t.doCleanups)
+            t.mode.update(duty.mode_row(1));t.ship(LOS_ANDES)
+            t.fields['inventory']=dict(ships=[dict(id=pid,locked=False)for pid in SHIP_CHOICES[1:] if pid],
+                                      modes=[duty.mode_row(1),duty.mode_row(2)])
+            t.fields['battleResultsStructured']=dict(state='observed',count=1,rows=[dict(shipId=fought)])
+            t.publish()
+            # Fitting the new ship pushed every record of the previous one out of the ring.
+            changes=[dict(copy.deepcopy(t.change),seq=40+i,at=400.+i)for i in range(8)]
+            packet=dict(session=0.,schema=1,read_only=True,in_battle=False,battle_serial=2,seq=60,at=420.,
+                        changes=changes,transitions=[dict(kind='shown',serial=2,at=20.),dict(kind='quit',serial=2,at=100.)])
+            def row(now=420.):
+                packet['at']=now
+                return inspect_port(packet,session=0.,now=now,build='13699633',duty_mode=1)
+            self.assertEqual((row()['phase'],row()['retained_result_basis']),('port_candidate','settled_dock'))
+            self.assertIsNone(native_selection(packet,row(),SHIP_CHOICES.index(LOS_ANDES),1))
+            self.assertEqual(native_selection(packet,row(),SHIP_CHOICES.index(IPIRANGA),1),('native_ship',IPIRANGA))
+            # Right after a battle its result may still open. Nothing else becomes acceptable either.
+            packet['transitions'][-1]['at']=395.
+            self.assertEqual(row()['reason'],'battleResultsStructured')
+            packet['transitions'][-1]['at']=100.
+            final=changes[-1]['fields']
+            top=final['windowManager']['rows'][0]['windows']
+            top['top']='ResultsScreen'
+            self.assertEqual(row()['reason'],'battleResultsStructured')
+            top['top']='ChatNotificationsPanel'
+            flags=final['port_routes']['flags']
+            for name,value in (('main',False),('battle_type_chooser_hide',False),('port',False)):
+                kept=flags[name];flags[name]=value
+                self.assertNotEqual(row()['phase'],'port_candidate',name)
+                flags[name]=kept
+            packet['transitions'][-1].update(serial=1)
+            self.assertEqual(row()['reason'],'battleResultsStructured')
 
     def test_previous_closed_results_do_not_block_the_next_ship(self):
         t=dock.PreparePortTests();t.setUp();self.addCleanup(t.doCleanups)

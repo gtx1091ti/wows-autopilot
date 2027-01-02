@@ -49,7 +49,7 @@ def scan(base):
         name=p.relative_to(base).as_posix()
         try:
             names={e.get('className') for e in xml(p).findall('block')}
-            if 'SettingsButtonPort' in names:note('warning','input_bridge_overlap',name)
+            if names & {'SettingsButtonPort','SmallModalWindow','ModalWindowParagonsDropBranch'}:note('warning','input_bridge_overlap',name)
             shared=classes.intersection(names)
             if shared:note('error' if mode=='internal' else 'info','port_class_overlap',name,classes=sorted(shared))
         except (OSError,ValueError,ET.ParseError):

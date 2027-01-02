@@ -6,6 +6,10 @@
 API_VERSION = 'API_v1.0'
 MOD_NAME = 'AutoTask'
 import datetime
+try:
+    import AutoTaskResearch
+except ImportError:
+    AutoTaskResearch = None
 
 SECTION = 'chatBoxWidth'
 HEARTBEAT = 2.0
@@ -112,6 +116,11 @@ def epoch():
     return (utils.timeNowUTC() - datetime.datetime(1970, 1, 1)).total_seconds()
 
 
+def minute():
+    # Short enough to survive a preference stored as a float.
+    return int((utils.timeNowUTC() - datetime.datetime(2025, 1, 1)).total_seconds() // 60)
+
+
 class AutoTask(object):
     def __init__(self):
         self.root = utils.getModDir().replace('\\', '/').rstrip('/')
@@ -137,6 +146,7 @@ class AutoTask(object):
         self.external = False
         self.ship_choice = 0
         self.daily_plan = []
+        self.absent, self.absent_at = None, 0.
         self.collect_containers = False
         self.container_type = 3
         self.barge_visit = None
@@ -169,6 +179,19 @@ class AutoTask(object):
             self.external = config['mode'] == 'external'
         self.entity = None
         self.published = None
+        self.pace = {'cap': 0, 'play': 0, 'rest': 30}
+        self.restart_token = 0
+        self.research_after = 0
+        self.lease = self.command_entity = self.command_clear = self.facts_entity = None
+        self.command_seq = self.idle_turn = self.idle_done = 0
+        self.ask_at, self.ask_step = 0., 4
+        self.bare = None
+        self.idle_home = None
+        self.lease_at = self.lease_seen = self.facts_at = self.research_at = 0.
+        self.facts = self.progress = None
+        self.research = None
+        if AutoTaskResearch is not None and hasattr(self.cc, 'upgradableShipInfo'):
+            self.research = AutoTaskResearch.Research(dataHub, self.cc, self.read_record(), self.store_record, minute)
         self.load_keys()
         self._prefs = self.guarded(self.read_prefs)
         self._tick = self.guarded(self.tick)
@@ -240,6 +263,9 @@ class AutoTask(object):
                        or (card['mode'] != 2 and SHIP_CHOICES[card['ship_choice']] in COOP_ONLY)
                        for card in self.daily_plan)):
             self.daily_plan = []
+        self.read_research(settings.get('research'), settings.get('pace'), settings.get('restart'))
+        after = settings.get('research_after')
+        self.research_after = after if type(after) is int and 0 <= after <= len(self.daily_plan) else len(self.daily_plan)
         self.prefs_ready = True
         action = settings.get('action')
         at = settings.get('at')
@@ -375,9 +401,13 @@ class AutoTask(object):
         previous_choice = self.ship_choice
         previous_plan = self.daily_plan
         previous_boxes = (self.collect_containers, self.container_type)
+        research = self.research.settings if self.research else None
+        previous_rules = (research, self.pace, self.restart_token, self.research_after)
+        def rules_changed():
+            return previous_rules != (self.research.settings if self.research else None, self.pace, self.restart_token, self.research_after)
         if self.external:
             prefs = self.external_prefs()
-            if prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan or previous_boxes != (self.collect_containers, self.container_type):
+            if prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan or previous_boxes != (self.collect_containers, self.container_type) or rules_changed():
                 self.prefs = prefs
                 self.seq += 1
                 self.write()
@@ -408,10 +438,214 @@ class AutoTask(object):
         prefs = (section.get('gtxap_login') == 1, section.get('gtxap_exit') == 1, section.get('gtxap_guard') != 0,
                  max(1, min(999, number('gtxap_count', 1))), number('gtxap_run', 0), number('gtxap_halt', 0))
         self.daily_plan = daily_schedule(section, self.ship_choice, prefs[3])
-        if changed or prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan or previous_boxes != (self.collect_containers, self.container_type):
+        keys = AutoTaskResearch.KEYS if AutoTaskResearch else ()
+        self.read_research(dict((k, section.get('gtxap_rs_'+k, 0)) for k in keys),
+                           dict((k, section.get('gtxap_pace_'+k)) for k in ('capped', 'cap', 'timed', 'play', 'rest')),
+                           section.get('gtxap_restart'))
+        # The research part keeps its place among the three rows of the plan. The saved order also
+        # holds while one of the two modes is empty, unlike gtxap_plan_first.
+        place = self.research.settings['at'] if self.research and self.research.settings else 3
+        lead = 2 if section.get('gtxap_plan_order') in (213, 231, 321) else 1
+        self.research_after = (0 if place == 1 else len(self.daily_plan) if place == 3
+                               else sum(1 for card in self.daily_plan if card['mode'] == lead))
+        if changed or prefs != self.prefs or previous_choice != self.ship_choice or previous_plan != self.daily_plan or previous_boxes != (self.collect_containers, self.container_type) or rules_changed():
             self.prefs = prefs
             self.seq += 1
             self.write()
+
+    def read_research(self, settings, pace, restart):
+        def whole(value, low, high, default):
+            if type(value) in (int, float) and value == int(value) and low <= value <= high:
+                return int(value)
+            return default
+        pace = pace if isinstance(pace, dict) else {}
+        self.pace = {'cap': whole(pace.get('cap'), 1, 999, 20) if pace.get('capped') in (1, True) else 0,
+                     'play': whole(pace.get('play'), 10, 720, 120) if pace.get('timed') in (1, True) else 0,
+                     'rest': whole(pace.get('rest'), 5, 720, 30)}
+        self.restart_token = whole(restart, 0, 2**31, 0)
+        if self.research is not None:
+            self.research.settings = AutoTaskResearch.parse(settings)
+
+    def read_record(self):
+        path = self.root + '/research-record.json'
+        try:
+            record = self.read_local(path) if utils.isFile(path) else None
+            if record and all(type(record.get(k)) is int for k in ('stamp', 'line', 'cycles', 'open', 'lost')):
+                return record
+        except Exception:
+            pass
+
+    def store_record(self, record):
+        handle = open(self.root + '/research-record.json', 'w')
+        try:
+            handle.write(utils.jsonEncode(record))
+        finally:
+            handle.close()
+
+    def read_lease(self, now):
+        # While the service is on the research part of the plan, its single
+        # ship card replaces the saved cards. A battle keeps the last card.
+        if now < self.lease_at:
+            return
+        self.lease_at = now + .3
+        daemon = self.read_daemon()
+        if daemon is None and self.lease is not None and now - self.lease_seen < 10:
+            self.lease['fresh'] = False  # the card is being replaced, or the service is late
+            return
+        daemon = daemon or {}
+        self.lease_seen = now
+        turn = daemon.get('idle_turn')
+        self.idle_turn = turn if type(turn) is int and daemon.get('running') is True else 0
+        lease = daemon.get('research')
+        if (not isinstance(lease, dict) or daemon.get('running') is not True or not self.prefs
+                or lease.get('run') != self.prefs[4] or lease.get('halt') != self.prefs[5]
+                or lease.get('stage') not in ('prepare', 'battle')):
+            lease = None
+        elif 0 <= epoch() - daemon['at'] <= 3:
+            lease = dict(lease, fresh=True)
+        if (lease or {}).get('ticket') != (self.lease or {}).get('ticket') and self.research is not None:
+            self.research.restart()
+        self.lease = lease
+
+    def active_plan(self):
+        if self.lease is not None and self.progress and self.progress['ship'] in SHIP_CHOICES:
+            return [{'mode': self.progress['mode'], 'ship_choice': SHIP_CHOICES.index(self.progress['ship']), 'count': 1}]
+        return self.daily_plan
+
+    def port_clear(self):
+        def one(name):
+            rows = dataHub.getEntityCollections(name)
+            if rows is not None and len(rows) == 1:
+                return rows[0][getattr(self.cc, name)]
+        login = one('loginProgress')
+        return (login is not None and login.isConnected is True and login.doneLoading is True
+                and one('gamefaceGlobalState').gamefaceHasControl is False
+                and len(dataHub.getEntityCollections('webBrowserGlobalState')) == 0
+                and len(dataHub.getEntityCollections('division')) == 0)
+
+    def post_command(self, data):
+        if self.command_entity is None or not ui.hasComponent(self.command_entity, self.cc.mods_DataComponent):
+            self.command_entity = ui.createUiElement()
+            ui.addDataComponentWithId(self.command_entity, 'autotask.command', data)
+        else:
+            ui.updateUiElementData(self.command_entity, data)
+
+    def prepare_research(self, now):
+        # Leave no live command behind for a window that opens later.
+        if self.command_clear is not None:
+            if now >= self.command_clear:
+                self.command_clear = None
+                self.post_command({'seq': self.command_seq, 'host': 0, 'kind': 0, 'name': '', 'args': {}})
+            return
+        if self.in_battle:
+            return
+        if self.sail_anyway(now):
+            return
+        self.read_lease(now)
+        if self.keep_awake(now):
+            return
+        work = self.research
+        if (work is None or not self.lease or self.lease.get('stage') != 'prepare' or not self.lease.get('fresh')
+                or self.panel_requested or self.deadline):
+            return
+        if not self.port_clear():
+            work.look()   # a survey or a result may be what stands in the way
+            return
+        before = (work.ready, work.problem, work.phase)
+        command = work.step(now)
+        if command:
+            self.command_seq += 1
+            host, kind, name, args = command
+            self.post_command({'seq': self.command_seq, 'host': host, 'kind': kind, 'name': name, 'args': args})
+            self.command_clear = now + .6
+        if before != (work.ready, work.problem, work.phase):
+            self.write()
+
+    def sail_anyway(self, now):
+        # The client asks once more when the ship has no commander, or one whose
+        # skill points are unspent. The plan already answers that: it goes on.
+        # Only for the battle button that this running task has just pressed.
+        receipt = self.queue_receipt
+        if (AutoTaskResearch is None or not receipt or receipt.get('state') != 'dispatched' or now < self.ask_at
+                or self.panel_requested or self.deadline):
+            return False
+        rows = dataHub.getEntityCollections('windowManager')
+        top = rows[0][self.cc.windowManager].currentTopWindow if rows is not None and len(rows) == 1 else None
+        asked = AutoTaskResearch.ASKS.get(top)
+        if asked is None:
+            self.ask_step = 4
+            return False
+        daemon = self.read_daemon()
+        if (not daemon or daemon.get('session') != self.session or daemon.get('running') is not True
+                or not self.prefs_ready or not self.prefs or receipt.get('halt') != self.prefs[5]):
+            return False
+        # First the button, then its click. Repeated until the window is gone.
+        step, self.ask_step = self.ask_step, 9 - self.ask_step
+        self.command_seq += 1
+        self.post_command({'seq': self.command_seq, 'host': 2, 'kind': step, 'name': '', 'args': {}})
+        self.ask_at = now + (.6 if step == 4 else 2.)
+        if step == 5:
+            self.command_clear = now + .6
+            receipt['asked'] = asked
+            self.write()
+        return True
+
+    def keep_awake(self, now):
+        # During a pause, visit the ship's own page for a moment and return.
+        # Only from the dock itself, never while the player is somewhere else.
+        if self.idle_home is not None:
+            if now < self.idle_home:
+                return True
+            self.idle_home = None
+            page, leave = 'main', True
+        elif self.idle_turn > self.idle_done:
+            self.idle_done = self.idle_turn
+            page, leave = 'management', False
+        else:
+            self.idle_done = self.idle_turn
+            return False
+        routes = [r[self.cc.route].name for r in dataHub.getEntityCollections('route') if r[self.cc.route].isActive is True]
+        windows = dataHub.getEntityCollections('windowManager')[0][self.cc.windowManager].currentTopWindow
+        if self.panel_requested or windows != 'ChatNotificationsPanel' or ('management' if leave else 'main') not in routes:
+            return False
+        self.command_seq += 1
+        self.post_command({'seq': self.command_seq, 'host': 1, 'kind': 1, 'name': 'navigateTo', 'args': {'route': page}})
+        self.command_clear = now + .6
+        if not leave:
+            self.idle_home = now + 3.
+        return True
+
+    def read_progress(self):
+        if self.research is None or self.in_battle:
+            return
+        try:
+            self.progress = self.research.progress()
+        except Exception as exc:
+            self.error = 'research: ' + str(exc)
+
+    def publish_facts(self, now):
+        # Stock, commanders and line states for the settings pages only.
+        if self.research is None or self.in_battle or now < self.facts_at or not (self.external or self.panel_requested):
+            return
+        self.facts_at = now + 3.
+        facts = self.research.stores()
+        for line in sorted(AutoTaskResearch.LINES):
+            facts['crew%d' % line] = self.research.people(line)
+        facts['men'] = dict((str(c['id']), c) for line in AutoTaskResearch.LINES for c in facts['crew%d' % line])
+        if facts == self.facts and (self.external or self.facts_entity is not None):
+            return
+        if self.external:
+            handle = open(self.root + '/research-facts.json', 'w')
+            try:
+                handle.write(utils.jsonEncode(facts))
+            finally:
+                handle.close()
+        elif self.facts_entity is None or not ui.hasComponent(self.facts_entity, self.cc.mods_DataComponent):
+            self.facts_entity = ui.createUiElement()
+            ui.addDataComponentWithId(self.facts_entity, 'autotask.facts', facts)
+        else:
+            ui.updateUiElementData(self.facts_entity, facts)
+        self.facts = facts
 
     def battle_shown(self, *args):
         # Keep the same transition rule as PortObserver.enter. The client
@@ -548,7 +782,7 @@ class AutoTask(object):
                 return
             self.queue_receipt['state'] = 'uncertain'
             self.post_selection(op)
-            self.queue_receipt['state'] = 'dispatched'
+            self.queue_receipt.update(state='dispatched', halt=self.prefs[5])
         finally:
             self.write()
 
@@ -684,9 +918,10 @@ class AutoTask(object):
             if not isinstance(step,dict):
                 return
             index = step.get('index')
-            if type(index) is not int or not 0 <= index < len(self.daily_plan):
+            plan = self.active_plan()
+            if type(index) is not int or not 0 <= index < len(plan):
                 return
-            card = self.daily_plan[index]
+            card = plan[index]
             if any(card.get(k)!=step.get(k) for k in ('mode','ship_choice','count')):
                 return
             choice = card['ship_choice']
@@ -746,6 +981,13 @@ class AutoTask(object):
             self.port_selection(now)
         except Exception as exc:
             self.error = 'port selection: ' + str(exc)
+        if now >= self.research_at:
+            self.research_at = now + .2
+            try:
+                self.prepare_research(now)
+                self.publish_facts(now)
+            except Exception as exc:
+                self.error = 'research: ' + str(exc)
         if self.wait_release is not None and now >= self.release_limit:
             self.wait_release = None
             self.write()
@@ -805,7 +1047,8 @@ class AutoTask(object):
         data = {'toggleKey': self.keys[self.saved][1] if self.keys else 'Insert',
                 'status': daemon.get('status') or u'未连接值守服务', 'running': bool(daemon.get('running')),
                 'startProblem': not daemon or bool(daemon.get('start_problem')),
-                'completed': completed, 'online': bool(daemon), 'nonce': self.nonce}
+                'completed': completed, 'online': bool(daemon), 'nonce': self.nonce, 'minute': minute(),
+                'research': self.progress, 'duty': daemon.get('duty')}
         if self.entity is None or not ui.hasComponent(self.entity, self.cc.mods_DataComponent):
             # The port/battle transition can discard UI entities; recreate ours.
             self.entity = ui.createUiElement()
@@ -845,6 +1088,24 @@ class AutoTask(object):
         except Exception as exc:
             return dict(schema=1, state='unavailable', error=type(exc).__name__)
 
+    def absent_ships(self):
+        """Choices this account does not own. None until the port can tell."""
+        now = utils.getTimeFromGameStart()
+        if self.in_battle:
+            self.absent, self.absent_at, self.bare = None, 0., None
+        elif now >= self.absent_at:
+            self.absent, self.absent_at, self.bare = None, now + 1., None
+            try:
+                rows = dataHub.getEntityCollections('loginProgress') or []
+                login = rows[0][self.cc.loginProgress] if len(rows) == 1 else None
+                owned = dict((int(e[self.cc.ship].id), e[self.cc.ownShip].crewId) for e in dataHub.getEntityCollections('ownShip'))
+                if owned and login is not None and login.isConnected is True and login.doneLoading is True:
+                    self.absent = [i for i, ship in enumerate(SHIP_CHOICES) if ship is not None and ship not in owned]
+                    self.bare = [i for i, ship in enumerate(SHIP_CHOICES) if ship in owned and not owned[ship]]
+            except Exception as exc:
+                self.error = 'fleet: ' + str(exc)
+        return self.absent
+
     def read_account(self):
         # Numeric id and server for the battle log only. No nickname or stats.
         # The port owns this entity, so a battle keeps the last port reading.
@@ -864,6 +1125,7 @@ class AutoTask(object):
     def write(self):
         self.last_write = utils.getTimeFromGameStart()
         self.read_account()
+        self.read_progress()
         login, exit_done, guard, count, run, halt = self.prefs or (False, False, True, 1, 0, 0)
         if self.logged_run != run:
             if self.logged_run is not None or (self.external and run):
@@ -877,10 +1139,14 @@ class AutoTask(object):
                  'panel_seq': self.panel_seq, 'panel_open': self.panel_requested,
                  'collect_containers': self.collect_containers, 'container_type': self.container_type,
                  'daily_bridge': int(self.daily_bridge),
-                'daemon_read_error': self.daemon_read_error, 'daily_plan': self.daily_plan,
+                'daemon_read_error': self.daemon_read_error, 'daily_plan': self.active_plan(),
+                 'absent': self.absent_ships(), 'bare': self.bare, 'research': self.progress or ({'unknown': True} if self.research and self.research.settings else None), 'research_ticket': (self.lease or {}).get('ticket'),
+                 'pace': self.pace, 'restart_token': self.restart_token, 'research_after': self.research_after,
                  'run_token': run, 'halt_token': halt, 'uptime': utils.getTimeFromGameStart(),
                  'in_battle': self.in_battle, 'battle_seq': self.battle_seq, 'account': self.account,
                  'session': self.session, 'seq': self.seq, 'at': epoch(), 'error': self.error}
+        if self.lease is not None:
+            state['saved_plan'] = self.daily_plan
         state['battle_controls'] = self.read_controls()
         # Encode before truncating the live file. A failed conversion must not
         # remove the previous heartbeat while the reader is polling.

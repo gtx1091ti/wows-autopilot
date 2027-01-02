@@ -202,10 +202,11 @@ class TaskHotkeyTests(unittest.TestCase):
     def test_any_insert_prevents_exit_menu_requeue_and_auto_close(self):
         d=self.daemon
         for limit in (0,1,5):
-            for completion in ('own_ship_destroyed','battle_inactive_outcome_unverified'):
+            for n,completion in enumerate(('own_ship_destroyed','battle_inactive_outcome_unverified')):
                 with self.subTest(limit=limit,completion=completion):
                     self.poll()
-                    settings=dict(count=limit,exit_when_done=True)
+                    # Each round starts the plan over instead of continuing the stopped one.
+                    settings=dict(count=limit,exit_when_done=True,restart_token=n)
                     d.start_task(settings,'window')
                     self.state.update(in_battle=True,battle_seq=7)
                     d.battle_key=('g',7)
