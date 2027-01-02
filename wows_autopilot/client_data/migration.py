@@ -5,8 +5,9 @@ from contextlib import contextmanager,closing
 from pathlib import Path
 import json
 import os
-import tempfile
+import shutil
 import time
+import uuid
 
 from .profile import (ROOT, FORMAT, MARKER, ACTIVE, SCHEMA_BUILD, atomic, checksum,
                       local_path, read_profile, verify_files)
@@ -120,9 +121,11 @@ def prepare(game,build,root=ROOT,*,progress=lambda s:None):
     progress('正在比对模式、地图和海岸数据')
     parent=local_path(root,'revisions')
     parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.inspection-',dir=parent) as temp:
-        out=Path(temp)/'data'
-        out.mkdir()
+    # A plain folder. Those of tempfile are private, and renamed into place by an elevated
+    # update they stayed closed to the service at its next ordinary start.
+    out=parent/('.inspection-'+uuid.uuid4().hex)
+    out.mkdir()
+    try:
         previous=None
         if prior and prior['build']!=SCHEMA_BUILD:
             verify_files(root)
@@ -154,6 +157,8 @@ def prepare(game,build,root=ROOT,*,progress=lambda s:None):
                 raise ValueError('现有本地版本资料已损坏，未切换版本')
         else:
             out.rename(destination)
+    finally:
+        shutil.rmtree(out,ignore_errors=True)
     return record,dict(build=build,previous_build=(prior or {}).get('build'),maps=maps,fleet=fleet,
                        catalog=changes,armor=plates,seconds=round(time.monotonic()-start,3))
 

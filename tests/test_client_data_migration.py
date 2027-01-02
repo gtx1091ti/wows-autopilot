@@ -3,10 +3,13 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-from wows_autopilot.client_data import catalogue,compatibility,migration,navigation,profile,roster
+import portable_service as service
+from tests.test_install_access import icacls
+from wows_autopilot.client_data import armor,catalogue,compatibility,enemy,migration,navigation,profile,roster,task
 from wows_autopilot.client_data.worker import _folder
 from wows_autopilot.duty_plan import ASYM,COOP,allowed_ship
 from wows_autopilot.ship_identity import MARCEAU, KLEBER
@@ -74,6 +77,45 @@ class Migration(unittest.TestCase):
         target=profile.profile_root(self.root)
         (target/'verified.json').write_text('{}')
         with self.assertRaises(ValueError):profile.verify_files(self.root)
+
+    def prepare(self,assemble):
+        """The real preparation around a client whose checks all pass."""
+        def refresh(store,client,*,validate,publish):
+            validate({},'3'*64)
+            return dict(stamp='b'*64,total=1,source='3'*64)
+        client=NS(stamp=lambda path:'b'*64,parameter_file=lambda:None)
+        with patch.object(catalogue,'InstalledBuild',return_value=client), \
+                patch.object(catalogue.Catalogue,'refresh',refresh), \
+                patch.object(compatibility,'check_parameters',return_value=({},{})), \
+                patch.object(migration,'_inventory',return_value={}), patch.object(task,'prime'), \
+                patch.object(navigation,'assemble',side_effect=assemble), \
+                patch.object(enemy,'export',return_value={}), patch.object(armor,'prepare',return_value={}):
+            return migration.prepare(self.game,NEXT,self.root)[0]
+
+    @unittest.skipUnless(os.name=='nt','Windows permissions')
+    def test_new_revision_has_the_permissions_of_the_installation(self):
+        # An elevated update owns what it writes. The service reads it later with the user's ordinary token.
+        icacls(self.game,'/grant','*S-1-5-11:(OI)(CI)M')
+        def assemble(client,source,modes,out,**_):
+            (out/'maps').mkdir()
+            profile.atomic(out/'maps/one.json',{})
+            return {}
+        record=self.prepare(assemble)
+        revisions=profile.local_path(self.root,'revisions')
+        made=revisions/record['revision']
+        self.assertIn('AU',{entry[5] for entry in service.folder_access(revisions)})
+        for path in (made,made/'maps'):
+            self.assertEqual(service.folder_access(path),service.folder_access(revisions),path)
+        self.assertEqual(service.folder_access(made/'verified.json'),service.folder_access(self.root/profile.MARKER))
+        self.assertEqual(self.prepare(assemble),record,'the same data is recognized')
+        self.assertFalse(list(revisions.glob('.inspection-*')))
+
+    def test_failed_inspection_leaves_no_folder(self):
+        def assemble(client,source,modes,out,**_):
+            (out/'partial.json').write_text('{}')
+            raise ValueError('missing territory')
+        with self.assertRaisesRegex(ValueError,'territory'):self.prepare(assemble)
+        self.assertEqual({p.name for p in profile.local_path(self.root,'revisions').iterdir()},{'a'*64,'b'*64})
 
     def test_only_preferences_migrate_never_start_or_takeover(self):
         source=self.game/'bin'/BUILD/'res_mods/PnFMods/AutoTask'

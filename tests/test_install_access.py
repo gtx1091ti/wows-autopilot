@@ -77,6 +77,25 @@ class InstallAccessTests(unittest.TestCase):
         self.check_shared()
         self.assertFalse(list(self.target.glob('.wows-stage-*')))
 
+    def test_update_replaces_client_data_closed_to_the_user(self):
+        """Left by elevated updates from 1.1.6 to 1.1.12. An ordinary update must get past it."""
+        def reopen():
+            for folder in self.game.rglob('revision'):
+                icacls(folder, '/reset')
+        self.addCleanup(reopen)
+        for inside in (False, True):
+            with self.subTest(inside=inside):
+                self.install(inside)
+                closed = self.target/'output/client-data/revisions/revision'
+                closed.mkdir(parents=True)
+                (closed/'verified.json').write_text('{}')
+                icacls(closed, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F')
+                with self.assertRaises(PermissionError):
+                    (closed/'verified.json').read_bytes()
+                self.install(inside)
+                self.assertFalse((self.target/'output/client-data').exists(), 'a new one is prepared')
+                self.check_shared()
+
     def test_private_install_is_restored_once(self):
         self.make_private()
         self.assertTrue(service.restore_access(self.target))
