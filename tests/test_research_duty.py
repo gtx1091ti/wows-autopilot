@@ -36,6 +36,7 @@ class Port:
         self.people = {7: [0, R.LINES[2][2]], 8: [0, R.LINES[1][0]]}
         self.sent, self.spent, self.resets, self.refills = [], [], 0, {}
         self.broken = set()
+        self.picked, self.offer = 0, None     # the ship picked in the tech tree and the price worked out then
         self.closed, self.season, self.gold_ok = 0, True, False
 
     def line(self, ship):
@@ -68,7 +69,7 @@ class Port:
         queue = ['Dock']+([R.W_DROP] if self.window in (R.W_DROP, R.W_CONFIRM) else [])+[w for w in (self.window,) if w != R.W_DROP]
         full = self.window in (R.W_DROP, R.W_CONFIRM)
         return [Entity(windowManager=NS(currentTopWindow=R.DOCK if full else self.window, windowQueue=tuple(queue+[R.DOCK]*full)))]
-    def c_shipSelection(self): return [Entity(shipSelection=NS(currentShipId=self.selected))]
+    def c_shipSelection(self): return [Entity(shipSelection=NS(currentShipId=self.selected, currentShipIdForResearch=self.picked))]
     def c_crewData(self): return [Entity(crewData=NS(canDisassignCrew=True))]
     def c_route(self): return [Entity(route=NS(name=n, isActive=True)) for n in ('port', self.route)]
     def c_paragonInfo(self):
@@ -78,7 +79,8 @@ class Port:
     def c_upgradableShipInfo(self):
         return [Entity(upgradableShipInfo=NS(id=s, isExplored=s in self.explored, dependencyResearched=self.unlocked(s),
                                              totalCostXP=self.total(s)),
-                       shipCrossResearchInfo=NS(researchPriceFreeExp=R.DIRECT[self.line(s)] if self.window == R.W_SHIP else None))
+                       shipCrossResearchInfo=NS(shipsCrossResearchCostXP=self.offer, researchPriceFreeExp=self.offer and self.offer-100)
+                       if s == self.picked else None)
                 for s in ALL]
 
     def c_ownShip(self):
@@ -146,6 +148,10 @@ class Port:
         elif name == 'selectShip':
             assert ship in self.owned
             self.selected = ship
+        elif name == 'selectShipForResearch':
+            if ship != self.picked:           # picking the same ship again works nothing out
+                self.picked = ship
+                self.offer = None if not ship else 0 if ship in self.explored else R.DIRECT[self.line(ship)]
         elif name in ('researchShip', 'purchaseShip'):
             self.window, self.target = (R.W_SHIP if name == 'researchShip' else R.W_BUY_SHIP), ship
         elif name == 'doResearchShip':
@@ -153,7 +159,9 @@ class Port:
             line = self.line(ship)
             at = R.LINES[line].index(ship)
             if at == 0:
+                assert self.picked == ship and self.offer == R.DIRECT[line], 'the window showed no price'
                 self.account.freeXP -= R.DIRECT[line]
+                self.offer = 0
             else:
                 before = R.LINES[line][at-1]
                 assert self.unlocked(ship)
@@ -350,6 +358,24 @@ class ResearchDuty(unittest.TestCase):
         self.assertEqual(port.account.freeXP, 3000000-R.DIRECT[2])
         self.assertEqual(self.prepare(port, duty), 'done')
         self.assertEqual(port.resets, 1)
+
+    def test_every_way_from_the_top_is_priced_before_its_window_opens(self):
+        """2027-01-02: after the first real reset the window of Ipiranga showed no price and nothing was sent."""
+        for line, ships in R.LINES.items():
+            port = Port(explored=ships[:-1], owned=[ships[-2]])
+            duty = self.duty(port, line=line, rounds=3, agree=1)
+            self.assertEqual(self.play(port, duty)[0], 'done')
+            self.assertEqual((port.resets, port.account.freeXP), (2, 3000000-2*R.DIRECT[line]))
+            # The second time the ship is still picked with its old price, so it is let go first.
+            picks = [args['shipId'] for name, args in port.sent if name == 'selectShipForResearch']
+            self.assertEqual(picks, [ships[0], 0, ships[0]])
+        first = R.LINES[2][0]
+        for free, broken, reason in ((284199, (), '全局经验不足'), (3000000, {'selectShipForResearch'}, '直达未生效')):
+            port = Port(free=free)
+            port.broken = set(broken)
+            self.assertEqual(self.prepare(port, self.duty(port, line=2)), reason)
+            self.assertEqual({n for n, _ in port.sent}, {'selectShipForResearch'})
+            self.assertEqual((port.window, port.account.freeXP), (R.DOCK, free))
 
     def test_without_consent_everything_before_the_reset_runs_and_the_reset_never_does(self):
         first, second, last = R.LINES[2]

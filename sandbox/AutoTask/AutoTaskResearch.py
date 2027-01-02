@@ -423,19 +423,20 @@ class Research(object):
     def direct(self, ship, limit):
         """Reach the first ship of the line from the top of the tree with free experience."""
         args = {'shipId': float(ship)}
-
-        def submit():
-            for e in self.rows('upgradableShipInfo'):
-                if e[self.cc.upgradableShipInfo].id == ship:
-                    price = getattr(e[self.cc.shipCrossResearchInfo], 'researchPriceFreeExp', None)
-                    if price is None:
-                        raise Wait()  # the window is still loading its own price
-                    if not 0 <= price <= limit*1.05:
-                        raise Blocked(u'价格与预期不符')
-                    if price > self.one('accountResource').freeXP:
-                        raise Blocked(u'全局经验不足')
-                    return WINDOW, REQUEST, 'doResearchShip', args
-        return self.window(W_SHIP, ship, (BAR, ACTION, 'researchShip', args), submit)
+        offers = [e[self.cc.shipCrossResearchInfo] for e in self.rows('upgradableShipInfo') if e[self.cc.upgradableShipInfo].id == ship]
+        total = getattr(offers[0], 'shipsCrossResearchCostXP', None) if offers else None
+        if not total:
+            # The client works this price out when the ship is picked in the tech tree, and for that ship only.
+            # Without it the window asks for nothing. A ship still picked from an earlier round is picked anew.
+            if self.top() in WINDOWS:
+                return self.close()
+            picked = self.one('shipSelection').currentShipIdForResearch == ship
+            return BAR, ACTION, 'selectShipForResearch', {'shipId': 0. if picked else float(ship)}
+        if total > limit*1.05:
+            raise Blocked(u'价格与预期不符')
+        if (getattr(offers[0], 'researchPriceFreeExp', None) or 0) > self.one('accountResource').freeXP:
+            raise Blocked(u'全局经验不足')
+        return self.window(W_SHIP, ship, (BAR, ACTION, 'researchShip', args), (WINDOW, REQUEST, 'doResearchShip', args))
 
     def research(self, ship):
         args = {'shipId': float(ship)}
