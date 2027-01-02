@@ -17,9 +17,9 @@ for (const [verb,src] of binding) {
   if (verb === 'action') writes.push({event:name,op:compile(body),write:compile(action)});
 }
 const legacy=[1,2,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19,20];
-const gunboats=[21,22,23,24],fleet=legacy.concat(gunboats);
+const gunboats=[21,22,23,24],fleet=legacy.concat(gunboats,25,26);
 const coopOnly=[9,19,20];
-const groups=[[1,2,4,11,18,10,17,16],[5,6,7,15,14,13,12],gunboats,coopOnly,[3]];
+const groups=[[1,2,4,11,18,10,17,16,25],[5,6,7,15,14,13,12,26],gunboats,coopOnly,[3]];
 // All watches in their order, as one function over plain locals. Sweeps run it a million times.
 let settle=scope=>{
   const names=[...new Set([...Object.keys(scope),...watches.map(w=>w[0])])];
@@ -50,7 +50,7 @@ function modal(prefs={}, owned=[true,true]){
   return {scope,act};
 }
 
-// All 22 supported hulls are in the development catalogue; role tags
+// All 24 supported hulls are in the development catalogue; role tags
 // describe the task, not the equipment available on a particular ship.
 {
  const all=fleet.map(()=>true);
@@ -58,7 +58,7 @@ function modal(prefs={}, owned=[true,true]){
  const ids=()=>fleet.filter(k=>v.scope['pvShow'+k]);
  const selection=(...events)=>{v.act(...events);return ids()};
  const roles=new Map(groups.slice(0,4).flatMap((a,i)=>a.map(k=>[k,i])));
- const tier=new Map([[16,7],[12,7],[10,8],[17,8],[13,8],[11,9],[14,9],[18,9]]);
+ const tier=new Map([[16,7],[12,7],[10,8],[17,8],[13,8],[11,9],[14,9],[18,9],[25,6],[26,6]]);
  for(const m of [1,2]){
    const pool=fleet.filter(s=>m===2||!coopOnly.includes(s));
    v.act('pvOpen'+m,'pvFilterReset');
@@ -257,7 +257,7 @@ function *inventoryMasks(){
    yield cells.reduce((mask,id)=>mask|(1<<fleet.indexOf(id)),0);
  }
 }
-assert.equal(reveal.size,46);
+assert.equal(reveal.size,50);
 for(const mode of [1,2])for(const mask of inventoryMasks()) {
   const owned=fleet.map((_,i)=>!!(mask&(1<<i)));
   const visible=fleet.filter((s,i)=>(mode===2||!coopOnly.includes(s))&&owned[i]);
@@ -412,7 +412,7 @@ assert(!Object.hasOwn(prefs,'gtxap_run'));
 reload.act('pvRemoveMode1','apSave');
 assert.equal(modal(prefs).scope.pvTotal,0);
 assert.equal(prefs.gtxap_login,0);
-for (const ship of [0,1,2,3,4,5,6,9,10,11,12,13,14,15,16,17,20,21,22,23]){
+for (const ship of [0,1,2,3,4,5,6,9,10,11,12,13,14,15,16,17,20,21,22,23,24,25]){
   const before={gtxap_ship:ship,gtxap_count:7,gtxap_guard:1,gtxap_exit:1};
   const mig=modal(before,fleet.map(()=>true));
   assert.deepEqual([mig.scope.apPlan,mig.scope.apCanStart,mig.scope.apDCount,mig.scope.apDShip],[true,true,7,ship]);
@@ -462,8 +462,8 @@ for (const a of [1,2,3]) for (const b of [1,2,3]){
 
 for (const [width,height] of [[640,480],[854,480],[1024,768],[1280,720],[1440,900],[1600,900],[1920,1080],[3840,2160],[7680,4320]]){
   const d=modal({...three}),b=d.act({stageWidth:width,stageHeight:height});
-  assert(b.pvScale>0 && b.pvScale<=1 && 924*b.pvScale<=width && 696*b.pvScale<=height);
-  if (width>=1024 && height>=760) assert.equal(b.pvScale,1);
+  assert(b.pvScale>0 && b.pvScale<=1 && 924*b.pvScale<=width && 792*b.pvScale<=height);
+  if (width>=1024 && height>=856) assert.equal(b.pvScale,1);
   d.act('pvModify12','pvEarlier','pvEarlier');
   assert.deepEqual([b.pvIndex,b.pvLive12,b.pvLive11,b.pvLive13],[1000,1005,2008,3002]);
   d.act('pvLater','pvLater','pvLater');

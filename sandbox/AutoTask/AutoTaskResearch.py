@@ -1,22 +1,24 @@
 # -*- coding: utf-8 -*-
-# Research duty: walk one tech line from its fixed first ship to a researched tier X, as many
+# Research duty: walk one tech line from the chosen first ship to a researched tier X, as many
 # rounds as were ordered. No step is remembered. Every pass compares the saved settings with what
 # the client reports now and returns the one command still missing, so any interruption can resume.
 # Only the number of finished rounds is kept, in a record the caller stores before acting on it.
 # Runs in the client's Python 2 and, for the tests and the service, in Python 3.
 
-LINES = {1: (4077860656, 4076812080, 4075763504, 4074714928),
+LINES = {1: (4078909232, 4077860656, 4076812080, 4075763504, 4074714928),
          2: (4276041040, 4274992464, 4284429648),
-         3: (4277057328, 4276008752, 4274960176, 4284397360)}
-LEVELS = {1: (7, 8, 9, 10), 2: (8, 9, 10), 3: (7, 8, 9, 10)}
-# Experience and credits for each ship, then its top hull, which unlocks the next ship.
-SHIP_COST = {1: ((80000, 6500000), (140000, 10500000), (180000, 15000000), (255000, 21000000)),
+         3: (4278105904, 4277057328, 4276008752, 4274960176, 4284397360)}
+LEVELS = {1: (6, 7, 8, 9, 10), 2: (8, 9, 10), 3: (6, 7, 8, 9, 10)}
+# Experience and credits for each ship, then its top hull, which unlocks the next ship. None without one.
+SHIP_COST = {1: ((40000, 3500000), (80000, 6500000), (140000, 10500000), (180000, 15000000), (255000, 21000000)),
              2: ((135000, 11000000), (180000, 15900000), (255000, 20600000)),
-             3: ((70500, 5650000), (114000, 9000000), (168000, 13700000), (238000, 19600000))}
-HULLS = {1: ((3649842992, 27000, 1800000), (3532402480, 45000, 3300000), (3439079216, 60000, 5100000), None),
+             3: ((34000, 3040000), (70500, 5650000), (114000, 9000000), (168000, 13700000), (238000, 19600000))}
+HULLS = {1: (None, (3649842992, 27000, 1800000), (3532402480, 45000, 3300000), (3439079216, 60000, 5100000), None),
          2: ((3541839184, 52000, 3900000), (3644599632, 54000, 5100000), None),
-         3: ((3646697264, 21500, 1800000), (3522965296, 26000, 2000000), (3430690608, 45000, 3400000), None)}
-DIRECT = {1: 151560, 2: 284300, 3: 139810}  # free experience from the top of the tree to the first ship
+         3: ((3961270064, 9000, 700000), (3646697264, 21500, 1800000), (3522965296, 26000, 2000000), (3430690608, 45000, 3400000), None)}
+DIRECT = {1: 71560, 2: 284300, 3: 60310}  # free experience from the top of the tree to the lowest ship
+OLD_START = {1: 7, 2: 8, 3: 7}            # where a plan saved before `start` existed begins
+CREW = {1: ('c4', 'c1', 'c2', 'c3'), 2: ('c1', 'c2'), 3: ('c4', 'c1', 'c2', 'c3')}  # the key of each ship's commander
 SLOT_LEVELS = (1, 1, 1, 1, 8, 9)
 GERMAN = (1, 3)
 # PCM number: (slot, parameter, first level, the lines it fits or None for all, sold for credits)
@@ -30,6 +32,9 @@ MODS = {30: (0, 4262645680, 1, None, 1), 31: (0, 4261597104, 1, None, 1), 39: (0
         74: (5, 4216508336, 9, None, 1), 13: (5, 4280471472, 9, None, 1), 15: (5, 4278374320, 9, None, 1),
         14: (5, 4279422896, 9, GERMAN, 1), 35: (4, 4257402800, 8, (3,), 1)}
 RECOMMENDED = (30, 20, 12, 23, 27, 74)
+# PCY number: parameter. Where a line may choose: its slot, and what fits there, the client's own first.
+CONSUMABLES = {16: 4277313456, 87: 4202864560}
+CHOICES = {3: (2, (16, 87))}
 SIGNALS = (4263342000, 4286410672, 4285362096, 4288507824, 4276973488, 4275924912, 4274876336,
            4282216368, 4278022064, 4289556400, 4280119216, 4287459248, 4265439152, 4264390576)
 USELESS_SIGNALS = {1: (12,), 2: (6, 12, 13), 3: (12,)}
@@ -42,8 +47,10 @@ FACTORS = (2., 3., 9., 17., 25.)  # ship experience bonus by level
 FREE, GOLD, ELITE = 1, 2, 3  # the client's own retraining types
 SELL, DISMOUNT = 8, 2        # replacing an upgrade: resell for credits, or keep it for doubloons
 NATIONS = {1: 'Germany', 2: 'Pan_America', 3: 'Germany'}
-KEYS = ('line', 'mode', 'rounds', 'agree', 'stamp', 'swap', 'flags', 'noflags', 'flagbuy', 'boostbuy', 'all', 'retrain', 'at',
-        'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'c1', 'c2', 'c3')
+# `start` is the level a line is reached at with free experience, `stock` keeps every ship on its
+# first hull. Plans saved before it existed go on buying the top one.
+KEYS = ('line', 'start', 'mode', 'rounds', 'agree', 'stamp', 'stock', 'swap', 'flags', 'noflags', 'flagbuy', 'boostbuy', 'all', 'retrain', 'at',
+        'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'item', 'b1', 'b2', 'b3', 'b4', 'c1', 'c2', 'c3', 'c4')
 
 BAR, WINDOW, PREVIEW = 1, 2, 3   # the port bar, a confirmation window, the full-screen view of a reset
 ACTION, REQUEST, MODERNIZATION = 1, 2, 3
@@ -63,7 +70,7 @@ ASKS = {'ModalWindowStartBattleWithoutCommander': 'commander', 'ModalWindowStart
 ONCE = ('doResearchShip', 'buyShip', 'researchModule', 'purchaseAndInstallModule', 'setModernizations',
         'buySignal', 'buyAndInstallSignal', 'buyAndInstallEcoBoost', 'assignAndRetrainCrew', 'dropShipsBranch')
 PHASES = ('research', 'buy', 'mods', 'flags', 'boosts', 'crew', 'sail')
-LABELS = {'reset': u'重置', 'direct': u'直达', 'research': u'研发', 'buy': u'购买', 'mods': u'配件',
+LABELS = {'reset': u'重置', 'direct': u'直达', 'research': u'研发', 'buy': u'购买', 'mods': u'配件', 'item': u'消耗品',
           'flags': u'信号旗', 'boosts': u'加成', 'crew': u'舰长', 'sail': u'出航'}
 
 
@@ -88,10 +95,15 @@ def parse(raw):
         value = raw.get(key, 0)
         out[key] = int(value) if whole(value, 0, 4294967295) else 0
     line = out['line']
+    if out['start'] not in LEVELS[line][:-1]:
+        out['start'] = OLD_START[line]
     for i in range(6):
         mod = MODS.get(out['m%d' % (i+1)])
         if mod is None or mod[0] != i or not serves(mod, line):
             out['m%d' % (i+1)] = 0
+    fit = CHOICES.get(line, (0, (0,)))[1]
+    if out['item'] not in fit:
+        out['item'] = fit[0]
     out['flags'] = sum(1 << i for i in chosen(out['flags']) if i not in USELESS_SIGNALS[line])
     for key, allowed in (('mode', (1, 2)), ('swap', (SELL, DISMOUNT)), ('at', (3, 1, 2)), ('rounds', (1, 2, 3, 4, 5))):
         if out[key] not in allowed:
@@ -103,14 +115,27 @@ def serves(mod, line):
     return mod[3] is None or line in mod[3]
 
 
+def first(s):
+    """Index of the ship every round begins with. Lower ones are passed with free experience."""
+    return LEVELS[s['line']].index(s['start'])
+
+
+def reach(line, at):
+    """Free experience from the top of the tree to this ship."""
+    return DIRECT[line]+sum(need(line, i) for i in range(at))
+
+
 def chosen(mask):
     return [i for i in range(len(SIGNALS)) if int(mask) >> i & 1]
 
 
 def position(line, tree):
-    """(finished, index of the ship in hand or None) from the client's own research flags."""
+    """(finished, index of the ship in hand or None) from the client's own research flags.
+
+    None while they are unknown: after a start the tree stands there unresearched and without a
+    price for some twenty seconds. Taken for a reset line it would count one round too many."""
     ships = LINES[line]
-    if any(ship not in tree for ship in ships):
+    if any(ship not in tree for ship in ships) or not any(tree[ship]['cost'] for ship in ships):
         return None
     if tree[ships[-1]]['explored']:
         return True, None
@@ -138,7 +163,7 @@ def resets(s, record):
 
 def gaps(s, at, ahead, agreed):
     """Names of the settings still missing. Ships that will not be played again are not asked about."""
-    out = []
+    out, keys = [], CREW[s['line']]
     if ahead and not agreed:
         out.append('line')
     if not all(s['m%d' % i] for i in range(1, 7)):
@@ -147,7 +172,7 @@ def gaps(s, at, ahead, agreed):
         out.append('flags')
     if not all(1 <= s['b%d' % i] <= 5 or s['b%d' % i] == NO_BOOST for i in range(1, 5)):
         out.append('boosts')
-    if not all(s['c%d' % (i+1)] for i in range(0 if ahead else at or 0, len(LINES[s['line']])-1)):
+    if not all(s[key] for key in keys[first(s) if ahead or at is None else at:]):
         out.append('crew')
     return out
 
@@ -172,11 +197,12 @@ class Research(object):
 
     def restart(self):
         """A new preparation. Commands sent for an earlier one no longer count."""
-        self.phase = self.problem = None
+        self.phase = self.target = self.problem = None
         self.ready = False
         self.tries = {}
         self.hold = 0.
         self.fitted = None    # the slots are readable on the management page only, so check once
+        self.supplied = None  # the same for the consumable
         self.opened = None    # (window, target) that this task itself asked for
         self.strange = None   # (window, since, closings sent) of one that came up by itself
         self.covered = False
@@ -188,12 +214,14 @@ class Research(object):
         self.record = record
 
     def account(self, tree):
-        """Keep the round counter in step with the tree. Returns (finished, index of the best ship)."""
+        """Keep the round counter in step with the tree. Returns (finished, index of the best ship).
+
+        A ship below the chosen start does not count: the line is still to be reached."""
         s = self.settings
         place = position(s['line'], tree)
         if place is None:
             return None
-        done, at = place
+        done, at = place = place[0], place[1] if (place[1] or 0) >= first(s) else None
         if (self.record is None or self.record.get('stamp') != s['stamp'] or self.record.get('line') != s['line']):
             record = fresh_record(s, self.clock())
             self.store(record)
@@ -234,8 +262,9 @@ class Research(object):
         for e in self.rows('upgradableShipInfo'):
             info = e[cc.upgradableShipInfo]
             if info.id in wanted:
+                # `expDeficit` is what the experience aboard and the free one together still lack.
                 out[int(info.id)] = {'explored': info.isExplored is True, 'open': info.dependencyResearched is True,
-                                     'cost': int(info.totalCostXP or 0)}
+                                     'cost': int(info.totalCostXP or 0), 'short': int(getattr(info, 'expDeficit', 0) or 0)}
         return out
 
     def own(self):
@@ -285,16 +314,16 @@ class Research(object):
             return None
         done, at = place
         line, ships, ahead = s['line'], LINES[s['line']], resets(s, self.record)
-        index = len(ships)-1 if done else at or 0
+        index = len(ships)-1 if done else first(s) if at is None else at
         own = self.own().get(ships[index])
         finished = self.record['cycles'] >= s['rounds']
         xp = self.gathered(line, tree, index, own) if own is not None and not done else 0
         return {'line': line, 'mode': s['mode'], 'position': s['at'], 'rounds': s['rounds'],
                 'cycles': self.record['cycles'], 'open': self.record['open'], 'resets': ahead, 'missing': gaps(s, at, ahead, self.agreed()),
-                'done': finished, 'at': -1 if at is None and not done else index, 'ship': ships[index],
+                'done': finished, 'at': -1 if at is None and not done else index, 'first': first(s), 'ship': ships[index],
                 'owned': own is not None, 'need': need(line, index),
                 'xp': xp, 'left': 0 if finished else battles(s, index if self.record['open'] else None, xp, ahead), 'lost': self.record['lost'],
-                'phase': LABELS.get(self.phase), 'ready': self.ready, 'problem': self.problem, 'covered': self.covered, 'clear': self.clear}
+                'phase': LABELS.get(self.phase), 'target': self.target, 'ready': self.ready, 'problem': self.problem, 'covered': self.covered, 'clear': self.clear}
 
     # ---- one command at a time ----------------------------------------------------------
     def step(self, now):
@@ -389,14 +418,15 @@ class Research(object):
             raise Blocked(u'研发设置不完整')
         line, ships = s['line'], LINES[s['line']]
         if not done or self.agreed():
-            self.captain(at or 0)  # known to be there before anything is spent
+            self.captain(first(s) if at is None else at)  # known to be there before anything is spent
         if done:
             self.phase = 'reset'
             return self.reset(line, ships)
         own = self.own()
         if at is None:
             self.phase = 'direct'
-            return self.direct(ships[0], DIRECT[line])
+            ship = ships[first(s)]
+            return self.direct(ship, reach(line, first(s)), tree[ship])
         ship = ships[at]
         if ship not in own:
             self.phase = 'buy'
@@ -406,8 +436,8 @@ class Research(object):
             raise Wait()
         # Only this ship's own experience pays. Free experience is never touched here.
         if tree[target]['open'] and 0 < tree[target]['cost'] <= mine.exp:
-            self.phase = 'research'
-            return self.research(target)
+            self.phase, self.target = 'research', target
+            return self.research(target, tree[target]['cost'] > SHIP_COST[line][at+1][0])
         top, routes = self.top(), self.routes()
         if top not in WINDOWS and 'main' not in routes and 'management' not in routes:
             self.phase = self.phase or 'mods'
@@ -417,29 +447,40 @@ class Research(object):
             if top in WINDOWS:
                 return self.close()
             return BAR, ACTION, 'selectShip', {'shipId': float(ship)}
-        return (self.hull(ship, mine, hull) or self.upgrades(ship, LEVELS[line][at]) or self.flags()
-                or self.boosts() or self.crew(ship, at, own) or self.sail())
+        return ((self.hull(ship, mine, hull) if hull and not s['stock'] else None) or self.upgrades(ship, LEVELS[line][at])
+                or self.consumable(ship) or self.flags() or self.boosts() or self.crew(ship, at, own) or self.sail())
 
-    def direct(self, ship, limit):
-        """Reach the first ship of the line from the top of the tree with free experience."""
+    def direct(self, ship, limit, row):
+        """Reach the first ship of the plan with free experience, from wherever the line stands."""
         args = {'shipId': float(ship)}
         offers = [e[self.cc.shipCrossResearchInfo] for e in self.rows('upgradableShipInfo') if e[self.cc.upgradableShipInfo].id == ship]
         total = getattr(offers[0], 'shipsCrossResearchCostXP', None) if offers else None
+        picked = self.one('shipSelection').currentShipIdForResearch == ship
+        if not total and row['open'] and picked:
+            total = row['cost']  # the next ship in the tree has its own price, and its own shortfall
         if not total:
             # The client works this price out when the ship is picked in the tech tree, and for that ship only.
             # Without it the window asks for nothing. A ship still picked from an earlier round is picked anew.
             if self.top() in WINDOWS:
                 return self.close()
-            picked = self.one('shipSelection').currentShipIdForResearch == ship
             return BAR, ACTION, 'selectShipForResearch', {'shipId': 0. if picked else float(ship)}
         if total > limit*1.05:
             raise Blocked(u'价格与预期不符')
-        if (getattr(offers[0], 'researchPriceFreeExp', None) or 0) > self.one('accountResource').freeXP:
+        free = getattr(offers[0], 'researchPriceFreeExp', None) or 0
+        if free > self.one('accountResource').freeXP or row['open'] and row['short'] > 0:
             raise Blocked(u'全局经验不足')
         return self.window(W_SHIP, ship, (BAR, ACTION, 'researchShip', args), (WINDOW, REQUEST, 'doResearchShip', args))
 
-    def research(self, ship):
+    def research(self, ship, hull):
         args = {'shipId': float(ship)}
+        if hull:
+            # The hull still missing is researched along with the ship and never bought. As in `direct`,
+            # the client works that out for the ship picked in the tech tree only.
+            if self.one('shipSelection').currentShipIdForResearch != ship:
+                return self.close() if self.top() in WINDOWS else (BAR, ACTION, 'selectShipForResearch', args)
+            if any(getattr(e[self.cc.shipCrossResearchInfo], 'researchPriceFreeExp', None) for e in self.rows('upgradableShipInfo')
+                   if e[self.cc.upgradableShipInfo].id == ship):
+                raise Blocked(u'价格与预期不符')
         return self.window(W_SHIP, ship, (BAR, ACTION, 'researchShip', args), (WINDOW, REQUEST, 'doResearchShip', args))
 
     def buy(self, ship, limit):
@@ -454,7 +495,7 @@ class Research(object):
         # Irreversible. Consent belongs to this saved plan and covers only its ordered rounds.
         if not self.agreed():
             raise Blocked(u'未同意自动重置')
-        if self.one('accountResource').freeXP < DIRECT[line]:
+        if self.one('accountResource').freeXP < reach(line, first(self.settings)):
             raise Blocked(u'全局经验不足')
         if self.one('paragonSeason').enabled is not True:
             raise Blocked(u'当前无法重置线路')
@@ -543,6 +584,24 @@ class Research(object):
                   and any(m.modId == MODS[k][1] and m.isRecommended is True for m in entities.values())]
         return marked[0] if marked else RECOMMENDED[slot]
 
+    def consumable(self, ship):
+        """The chosen one where a slot takes more than one. Changing it is free and the ship keeps it."""
+        line, cc = self.settings['line'], self.cc
+        if line not in CHOICES or self.supplied == ship:
+            return
+        self.phase = 'item'
+        slot, wanted = CHOICES[line][0], CONSUMABLES[self.settings['item']]
+        fit = [e[cc.ability] for e in self.rows('ability')]
+        fit = [a for a in fit if a.slotId == slot and a.abilId == wanted]
+        if fit and fit[0].isInstalled is True:
+            self.supplied = ship
+            return
+        if 'management' not in self.routes():
+            return BAR, ACTION, 'navigateTo', {'route': 'management'}
+        if not fit:
+            raise Wait()
+        return BAR, REQUEST, 'consumableClicked', {'abilityId': float(wanted), 'slotId': slot}
+
     def counted(self, kind):
         out = {}
         for e in self.rows(kind):
@@ -608,7 +667,7 @@ class Research(object):
             return BAR, ACTION, command, {argument: wanted}
 
     def captain(self, at):
-        wanted = self.settings['c%d' % (at+1)]
+        wanted = self.settings[CREW[self.settings['line']][at]]
         rows = self.rows('crew')
         if not len(rows):
             raise Wait()
@@ -706,12 +765,12 @@ def battles(s, at, xp, ahead):
     """Estimate from the measured average of the rare ship experience bonus, scaled by the chosen one."""
     per = 12350*(.55+(FACTORS[s['b2']-1] if 1 <= s['b2'] <= 5 else 1))/9.55
     line, last = s['line'], len(LINES[s['line']])-1   # `at` is None when a reset comes first
-    first = [max(0, need(line, i)-(xp if i == at else 0)) for i in range(last if at is None else at, last)]
-    again = [need(line, i) for i in range(last)]*ahead
-    return sum(int(-(-n//per)) for n in first+again)
+    now = [max(0, need(line, i)-(xp if i == at else 0)) for i in range(last if at is None else at, last)]
+    again = [need(line, i) for i in range(first(s), last)]*ahead
+    return sum(int(-(-n//per)) for n in now+again)
 
 
 def need(line, at):
     if at >= len(LINES[line])-1:
         return 0
-    return HULLS[line][at][1]+SHIP_COST[line][at+1][0]
+    return (HULLS[line][at] or (0, 0))[1]+SHIP_COST[line][at+1][0]

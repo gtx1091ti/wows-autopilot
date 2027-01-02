@@ -24,7 +24,7 @@ class ShipPickerTests(TestCase):
         from wows_autopilot.ship_identity import PORT_SHIPS
         from wows_autopilot.fleet_motion import catalogue
         # Actual screen order is independent of persisted choices.
-        slots=[1,2,4,11,18,10,17,16,5,6,7,15,14,13,12,21,22,23,24,9,19,20]
+        slots=[1,2,4,11,18,10,17,16,25,5,6,7,15,14,13,12,26,21,22,23,24,9,19,20]
         self.assertIn("CC.ownShip; 'apOwnedShips'", self.bindings(self.panel,'collectionDH'))
         self.assertEqual(len(items),len(PORT_SHIPS)+1)
         for i,slot in enumerate(slots):
@@ -46,7 +46,7 @@ class ShipPickerTests(TestCase):
             item, = self.bindings(items[i],'instance')
             self.assertIn(f'_param: {ship}.0',item)
             tier=catalogue()['ships'][str(ship)]['level']
-            self.assertIn("_tier: '"+{7:'VII',8:'VIII',9:'IX',10:'X'}[tier]+"'",item)
+            self.assertIn("_tier: '"+{6:'VI',7:'VII',8:'VIII',9:'IX',10:'X'}[tier]+"'",item)
             self.assertNotIn("_role:",item)
             self.assertIn(f"_press: 'pvPick{slot}'",item)
         any_ship=next(q for q in self.bindings(self.panel,'watch') if q.startswith("'pvHas3';"))

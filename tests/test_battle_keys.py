@@ -104,7 +104,7 @@ class ClientControls(TestCase):
                     self.assertEqual(plan['control_preflight']['ships'],[pid])
                     self.assertNotIn('toggle',layout)
                     verified.append((pid,mode))
-        self.assertEqual(len(verified),41)
+        self.assertEqual(len(verified),45)
 
     def test_manual_step_is_identified_before_checking_or_writing_anything(self):
         from tools import prepare_asymmetric_battle as prepare

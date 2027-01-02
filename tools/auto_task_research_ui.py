@@ -26,11 +26,12 @@ CLEAR = '0x01000000'
 KIT = 'service_kit/'
 COINS = {'gold': 'currencies/icon_gold', 'credits': 'currencies/icon_credits', 'free': 'currencies/icon_freeXP',
          'elite': 'currencies/icon_eliteXP', 'xp': 'currencies/icon_exp'}
-LINE_TITLES = {1: '施里芬线', 2: '自由线', 3: '德国大巡线'}
-STEPS = ('线路', '配件', '信号旗', '加成', '舰长')
+LINE_TITLES = {k: PORT_SHIPS[row[-1]] for k, row in rules.LINES.items()}   # a line goes by its last ship
+STEPS = ('线路', '配件&消耗品', '信号旗', '加成', '舰长')
 STEP_TOP = 68
 LAST = {k: len(row)-1 for k, row in rules.LINES.items()}
 LONGEST = max(LAST.values())
+FACE, FACE_STEP = 138, 141       # a line of five ships side by side
 MODE_ROW, MODE_STEP = QUEUE_HEIGHT, QUEUE_HEIGHT+8
 RESEARCH_ROW = 148
 PACE = {'Cap': ('单日最大局数', '局', 'Capped', 1, 999, 1, 20), 'Play': ('单次游玩上限', '分钟', 'Timed', 10, 720, 10, 120),
@@ -96,7 +97,8 @@ def kit(name):
 def glide(prop, value, duration=.20):
     """Follow a changing length. Both ends are the current value, so nothing moves when the page opens.
 
-    The client only lays out by a tweened height or width that the style also names."""
+    The client only lays out by a tweened height or width that the style also names. It adds a tweened top to one the
+    style names, so a block that glides down has none of its own."""
     return tween(value, {prop: value}, {prop: value}, duration)
 
 
@@ -162,15 +164,36 @@ def saved(key, default=0):
 DEFAULTS = {'mode': 1, 'rounds': 1, 'swap': rules.SELL, 'flagbuy': 1, 'at': 3}
 # Draft variable of every saved key. Switches hold true or false, everything else a number.
 DRAFT = {'line': 'rsLine', 'mode': 'rsMode', 'rounds': 'rsRounds', 'swap': 'rsSwap', 'flags': 'rsFlags', 'retrain': 'rsRetrain',
-         **{f'm{i}': f'rsM{i}' for i in range(1, 7)}, **{f'b{i}': f'rsB{i}' for i in range(1, 5)}, **{f'c{i}': f'rsC{i}' for i in range(1, 4)}}
-SWITCH = {'agree': 'rsAgree', 'noflags': 'rsNoflags', 'flagbuy': 'rsFlagbuy', 'boostbuy': 'rsBoostbuy', 'all': 'rsAll'}
+         **{f'm{i}': f'rsM{i}' for i in range(1, 7)}, **{f'b{i}': f'rsB{i}' for i in range(1, 5)}}
+# Keys whose meaning depends on the line: the draft variable and what the saved plan means by it.
+LATER = {'start': ('rsStart', lambda k: start_of(k)), 'item': ('rsItem', lambda k: item_of(k))}
+MEN = sorted({key for row in rules.CREW.values() for key in row})
+SWITCH = {'agree': 'rsAgree', 'stock': 'rsStock', 'noflags': 'rsNoflags', 'flagbuy': 'rsFlagbuy', 'boostbuy': 'rsBoostbuy', 'all': 'rsAll'}
 
 
 def written(key):
     """What saving stores for a key. Consent is stored only together with a reset it is needed for."""
     if key == 'agree':
         return '(rsAhead > 0 && rsAgree ? 1 : 0)'
+    if key in MEN:                # the draft counts ships from the lowest one, the saved keys do not
+        return each_line({k: f'rsC{row.index(key)+1}' for k, row in rules.CREW.items() if key in row})
+    if key in LATER:
+        return LATER[key][0]
     return f'({SWITCH[key]} ? 1 : 0)' if key in SWITCH else DRAFT[key]
+
+
+def start_of(k):
+    """Where the saved plan of this line begins. One from before the choice has no such key."""
+    return f'({saved("start")} >= {rules.LEVELS[k][0]} && {saved("start")} < {rules.LEVELS[k][-1]} ? {saved("start")} : {rules.OLD_START[k]})'
+
+
+def item_of(k):
+    fit = rules.CHOICES.get(k, (0, (0,)))[1]
+    return f'({any_of(f"{saved("item")} == {n}" for n in fit[1:])} ? {saved("item")} : {fit[0]})' if len(fit) > 1 else fit[0]
+
+
+def man_of(k, berth):
+    return saved(rules.CREW[k][berth-1]) if berth <= LAST[k] else 0
 
 
 def bit(i):
@@ -192,6 +215,8 @@ def ceiling(x):
 def fields():
     data = {DRAFT[k]: saved(k, DEFAULTS.get(k, 0)) for k in DRAFT}
     data.update({v: f'{saved(k, DEFAULTS.get(k, 0))} == 1' for k, v in SWITCH.items()})
+    data.update({name: choose(saved('line'), {k: of(k) for k in rules.LINES}) for name, of in LATER.values()})
+    data.update({f'rsC{i}': choose(saved('line'), {k: man_of(k, i) for k in rules.LINES}) for i in range(1, LONGEST+1)})
     data.update(rsAgree=f'{saved("agree")} == 1 && !(apData && apData.research && (apData.research.done || apData.research.lost) ? true : false)',
                 rsAt=f'({saved("at")} == 1 || {saved("at")} == 2 ? {saved("at")} : 3)',
                 rsPage=1, rsSlot=0, rsKind=2, rsBerth=0, rsPicked=0, dyDrag=0)
@@ -219,8 +244,10 @@ def fields():
     out += watch('rsCycles', 'rsCont ? rsRun.cycles : 0')
     out += watch('rsOpen', f'rsCont ? rsRun.open == 1 : rsHere >= -1 && ({each_line({k: f"rsFull{k}" for k in rules.LINES})}) == 0')
     out += watch('rsAhead', 'rsKnown && rsRounds > rsCycles ? rsRounds - rsCycles - (rsOpen ? 1 : 0) : 0')
-    out += watch('rsNow', 'rsHere > 0 ? rsHere : 0')
-    out += watch('rsFrom', 'rsAhead > 0 ? 0 : rsNow')
+    # A better ship goes on first. Below the chosen one the line is still to be reached.
+    out += watch('rsFirst', f"(rsStart > 0 ? {each_line({k: f'rsStart - {row[0]}' for k, row in rules.LEVELS.items()})} : 0)")
+    out += watch('rsNow', 'rsHere > rsFirst ? rsHere : rsFirst')
+    out += watch('rsFrom', 'rsAhead > 0 ? rsFirst : rsNow')
     for i in range(len(rules.SIGNALS)):
         out += watch(f'rsF{i}', bit(i))
     out += watch('rsFlagN', ' + '.join(f'(rsF{i} ? 1 : 0)' for i in range(len(rules.SIGNALS))))
@@ -241,25 +268,28 @@ def fields():
     out += watch('rsSeatMan', choose('rsSeat', {i: f'rsMan{i}' for i in berths}, 'null'))
     out += watch('rsSeatShip', choose('rsSeat', {i: f'rsShip{i}' for i in berths}))
     # Costs and battles ahead.
-    first, course, sail = {}, {}, {}
+    first, course, left, sail, reach = {}, {}, {}, {}, {}
     for k, row in rules.LINES.items():
         last = LAST[k]
-        hulls = [rules.HULLS[k][i][2] for i in range(last)]
+        hulls = [(rules.HULLS[k][i] or (0, 0, 0))[2] for i in range(last)]
         price = [rules.SHIP_COST[k][i][1] for i in range(last)]
-        needs = [rules.need(k, i) for i in range(last)]
-        course[k] = sum(hulls)+sum(price)
-        first[k] = choose(f'rsState{k}', {i: sum(hulls[i:])+sum(price[i+1:]) for i in range(last)}, course[k])
-        whole = ' + '.join(ceiling(f'{n} / rsPer') for n in needs)
-        sail[k] = (whole, choose('rsNow', {i: ' + '.join([ceiling(f'({needs[i]} > rsXp{k} ? {needs[i]} - rsXp{k} : 0) / rsPer')]
-                                                        + [ceiling(f'{n} / rsPer') for n in needs[i+1:]]) for i in range(last)}))
+        needs = [ceiling(f'{rules.need(k, i)} / rsPer') for i in range(last)]
+        cost = lambda i, j: f'({sum(price[j:])} + (rsStock ? 0 : {sum(hulls[i:])}))'
+        course[k] = choose('rsFirst', {i: cost(i, i) for i in range(last)})
+        first[k] = choose('rsNow', {i: f'(rsHere == {i} ? {cost(i, i+1)} : {cost(i, i)})' for i in range(last)})
+        rest = lambda i: f'({rules.need(k, i)} > rsXp{k} ? {rules.need(k, i)} - rsXp{k} : 0)'
+        sail[k] = choose('rsFirst', {i: '('+' + '.join(needs[i:])+')' for i in range(last)})
+        left[k] = choose('rsNow', {i: '('+' + '.join([f'(rsHere == {i} ? {ceiling(rest(i)+" / rsPer")} : {needs[i]})', *needs[i+1:]])+')' for i in range(last)})
+        reach[k] = lambda key, k=k, last=last: choose(key, {i: rules.reach(k, i) for i in range(last)})
     out += watch('rsPer', '12350 * (0.55 + '+choose('rsB2', {i+1: f for i, f in enumerate(rules.FACTORS)},
                                                   f'(rsB2 == {rules.NO_BOOST} ? 1 : 9)')+') / 9.55')
     out += watch('rsPay', f'(rsOpen ? {each_line(first)} : 0) + rsAhead * ({each_line(course)})')
-    out += watch('rsDirect', f'(rsAhead + (rsHere == -1 && rsOpen ? 1 : 0)) * ({each_line(rules.DIRECT)})')
-    out += watch('rsSail', f'(rsOpen ? {each_line({k: "("+v[1]+")" for k, v in sail.items()})} : 0) + '
-                 f'rsAhead * ({each_line({k: "("+v[0]+")" for k, v in sail.items()})})')
+    out += watch('rsWay', each_line({k: way('rsFirst') for k, way in reach.items()}))
+    out += watch('rsPast', each_line({k: f'(rsHere < 0 ? 0 : {way("rsHere")} + rsXp{k})' for k, way in reach.items()}))
+    out += watch('rsDirect', 'rsAhead * rsWay + (rsOpen && rsHere < rsFirst && rsWay > rsPast ? rsWay - rsPast : 0)')
+    out += watch('rsSail', f'(rsOpen ? {each_line(left)} : 0) + rsAhead * ({each_line(sail)})')
     # What is still missing, in the order of the steps.
-    gaps = (('rsGapLine', 'rsLine == 0', '线路'), ('rsGapAgree', 'rsAhead > 0 && !rsAgree', '同意自动重置'),
+    gaps = (('rsGapLine', 'rsLine == 0', '线路'), ('rsGapStart', 'rsLine > 0 && rsStart == 0', '起点'), ('rsGapAgree', 'rsAhead > 0 && !rsAgree', '同意自动重置'),
             ('rsGapMods', 'rsModN < 6', '配件'), ('rsGapFlags', 'rsFlagN == 0 && !rsNoflags', '信号旗'),
             ('rsGapBoosts', 'rsBoostN < 4', '加成'), ('rsGapCrew', 'rsLine == 0 || rsCrewN < rsBerths', '舰长'),
             ('rsGapTrain', '!rsGapCrew && rsRetrain == 0 && ('+any_of(f'rsTrain{i}' for i in berths)+')', '重新训练方式'))
@@ -271,9 +301,10 @@ def fields():
     out += watch('rsGaps', tip)
     out += watch('rsReady', "rsKnown && rsGaps == ''")
     # A consent that has been used up is no open change.
-    same = [('rsAhead == 0 || ' if k == 'agree' else '')+f'{written(k)} == {saved(k, DEFAULTS.get(k, 0))}' for k in (*DRAFT, *SWITCH)]
+    same = [('rsAhead == 0 || ' if k == 'agree' else '')+f'{written(k)} == {saved(k, DEFAULTS.get(k, 0))}' for k in (*DRAFT, *SWITCH, *MEN)]
+    same += [f"{name} == {choose('rvLine', {k: of(k) for k in rules.LINES})}" for name, of in LATER.values()]
     out += watch('rsSame', 'rvLine > 0 && !rsSpent && '+' && '.join(f'({s})' for s in same))
-    for i, done in enumerate(('!rsGapLine && !rsGapAgree', '!rsGapMods', '!rsGapFlags', '!rsGapBoosts', '!rsGapCrew && !rsGapTrain'), 1):
+    for i, done in enumerate(('!rsGapLine && !rsGapStart && !rsGapAgree', '!rsGapMods', '!rsGapFlags', '!rsGapBoosts', '!rsGapCrew && !rsGapTrain'), 1):
         out += watch(f'rsDone{i}', done)
     return out+upgrade_fields()+duty_fields()+heights()
 
@@ -310,7 +341,14 @@ def upgrade_fields():
                     if i <= LAST[k] and levels[i-1] >= level else 0
             parts.append(f'({each_line(per)})')
         out += watch(f'rsCost{i}', ' + '.join(parts))
+    for name, field in (('rsItemArt', 'image'), ('rsItemName', 'title')):
+        out += watch(name, choose('rsItem', {n: quoted(item(i)[field]) for n, i in rules.CONSUMABLES.items()}, "''"))
     return out+watch('rsFits', 'rsBerths')
+
+
+def item(parameter):
+    """The client's picture and name of a consumable."""
+    return next(row for row in catalog()['items'].values() if row['id'] == parameter)
 
 
 def duty_fields():
@@ -368,27 +406,32 @@ def events():
     barred = {k: [i for i in row] for k, row in rules.USELESS_SIGNALS.items()}
     for k in rules.LINES:
         keep = f'rsRun != null && rvLine == {k} && rsRun.line == {k} && !rsRun.done && !rsRun.lost'
-        fresh = {'rsLine': k, 'rsSlot': 0, 'rsBerth': f'rsLine == {k} ? rsBerth : 0', 'rsAll': f'rsLine == {k} && rsAll',
+        fresh = {'rsLine': k, 'rsStart': f'rsLine == {k} ? rsStart : {keep} ? {start_of(k)} : 0',
+                 'rsItem': f'rsLine == {k} ? rsItem : {keep} ? {item_of(k)} : {rules.CHOICES.get(k, (0, (0,)))[1][0]}', 'rsSlot': 0, 'rsBerth': f'rsLine == {k} ? rsBerth : 0', 'rsAll': f'rsLine == {k} && rsAll',
                  'rsRounds': f'rsLine == {k} ? rsRounds : {keep} ? rsRun.rounds : 1',
                  'rsAgree': f'rsLine == {k} ? rsAgree : {keep} && {saved("agree")} == 1',
                  'rsFlags': 'rsFlags'+''.join(f' - (rsF{i} ? {1 << i} : 0)' for i in barred[k])}
-        fresh.update({f'rsC{i}': f'rsLine == {k} ? rsC{i} : {keep} ? {saved(f"c{i}")} : 0' for i in range(1, LONGEST+1)})
+        fresh.update({f'rsC{i}': f'rsLine == {k} ? rsC{i} : {keep} ? {man_of(k, i)} : 0' for i in range(1, LONGEST+1)})
         for slot in range(6):
             wrong = [n for n, row in rules.MODS.items() if row[0] == slot and not rules.serves(row, k)]
             if wrong:
                 fresh[f'rsM{slot+1}'] = f'{any_of(f"rsM{slot+1} == {n}" for n in wrong)} ? 0 : rsM{slot+1}'
         out += hook(f'rsLine{k}', fresh)
+        for i, level in enumerate(rules.LEVELS[k][:-1]):
+            out += hook(f'rsStart{k}_{i}', dict(rsStart=level))
     out += hook('rsFewer', dict(rsRounds='rsRounds > rsCycles + 1 ? rsRounds - 1 : rsRounds'))
     out += hook('rsMore', dict(rsRounds='rsRounds < 5 ? rsRounds + 1 : 5'))
-    for event, name in (('rsTglAgree', 'rsAgree'), ('rsTglFlagbuy', 'rsFlagbuy'), ('rsTglBoostbuy', 'rsBoostbuy')):
+    for event, name in (('rsTglAgree', 'rsAgree'), ('rsTglStock', 'rsStock'), ('rsTglFlagbuy', 'rsFlagbuy'), ('rsTglBoostbuy', 'rsBoostbuy')):
         out += hook(event, {name: '!'+name})
     for event, name, values in (('rsMode', 'rsMode', (1, 2)), ('rsSwap', 'rsSwap', (rules.SELL, rules.DISMOUNT)),
                                 ('rsRetrain', 'rsRetrain', (rules.FREE, rules.GOLD, rules.ELITE)), ('rsKind', 'rsKind', (1, 2, 3, 4)),
                                 ('rsBerth', 'rsBerth', range(1, LONGEST+1))):
         for value in values:
             out += hook(f'{event}{value}', {name: value})
-    for slot in range(1, 7):
+    for slot in range(1, 8):
         out += hook(f'rsSlot{slot}', dict(rsSlot=f'rsSlot == {slot} ? 0 : {slot}'))
+    for number in rules.CONSUMABLES:
+        out += hook(f'rsItem{number}', dict(rsItem=number, rsSlot=0))
     for number, row in rules.MODS.items():
         out += hook(f'rsMod{number}', {f'rsM{row[0]+1}': number, 'rsSlot': 0})
     out += hook('rsAdvise', {**{f'rsM{i+1}': n for i, n in enumerate(rules.RECOMMENDED)}, 'rsSlot': 0})
@@ -465,14 +508,14 @@ def pace_events():
 
 # ---- reusable parts --------------------------------------------------------------------------
 def small_face():
-    """A line ship, 170 wide, drawn from the client's own pictures without needing its entity."""
-    w, h = 170, 60
+    """A line ship, drawn from the client's own pictures without needing its entity."""
+    w, h = FACE, 60
     body = rect(w, h, 0, 0, '0xFF0B2031')
     body += place(bind('style', "'backgroundImage'; 'url:../nation_flags/small/flag_' + _flag + '.png'"), 0, -5, 112, 69,
                   backgroundSize='fill', alpha='0.86')
     body += rect(w, 28, 0, 32, '0xA6051220')+rect(w, 1, 0, 0, '0x4474ABBB')+rect(38, 25, 0, 3, '0x90061624')
     body += words('_tier', 7, 5, size=17, bold=True)
-    body += place(bind('style', "'backgroundImage'; 'url:../ship_bars/' + _hull + '_h.png'"), 74, 6, 88, 17, backgroundSize='fill')
+    body += place(bind('style', "'backgroundImage'; 'url:../ship_bars/' + _hull + '_h.png'"), 46, 7, 83, 16, backgroundSize='fill')
     body += words('_title', 0, 36, size=15, bold=True, right=8)
     body += block(fade('_tick', .16)+art(kit('icons/icon_status_check'), 0, 0, 16, 20), style(position='absolute', right=7, top=4, width=16, height=20,
                                                                                          hitTest='false'))
@@ -486,9 +529,23 @@ def small_props(k, i, **state):
                    _flag=quoted(rules.NATIONS[k]), _dim='false', _tick='false', _mark='false'), **{'_'+a: b for a, b in state.items()}}
 
 
+def start_frame():
+    """The ship every round begins with: a golden frame with a halo and heavy corners, never dimmed with its card."""
+    w, h = FACE, 60
+    ring = lambda d, n, color: (rect(w+2*d, n, -d, -d, color)+rect(w+2*d, n, -d, h+d-n, color)
+                                + rect(n, h+2*(d-n), -d, n-d, color)+rect(n, h+2*(d-n), w+d-n, n-d, color))
+    body = ring(5, 1, '0x1EFFC55A')+ring(4, 1, '0x3CFFC55A')+ring(3, 1, '0x66FFC55A')+ring(2, 2, '0xFFFFC55A')
+    body += ''.join(rect(w, 4, 0, y, color) for y, color in ((h-4, '0x59FFC55A'), (h-8, '0x38FFC55A'), (h-12, '0x1EFFC55A')))
+    for x in (-3, w-13):
+        body += rect(16, 3, x, -3, '0xFFFFE3A6')+rect(16, 3, x, h, '0xFFFFE3A6')
+    for x in (-3, w):
+        body += rect(3, 11, x, 0, '0xFFFFE3A6')+rect(3, 11, x, h-11, '0xFFFFE3A6')
+    return block(fade('_active', .16)+body, style(position='absolute', width=w, height=h, hitTest='false'))
+
+
 def parts():
     """Every class the pages instantiate."""
-    out = small_face()
+    out = small_face()+control('AutoTaskStart', FACE, 60, frame(FACE, 60, '0xB0AFFFE8', 'rollOver && !_active')+start_frame())
     out += control('AutoTaskLink', 92, 30, words('_title', 0, 0, 92, 30, color=f"rollOver && !_blocked ? '{WHITE}' : '$FontColorBlueish'", align='center')
                    + bind('alpha', '_blocked ? 0.45 : 1'), hover='0x1F4AB7CC')
     row = interactive(sound='check_box')+shade(WIDTH, 44, '0x201CA8A2', 'rollOver && !_blocked')+bind('alpha', '_blocked ? 0.45 : 1')
@@ -519,7 +576,7 @@ def parts():
     out += control('AutoTaskStep', w, h, body, background='0xDA0D263A')
     w, h = 864, 76
     body = rect(w, 1, 0, 0, '0x527EAFBD')+shade(w, h, '0xCF1C555B', '_active')+rect(3, 42, 8, 17, ACTIVE)
-    body += words('_title', 20, 18, size=19, bold=True)+words('_note', 20, 45, color='_tint')+frame(w, h, '0xFF7FD6C9', '_active')
+    body += words('_title', 18, 19, size=17, bold=True)+words('_note', 18, 45, color='_tint')+frame(w, h, '0xFF7FD6C9', '_active')
     out += control('AutoTaskLineRow', w, h, body, background='0xDA0D263A')
     return out+upgrade_parts()+signal_parts()+boost_parts()+crew_parts()+duty_parts()
 
@@ -528,8 +585,9 @@ def parts():
 LINE_LIST = 2*84-8+2*RAIL_PAD
 LINE_FACTS = LINE_LIST+8
 LINE_MODES = LINE_FACTS          # without a line the mode follows the list directly
-LINE_OPEN = 46+8+48              # facts, then the rounds
-FIT_TOP, FIT_ROW, SWAP_ROW = 210+10, 42, 6+40+58
+LINE_OPEN = 46+8+44+48           # facts, then the top hull and the rounds
+ITEM_ROW = 96
+FIT_TOP, FIT_ROW, SWAP_ROW = 210+ITEM_ROW+10, 35, 6+40+58
 SIGNAL_WELL, SIGNAL_ROW = 420, 46
 SIGNAL_HEIGHT = SIGNAL_WELL+10+44
 BOOST_WELL = 446
@@ -571,8 +629,15 @@ def line_step():
         tiers = choose(here, {i: quoted('当前 '+TIERS[level]+' 级') for i, level in enumerate(rules.LEVELS[k])}, "''")
         text = f"{here} == -3 ? '需重置' : {here} == -1 ? '未开始' : {tiers}"
         tint = f"{here} == -3 ? '{AMBER}' : {here} == -1 ? '{DIM}' : '{TEAL}'"
-        faces = ''.join(block(instance('AutoTaskSmallFace', **small_props(k, i, dim=f'{here} > {i}', tick=f'{here} > {i}', mark=f'{here} == {i}')),
-                              style(position='absolute', left=158+176*i, top=8, width=170, height=60, hitTest='false')) for i in range(len(row)))
+        faces = ''
+        for i in range(len(row)):
+            x = 150+FACE_STEP*i
+            state = dict(dim=f'{here} > {i} || rsLine == {k} && {i} < rsFirst', tick=f'{here} > {i}', mark=f'{here} == {i}')
+            faces += block(instance('AutoTaskSmallFace', **small_props(k, i, **state)),
+                           style(position='absolute', left=x, top=8, width=FACE, height=60, hitTest='false'))
+            if i < LAST[k]:
+                faces += use('AutoTaskStart', x, 8, FACE, 60, visible=f'rsLine == {k}', _press=quoted(f'rsStart{k}_{i}'),
+                             _active=f'rsStart == {rules.LEVELS[k][i]}')
         tile = block(instance('AutoTaskLineRow', _title=quoted(LINE_TITLES[k]), _note=text, _tint=tint, _active=f'rsLine == {k}',
                               _press=quoted(f'rsLine{k}'), _blocked='false'), style(width=864, height=76))
         view += block(tile+faces, style(width=864, height=76, marginBottom=8 if k < len(rules.LINES) else 0))
@@ -581,8 +646,8 @@ def line_step():
                  style(position='absolute', left=VIEW_LEFT, top=RAIL_PAD, width=RAIL_CENTRE+THUMB_INSET-VIEW_LEFT, height=LINE_LIST-2*RAIL_PAD,
                        backgroundColor=CLEAR))
     body = place(area+rail('rsLines', RAIL_CENTRE, 0, LINE_LIST, many), 0, 0, WIDTH, LINE_LIST, hit=True, backgroundColor=WELL)
-    facts = (fact('直达起点', 'free', 'format(rsDirect, -1)', 'rsDirect > 0')+fact('银币花费', 'credits', 'format(rsPay, -1)')
-             + fact('预计局数', 'xp', "'约 ' + rsSail"))
+    facts = (fact('直达起点', 'free', 'format(rsDirect, -1)', 'rsStart > 0 && rsDirect > 0')+fact('银币花费', 'credits', "rsStart > 0 ? format(rsPay, -1) : '—'")
+             + fact('预计局数', 'xp', "rsStart > 0 ? '约 ' + rsSail : '—'"))
     count = heading('重置次数', 0, 48)
     for name, x, plus, test, event in (('rs_fewer', 780, 'false', 'rsRounds > rsCycles + 1', 'rsFewer'), ('rs_more', 880, 'true', 'rsRounds < 5', 'rsMore')):
         count += block(instance('AutoTaskCountKey', _name=quoted('btn_'+name), _plus=plus, _enabled=test, _stepEvent=quoted(event)),
@@ -591,7 +656,7 @@ def line_step():
     count += words('rsRounds', 804, 8, 68, 32, size=17, align='center')
     fold = tween('rsLine > 0', dict(alpha=0), dict(alpha=1), .18)+bind('style', "'hitTest'; rsLine > 0")
     fold += place(facts, 0, 0, WIDTH, 46, flow='horizontal', backgroundColor=PLATE)
-    fold += place(count, 0, 54, WIDTH, 48, hit=True, backgroundColor=BAND)
+    fold += tick('购买完全体', 'rsTglStock', '!rsStock', 54)+place(count, 0, 98, WIDTH, 48, hit=True, backgroundColor=BAND)
     body += block(fold, style(position='absolute', top=LINE_FACTS, width=WIDTH, height=LINE_OPEN), visible='rsLine > 0')
     body += expand('rsLine > 0 && rsAhead > 0', 44, tick('同意自动重置', 'rsTglAgree', 'rsAgree', 0, note='不可撤销', blocked='rsAhead == 0'), LINE_FACTS+LINE_OPEN)
     modes = heading('选择战斗模式', 0, 40)+choices([(title, f'rsMode{m}', f'rsMode == {m}', kit(f'battle_types/{asset}_big'), None, None)
@@ -637,19 +702,39 @@ def effect_text(rows, most):
     return out
 
 
+def menu(number, x, items, y):
+    """The list under an open slot, which stands at x."""
+    when = f'rsSlot == {number}'
+    return block(bind('style', f"'hitTest'; {when}")+tween(when, dict(alpha=0, top=y-12), dict(alpha=1, top=y), .14)
+                 + block(items, style(width=400, flow='vertical', marginLeft=4, marginTop=4, marginBottom=4)),
+                 style(position='absolute', left=min(max(0, x+70-204), WIDTH-408), width=408, backgroundColor='0xFA1D3239'), visible=when)
+
+
 def upgrade_step():
     data, body = catalog(), ''
-    top = {k: LAST[k]-1 for k in LAST}
-    body += rect(WIDTH, 104, 0, 0, '0xE63C4348')+rect(WIDTH, 106, 0, 104, '0xA0465056')+rect(WIDTH, 1, 0, 104, '0x80A0ACB2')
-    for k, i in top.items():
-        ship = rules.LINES[k][i]
+    body += rect(WIDTH, 104, 0, 0, '0xE63C4348')+rect(WIDTH, 106+ITEM_ROW, 0, 104, '0xA0465056')+rect(WIDTH, 1, 0, 104, '0x80A0ACB2')
+    menus = ''
+    for k, last in LAST.items():
+        ship = rules.LINES[k][last-1]
         body += art(f'ships_silhouettes/{code(ship)}.png', 367, 12, 190, 50, visible=f'rsLine == {k}')
-        title = quoted(TIERS[rules.LEVELS[k][i]]+' '+PORT_SHIPS[ship])
+        title = quoted(TIERS[rules.LEVELS[k][last-1]]+' '+PORT_SHIPS[ship])
         body += place(centered(art_inline(class_icon(ship), 27, 22)+label(title, 'TextDefaultBold19NM'), WIDTH, 30),
                       0, 66, WIDTH, 30, visible=f'rsLine == {k}')
-    body += frame(WIDTH, 210, '0xB48D989D', 'true', line=1)
+        # Every consumable aboard. As in the client, only one that can be changed stands in a frame.
+        pack, line = data['packs'][ship], ''
+        for i, names in enumerate(pack):
+            x = WIDTH//2-70*len(pack)+140*i
+            if len(names) > 1:
+                line += use('AutoTaskSlot', x, 0, 140, 86, _image='rsItemArt', _title='rsItemName', _advised='false', _open='rsSlot == 7', _press=quoted('rsSlot7'))
+                menus += menu(7, x, ''.join(block(instance('AutoTaskUpgrade', _image=quoted(row['image']), _title=quoted(row['title']), _note="''", _coin="''",
+                                                           _tint=quoted(WHITE), _advised='false', _active=f'rsItem == {n}', _press=quoted(f'rsItem{n}'), _blocked='false'),
+                                                  style(width=400, height=48)) for n in rules.CHOICES[k][1] for row in [item(rules.CONSUMABLES[n])]), 114+ITEM_ROW+66)
+            else:
+                row = data['items'][names[0]]
+                line += place(art(row['image'], 40, 2, 60, 60)+words(quoted(row['title']), 0, 68, 140, size=13, color='$FontColorBlueish', align='center'), x, 0, 140, 86)
+        body += place(line, 0, 114+ITEM_ROW, WIDTH, 86, hit=True, visible=f'rsLine == {k}')
+    body += frame(WIDTH, 210+ITEM_ROW, '0xB48D989D', 'true', line=1)
     body += use('AutoTaskLink', WIDTH-100, 68, 92, 30, _title=quoted('安装推荐'), _press=quoted('rsAdvise'))
-    menus = ''
     for slot in range(6):
         key = f'rsM{slot+1}'
         rows = {n: m for n, m in data['mods'].items() if m['slot'] == slot}
@@ -665,27 +750,24 @@ def upgrade_step():
                                     _note=note, _coin=coin, _tint=f"{stock} > 0 ? '{TEAL}' : '{DIM if m['armory'] else WHITE}'", _advised=str(m['recommended']).lower(),
                                     _active=f'{key} == {n}', _press=quoted(f'rsMod{n}'), _blocked=f'{stock} <= 0' if m['armory'] else 'false'),
                            style(width=400, height=48), visible=any_of(f'rsLine == {k}' for k in m['line']) if m['line'] else None)
-        x = min(max(0, 42+140*slot+70-204), WIDTH-408)
-        when = f'rsSlot == {slot+1}'
-        menus += block(bind('style', f"'hitTest'; {when}")+tween(when, dict(alpha=0, top=168), dict(alpha=1, top=180), .14)
-                       + block(items, style(width=400, flow='vertical', marginLeft=4, marginTop=4, marginBottom=4)),
-                       style(position='absolute', left=x, width=408, backgroundColor='0xFA1D3239'), visible=when)
-    fit = heading('配件预设', 0, 36)
+        menus += menu(slot+1, 42+140*slot, items, 180)
     rows = ''
     for i in range(1, LONGEST+1):
         for k in rules.LINES:
             if i > LAST[k]:
                 continue
             ship, level = rules.LINES[k][i-1], rules.LEVELS[k][i-1]
-            row = rect(WIDTH-28, 1, 14, 0, '0x4978AEBD')+art(f'ship_bars/{code(ship)}_h.png', 14, 12, 104, 20)
+            row = rect(WIDTH-28, 1, 14, 0, '0x4978AEBD')+art(f'ship_bars/{code(ship)}_h.png', 14, 8, 104, 20)
             row += words(quoted(TIERS[level]), 130, 0, 30, FIT_ROW, size=15, color=DIM)+words(quoted(PORT_SHIPS[ship]), 162, 0, h=FIT_ROW, bold=True)
             for slot, first in enumerate(rules.SLOT_LEVELS):
                 if level >= first:
-                    row += frame_box(330+50*slot, 3, 36)+live_art(f'rsArt{slot+1}', 330+50*slot, 3, 36, 36)
+                    row += frame_box(330+50*slot, 2, 31)+live_art(f'rsArt{slot+1}', 330+50*slot, 2, 31, 31)
+            if k in rules.CHOICES:
+                row += frame_box(654, 2, 31)+live_art('rsItemArt', 654, 2, 31, 31)
             row += words(f'format(rsCost{i}, -1)', 0, 0, h=FIT_ROW, right=42, visible=f'rsCost{i} > 0')
-            row += art(kit(COINS['credits']), WIDTH-36, 11, 20, 20, visible=f'rsCost{i} > 0')
+            row += art(kit(COINS['credits']), WIDTH-36, 8, 20, 20, visible=f'rsCost{i} > 0')
             rows += block(row, style(width=WIDTH, height=FIT_ROW, hitTest='false'), visible=f'rsLine == {k} && rsOn{i}')
-    body += block(glide('height', f'36 + {FIT_ROW} * rsFits')+fit+place(rows, 0, 36, WIDTH, flow='vertical'),
+    body += block(glide('height', f'36 + {FIT_ROW} * rsFits')+heading('配件预设', 0, 36)+place(rows, 0, 36, WIDTH, flow='vertical'),
                   style(position='absolute', top=FIT_TOP, width=WIDTH, height=36+FIT_ROW, backgroundColor=WELL, hitTest='false'))
     swap = heading('中途更换配件', 0, 40)+choices([('使用银币', f'rsSwap{rules.SELL}', f'rsSwap == {rules.SELL}', kit(COINS['credits']), None, None),
                                                ('使用达布隆', f'rsSwap{rules.DISMOUNT}', f'rsSwap == {rules.DISMOUNT}', kit(COINS['gold']), None, None)], 40)
@@ -782,7 +864,7 @@ def boost_step():
 # ---- research: commanders --------------------------------------------------------------------
 def crew_parts():
     face = ''.join(instance('AutoTaskSmallFace', **{k: k for k in ('_title', '_tier', '_hull', '_flag', '_dim', '_tick')}, _mark='_active'))
-    out = control('AutoTaskBerth', 210, 84, place(face, 20, 0, 170, 60)+words('_note', 20, 62, 170, 20, size=13, color=f"_empty ? '{DIM}' : '{WHITE}'", align='center'),
+    out = control('AutoTaskBerth', 210, 78, place(face, (210-FACE)//2, 0, FACE, 60)+words('_note', 0, 59, 210, 17, size=13, color=f"_empty ? '{DIM}' : '{WHITE}'", align='center'),
                   hover='0x144AB7CC')
     w, h = 612, MAN_ROW-6
     body = bind('controller', quoted('lesta.unbound.controls.UbInteractiveController'))+bind('soundSet', "'button_secondary'")
@@ -795,27 +877,39 @@ def crew_parts():
     body += place(instance('CrewPortraitWithBGR', _baseUrl='face', _overlayUrl='over', _classificationId='rank', _portraitWidth="'72px'", _portraitHeight="'68px'",
                            _borderSize="'4px'"), 4, 4, 80, 76)
     body += rect(28, 18, 52, 58, '0xD910161A')+words('points', 52, 58, 28, 18, size=13, bold=True, align='center')
-    body += words('name', 98, 12, size=17, bold=True)+live_art('specClass', 97, 35, 22, 18)+words('specName', 124, 36)
+    body += words('name', 98, 12, 150, size=17, bold=True)+live_art('specClass', 97, 35, 22, 18)+words('specName', 124, 36)
     body += words("ship > 0 ? '已指派 ' + postName : '预备队'", 98, 59, size=13, color=DIM)
+    # What the commander has learned for this kind of ship, in the order of the client's own hint.
+    body += watch('skills', "'byCrewAndShip.' + id + '_' + _class + '.sorted'")+bind('collectionDH', "CC.crewSkill; 'learned'; skills")
+    body += watch('skillN', 'learned ? learned.length : 0')
+    icons = bind('style', f"'top'; skillN > 7 ? '{(h-66)//2}px' : '{(h-30)//2}px'")+bind('collectionRepeatDH', "CC.crewSkill; 'AutoTaskSkill'; skills; {}")
+    body += block(icons, style(position='absolute', left=254, top=(h-30)//2, width=7*33, flow='htile', hitTest='false'))
+    body += words("'未学习技能'", 254, 0, 7*33, h, size=13, color=DIM, visible='skillN == 0')
+    skill = bind('dataRefDH', "'learnedEntity'; '$dataRef.ref'")+bind('entityDH', "'skillEntity'; learnedEntity.crewSkill.skillId")
+    skill += bind('watchDH', "'skillName'; ['']; skillEntity.skill.name")
+    skill += bind('style', "'backgroundImage'; skillName ? 'url:../crew_commander/skills/' + skillName + '.png' : ''")
+    out += block(skill, style(width=30, height=30, marginRight=3, marginBottom=6, backgroundSize='fill', hitTest='false'), cls='AutoTaskSkill')
     train = art('crew_commander/icons/retraining_big.png', 0, 4, 22, 22)+words("'需重新训练'", 28, 0, h=30)
     body += place(train, w-124, (h-30)//2, 116, 30, visible='spec != _ship')+frame(w, h, '0xFF7FD6C9', 'held')
     return out+block(body, style(width=w, height=h, marginBottom=6, backgroundColor='0x3D000000'), cls='AutoTaskMan')
 
 
 def crew_step():
-    left = heading('舰船', 0, 40)
+    left = ''
     for i in range(1, LONGEST+1):
         for k in rules.LINES:
             if i > LAST[k]:
                 continue
             note = f"rsMan{i} == null ? '未选择' : rsMan{i}.name + (rsTrain{i} ? ' · 需训练' : '')"
-            left += use('AutoTaskBerth', 14, 48+96*(i-1), 210, 84, visible=f'rsLine == {k} && rsOn{i}', **small_props(k, i-1), _note=note, _empty=f'rsMan{i} == null',
-                        _active=f'rsSeat == {i}', _press=quoted(f'rsBerth{i}'))
+            left += block(instance('AutoTaskBerth', **small_props(k, i-1), _note=note, _empty=f'rsMan{i} == null', _active=f'rsSeat == {i}',
+                                   _press=quoted(f'rsBerth{i}'), _blocked='false'), style(width=210, height=78), visible=f'rsLine == {k} && rsOn{i}')
+    left = heading('舰船', 0, 40)+place(left, 14, 42, 210, hit=True, flow='vertical')
     body = place(left, 0, 0, 238, CREW_WELL, hit=True, backgroundColor=WELL)
     men = choose('rsLine', {k: f'(apFacts ? apFacts.crew{k} : null)' for k in rules.LINES}, 'null')
-    right = watch('rsMen', men)+watch('rsManN', 'rsMen ? rsMen.length : 0')+heading('选择舰长', 0, 40)
+    kinds = {k: quoted({'B': 'Battleship', 'C': 'Cruiser'}[code(row[0])[3]]) for k, row in rules.LINES.items()}
+    right = watch('rsClass', choose('rsLine', kinds, "''"))+watch('rsMen', men)+watch('rsManN', 'rsMen ? rsMen.length : 0')+heading('选择舰长', 0, 40)
     centre = 676-22
-    roll = bind('repeat', "rsMen; 'AutoTaskMan'; {_now: rsSeatMan, _ship: rsSeatShip}")
+    roll = bind('repeat', "rsMen; 'AutoTaskMan'; {_now: rsSeatMan, _ship: rsSeatShip, _class: rsClass}")
     area = block('<styleClass value="$DefaultScrollBar"/>'+bind('scrollController', f"'rsMen'; {MAN_ROW}; 1")+''.join(
         bind('dispatch', f"'{event}'; 'rsMenScrollToTop'; {{}}; {NONE}; 0") for event in (f'rsLine{k}' for k in rules.LINES))
         + block(roll+picker_height(f'rsManN * {MAN_ROW}'), style(width=612, flow='vertical')),
@@ -879,14 +973,15 @@ def duty_parts():
     for k, row in rules.LINES.items():
         faces = ''
         for i in range(len(row)):
-            done = f'_over || _at > {i}'
-            faces += block(instance('AutoTaskSmallFace', **small_props(k, i, dim=f'({done}) && !(_over && {i} == {LAST[k]})', tick=done, mark=f'!_over && _at == {i}')),
-                           style(position='absolute', left=i*178, top=0, width=170, height=60, hitTest='false'))
+            done = f'{i} >= _first && (_over || _at > {i})'
+            faces += block(instance('AutoTaskSmallFace', **small_props(k, i, dim=f'{i} < _first || ({done}) && !(_over && {i} == {LAST[k]})', tick=done,
+                                                                       mark=f'!_over && _at == {i}')),
+                           style(position='absolute', left=i*(FACE+5), top=0, width=FACE, height=60, hitTest='false'))
         chain += place(faces, QUEUE_LEFT, 8, 712, 60, visible=f'_line == {k}')
     body += chain
     body += words("format(_xp > _need ? _need : _xp, -1) + ' / ' + format(_need, -1)", QUEUE_LEFT, 75, size=13, color=DIM, visible='!_over && _need > 0 && _sailing')
-    body += words("(_rounds > 1 ? '第 ' + _round + ' / ' + _rounds + ' 次' : '') + (_rounds > 1 && !_over && _left > 0 ? ' · ' : '') + "
-                  "(!_over && _left > 0 ? '剩余约 ' + _left + ' 局' : '')", 0, 75, size=13, color=DIM, right=16)
+    body += words("_mode + (_rounds > 1 ? ' · 第 ' + _round + ' / ' + _rounds + ' 次' : '') + "
+                  "(!_over && _left > 0 ? ' · 剩余约 ' + _left + ' 局' : '')", 0, 75, size=13, color=DIM, right=16)
     body += rect(710, 6, QUEUE_LEFT, 96, '0x73000000')
     body += place(glide('width', '_over ? 710 : !_sailing || _need <= 0 ? 0 : _xp >= _need ? 710 : _xp * 710 / _need'), QUEUE_LEFT, 96, 0, 6, backgroundColor='0xFF72EAD8')
     chips = ''
@@ -922,7 +1017,7 @@ def mode_keys():
     return [*MODE_KEYS, *(f'_{k.lower()}{i}' for i in range(1, VISIBLE+1) for k in SEAT_KEYS)]
 
 
-RESEARCH_KEYS = ('_amount', '_state', '_tint', '_live', '_sortable', '_line', '_at', '_over', '_sailing', '_xp', '_need', '_left', '_fresh', '_step', '_round', '_rounds')
+RESEARCH_KEYS = ('_amount', '_mode', '_first', '_state', '_tint', '_live', '_sortable', '_line', '_at', '_over', '_sailing', '_xp', '_need', '_left', '_fresh', '_step', '_round', '_rounds')
 
 
 def mode_props(m):
@@ -942,10 +1037,9 @@ def mode_props(m):
 
 def research_props():
     line = choose('rvLine', {k: quoted(v) for k, v in LINE_TITLES.items()}, "''")
-    amount = f"rvLine == 0 ? '' : {line} + ({saved('mode', 1)} == 2 ? ' · 联合' : ' · 非对称')"
-    step = choose('dyPhase', {quoted(p): i+1 for i, p in enumerate(PHASES)})
-    return dict(_amount=amount, _state='dyState3', _tint='dyTint3', _live='dyLive == 3', _sortable='!apRunning', _line='rvLine',
-                _at='rsRun == null || rsRun.done ? -1 : rsRun.open == 1 && rsRun.at > 0 ? rsRun.at : 0', _over='rsRun != null && rsRun.done == true',
+    step = choose('dyPhase', {quoted(p): PHASES.index(at)+1 for p, at in (*((p, p) for p in PHASES), ('消耗品', '配件'))})
+    return dict(_amount=line, _mode=f"{saved('mode', 1)} == 2 ? '联合' : '非对称'", _first='rsRun ? rsRun.first : 0', _state='dyState3', _tint='dyTint3', _live='dyLive == 3', _sortable='!apRunning', _line='rvLine',
+                _at='rsRun == null || rsRun.done ? -1 : rsRun.open == 1 && rsRun.at >= 0 ? rsRun.at : rsRun.first', _over='rsRun != null && rsRun.done == true',
                 _sailing='rsRun != null && rsRun.open == 1 && rsRun.owned == true', _xp='rsRun ? rsRun.xp : 0', _need='rsRun ? rsRun.need : 0',
                 _left='rsRun ? rsRun.left : 0', _fresh="rsRun != null && (rsRun.open == 0 || rsRun.at < 0 || dyPhase == '重置' || dyPhase == '直达')",
                 _step=f'dyLive == 3 ? ({step}) : 0', _rounds='rsRun ? rsRun.rounds : 0',

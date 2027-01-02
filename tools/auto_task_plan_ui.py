@@ -183,8 +183,8 @@ TAB_WIDTH = 146
 PAGES = ('每日计划', '自选任务', '研发任务', '基本设置')
 ACTIVE = "0xFF72EAD8"
 LIFTED = "0xFF0D2435"   # below a row in the hand, whose own colour lets the rows under it show
-TALLEST = 696  # header, the highest page and the command bar
-HIGHEST = 568  # the highest page alone
+TALLEST = 792  # header, the highest page and the command bar
+HIGHEST = 664  # the highest page alone
 
 
 def tween(when, initial, final, duration=0.16, delay=0, back=None):

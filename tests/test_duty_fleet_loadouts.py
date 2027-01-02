@@ -17,7 +17,7 @@ from wows_autopilot.asymmetric_battle_plan import BoundAsymmetricWeaponUI
 from wows_autopilot.fleet_motion import catalogue,from_frame,bind_motion_profile,FleetModels
 from wows_autopilot.fleet_loadout import effects,fire_profile,he_profile
 from wows_autopilot.fleet_weapons import battery,secondary_battery,gun_count,fire_preferences,reload_validation
-from wows_autopilot.ship_identity import (IPIRANGA,LOS_ANDES,ADMIRAL_SCHEER,KNESEBECK,
+from wows_autopilot.ship_identity import (DEUTSCHLAND,MACKENSEN,IPIRANGA,LOS_ANDES,ADMIRAL_SCHEER,KNESEBECK,
     MANTEUFFEL,PRINZ_ADALBERT,GERMAN_LARGE_CRUISERS,MODULE_FLEET,DUTY_CHOICES,PORT_SHIPS,
     SHIP_CHOICES,desired_ship,unlimited_damage_control,PRINZ_HEINRICH,ZIETEN,PRINZ_RUPPRECHT,
     PAN_AMERICAN_BATTLESHIPS)
@@ -37,7 +37,8 @@ UPGRADE='PCM012_SecondaryGun_Mod_II'
 AIM='PCM033_Guidance_Mod_I'
 TURRET='PCM006_MainGun_Mod_II'
 RELOAD='PCM013_MainGun_Mod_III'
-PROFILES={IPIRANGA:(8,6,2,14,7600),LOS_ANDES:(9,6,2,16,7950),
+PROFILES={DEUTSCHLAND:(6,2,3,11,5600),MACKENSEN:(6,4,2,22,5600),
+          IPIRANGA:(8,6,2,14,7600),LOS_ANDES:(9,6,2,16,7950),
           ADMIRAL_SCHEER:(7,2,3,11,6300),KNESEBECK:(8,2,3,10,7600),
           MANTEUFFEL:(9,3,2,12,7950),PRINZ_ADALBERT:(10,3,3,13,8300),
           PRINZ_HEINRICH:(7,4,2,18,6300),ZIETEN:(8,3,2,16,7600),PRINZ_RUPPRECHT:(9,4,2,16,7950)}
@@ -73,7 +74,7 @@ class FittingTests(unittest.TestCase):
             tiers=[catalogue()['ships'][str(SLOTS[k])]['level'] for k in slots]
             self.assertEqual(tiers,sorted(tiers,reverse=True))
 
-    def test_six_he_shell_families_use_their_own_armor_and_dispersion_grid(self):
+    def test_he_shell_families_use_their_own_armor_and_dispersion_grid(self):
         from wows_autopilot.impact_aim_policy import _he_grid
         tables=json.loads((ROOT/'assets/fleet/cruiser-he.json').read_bytes())
         self.assertEqual(tables['source_sha256'],catalogue()['source_sha256'])
@@ -88,10 +89,10 @@ class FittingTests(unittest.TestCase):
 
     def test_equipment_skills_and_ship_caps(self):
         self.assertEqual(set(PROFILES),MODULE_FLEET)
-        self.assertEqual(len(PORT_SHIPS),22)
+        self.assertEqual(len(PORT_SHIPS),24)
         self.assertEqual(effects()['source_sha256'],catalogue()['source_sha256'])
-        self.assertEqual(MAX_CARDS,43)
-        for reserved in (-1,7,24,True):
+        self.assertEqual(MAX_CARDS,47)
+        for reserved in (-1,7,26,True):
             with self.assertRaises(ValueError):desired_ship(reserved)
         cards=[dict(mode=m,ship_choice=i,count=999) for m in (2,1) for i in sorted(DUTY_CHOICES,reverse=True) if m==2 or i not in (8,18,19)]
         self.assertEqual(freeze_plan(dict(daily_plan=cards)),cards)
@@ -114,7 +115,7 @@ class FittingTests(unittest.TestCase):
                 self.assertEqual(unlimited_damage_control(pid),pan_am)
                 self.assertEqual('Limited' in consumable_identity('damage_control',pid)['ident'],not pan_am)
                 self.assertEqual(bool(spec(pid)),pan_am)
-                self.assertEqual(len(g['torpedo']),0 if pan_am else 4 if pid==PRINZ_RUPPRECHT else 2)
+                self.assertEqual(len(g['torpedo']),0 if pan_am or pid==MACKENSEN else 4 if pid==PRINZ_RUPPRECHT else 2)
 
     def test_all_assemblies_with_real_engine_rudder_and_speed_signal(self):
         seen=set()
@@ -142,7 +143,7 @@ class FittingTests(unittest.TestCase):
                         self.assertGreater(pose.speed_knots,0.)
                         self.assertGreater(pose.heading_deg,0.)
                         seen.add((pid,hull))
-        self.assertEqual(len(seen),17)
+        self.assertEqual(len(seen),20)
         with self.assertRaisesRegex(ValueError,'incompatible'):
             from_frame(fitted(IPIRANGA,gear=(motion.ENGINE,)))
 

@@ -35,9 +35,13 @@ class Port:
         self.stock = {}
         self.people = {7: [0, R.LINES[2][2]], 8: [0, R.LINES[1][0]]}
         self.sent, self.spent, self.resets, self.refills = [], [], 0, {}
+        self.freed = []                       # free experience each research took
+        self.carried = {}                     # the consumable of every ship that has a choice, else the first
         self.broken = set()
         self.picked, self.offer = 0, None     # the ship picked in the tech tree and the price worked out then
         self.closed, self.season, self.gold_ok = 0, True, False
+        self.short = 0                        # free experience the client would add to a research
+        self.loading = False                  # the account has not arrived yet
 
     def line(self, ship):
         return next(k for k, v in R.LINES.items() if ship in v)
@@ -51,10 +55,27 @@ class Port:
     def missing(self, ship):
         line = self.line(ship)
         at = R.LINES[line].index(ship)
-        return R.HULLS[line][at-1] if at and R.HULLS[line][at-1][0] not in self.hulls else None
+        hull = R.HULLS[line][at-1] if at else None
+        return hull if hull and hull[0] not in self.hulls else None
 
     def total(self, ship):
         return self.cost(ship)[0]+(self.missing(ship) or (0, 0))[1]
+
+    def best(self, ship):
+        line = R.LINES[self.line(ship)]
+        return max([i for i in range(line.index(ship)) if line[i] in self.explored] or [-1])
+
+    def way(self, ship):
+        """Every ship and hull still missing on the way to this one."""
+        line, at, here = self.line(ship), R.LINES[self.line(ship)].index(ship), self.best(ship)
+        return sum(self.total(s) for s in R.LINES[line][here+1:at+1]) if here >= 0 else R.reach(line, at)
+
+    def aboard(self, ship):
+        return self.xp.get(R.LINES[self.line(ship)][self.best(ship)], 0) if self.best(ship) >= 0 else 0
+
+    def free_part(self, ship):
+        # The ship before pays what it can, all of it once its own experience covers the next one.
+        return self.short+max(0, self.way(ship)-self.aboard(ship))
 
     def cost(self, ship):
         line = self.line(ship)
@@ -77,20 +98,24 @@ class Port:
         return [Entity(paragonInfo=NS(denyReasons=0, shipsToReset=[{'id': s} for s in ships]))]
 
     def c_upgradableShipInfo(self):
+        if self.loading:
+            return [Entity(upgradableShipInfo=NS(id=s, isExplored=False, dependencyResearched=False, totalCostXP=0, expDeficit=0), shipCrossResearchInfo=None) for s in ALL]
         return [Entity(upgradableShipInfo=NS(id=s, isExplored=s in self.explored, dependencyResearched=self.unlocked(s),
-                                             totalCostXP=self.total(s)),
-                       shipCrossResearchInfo=NS(shipsCrossResearchCostXP=self.offer, researchPriceFreeExp=self.offer and self.offer-100)
+                                             totalCostXP=self.total(s), expDeficit=max(0, self.total(s)-self.aboard(s)-self.account.freeXP)),
+                       shipCrossResearchInfo=NS(shipsCrossResearchCostXP=self.offer, researchPriceFreeExp=self.picked and self.free_part(s))
                        if s == self.picked else None)
                 for s in ALL]
 
     def c_ownShip(self):
+        if self.loading:
+            return []
         return [Entity(ship=NS(id=s), ownShip=NS(exp=self.xp.get(s, 0), isLocked=False, isInFormation=False, crewId=v['crew'],
                        autopurchaseSignals=self.refills.get((s, 'f'), False), autopurchaseCamoboosts=self.refills.get((s, 'b'), False)))
                 for s, v in self.owned.items()]
 
     def c_module(self):
         for line, ships in R.LINES.items():
-            if self.selected in ships[:-1]:
+            if self.selected in ships[:-1] and R.HULLS[line][ships.index(self.selected)]:
                 ident = R.HULLS[line][ships.index(self.selected)][0]
                 return [Entity(module=NS(id=ident, isExplored=ident in self.hulls, isPurchased=self.hulls.get(ident) == 'bought',
                                          isInstalled=self.owned[self.selected]['hull'] == ident))]
@@ -106,6 +131,14 @@ class Port:
         return [Entity(modernizationSlot=NS(slotId=i, allowedItemsIds=[1] if here else []),
                        equipmentSlot=NS(installedEntityId=self.owned[self.selected]['mods'].get(i) if here else None))
                 for i in R.slots(level)]
+
+    def c_ability(self):
+        line = self.line(self.selected)
+        if line not in R.CHOICES:
+            return []
+        slot, fit = R.CHOICES[line]
+        return ([Entity(ability=NS(slotId=0, abilId=4284653488, isInstalled=True))]
+                + [Entity(ability=NS(slotId=slot, abilId=R.CONSUMABLES[n], isInstalled=self.carried.get(self.selected, fit[0]) == n)) for n in fit])
 
     def c_itemPrice(self):
         rows = [(s, self.cost(s)[1]) for s in ALL]+[(h[0], h[2]) for hs in R.HULLS.values() for h in hs if h]
@@ -151,25 +184,25 @@ class Port:
         elif name == 'selectShipForResearch':
             if ship != self.picked:           # picking the same ship again works nothing out
                 self.picked = ship
-                self.offer = None if not ship else 0 if ship in self.explored else R.DIRECT[self.line(ship)]
+                # A ship next in the tree is priced by itself only.
+                self.offer = None if not ship else 0 if ship in self.explored or self.unlocked(ship) and not self.missing(ship) else self.way(ship)
         elif name in ('researchShip', 'purchaseShip'):
             self.window, self.target = (R.W_SHIP if name == 'researchShip' else R.W_BUY_SHIP), ship
         elif name == 'doResearchShip':
             assert self.window == R.W_SHIP and self.target == ship and ship not in self.explored
-            line = self.line(ship)
-            at = R.LINES[line].index(ship)
-            if at == 0:
-                assert self.picked == ship and self.offer == R.DIRECT[line], 'the window showed no price'
-                self.account.freeXP -= R.DIRECT[line]
-                self.offer = 0
-            else:
-                before = R.LINES[line][at-1]
-                assert self.unlocked(ship)
-                self.xp[before] -= self.total(ship)
-                assert self.xp[before] >= 0
-                if self.missing(ship):
-                    self.hulls[self.missing(ship)[0]] = 'known'
-            self.explored.add(ship)
+            line, price, free, here = R.LINES[self.line(ship)], self.way(ship), self.free_part(ship), self.best(ship)
+            at = line.index(ship)
+            assert self.unlocked(ship) and not self.missing(ship) and not free or self.picked == ship, 'the window showed no price'
+            self.account.freeXP -= free
+            assert self.account.freeXP >= 0
+            if here >= 0:
+                self.xp[line[here]] = self.aboard(ship)-(price-free)
+            self.freed.append((ship, free))
+            self.offer = 0
+            for s in line[max(here, 0):at+1]:
+                if self.missing(s):
+                    self.hulls[self.missing(s)[0]] = 'known'
+            self.explored.update(line[:at+1])
             # The client offers the purchase at once, unless it cannot be paid.
             self.window = R.W_BUY_SHIP if self.account.credits >= self.cost(ship)[1] else R.DOCK
         elif name == 'buyShip':
@@ -201,6 +234,9 @@ class Port:
                 self.pay(n, 1000000)
             self.owned[ship]['mods'][args['slotId']] = str(n)
             self.window = R.DOCK
+        elif name == 'consumableClicked':
+            assert self.route == 'management' and args['slotId'] == R.CHOICES[self.line(self.selected)][0]
+            self.carried[self.selected] = next(n for n, i in R.CONSUMABLES.items() if i == args['abilityId'])
         elif name in ('installSignal', 'uninstallSignal'):
             assert name[0] == 'u' or self.signals[int(args['exteriorId'])][1], 'mounts nothing when out of stock'
             self.signals[int(args['exteriorId'])][0] = name[0] == 'i'
@@ -259,8 +295,8 @@ class Port:
 
 
 def settings(line, **more):
-    raw = dict(line=line, mode=1, rounds=1, agree=0, stamp=5, swap=8, flags=0b1011, noflags=0, flagbuy=1, boostbuy=0, retrain=3,
-               at=3, m1=30, m2=20, m3=12, m4=23, m5=27, m6=74, b1=2, b2=3, b3=2, b4=9, c1=7, c2=7, c3=7)
+    raw = dict(line=line, start=R.LEVELS[line][0], mode=1, rounds=1, agree=0, stamp=5, swap=8, flags=0b1011, noflags=0, flagbuy=1, boostbuy=0, retrain=3,
+               at=3, m1=30, m2=20, m3=12, m4=23, m5=27, m6=74, b1=2, b2=3, b3=2, b4=9, c1=7, c2=7, c3=7, c4=7)
     raw.update(more)
     return R.parse(raw)
 
@@ -308,6 +344,7 @@ class ResearchDuty(unittest.TestCase):
         self.assertEqual(self.play(port, duty)[0], 'done')
         self.assertIn(last, port.explored)
         self.assertNotIn(last, port.owned)
+        self.assertEqual(duty.progress()['target'], last)
         self.assertEqual((port.resets, port.account.freeXP), (0, 3000000))
         self.assertEqual(port.owned[second]['mods'], {0: '30', 1: '20', 2: '12', 3: '23', 4: '27', 5: '74'})
         self.assertEqual(len(port.owned[first]['mods']), 5)  # the ship left behind keeps everything
@@ -330,6 +367,56 @@ class ResearchDuty(unittest.TestCase):
                 port.xp[ships[at]] = xp
                 self.assertEqual(self.duty(port, line=line, agree=1).progress()['resets'], ahead)
 
+    def test_without_the_top_hull_the_line_costs_the_same_experience_and_fewer_credits(self):
+        for line, ships in R.LINES.items():
+            with self.subTest(line=line):
+                paid = {}
+                for stock in (0, 1):
+                    port = Port()
+                    done, sailed = self.play(port, self.duty(port, line=line, stock=stock))
+                    self.assertEqual((done, port.resets, port.account.freeXP), ('done', 0, 3000000-R.DIRECT[line]))
+                    hulls = {h[0] for h in R.HULLS[line] if h}
+                    self.assertEqual(hulls & {what for what, _ in port.spent}, set() if stock else hulls)
+                    self.assertEqual([port.owned[s]['hull'] == 'stock' for s in ships[:-1]], [bool(stock) or not h for h in R.HULLS[line][:-1]])
+                    self.assertEqual(set(port.hulls), hulls, 'researched either way')
+                    paid[stock] = (len(sailed), {s: port.xp[s] for s in ships[:-1]})
+                self.assertEqual(paid[0], paid[1])
+
+    def test_the_top_hull_follows_its_setting_during_a_ship(self):
+        first, second, _ = R.LINES[2]
+        hull = R.HULLS[2][0][0]
+        port = Port(explored={first}, owned=[first], xp={first: 60000})
+        duty = self.duty(port, line=2, stock=1)
+        self.assertEqual(self.prepare(port, duty), 'ready')
+        self.assertEqual((port.owned[first]['hull'], port.hulls, port.xp[first]), ('stock', {}, 60000))
+        port.xp[first] = 51999
+        duty.settings = settings(line=2, stock=0)        # wanted now, but not yet earned
+        self.assertEqual(self.prepare(port, duty), 'ready')
+        self.assertEqual((port.owned[first]['hull'], port.hulls), ('stock', {}))
+        port.xp[first] = 52000
+        self.assertEqual(self.prepare(port, duty), 'ready')
+        self.assertEqual((port.owned[first]['hull'], port.hulls, port.xp[first]), (hull, {hull: 'bought'}, 0))
+        duty.settings = settings(line=2, stock=1)        # one already aboard stays
+        self.assertEqual(self.prepare(port, duty), 'ready')
+        self.assertEqual(port.owned[first]['hull'], hull)
+        # Researched but not bought: left alone without the setting, bought with it. No experience is asked for again.
+        port.hulls[hull], port.owned[first]['hull'] = 'known', 'stock'
+        self.assertEqual(self.prepare(port, duty), 'ready')
+        self.assertEqual(port.hulls[hull], 'known')
+        duty.settings = settings(line=2, stock=0)
+        self.assertEqual(self.prepare(port, duty), 'ready')
+        self.assertEqual((port.owned[first]['hull'], port.hulls[hull]), (hull, 'bought'))
+        # Not enough credits for it stops the ship and names the reason, as before.
+        port.hulls[hull], port.owned[first]['hull'], port.account.credits = 'known', 'stock', 10
+        self.assertEqual(self.prepare(port, duty), u'银币不足')
+
+    def test_free_experience_never_pays_for_the_hull_on_the_way(self):
+        first, second, _ = R.LINES[2]
+        port = Port(explored={first}, owned=[first], xp={first: 232000})
+        port.short = 1
+        self.assertEqual(self.prepare(port, self.duty(port, line=2, stock=1)), u'价格与预期不符')
+        self.assertNotIn(second, port.explored)
+
     def test_the_large_cruisers_from_the_top_of_the_tree(self):
         line = R.LINES[3]
         port = Port()
@@ -338,9 +425,9 @@ class ResearchDuty(unittest.TestCase):
         self.assertEqual(self.play(port, duty)[0], 'done')
         self.assertEqual((port.resets, port.account.freeXP), (0, 3000000-R.DIRECT[3]))
         self.assertTrue(set(line) <= port.explored)
-        self.assertEqual([s for s, _ in port.spent if s in ALL], list(line[:3]))
-        self.assertEqual([port.owned[s]['mods'] for s in line[:3]],
-                         [{0: '30', 1: '41', 2: '12', 3: '24'}, {0: '30', 1: '20', 2: '12', 3: '24', 4: '35'},
+        self.assertEqual([s for s, _ in port.spent if s in ALL], list(line[:4]))
+        self.assertEqual([port.owned[s]['mods'] for s in line[:4]],
+                         [{0: '30', 1: '41', 2: '12', 3: '24'}, {0: '30', 1: '20', 2: '12', 3: '24'}, {0: '30', 1: '20', 2: '12', 3: '24', 4: '35'},
                           {0: '30', 1: '20', 2: '12', 3: '24', 4: '35', 5: '14'}])
 
     def test_two_rounds_reset_once_and_only_with_consent(self):
@@ -377,6 +464,76 @@ class ResearchDuty(unittest.TestCase):
             self.assertEqual({n for n, _ in port.sent}, {'selectShipForResearch'})
             self.assertEqual((port.window, port.account.freeXP), (R.DOCK, free))
 
+    def test_a_line_starts_at_the_chosen_level_and_returns_to_it_after_a_reset(self):
+        for line, ships in R.LINES.items():
+            for at, level in enumerate(R.LEVELS[line][:-1]):
+                with self.subTest(line=line, level=level):
+                    port = Port(explored=ships, owned=[ships[-2]])
+                    duty = self.duty(port, line=line, start=level, agree=1, rounds=2)
+                    self.assertEqual(duty.progress()['left'], 2*R.battles(dict(duty.settings), None, 0, 1))
+                    found, sailed = self.play(port, duty)
+                    self.assertEqual((found, port.resets, port.account.freeXP), ('done', 2, 3000000-2*R.reach(line, at)))
+                    self.assertEqual([s for s, _ in port.spent if s in ALL], list(ships[at:-1])*2)
+                    self.assertEqual(sorted(set(sailed), key=ships.index), list(ships[at:-1]))
+                    self.assertEqual(port.freed[0], (ships[at], R.reach(line, at)))
+
+    def test_a_ship_below_the_start_is_passed_and_one_above_it_goes_on_first(self):
+        six, seven, eight, nine, ten = R.LINES[1]
+        # Below: the rest of the way is paid, the experience aboard first. Nothing skipped is bought or sailed.
+        port = Port(explored=[six], owned=[six], xp={six: 50000})
+        duty = self.duty(port, line=1, start=8, agree=1, rounds=2, c4=0, c1=0)
+        found = duty.progress()
+        self.assertEqual((found['at'], found['first'], found['ship'], found['xp'], found['missing']), (-1, 2, eight, 0, []))
+        found, sailed = self.play(port, duty)
+        self.assertEqual((found, port.resets), ('done', 1))
+        self.assertEqual(port.freed[0], (eight, R.reach(1, 2)-R.reach(1, 0)-50000))
+        self.assertEqual([s for s in port.freed if s[1]], [port.freed[0], (eight, R.reach(1, 2))])
+        self.assertEqual(set(sailed), {eight, nine})
+        # Above: the best ship goes on. Only the next round begins at the chosen level.
+        port = Port(explored=[six, seven, eight, nine], owned=[nine])
+        duty = self.duty(port, line=1, start=7, agree=1, rounds=2, c4=0)
+        self.assertEqual((duty.progress()['ship'], duty.progress()['missing']), (nine, []))
+        found, sailed = self.play(port, duty)
+        self.assertEqual([s for i, s in enumerate(sailed) if not i or sailed[i-1] != s], [nine, seven, eight, nine])
+        self.assertEqual(port.account.freeXP, 3000000-R.reach(1, 1))
+
+    def test_the_chosen_consumable_is_fitted_to_every_ship_and_checked_before_every_battle(self):
+        port = Port()
+        duty = self.duty(port, line=3, item=87)
+        self.assertEqual(self.play(port, duty)[0], 'done')
+        self.assertEqual(port.carried, dict.fromkeys(R.LINES[3][:-1], 87))
+        sent = lambda port: [args for name, args in port.sent if name == 'consumableClicked']
+        self.assertEqual(len(sent(port)), 4, 'once a ship')
+        ship = R.LINES[3][0]
+        port = Port(explored=[ship], owned=[ship])
+        duty = self.duty(port, line=3)
+        self.assertEqual((self.prepare(port, duty), sent(port)), ('ready', []), 'what the client starts with')
+        port.carried[ship] = 87                                            # changed by hand between two battles
+        self.assertEqual((self.prepare(port, duty), port.carried[ship], len(sent(port))), ('ready', 16, 1))
+        port.broken, port.carried[ship] = {'consumableClicked'}, 87
+        self.assertEqual(self.prepare(port, duty), '消耗品未生效')
+        self.assertEqual([settings(k, item=n)['item'] for k, n in ((1, 87), (2, 16), (3, 0), (3, 87), (3, 9))], [0, 0, 16, 87, 16])
+
+    def test_the_very_next_ship_is_reached_by_its_own_price(self):
+        six, seven = R.LINES[1][:2]        # no hull between them, so the client works out no way across
+        for free, aboard, reason in ((80000, 0, 'ready'), (79999, 0, '全局经验不足'), (30000, 50000, 'ready'), (29999, 50000, '全局经验不足')):
+            port = Port(explored=[six], owned=[six], xp={six: aboard}, free=free)
+            self.assertEqual(self.prepare(port, self.duty(port, line=1, start=7)), reason)
+            if reason == 'ready':
+                self.assertEqual((port.selected, port.freed), (seven, [(seven, 80000-aboard)]))
+            else:
+                self.assertEqual((port.freed, port.window), ([], R.DOCK))
+
+    def test_an_older_plan_keeps_its_first_ship_and_its_commanders(self):
+        for line, level in ((1, 7), (2, 8), (3, 7)):
+            old = {k: v for k, v in settings(line, c1=11, c2=12, c3=13).items() if k not in ('start', 'c4')}
+            s = R.parse(old)
+            self.assertEqual((s['start'], s['c4']), (level, 0))
+            at = R.first(s)
+            self.assertEqual([s[k] for k in R.CREW[line][at:]], [11, 12, 13][:len(R.CREW[line])-at])
+            self.assertEqual(R.gaps(s, None, 0, True), [])
+            self.assertEqual(R.parse(dict(old, start=10))['start'], level)
+
     def test_without_consent_everything_before_the_reset_runs_and_the_reset_never_does(self):
         first, second, last = R.LINES[2]
         port = Port(explored={first, second}, owned=[second])
@@ -388,14 +545,29 @@ class ResearchDuty(unittest.TestCase):
 
     def test_finished_and_affordable_lines_both_need_a_reset_for_one_round(self):
         line = R.LINES[1]
-        for explored, xp in ((line, {}), (line[:3], {line[2]: 60000+255000})):
-            port = Port(explored=explored, owned=[line[2]], xp=xp)
+        for explored, xp in ((line, {}), (line[:-1], {line[-2]: 60000+255000})):
+            port = Port(explored=explored, owned=[line[-2]], xp=xp)
             duty = self.duty(port, line=1)
             self.assertEqual((duty.progress()['resets'], duty.progress()['missing']), (1, ['line']))
             duty.settings = settings(1, agree=1)
             found, sailed = self.play(port, duty)
             self.assertEqual((found, port.resets), ('done', 1))
             self.assertEqual(sailed[0], line[0])  # the affordable tier X is researched before the reset
+
+    def test_a_client_that_is_still_loading_counts_no_round(self):
+        # What the client reported while it started, 2027-01-03: every ship listed, none researched, all prices zero.
+        line = R.LINES[2]
+        port = Port(explored=line, owned=line)
+        duty = self.duty(port, line=2, rounds=2, agree=1)
+        self.assertEqual(duty.progress()['cycles'], 0)
+        for _ in range(2):
+            duty, port.loading = R.Research(port, CC(), dict(duty.record), self.saved.append), True
+            duty.settings = settings(2, rounds=2, agree=1)
+            self.assertIsNone(duty.progress())
+            self.assertIsNone(duty.step(self.now))
+            self.assertEqual(duty.stores()['line2'], -2)
+            port.loading = False
+            self.assertEqual((duty.progress()['cycles'], duty.progress()['resets'], duty.progress()['done']), (0, 2, False))
 
     def test_interruptions_resume_without_repeating_a_purchase_or_a_reset(self):
         line = R.LINES[2]
@@ -467,7 +639,7 @@ class ResearchDuty(unittest.TestCase):
         port.stock = {39: 1}
         duty = self.duty(port, line=1, m1=39)
         self.assertEqual(self.play(port, duty)[0], 'done')
-        self.assertEqual([port.owned[s]['mods'][0] for s in line[:3]], ['39', '30', '30'])
+        self.assertEqual([port.owned[s]['mods'][0] for s in line[:-1]], ['39', '30', '30', '30'])
 
     def test_replacing_an_upgrade_uses_only_the_chosen_way(self):
         ship = R.LINES[2][1]
@@ -543,6 +715,7 @@ class ResearchDuty(unittest.TestCase):
         self.assertEqual((s['rounds'], s['m1'], s['m2'], s['swap']), (1, 0, 41, 8))
         self.assertEqual(R.chosen(s['flags']), [i for i in range(14) if i != 12])
         self.assertEqual(settings(2, m2=41)['m2'], 0)
+        self.assertEqual((settings(2)['stock'], settings(2, stock=1)['stock']), (0, 1))  # an older plan names none
 
 
 if __name__ == '__main__':

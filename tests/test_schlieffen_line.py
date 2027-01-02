@@ -12,7 +12,7 @@ from wows_autopilot.fleet_loadout import fire_profile
 from wows_autopilot.fleet_motion import bind_motion_profile, FleetModels, catalogue
 from wows_autopilot.fleet_weapons import battery, torpedo_battery, secondary_battery
 from wows_autopilot.game_visibility import GameVisibility
-from wows_autopilot.ship_identity import (PRINZ_HEINRICH,ZIETEN,PRINZ_RUPPRECHT,SCHLIEFFEN_LINE,
+from wows_autopilot.ship_identity import (MACKENSEN,PRINZ_HEINRICH,ZIETEN,PRINZ_RUPPRECHT,SCHLIEFFEN_LINE,
                                             SHIP_CHOICES,desired_ship,supported_ship)
 from wows_autopilot.torpedo_hud import torpedo_ui_snapshot
 from wows_autopilot.torpedo_slot_exchange import TorpedoSlotExchange
@@ -44,9 +44,9 @@ def launcher_frame(pid,hull):
 
 class SchlieffenLineTests(TestCase):
     def test_only_silver_members_are_added_with_stable_preferences(self):
-        self.assertEqual(SCHLIEFFEN_LINE,(4077860656,4076812080,4075763504))
-        self.assertEqual(SHIP_CHOICES[15:18],SCHLIEFFEN_LINE)
-        for p in (3752802096,3342808880,4078909232):
+        self.assertEqual(SCHLIEFFEN_LINE,(4078909232,4077860656,4076812080,4075763504))
+        self.assertEqual((SHIP_CHOICES[24],*SHIP_CHOICES[15:18]),SCHLIEFFEN_LINE)
+        for p in (3752802096,3342808880):
             self.assertFalse(supported_ship(p))
         for k in (-1,7,len(SHIP_CHOICES)):
             with self.assertRaises(ValueError):desired_ship(k)
@@ -58,7 +58,7 @@ class SchlieffenLineTests(TestCase):
         duty.BindingTests.setUpClass()
         for p in SCHLIEFFEN_LINE:
             for mode in (duty.ASYM,duty.COOP):
-                for hull in ('A_Hull','B_Hull'):
+                for hull in battery(p)['hulls']:
                     with self.subTest(p=p,mode=mode,hull=hull):
                         h,item=duty.BindingTests().fixture(mode,SHIP_CHOICES.index(p))
                         own=item.frame['own_ship']
@@ -72,7 +72,7 @@ class SchlieffenLineTests(TestCase):
                         self.assertEqual(plan['minimum_ready_guns'],3 if p==ZIETEN else 4)
                         self.assertEqual(plan['combat_profile']['main_ammunition'],'keep_selected')
                         self.assertEqual(plan['combat_profile']['solver'],'secondary_surface')
-                        self.assertEqual(plan['combat_profile']['torpedo_launchers'],4 if p==PRINZ_RUPPRECHT else 2)
+                        self.assertEqual(plan['combat_profile']['torpedo_launchers'],{PRINZ_RUPPRECHT:4,MACKENSEN:0}.get(p,2))
 
     def test_range_upgrade_only_changes_the_fallback_when_the_module_is_known(self):
         for p,(_,stock,top,*_) in SPECS.items():
@@ -136,7 +136,8 @@ class SchlieffenLineTests(TestCase):
                                              spread=dict(clearCount=3))])
             self.assertTrue(posture_allows(launcher_frame(p,'A_Hull'),review))
             self.assertFalse(posture_allows(launcher_frame(p,'B_Hull'),review))
-        for pid in SCHLIEFFEN_LINE:
+        self.assertEqual(list(torpedo_battery(MACKENSEN)),[])
+        for pid in SCHLIEFFEN_LINE[1:]:
             with self.assertRaisesRegex(ValueError,'installed hull'):torpedo_battery(pid)
         a,b=[secondary_battery(PRINZ_HEINRICH,hull=k) for k in ('A_Hull','B_Hull')]
         self.assertNotEqual({m['ammoName'] for m in a['mounts']},{m['ammoName'] for m in b['mounts']})

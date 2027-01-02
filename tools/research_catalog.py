@@ -101,6 +101,10 @@ def value_of(client, name):
     return value if isinstance(value, dict) else plain(value)
 
 
+def plain_dict(value):
+    return value if isinstance(value, dict) else plain(value)
+
+
 def catalog():
     """Everything the two settings pages draw, keyed like the saved settings."""
     client = Client()
@@ -121,6 +125,18 @@ def catalog():
         mods[number] = dict(title=text(name), slot=slot, line=line, price=mod['costCR'] if sold else 0, armory=not sold,
                             recommended=number in rules.RECOMMENDED, image=f'modernization_icons/icon_modernization_{name}.png',
                             effects=effects(client, mod['modifiers']))
+    items, packs = {}, {}
+    for line, row in rules.LINES.items():
+        for ident in row:
+            abilities = value_of(client, ships[ident])['ShipAbilities']
+            pack = {slot['slot']: [name for name, _ in slot['abils']] for slot in map(plain_dict, plain_dict(abilities).values()) if slot['abils']}
+            packs[ident] = [pack[slot] for slot in sorted(pack)]
+            choice = {slot: tuple(value_of(client, n)['id'] for n in names) for slot, names in pack.items() if len(names) > 1}
+            known = rules.CHOICES.get(line)
+            if choice != ({known[0]: tuple(rules.CONSUMABLES[n] for n in known[1])} if known else {}):
+                raise ValueError('consumables of %s differ from the client' % ships[ident])
+            for name in sum(packs[ident], []):
+                items[name] = dict(id=value_of(client, name)['id'], title=client.text['IDS_DOCK_CONSUME_TITLE_'+name.upper()].replace('\xa0', ' '), image=f'consumables/consumable_{name}.png')
     flags = []
     for i, parameter in enumerate(rules.SIGNALS):
         name = index[parameter]
@@ -133,8 +149,8 @@ def catalog():
             factor = value_of(client, index[parameter])['modifiers'][kind]
             factors.append(factor['Battleship'] if isinstance(factor, dict) else factor)
         boosts.append(dict(title=title, factors=factors, image=f'eco_boosts/cards/types/{kind}.png'))
-    data = dict(ships=ships, mods=mods, flags=flags, boosts=boosts)
-    for row in (*mods.values(), *flags, *boosts):
+    data = dict(ships=ships, mods=mods, items=items, packs=packs, flags=flags, boosts=boosts)
+    for row in (*mods.values(), *items.values(), *flags, *boosts):
         if not client.read(row['image']).startswith(b'\x89PNG'):
             raise ValueError('missing client texture: '+row['image'])
     return data

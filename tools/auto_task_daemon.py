@@ -648,8 +648,10 @@ class Daemon:
         course = getattr(self, 'course', None)
         return self.task['completed']-(course.skipped() if course else 0)
 
-    def tally(self, research=0):
-        """Battles really played. Passed over ones are named, not counted."""
+    def tally(self):
+        """Battles really played, research included. Passed over ones are named, not counted."""
+        course = getattr(self, 'course', None)
+        research = course.research['battles'] if course and course.research else 0
         left = self.task['completed']-self.fought()
         return '已完成 %d 局' % (self.fought()+research)+('，跳过 %d 局' % left if left else '')
 
@@ -821,7 +823,7 @@ class Daemon:
             self.collection_port=PortFlow.installed(STATE.parent.parent/'TelemetryProbe')
             self.note('daily_containers',reason='review',battle_seq=self.exit_origin[1])
             return
-        battles = self.tally(course.research['battles'] if course and course.research else 0)
+        battles = self.tally()
         result='%s，%s' % (battles,'已返回港口' if ok else '未能确认回港，已停止')
         if problem:
             self.start_problem=True

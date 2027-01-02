@@ -189,7 +189,7 @@ class PlanTests(TestCase):
 
     def test_full_capacity_is_not_clipped_to_one_card(self):
         plan=[card(m,s,999) for m in (2,1) for s in sorted(DUTY_CHOICES) if s==0 or allowed_ship(SHIP_CHOICES[s],m)]
-        self.assertEqual(len(plan),43)  # 19 for both modes, three co-op only and two wildcards
+        self.assertEqual(len(plan),47)  # 21 for both modes, three co-op only and two wildcards
         self.assertLess(len(json.dumps(dict(daily_plan=plan))),3000)
         self.assertEqual(step_at(freeze_plan(dict(daily_plan=plan)),len(plan)*999-1)['offset'],998)
 

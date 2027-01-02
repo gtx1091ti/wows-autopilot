@@ -11,7 +11,7 @@ from tests.controls_fixture import table
 from tools import auto_task_daemon as daemon
 from wows_autopilot.duty_course import Course
 from wows_autopilot.duty_plan import ASYM, COOP, task_step
-from wows_autopilot.ship_identity import SHIP_CHOICES, LIBERTAD
+from wows_autopilot.ship_identity import PORT_SHIPS, SHIP_CHOICES, LIBERTAD
 
 
 def card(mode, ship, count=1):
@@ -123,6 +123,16 @@ class CourseTests(TestCase):
         self.now += 181
         self.course.prepare({}, 3)
         self.assertEqual(self.course.research['problem'], '模组未响应')
+
+    def test_the_log_names_the_ship_being_researched_once(self):
+        """2027-01-03: the line read "研发 " and the best ship was already the new one."""
+        before = next(k for k in PORT_SHIPS if k != LIBERTAD)
+        self.course.begin(PLAN, dict(research=research()))
+        self.course.prepare({}, 3)
+        for ship in (before, before, LIBERTAD):
+            self.course.prepare(dict(research_ticket=self.course.lease(1, 0)['ticket'],
+                                     research=research(ship=ship, phase='研发', target=LIBERTAD)), 3)
+        self.assertEqual(self.course.row['log'], ['研发任务 · 研发 自由'])
 
     def test_an_open_task_window_only_delays_the_preparation(self):
         self.course.begin(PLAN, dict(research=research()))
@@ -269,6 +279,21 @@ class WholeTaskTests(TestCase):
         self.assertEqual(self.o.result, '已完成 1 局，研发任务未完成：银币不足')
         self.assertFalse(end.call_args.kwargs['exit_game'])
         self.assertFalse(self.o.course.row['finished'])
+
+    def test_research_battles_count_after_the_supply_boxes_too(self):
+        """2027-01-03: eleven research battles ended as "已完成 0 局，没有可领取的每日补给箱"."""
+        for after, total in ((0, 2), (2, 5)):
+            with self.subTest(after=after):
+                self.saved = self.state['daily_plan'] = PLAN if after else []
+                self.start(research(), after)
+                self.o.task['container_type'] = 2
+                boxes = Mock(stage='review', confirmed=0, done=True, initial=None, target=0, safe_exit=False)
+                boxes.status.return_value = '没有可领取的每日补给箱'
+                with patch.object(daemon, 'DailyCollection', return_value=boxes), patch.object(daemon, 'selected_type', return_value=2), \
+                        patch.object(daemon, 'bound_game_window', return_value=False):
+                    self.complete(2)
+                self.assertEqual(self.o.result, '已完成 %d 局，没有可领取的每日补给箱' % total)
+                self.state['run_token'] = self.o.run_seen = 1
 
     def test_problem_leaves_the_other_cards_playable(self):
         self.start(research(problem='舰长不可用'), after=0)

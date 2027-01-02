@@ -34,7 +34,7 @@ class ShipRoleTests(TestCase):
         self.assertNotIn(MARCEAU,KNIFE_SHIPS)
         expected.update({p:('secondary_battleship',0,'atba_range_damage') for p in PAN_AMERICAN_BATTLESHIPS})
         expected.update({p:('secondary_cruiser',2,None) for p in GERMAN_LARGE_CRUISERS})
-        expected.update({p:('secondary_battleship',n,None) for p,n in zip(SCHLIEFFEN_LINE,(2,2,4),strict=True)})
+        expected.update({p:('secondary_battleship',n,None) for p,n in zip(SCHLIEFFEN_LINE,(0,2,2,4),strict=True)})
         self.assertEqual(set(expected),set(PORT_SHIPS))
         for pid,(role,tubes,instruction) in expected.items():
             p=combat_profile(pid)

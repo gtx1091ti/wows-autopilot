@@ -157,7 +157,7 @@ test('incoming manoeuvres and their baseline evaluate the same second leg on the
   assert.equal(stationTail({...pending,detail:{}},o,d),null);
   assert.equal(stationTail(pending,{...o,evasionCommitted:true},d),null);
 });
-test('fifteen surface profiles derive the hold from the mounted side without borrowing another ship',()=>{
+test('seventeen surface profiles derive the hold from the mounted side without borrowing another ship',()=>{
   let n=0;
   for(const r of Object.values(roles))for(const id of r.ships){
     if(r.solver!=='secondary_surface')continue;
@@ -171,7 +171,7 @@ test('fifteen surface profiles derive the hold from the mounted side without bor
     }
     n++;
   }
-  assert.equal(n,15);
+  assert.equal(n,17);
   const a=fit(3539908432),b=fit(3760109296);
   assert.equal(seq.firingBand(a,T.salvoPostures(a),1,true).coverage,1);
   assert.notEqual(seq.firingBand(a,T.salvoPostures(a),1,true).hold,seq.firingBand(b,T.salvoPostures(b),1,true).hold);

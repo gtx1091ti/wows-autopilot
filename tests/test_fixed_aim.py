@@ -7,6 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from wows_autopilot import aim_policies
+from wows_autopilot.client_data import task
 from wows_autopilot.coarse_aim_points import ShipDimensions, region_anchors
 from wows_autopilot.fixed_aim import (POINTS, _projected, _scores, plate_value, plate_field,
         select_region, weighted_area)
@@ -55,7 +56,11 @@ class Profiles(unittest.TestCase):
             self.assertEqual(shot.kind,'HE')
             self.assertFalse(sap_pair(pid))
             for fit in ({},{'GMPenetrationCoeffHE':1.25,'GMIdealRadius':.93}):
-                self.assertIsNotNone(aim_policies._binding(ROOT,shot.fitted(modifiers=fit)))
+                # The release prepares its own tables before each battle, on this grid.
+                shell=shot.fitted(modifiers=fit)
+                reaches=task._grids()[aim_policies.signature(shell)]
+                self.assertIn(task.grid_profile(shell).range_km,reaches)
+                self.assertLess(min(abs(r-shell.range_km) for r in reaches),.05001)
 
     def test_development_batteries_have_matching_flight_tables(self):
         for pid,aid,pen in ((MARCEAU,4222600016,21),(KHABA,4227842512,22),

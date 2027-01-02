@@ -14,7 +14,7 @@ import time
 from .duty_plan import plan_token
 from .ship_identity import PORT_SHIPS, SHIP_CHOICES
 
-LINE_NAMES = {1: '施里芬线', 2: '自由线', 3: '德国大巡线'}
+LINE_NAMES = {1: '施里芬', 2: '自由', 3: '阿达尔伯特亲王'}
 LOGGED = ('重置', '直达', '研发', '购买')
 PROBLEM_SECONDS = 8.
 PHASE_SECONDS = 180.
@@ -144,12 +144,13 @@ class Course:
             work.update(stage='done', ticket=None)
             self.log('研发任务 · %s 已完成' % LINE_NAMES[info['line']])
             return None
-        mark = (info['phase'], info['ship'], info['cycles'])
+        # The best ship moves on the moment its successor is researched, so the order names its own target.
+        ship = info['target'] if info['phase'] == '研发' else info['ship']
+        mark = (info['phase'], ship, info['cycles'])
         if mark != work['phase']:
             work.update(phase=mark, since=now)
             if info['phase'] in LOGGED:
-                self.log('研发任务 · %s %s' % (info['phase'], LINE_NAMES[info['line']] if info['phase'] == '重置'
-                                            else PORT_SHIPS[info['ship']] if info['phase'] != '研发' else ''))
+                self.log('研发任务 · %s %s' % (info['phase'], LINE_NAMES[info['line']] if info['phase'] == '重置' else PORT_SHIPS[ship]))
         if info['problem']:
             work['problem_at'] = work['problem_at'] or now
             if now-work['problem_at'] >= PROBLEM_SECONDS:

@@ -135,7 +135,7 @@ class PlanMarkupTests(TestCase):
                     b'navigateTo',b"'apStart'",b"'apHalt'"):
             self.assertNotIn(key,preview)
         actions=bindings(root,'action')
-        self.assertEqual(len(actions),59)  # 57 of the plan, two of its order
+        self.assertEqual(len(actions),63)  # 61 of the plan, two of its order
         for action in actions:
             self.assertRegex(action,r"^'(click|apSave|apCommitClose|dyKeep)'; ([^;]+ \? )?'setUserPref'( : null)?; "
                                     r"\{name: 'chatBoxWidth', subName: 'gtxpp_ui_[A-Za-z0-9]+', value: [^;]+\}$")
@@ -148,7 +148,7 @@ class PlanMarkupTests(TestCase):
     def test_live_preference_isolation(self):
         events = bindings(self.modal, 'action')
         writes = [a for a in events if a.startswith("'apSave';") and "'gtxap_plan_" in a]
-        self.assertEqual(len(writes),55)
+        self.assertEqual(len(writes),59)
         self.assertEqual(sum("'gtxap_plan_order'" in s for s in writes),1)
         for event in ('apSave', 'apStart'):
             for key in ('collect', 'box'):
@@ -185,7 +185,7 @@ class PlanMarkupTests(TestCase):
             self.assertIn(f"pvSheet && pvEdit == {m} ? 'pvApply' : 'pvOpen{m}'",t)
         self.assertEqual(sum(n.startswith("'AutoTaskPlanRow';") for n in names),2)
         self.assertEqual(sum(n.startswith("'AutoTaskPlanHead';") for n in names),2)
-        self.assertEqual(sum("'AutoTaskPlanFace';" in v for v in bindings(self.parts['AutoTaskPlanBand'],'instance')),23)
+        self.assertEqual(sum("'AutoTaskPlanFace';" in v for v in bindings(self.parts['AutoTaskPlanBand'],'instance')),25)
         self.assertTrue(any("'AutoTaskPlanBand';" in v for v in bindings(row,'instance')))
         self.assertFalse(any('_number' in x or '_place' in x for x in bindings(row,'text')))
         for block in (row,card):
@@ -216,7 +216,7 @@ class PlanMarkupTests(TestCase):
         # The window binding subtracts the initial grab in stage coordinates,
         # then converts to the fixed parent's local coordinate system. Test
         # the generated seats, including the 2x capture at (43,33)->(141,105).
-        for name, count in (('AutoTaskPlanRow',2),('AutoTaskPlanCard',46)):
+        for name, count in (('AutoTaskPlanRow',2),('AutoTaskPlanCard',50)):
             part = self.parts[name]
             seats = [el for el in self.modal.findall('.//block')
                      if any(name+"'" in inst.get('value')

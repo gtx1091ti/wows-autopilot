@@ -1,7 +1,7 @@
 // Evaluate the shipped research, plan and pace bindings against cases taken from the service's own rules.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs');
-const {bindings,cases,moves}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {bindings,cases,moves,old}=JSON.parse(fs.readFileSync(0,'utf8'));
 const split=s=>{const out=[];let depth=0,quote='',part='';for(const c of s){if(quote){part+=c;if(c===quote)quote='';continue}
   if(c==="'")quote=c;if('([{'.includes(c))depth++;if(')]}'.includes(c))depth--;if(c===';'&&!depth){out.push(part.trim());part=''}else part+=c}out.push(part.trim());return out};
 const run=s=>Function('v','with(v){return ('+s+')}');
@@ -28,6 +28,8 @@ for(const c of cases){
   assert.equal(v.rsAhead,c.ahead,label+' resets');
   assert.equal(Math.round(v.rsSail),c.battles,label+' battles');
   assert.equal(v.rsPay,c.pay,label+' price');
+  assert.equal(v.rsDirect,c.free,label+' free experience');
+  assert.equal(v.rsBerths,c.crew,label+' commanders');
   assert.equal(v.rsReady,c.ready,label+' complete: '+v.rsGaps);
   assert.equal(v.rsGapAgree,c.consent,label+' consent');
   if(c.ready)assert.equal(v.rsSame,!c.data.research.done,label+' nothing to save');
@@ -81,8 +83,44 @@ for(const [order,at,first,from,to,want] of moves){
   act('rsNoBoost');assert.equal(v.rsBoostN,4);act('rsNoBoost');assert.equal(v.rsBoostN,0);
   act('rsKind3','rsLevel4');assert.deepEqual([v.rsB3,v.rsB1],[4,0]);
   act('rsBerth2',{rsPicked:5},'rsAssign');assert.deepEqual([v.rsC1,v.rsC2],[0,5]);
-  act('rsEveryone');assert.deepEqual([v.rsC1,v.rsC2,v.rsC3],[5,5,0]);assert.equal(v.rsGapTrain,true);
+  act('rsEveryone');assert.deepEqual([v.rsC1,v.rsC2,v.rsC3,v.rsC4],[5,5,0,0]);assert.equal(v.rsGapTrain,true);
   act('rsRetrain1');assert.equal(v.rsGapTrain,false);
+}
+// The first ship of every round. A plan from before the choice keeps its own, with its commanders in their places.
+{
+  const c=cases.find(c=>c.label.join()==='1,7,1,1,0,-1,0'),section={...c.section,gtxap_rs_c1:5,gtxap_rs_c2:5,gtxap_rs_c3:5};
+  delete section.gtxap_rs_start;delete section.gtxap_rs_c4;
+  const {v,act,writes}=panel(section,c.data,c.facts);
+  assert.deepEqual([v.rsStart,v.rsFirst,v.rsC1,v.rsC4,v.rsSame,v.rsReady],[old[1],1,0,5,true,true]);
+  const seven=v.rsDirect;
+  act('rsStart1_0');assert.deepEqual([v.rsStart,v.rsBerths,v.rsGapCrew,v.rsSame],[6,4,true,false],'the ship below needs its own commander');
+  assert.ok(v.rsDirect<seven);
+  act('rsBerth1',{rsPicked:5},'rsAssign','rsSave');
+  assert.deepEqual([writes.gtxap_rs_start,writes.gtxap_rs_c4,writes.gtxap_rs_c1,writes.gtxap_rs_c3,writes.gtxap_rs_stamp,v.rsSame],[6,5,5,5,c.stamp,true]);
+  act('rsStart1_3');assert.deepEqual([v.rsBerths,v.rsSeat,v.rsReady],[1,4,true]);
+  act('rsLine2');assert.deepEqual([v.rsStart,v.rsFirst,v.rsC1,v.rsC4,v.rsGapStart,v.rsDone1],[0,0,0,0,true,false],'the start of another line is for the player to choose');
+  act('rsSave');assert.equal(writes.gtxap_rs_line,1,'nothing saved without it');
+  act('rsStart2_1');assert.deepEqual([v.rsStart,v.rsFirst,v.rsGapStart],[9,1,false]);
+  act('rsLine1');assert.deepEqual([v.rsStart,v.rsC1,v.rsC4],[6,5,5],'back to what is saved');
+}
+// A line with a choice of consumables starts with the client's own; an older plan means the same.
+{
+  const c=cases.find(c=>c.label.join()==='3,6,1,1,0,-1,0'),section={...c.section};delete section.gtxap_rs_item;
+  const {v,act,writes}=panel(section,c.data,c.facts);
+  assert.deepEqual([v.rsItem,v.rsSame,v.rsReady],[16,true,true]);
+  act('rsSlot7');assert.equal(v.rsSlot,7);
+  act('rsItem87');assert.deepEqual([v.rsItem,v.rsSlot,v.rsSame],[87,0,false]);
+  act('rsSave');assert.deepEqual([writes.gtxap_rs_item,writes.gtxap_rs_stamp,v.rsSame],[87,c.stamp,true]);
+  act('rsLine1');assert.equal(v.rsItem,0,'nothing to choose');act('rsLine3');assert.equal(v.rsItem,87,'back to what is saved');
+}
+// The top hull: bought by a plan that never heard of the choice, and one click away from a new saving.
+{
+  const c=cases.find(c=>c.ready&&!c.data.research.done&&c.pay>0),section={...c.section};delete section.gtxap_rs_stock;
+  const {v,act,writes}=panel(section,c.data,c.facts),full=v.rsPay;
+  assert.deepEqual([v.rsStock,v.rsSame],[false,true]);
+  act('rsTglStock');assert.deepEqual([v.rsStock,v.rsSame],[true,false]);assert.ok(v.rsPay<full);
+  act('rsSave');assert.deepEqual([writes.gtxap_rs_stock,writes.gtxap_rs_stamp,v.rsSame],[1,c.stamp,true],'the rounds go on');
+  act('rsTglStock','rsSave');assert.deepEqual([writes.gtxap_rs_stock,v.rsPay],[0,full]);
 }
 {
   const {v,act,writes}=panel({},null,null);

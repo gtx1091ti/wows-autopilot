@@ -14,12 +14,16 @@ internal static class ResearchSettings {
     static object Call(object on,string name,params object[] with) {
         return on.GetType().GetMethod(name,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(on,with);
     }
-    static T Field<T>(object on,string name) {return (T)on.GetType().GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(on);}
+    static T Field<T>(object on,string name) {
+        var field=on.GetType().GetField(name,BindingFlags.NonPublic|BindingFlags.Instance);
+        return (T)(field!=null?field.GetValue(on):on.GetType().GetProperty(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(on,null));
+    }
     static int failed;
     static void Same(object want,object got,string what) {
         if(Object.Equals(want,got))return;
         failed++;Console.Error.WriteLine("{0}: expected {1}, got {2}",what,want,got);
     }
+    static bool Shown(ResearchPage page,int row) {return row<=Field<IEnumerable<int>>(page,"Sailing").Count();}
     static ComboBox Box(Control page,string name) {return page.Controls.OfType<ComboBox>().Single(c=>c.AccessibleName==name);}
     static Dictionary<string,object> Read(string file) {return Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8));}
 
@@ -38,6 +42,7 @@ internal static class ResearchSettings {
                 page.Load(Part(c,"saved"),run,Part(c,"facts"));
                 Same(c["ahead"],page.Ahead,label+" resets");
                 Same(c["battles"],page.Battles,label+" battles");
+                Same(c["crew"],Enumerable.Range(1,4).Count(i=>Box(page,"舰长 "+i).Items.Count>0 && Box(page,"舰长 "+i).SelectedItem!=null && Shown(page,i)),label+" commanders");
                 Same(c["consent"],page.Gaps.Contains("同意自动重置"),label+" consent");
                 Same(c["ready"],page.Gaps=="",label+" complete "+page.Gaps);
                 var values=page.Values(2000);
@@ -50,13 +55,15 @@ internal static class ResearchSettings {
             page.Load(null,null,Part(input,"facts"));
             Same(false,page.Saved,"saved");
             Box(page,"线路").SelectedIndex=1;
-            Same(true,page.Gaps.Contains("配件") && page.Gaps.Contains("舰长"),"gaps "+page.Gaps);
+            Same(true,page.Gaps.StartsWith("起点") && page.Gaps.Contains("配件") && page.Gaps.Contains("舰长"),"gaps "+page.Gaps);
             for(int i=1;i<=6;i++)Box(page,"槽位 "+i).SelectedIndex=0;
             page.Controls.OfType<CheckBox>().Single(c=>c.Text=="不携带信号旗").Checked=true;
             page.Controls.OfType<CheckBox>().Single(c=>c.Text=="不携带加成").Checked=true;
             Box(page,"舰长 1").SelectedIndex=0;
             page.Controls.OfType<CheckBox>().Single(c=>c.Text=="将该舰长应用到全部舰船").Checked=true;
-            Same("重新训练方式",page.Gaps,"one commander for all");
+            Same("起点、重新训练方式",page.Gaps,"one commander for all");Same(false,page.save.Enabled,"no saving without a start");
+            Box(page,"起点").SelectedIndex=0;
+            Same("重新训练方式",page.Gaps,"start chosen");
             Box(page,"重新训练方式").SelectedIndex=2;
             Same("",page.Gaps,"complete");
             var made=page.Values(5);
@@ -69,6 +76,39 @@ internal static class ResearchSettings {
             Same("同意自动重置",page.Gaps,"two rounds need consent");
             Box(page,"线路").SelectedIndex=0;
             Same(1,page.Values(5)["rounds"],"another line starts with one round");
+            // The first ship of every round. A plan from before the choice keeps its own, with its commanders in their places.
+            var seven=((System.Collections.ArrayList)input["cases"]).Cast<Dictionary<string,object>>().First(c=>Json.Serialize(c["label"])=="[1,7,1,1,0,-1,0]");
+            var early=new Dictionary<string,object>(Part(seven,"saved"));early.Remove("start");early.Remove("c4");
+            page.Load(early,Part(seven,"run"),Part(seven,"facts"));
+            Same("",page.Gaps,"older plan is complete");Same(true,page.Unchanged,"older plan is saved");Same(7,page.Values(5)["start"],"older start");
+            Box(page,"起点").SelectedIndex=0;
+            Same("舰长",page.Gaps,"the ship below needs its own commander");Same(false,page.Unchanged,"another start to save");
+            Box(page,"舰长 1").SelectedIndex=0;
+            Same("",page.Gaps,"complete again");Same(5,page.Values(5)["c4"],"its own key");Same(5,page.Values(5)["c1"],"the others stay");
+            Box(page,"起点").SelectedIndex=3;
+            Same(9,page.Values(5)["start"],"tier nine");Same("",page.Gaps,"one commander");
+            Box(page,"线路").SelectedIndex=1;
+            Same(0,page.Values(5)["start"],"the start of another line is for the player to choose");Same(0,page.Values(5)["c4"],"without commanders");
+            // A line with a choice of consumables starts with the client's own; an older plan means the same.
+            var supply=Box(page,"消耗品");
+            var third=((System.Collections.ArrayList)input["cases"]).Cast<Dictionary<string,object>>().First(c=>Json.Serialize(c["label"])=="[3,6,1,1,0,-1,0]");
+            var plain=new Dictionary<string,object>(Part(third,"saved"));plain.Remove("item");
+            page.Load(plain,Part(third,"run"),Part(third,"facts"));
+            Same(16,page.Values(5)["item"],"the client's own");Same(true,page.Unchanged,"older plan is saved");Same("",page.Gaps,"nothing missing");
+            supply.SelectedIndex=1;
+            Same(87,page.Values(5)["item"],"the other one");Same(false,page.Unchanged,"another consumable to save");
+            Box(page,"线路").SelectedIndex=0;
+            Same(0,page.Values(5)["item"],"nothing to choose");
+            // The top hull. A plan saved before the choice existed buys it and has nothing new to save.
+            var full=page.Controls.OfType<CheckBox>().Single(c=>c.Text=="购买完全体");
+            var older=((System.Collections.ArrayList)input["cases"]).Cast<Dictionary<string,object>>().First(c=>(bool)c["ready"] && !(bool)Part(c,"run")["done"] && (int)Part(c,"saved")["stock"]==0);
+            var plan=new Dictionary<string,object>(Part(older,"saved"));plan.Remove("stock");
+            page.Load(plan,Part(older,"run"),Part(older,"facts"));
+            Same(true,full.Checked,"bought unless told otherwise");Same(true,page.Unchanged,"older plan is saved");
+            full.Checked=false;
+            Same(1,page.Values(5)["stock"],"stock hull");Same(false,page.Unchanged,"a change to save");Same(older["stamp"],page.Values(5)["stamp"],"the rounds go on");
+            full.Checked=true;
+            Same(0,page.Values(5)["stock"],"top hull again");Same(true,page.Unchanged,"back as saved");
         }
         // The whole window on a temporary install.
         var game=Path.GetFullPath(args[0]);
