@@ -6,29 +6,33 @@
 # Runs in the client's Python 2 and, for the tests and the service, in Python 3.
 
 LINES = {1: (4077860656, 4076812080, 4075763504, 4074714928),
-         2: (4276041040, 4274992464, 4284429648)}
-LEVELS = {1: (7, 8, 9, 10), 2: (8, 9, 10)}
+         2: (4276041040, 4274992464, 4284429648),
+         3: (4277057328, 4276008752, 4274960176, 4284397360)}
+LEVELS = {1: (7, 8, 9, 10), 2: (8, 9, 10), 3: (7, 8, 9, 10)}
 # Experience and credits for each ship, then its top hull, which unlocks the next ship.
 SHIP_COST = {1: ((80000, 6500000), (140000, 10500000), (180000, 15000000), (255000, 21000000)),
-             2: ((135000, 11000000), (180000, 15900000), (255000, 20600000))}
+             2: ((135000, 11000000), (180000, 15900000), (255000, 20600000)),
+             3: ((70500, 5650000), (114000, 9000000), (168000, 13700000), (238000, 19600000))}
 HULLS = {1: ((3649842992, 27000, 1800000), (3532402480, 45000, 3300000), (3439079216, 60000, 5100000), None),
-         2: ((3541839184, 52000, 3900000), (3644599632, 54000, 5100000), None)}
-DIRECT = {1: 151560, 2: 284300}  # free experience from the top of the tree to the first ship
+         2: ((3541839184, 52000, 3900000), (3644599632, 54000, 5100000), None),
+         3: ((3646697264, 21500, 1800000), (3522965296, 26000, 2000000), (3430690608, 45000, 3400000), None)}
+DIRECT = {1: 151560, 2: 284300, 3: 139810}  # free experience from the top of the tree to the first ship
 SLOT_LEVELS = (1, 1, 1, 1, 8, 9)
-# PCM number: (slot, parameter, first level, line or None, sold for credits)
+GERMAN = (1, 3)
+# PCM number: (slot, parameter, first level, the lines it fits or None for all, sold for credits)
 MODS = {30: (0, 4262645680, 1, None, 1), 31: (0, 4261597104, 1, None, 1), 39: (0, 4253208496, 1, None, 0),
-        20: (1, 4273131440, 1, None, 1), 69: (1, 4221751216, 1, None, 1), 41: (1, 4251111344, 1, 1, 0),
+        20: (1, 4273131440, 1, None, 1), 69: (1, 4221751216, 1, None, 1), 41: (1, 4251111344, 1, GERMAN, 0),
         12: (2, 4281520048, 1, None, 1), 6: (2, 4287811504, 1, None, 1), 33: (2, 4259499952, 1, None, 1),
-        18: (2, 4275228592, 1, None, 1), 70: (2, 4220702640, 1, 1, 1),
-        23: (3, 4269985712, 1, None, 1), 24: (3, 4268937136, 1, 1, 1), 25: (3, 4267888560, 1, None, 1),
+        18: (2, 4275228592, 1, None, 1), 70: (2, 4220702640, 1, GERMAN, 1),
+        23: (3, 4269985712, 1, None, 1), 24: (3, 4268937136, 1, GERMAN, 1), 25: (3, 4267888560, 1, None, 1),
         87: (3, 4202876848, 1, None, 1),
         27: (4, 4265791408, 8, None, 1), 26: (4, 4266839984, 8, None, 1), 72: (4, 4218605488, 8, None, 1),
         74: (5, 4216508336, 9, None, 1), 13: (5, 4280471472, 9, None, 1), 15: (5, 4278374320, 9, None, 1),
-        14: (5, 4279422896, 9, 1, 1)}
+        14: (5, 4279422896, 9, GERMAN, 1), 35: (4, 4257402800, 8, (3,), 1)}
 RECOMMENDED = (30, 20, 12, 23, 27, 74)
 SIGNALS = (4263342000, 4286410672, 4285362096, 4288507824, 4276973488, 4275924912, 4274876336,
            4282216368, 4278022064, 4289556400, 4280119216, 4287459248, 4265439152, 4264390576)
-USELESS_SIGNALS = {1: (12,), 2: (6, 12, 13)}
+USELESS_SIGNALS = {1: (12,), 2: (6, 12, 13), 3: (12,)}
 BOOSTS = ((4283428784, 4282380208, 4281331632, 4280283056, 4279234480),
           (4272943024, 4271894448, 4270845872, 4269797296, 4268748720),
           (4262457264, 4261408688, 4260360112, 4259311536, 4258262960),
@@ -37,7 +41,7 @@ NO_BOOST = 9
 FACTORS = (2., 3., 9., 17., 25.)  # ship experience bonus by level
 FREE, GOLD, ELITE = 1, 2, 3  # the client's own retraining types
 SELL, DISMOUNT = 8, 2        # replacing an upgrade: resell for credits, or keep it for doubloons
-NATIONS = {1: 'Germany', 2: 'Pan_America'}
+NATIONS = {1: 'Germany', 2: 'Pan_America', 3: 'Germany'}
 KEYS = ('line', 'mode', 'rounds', 'agree', 'stamp', 'swap', 'flags', 'noflags', 'flagbuy', 'boostbuy', 'all', 'retrain', 'at',
         'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'b1', 'b2', 'b3', 'b4', 'c1', 'c2', 'c3')
 
@@ -86,13 +90,17 @@ def parse(raw):
     line = out['line']
     for i in range(6):
         mod = MODS.get(out['m%d' % (i+1)])
-        if mod is None or mod[0] != i or mod[3] not in (None, line):
+        if mod is None or mod[0] != i or not serves(mod, line):
             out['m%d' % (i+1)] = 0
     out['flags'] = sum(1 << i for i in chosen(out['flags']) if i not in USELESS_SIGNALS[line])
     for key, allowed in (('mode', (1, 2)), ('swap', (SELL, DISMOUNT)), ('at', (3, 1, 2)), ('rounds', (1, 2, 3, 4, 5))):
         if out[key] not in allowed:
             out[key] = allowed[0]
     return out
+
+
+def serves(mod, line):
+    return mod[3] is None or line in mod[3]
 
 
 def chosen(mask):
@@ -150,7 +158,7 @@ def slots(level):
 
 def fitting(number, slot, level, line):
     mod = MODS.get(number)
-    return mod is not None and mod[0] == slot and level >= mod[2] and mod[3] in (None, line)
+    return mod is not None and mod[0] == slot and level >= mod[2] and serves(mod, line)
 
 
 class Research(object):
@@ -207,8 +215,10 @@ class Research(object):
         return own is not None and self.gathered(line, tree, at, own) >= need(line, at)
 
     def gathered(self, line, tree, at, own):
-        # The opened next ship proves that the top hull was paid for already.
-        return int(own.exp or 0)+(HULLS[line][at][1] if tree[LINES[line][at+1]]['open'] else 0)
+        # The client's price of the next ship holds every module still missing on the way to it, the
+        # top hull here. What it no longer asks for is paid.
+        cost = tree[LINES[line][at+1]]['cost']
+        return int(own.exp or 0)+(max(0, need(line, at)-cost) if cost else 0)
 
     # ---- what the client shows now ------------------------------------------------------
     def rows(self, name):

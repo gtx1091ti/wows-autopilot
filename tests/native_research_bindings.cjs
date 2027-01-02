@@ -73,7 +73,9 @@ for(const [order,at,first,from,to,want] of moves){
   const {v,act}=panel({},{minute:9},facts);
   act('rsLine1','rsAdvise','rsFlag6','rsFlag1');
   assert.deepEqual([v.rsFlags,v.rsFlagN,v.rsModN,v.rsRounds],[66,2,6,1]);
-  act('rsLine2');assert.equal(v.rsFlags,2,'useless flag leaves with the line');
+  act('rsLine3','rsMod35','rsMod41');assert.deepEqual([v.rsFlags,v.rsM5,v.rsM2],[66,35,41]);
+  act('rsLine1');assert.deepEqual([v.rsM5,v.rsM2,v.rsModN],[0,41,5],'an upgrade leaves with the line it fits');
+  act('rsMod27','rsLine2');assert.equal(v.rsFlags,2,'useless flag leaves with the line');assert.deepEqual([v.rsM5,v.rsM2],[27,0]);
   for(let i=0;i<14;i++)if(!v['rsF'+i])act('rsFlag'+i);assert.equal(v.rsFlagN,8);
   act('rsNoFlags');assert.deepEqual([v.rsFlags,v.rsNoflags],[0,true]);act('rsFlag0');assert.equal(v.rsNoflags,false);
   act('rsNoBoost');assert.equal(v.rsBoostN,4);act('rsNoBoost');assert.equal(v.rsBoostN,0);

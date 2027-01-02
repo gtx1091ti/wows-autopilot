@@ -42,9 +42,18 @@ class Port:
         return next(k for k, v in R.LINES.items() if ship in v)
 
     def unlocked(self, ship):
+        # The client opens the next ship with the ship before it, also while its top hull is missing.
         line = self.line(ship)
         at = R.LINES[line].index(ship)
-        return at > 0 and R.HULLS[line][at-1][0] in self.hulls
+        return at > 0 and R.LINES[line][at-1] in self.explored
+
+    def missing(self, ship):
+        line = self.line(ship)
+        at = R.LINES[line].index(ship)
+        return R.HULLS[line][at-1] if at and R.HULLS[line][at-1][0] not in self.hulls else None
+
+    def total(self, ship):
+        return self.cost(ship)[0]+(self.missing(ship) or (0, 0))[1]
 
     def cost(self, ship):
         line = self.line(ship)
@@ -68,7 +77,7 @@ class Port:
 
     def c_upgradableShipInfo(self):
         return [Entity(upgradableShipInfo=NS(id=s, isExplored=s in self.explored, dependencyResearched=self.unlocked(s),
-                                             totalCostXP=self.cost(s)[0]),
+                                             totalCostXP=self.total(s)),
                        shipCrossResearchInfo=NS(researchPriceFreeExp=R.DIRECT[self.line(s)] if self.window == R.W_SHIP else None))
                 for s in ALL]
 
@@ -148,8 +157,10 @@ class Port:
             else:
                 before = R.LINES[line][at-1]
                 assert self.unlocked(ship)
-                self.xp[before] -= self.cost(ship)[0]
+                self.xp[before] -= self.total(ship)
                 assert self.xp[before] >= 0
+                if self.missing(ship):
+                    self.hulls[self.missing(ship)[0]] = 'known'
             self.explored.add(ship)
             # The client offers the purchase at once, unless it cannot be paid.
             self.window = R.W_BUY_SHIP if self.account.credits >= self.cost(ship)[1] else R.DOCK
@@ -294,6 +305,35 @@ class ResearchDuty(unittest.TestCase):
         self.assertEqual(len(port.owned[first]['mods']), 5)  # the ship left behind keeps everything
         self.assertEqual(port.people[7], [second, second])
         self.assertEqual(self.saved[-1], {'stamp': 5, 'line': 2, 'cycles': 1, 'open': 0, 'lost': 0})
+
+    def test_a_missing_top_hull_is_not_counted_as_gathered(self):
+        """Los Andes of 2027-01-02 after its 30,037 experience: shown as 84,037, its hull still to research."""
+        for line, ships in R.LINES.items():
+            at = len(ships)-2
+            hull, need = R.HULLS[line][at], R.need(line, at)
+            port = Port(explored=ships[:-1], owned=[ships[at]], xp={ships[at]: 30037})
+            found = self.duty(port, line=line, agree=1).progress()
+            self.assertEqual((found['xp'], found['need'], found['resets']), (30037, need, 0))
+            port.hulls[hull[0]] = 'bought'
+            self.assertEqual(self.duty(port, line=line, agree=1).progress()['xp'], 30037+hull[1])
+            # Short of the whole price by one the round is still on. With it the next step is a reset.
+            port.hulls.clear()
+            for xp, ahead in ((need-1, 0), (need, 1)):
+                port.xp[ships[at]] = xp
+                self.assertEqual(self.duty(port, line=line, agree=1).progress()['resets'], ahead)
+
+    def test_the_large_cruisers_from_the_top_of_the_tree(self):
+        line = R.LINES[3]
+        port = Port()
+        duty = self.duty(port, line=3, m2=41, m4=24, m5=35, m6=14)
+        port.stock = {41: 1}
+        self.assertEqual(self.play(port, duty)[0], 'done')
+        self.assertEqual((port.resets, port.account.freeXP), (0, 3000000-R.DIRECT[3]))
+        self.assertTrue(set(line) <= port.explored)
+        self.assertEqual([s for s, _ in port.spent if s in ALL], list(line[:3]))
+        self.assertEqual([port.owned[s]['mods'] for s in line[:3]],
+                         [{0: '30', 1: '41', 2: '12', 3: '24'}, {0: '30', 1: '20', 2: '12', 3: '24', 4: '35'},
+                          {0: '30', 1: '20', 2: '12', 3: '24', 4: '35', 5: '14'}])
 
     def test_two_rounds_reset_once_and_only_with_consent(self):
         first, second, last = R.LINES[2]
@@ -472,7 +512,7 @@ class ResearchDuty(unittest.TestCase):
 
     def test_settings_are_bounded(self):
         self.assertIsNone(R.parse({}))
-        self.assertIsNone(R.parse({'line': 3}))
+        self.assertIsNone(R.parse({'line': 4}))
         s = settings(1, rounds=9, m1=20, m2=41, flags=2**14-1, swap=5)
         self.assertEqual((s['rounds'], s['m1'], s['m2'], s['swap']), (1, 0, 41, 8))
         self.assertEqual(R.chosen(s['flags']), [i for i in range(14) if i != 12])

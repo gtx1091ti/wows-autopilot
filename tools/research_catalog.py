@@ -12,7 +12,6 @@ import AutoTaskResearch as rules  # noqa: E402
 from wows_autopilot.gameparams import decode_parameters, plain  # noqa: E402
 from wows_autopilot.runtime_paths import BUILD, game_root  # noqa: E402
 
-LINE_NAMES = {1: '施里芬线', 2: '自由线'}
 KINDS = (('creditsFactor', '银币'), ('expFactor', '战舰经验'), ('crewExpFactor', '指挥官经验'), ('freeExpFactor', '全局经验'))
 RARITY = ('Common', 'Uncommon', 'Rare', 'Epic', 'Legendary')
 LEVEL_NAMES = ('普通', '罕见', '稀有', '史诗', '传奇')
@@ -117,7 +116,7 @@ def catalog():
         if mod['slot'] != slot or not name.startswith('PCM%03d_' % number):
             raise ValueError('upgrade %d differs from the client' % number)
         fit = [k for k, row in rules.LINES.items() if any(fits(mod, ships[s], value_of(client, ships[s])) for s in row)]
-        if fit != ([line] if line else list(rules.LINES)):
+        if fit != list(line or rules.LINES):
             raise ValueError('upgrade %d fits other lines' % number)
         mods[number] = dict(title=text(name), slot=slot, line=line, price=mod['costCR'] if sold else 0, armory=not sold,
                             recommended=number in rules.RECOMMENDED, image=f'modernization_icons/icon_modernization_{name}.png',

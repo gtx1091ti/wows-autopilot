@@ -26,8 +26,7 @@ CLEAR = '0x01000000'
 KIT = 'service_kit/'
 COINS = {'gold': 'currencies/icon_gold', 'credits': 'currencies/icon_credits', 'free': 'currencies/icon_freeXP',
          'elite': 'currencies/icon_eliteXP', 'xp': 'currencies/icon_exp'}
-LINE_TITLES = {1: '施里芬线', 2: '自由线'}
-FLAGS = {1: 'Germany', 2: 'Pan_America'}
+LINE_TITLES = {1: '施里芬线', 2: '自由线', 3: '德国大巡线'}
 STEPS = ('线路', '配件', '信号旗', '加成', '舰长')
 STEP_TOP = 68
 LAST = {k: len(row)-1 for k, row in rules.LINES.items()}
@@ -48,6 +47,10 @@ def catalog():
 
 def code(ship):
     return catalog()['ships'][ship].split('_')[0]
+
+
+def class_icon(ship):
+    return kit('ship_classes/icon_default_'+{'B': 'battleship', 'C': 'cruiser'}[code(ship)[3]])
 
 
 # ---- drawing ---------------------------------------------------------------------------------
@@ -179,7 +182,7 @@ def any_of(parts):
 
 
 def each_line(values):
-    return 'rsLine == 1 ? '+str(values[1])+' : rsLine == 2 ? '+str(values[2])+' : 0'
+    return choose('rsLine', values)
 
 
 def ceiling(x):
@@ -210,11 +213,11 @@ def fields():
     for k in rules.LINES:
         for name, key, default in (('rsState', 'line', -2), ('rsFull', 'full', 0), ('rsXp', 'xp', 0)):
             out += watch(f'{name}{k}', f'apFacts && apFacts.{key}{k} != null ? apFacts.{key}{k} : {default}')
-    out += watch('rsHere', f'rsLine == 1 ? rsState1 : rsLine == 2 ? rsState2 : -2')
+    out += watch('rsHere', choose('rsLine', {k: f'rsState{k}' for k in rules.LINES}, '-2'))
     out += watch('rsKnown', 'rsHere > -2 || rsHere == -3')
     out += watch('rsLast', each_line(LAST))
     out += watch('rsCycles', 'rsCont ? rsRun.cycles : 0')
-    out += watch('rsOpen', f'rsCont ? rsRun.open == 1 : rsHere >= -1 && ({each_line({1: "rsFull1", 2: "rsFull2"})}) == 0')
+    out += watch('rsOpen', f'rsCont ? rsRun.open == 1 : rsHere >= -1 && ({each_line({k: f"rsFull{k}" for k in rules.LINES})}) == 0')
     out += watch('rsAhead', 'rsKnown && rsRounds > rsCycles ? rsRounds - rsCycles - (rsOpen ? 1 : 0) : 0')
     out += watch('rsNow', 'rsHere > 0 ? rsHere : 0')
     out += watch('rsFrom', 'rsAhead > 0 ? 0 : rsNow')
@@ -371,7 +374,7 @@ def events():
                  'rsFlags': 'rsFlags'+''.join(f' - (rsF{i} ? {1 << i} : 0)' for i in barred[k])}
         fresh.update({f'rsC{i}': f'rsLine == {k} ? rsC{i} : {keep} ? {saved(f"c{i}")} : 0' for i in range(1, LONGEST+1)})
         for slot in range(6):
-            wrong = [n for n, row in rules.MODS.items() if row[0] == slot and row[3] not in (None, k)]
+            wrong = [n for n, row in rules.MODS.items() if row[0] == slot and not rules.serves(row, k)]
             if wrong:
                 fresh[f'rsM{slot+1}'] = f'{any_of(f"rsM{slot+1} == {n}" for n in wrong)} ? 0 : rsM{slot+1}'
         out += hook(f'rsLine{k}', fresh)
@@ -480,7 +483,7 @@ def small_face():
 def small_props(k, i, **state):
     ship = rules.LINES[k][i]
     return {**dict(_title=quoted(PORT_SHIPS[ship]), _tier=quoted(TIERS[rules.LEVELS[k][i]]), _hull=quoted(code(ship)),
-                   _flag=quoted(FLAGS[k]), _dim='false', _tick='false', _mark='false'), **{'_'+a: b for a, b in state.items()}}
+                   _flag=quoted(rules.NATIONS[k]), _dim='false', _tick='false', _mark='false'), **{'_'+a: b for a, b in state.items()}}
 
 
 def parts():
@@ -642,7 +645,7 @@ def upgrade_step():
         ship = rules.LINES[k][i]
         body += art(f'ships_silhouettes/{code(ship)}.png', 367, 12, 190, 50, visible=f'rsLine == {k}')
         title = quoted(TIERS[rules.LEVELS[k][i]]+' '+PORT_SHIPS[ship])
-        body += place(centered(art_inline(kit('ship_classes/icon_default_battleship'), 27, 22)+label(title, 'TextDefaultBold19NM'), WIDTH, 30),
+        body += place(centered(art_inline(class_icon(ship), 27, 22)+label(title, 'TextDefaultBold19NM'), WIDTH, 30),
                       0, 66, WIDTH, 30, visible=f'rsLine == {k}')
     body += frame(WIDTH, 210, '0xB48D989D', 'true', line=1)
     body += use('AutoTaskLink', WIDTH-100, 68, 92, 30, _title=quoted('安装推荐'), _press=quoted('rsAdvise'))
@@ -661,7 +664,7 @@ def upgrade_step():
             items += block(instance('AutoTaskUpgrade', _image=quoted(m['image']), _title=quoted(m['title']),
                                     _note=note, _coin=coin, _tint=f"{stock} > 0 ? '{TEAL}' : '{DIM if m['armory'] else WHITE}'", _advised=str(m['recommended']).lower(),
                                     _active=f'{key} == {n}', _press=quoted(f'rsMod{n}'), _blocked=f'{stock} <= 0' if m['armory'] else 'false'),
-                           style(width=400, height=48), visible=f'rsLine == {m["line"]}' if m['line'] else None)
+                           style(width=400, height=48), visible=any_of(f'rsLine == {k}' for k in m['line']) if m['line'] else None)
         x = min(max(0, 42+140*slot+70-204), WIDTH-408)
         when = f'rsSlot == {slot+1}'
         menus += block(bind('style', f"'hitTest'; {when}")+tween(when, dict(alpha=0, top=168), dict(alpha=1, top=180), .14)
@@ -787,11 +790,12 @@ def crew_parts():
     for key, field in (('spec', 'spec'), ('post', 'ship')):
         body += bind('primaryEntityDH', f"'{key}Entity'; CC.ship; {field}; 'evUpdate'")
         body += bind('watchDH', f"'{key}Name'; ['{key}Entity.ship.evUpdate']; {key}Entity ? tr({key}Entity.ship.nameIDS) : ''")
+    body += bind('watchDH', "'specClass'; ['specEntity.ship.evUpdate']; specEntity ? 'service_kit/ship_classes/icon_default_' + toLowerCase(specEntity.ship.subtype) + '.png' : ''")
     body += watch('held', '_now != null && _now.id == id')+shade(w, h, '0x4D2C7874', 'held')+shade(w, h, '0x1F4AB7CC', 'rollOver')
     body += place(instance('CrewPortraitWithBGR', _baseUrl='face', _overlayUrl='over', _classificationId='rank', _portraitWidth="'72px'", _portraitHeight="'68px'",
                            _borderSize="'4px'"), 4, 4, 80, 76)
     body += rect(28, 18, 52, 58, '0xD910161A')+words('points', 52, 58, 28, 18, size=13, bold=True, align='center')
-    body += words('name', 98, 12, size=17, bold=True)+art(kit('ship_classes/icon_default_battleship'), 97, 35, 22, 18)+words('specName', 124, 36)
+    body += words('name', 98, 12, size=17, bold=True)+live_art('specClass', 97, 35, 22, 18)+words('specName', 124, 36)
     body += words("ship > 0 ? '已指派 ' + postName : '预备队'", 98, 59, size=13, color=DIM)
     train = art('crew_commander/icons/retraining_big.png', 0, 4, 22, 22)+words("'需重新训练'", 28, 0, h=30)
     body += place(train, w-124, (h-30)//2, 116, 30, visible='spec != _ship')+frame(w, h, '0xFF7FD6C9', 'held')
@@ -808,12 +812,12 @@ def crew_step():
             left += use('AutoTaskBerth', 14, 48+96*(i-1), 210, 84, visible=f'rsLine == {k} && rsOn{i}', **small_props(k, i-1), _note=note, _empty=f'rsMan{i} == null',
                         _active=f'rsSeat == {i}', _press=quoted(f'rsBerth{i}'))
     body = place(left, 0, 0, 238, CREW_WELL, hit=True, backgroundColor=WELL)
-    men = 'rsLine == 1 ? (apFacts ? apFacts.crew1 : null) : rsLine == 2 ? (apFacts ? apFacts.crew2 : null) : null'
+    men = choose('rsLine', {k: f'(apFacts ? apFacts.crew{k} : null)' for k in rules.LINES}, 'null')
     right = watch('rsMen', men)+watch('rsManN', 'rsMen ? rsMen.length : 0')+heading('选择舰长', 0, 40)
     centre = 676-22
     roll = bind('repeat', "rsMen; 'AutoTaskMan'; {_now: rsSeatMan, _ship: rsSeatShip}")
     area = block('<styleClass value="$DefaultScrollBar"/>'+bind('scrollController', f"'rsMen'; {MAN_ROW}; 1")+''.join(
-        bind('dispatch', f"'{event}'; 'rsMenScrollToTop'; {{}}; {NONE}; 0") for event in ('rsLine1', 'rsLine2'))
+        bind('dispatch', f"'{event}'; 'rsMenScrollToTop'; {{}}; {NONE}; 0") for event in (f'rsLine{k}' for k in rules.LINES))
         + block(roll+picker_height(f'rsManN * {MAN_ROW}'), style(width=612, flow='vertical')),
         style(position='absolute', left=14, top=40+RAIL_PAD, width=centre+THUMB_INSET-14, height=3*MAN_ROW-6, backgroundColor=CLEAR))
     right += area+rail('rsMen', centre, 40, CREW_LIST, 'rsManN > 3')

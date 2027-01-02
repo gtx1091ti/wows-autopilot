@@ -816,11 +816,14 @@
 <bind name="watch" value="&#x27;rsState2&#x27;; apFacts &amp;&amp; apFacts.line2 != null ? apFacts.line2 : -2"/>
 <bind name="watch" value="&#x27;rsFull2&#x27;; apFacts &amp;&amp; apFacts.full2 != null ? apFacts.full2 : 0"/>
 <bind name="watch" value="&#x27;rsXp2&#x27;; apFacts &amp;&amp; apFacts.xp2 != null ? apFacts.xp2 : 0"/>
-<bind name="watch" value="&#x27;rsHere&#x27;; rsLine == 1 ? rsState1 : rsLine == 2 ? rsState2 : -2"/>
+<bind name="watch" value="&#x27;rsState3&#x27;; apFacts &amp;&amp; apFacts.line3 != null ? apFacts.line3 : -2"/>
+<bind name="watch" value="&#x27;rsFull3&#x27;; apFacts &amp;&amp; apFacts.full3 != null ? apFacts.full3 : 0"/>
+<bind name="watch" value="&#x27;rsXp3&#x27;; apFacts &amp;&amp; apFacts.xp3 != null ? apFacts.xp3 : 0"/>
+<bind name="watch" value="&#x27;rsHere&#x27;; (rsLine == 1 ? rsState1 : rsLine == 2 ? rsState2 : rsLine == 3 ? rsState3 : -2)"/>
 <bind name="watch" value="&#x27;rsKnown&#x27;; rsHere &gt; -2 || rsHere == -3"/>
-<bind name="watch" value="&#x27;rsLast&#x27;; rsLine == 1 ? 3 : rsLine == 2 ? 2 : 0"/>
+<bind name="watch" value="&#x27;rsLast&#x27;; (rsLine == 1 ? 3 : rsLine == 2 ? 2 : rsLine == 3 ? 3 : 0)"/>
 <bind name="watch" value="&#x27;rsCycles&#x27;; rsCont ? rsRun.cycles : 0"/>
-<bind name="watch" value="&#x27;rsOpen&#x27;; rsCont ? rsRun.open == 1 : rsHere &gt;= -1 &amp;&amp; (rsLine == 1 ? rsFull1 : rsLine == 2 ? rsFull2 : 0) == 0"/>
+<bind name="watch" value="&#x27;rsOpen&#x27;; rsCont ? rsRun.open == 1 : rsHere &gt;= -1 &amp;&amp; ((rsLine == 1 ? rsFull1 : rsLine == 2 ? rsFull2 : rsLine == 3 ? rsFull3 : 0)) == 0"/>
 <bind name="watch" value="&#x27;rsAhead&#x27;; rsKnown &amp;&amp; rsRounds &gt; rsCycles ? rsRounds - rsCycles - (rsOpen ? 1 : 0) : 0"/>
 <bind name="watch" value="&#x27;rsNow&#x27;; rsHere &gt; 0 ? rsHere : 0"/>
 <bind name="watch" value="&#x27;rsFrom&#x27;; rsAhead &gt; 0 ? 0 : rsNow"/>
@@ -844,15 +847,15 @@
 <bind name="watch" value="&#x27;rsBare&#x27;; rsB1 == 9 &amp;&amp; rsB2 == 9 &amp;&amp; rsB3 == 9 &amp;&amp; rsB4 == 9"/>
 <bind name="watch" value="&#x27;rsOn1&#x27;; rsLine &gt; 0 &amp;&amp; 1 &gt; rsFrom &amp;&amp; 1 &lt;= rsLast"/>
 <bind name="watch" value="&#x27;rsMan1&#x27;; rsC1 &gt; 0 &amp;&amp; apFacts &amp;&amp; apFacts.men ? apFacts.men[rsC1] : null"/>
-<bind name="watch" value="&#x27;rsShip1&#x27;; rsLine == 1 ? 4077860656 : rsLine == 2 ? 4276041040 : 0"/>
+<bind name="watch" value="&#x27;rsShip1&#x27;; (rsLine == 1 ? 4077860656 : rsLine == 2 ? 4276041040 : rsLine == 3 ? 4277057328 : 0)"/>
 <bind name="watch" value="&#x27;rsTrain1&#x27;; rsOn1 &amp;&amp; rsMan1 != null &amp;&amp; rsMan1.spec != rsShip1"/>
 <bind name="watch" value="&#x27;rsOn2&#x27;; rsLine &gt; 0 &amp;&amp; 2 &gt; rsFrom &amp;&amp; 2 &lt;= rsLast"/>
 <bind name="watch" value="&#x27;rsMan2&#x27;; rsC2 &gt; 0 &amp;&amp; apFacts &amp;&amp; apFacts.men ? apFacts.men[rsC2] : null"/>
-<bind name="watch" value="&#x27;rsShip2&#x27;; rsLine == 1 ? 4076812080 : rsLine == 2 ? 4274992464 : 0"/>
+<bind name="watch" value="&#x27;rsShip2&#x27;; (rsLine == 1 ? 4076812080 : rsLine == 2 ? 4274992464 : rsLine == 3 ? 4276008752 : 0)"/>
 <bind name="watch" value="&#x27;rsTrain2&#x27;; rsOn2 &amp;&amp; rsMan2 != null &amp;&amp; rsMan2.spec != rsShip2"/>
 <bind name="watch" value="&#x27;rsOn3&#x27;; rsLine &gt; 0 &amp;&amp; 3 &gt; rsFrom &amp;&amp; 3 &lt;= rsLast"/>
 <bind name="watch" value="&#x27;rsMan3&#x27;; rsC3 &gt; 0 &amp;&amp; apFacts &amp;&amp; apFacts.men ? apFacts.men[rsC3] : null"/>
-<bind name="watch" value="&#x27;rsShip3&#x27;; rsLine == 1 ? 4075763504 : rsLine == 2 ? 0 : 0"/>
+<bind name="watch" value="&#x27;rsShip3&#x27;; (rsLine == 1 ? 4075763504 : rsLine == 2 ? 0 : rsLine == 3 ? 4274960176 : 0)"/>
 <bind name="watch" value="&#x27;rsTrain3&#x27;; rsOn3 &amp;&amp; rsMan3 != null &amp;&amp; rsMan3.spec != rsShip3"/>
 <bind name="watch" value="&#x27;rsBerths&#x27;; rsLast - rsFrom"/>
 <bind name="watch" value="&#x27;rsCrewN&#x27;; (rsOn1 &amp;&amp; rsMan1 != null ? 1 : 0) + (rsOn2 &amp;&amp; rsMan2 != null ? 1 : 0) + (rsOn3 &amp;&amp; rsMan3 != null ? 1 : 0)"/>
@@ -860,9 +863,9 @@
 <bind name="watch" value="&#x27;rsSeatMan&#x27;; (rsSeat == 1 ? rsMan1 : rsSeat == 2 ? rsMan2 : rsSeat == 3 ? rsMan3 : null)"/>
 <bind name="watch" value="&#x27;rsSeatShip&#x27;; (rsSeat == 1 ? rsShip1 : rsSeat == 2 ? rsShip2 : rsSeat == 3 ? rsShip3 : 0)"/>
 <bind name="watch" value="&#x27;rsPer&#x27;; 12350 * (0.55 + (rsB2 == 1 ? 2.0 : rsB2 == 2 ? 3.0 : rsB2 == 3 ? 9.0 : rsB2 == 4 ? 17.0 : rsB2 == 5 ? 25.0 : (rsB2 == 9 ? 1 : 9))) / 9.55"/>
-<bind name="watch" value="&#x27;rsPay&#x27;; (rsOpen ? rsLine == 1 ? (rsState1 == 0 ? 35700000 : rsState1 == 1 ? 23400000 : rsState1 == 2 ? 5100000 : 42200000) : rsLine == 2 ? (rsState2 == 0 ? 24900000 : rsState2 == 1 ? 5100000 : 35900000) : 0 : 0) + rsAhead * (rsLine == 1 ? 42200000 : rsLine == 2 ? 35900000 : 0)"/>
-<bind name="watch" value="&#x27;rsDirect&#x27;; (rsAhead + (rsHere == -1 &amp;&amp; rsOpen ? 1 : 0)) * (rsLine == 1 ? 151560 : rsLine == 2 ? 284300 : 0)"/>
-<bind name="watch" value="&#x27;rsSail&#x27;; (rsOpen ? rsLine == 1 ? ((rsNow == 0 ? (((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer) % 1 &gt; 0 ? ((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer) - ((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer) % 1 + 1 : ((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer)) + ((225000 / rsPer) % 1 &gt; 0 ? (225000 / rsPer) - (225000 / rsPer) % 1 + 1 : (225000 / rsPer)) + ((315000 / rsPer) % 1 &gt; 0 ? (315000 / rsPer) - (315000 / rsPer) % 1 + 1 : (315000 / rsPer)) : rsNow == 1 ? (((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer) % 1 &gt; 0 ? ((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer) - ((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer) % 1 + 1 : ((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer)) + ((315000 / rsPer) % 1 &gt; 0 ? (315000 / rsPer) - (315000 / rsPer) % 1 + 1 : (315000 / rsPer)) : rsNow == 2 ? (((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer) % 1 &gt; 0 ? ((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer) - ((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer) % 1 + 1 : ((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer)) : 0)) : rsLine == 2 ? ((rsNow == 0 ? (((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer) % 1 &gt; 0 ? ((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer) - ((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer) % 1 + 1 : ((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer)) + ((309000 / rsPer) % 1 &gt; 0 ? (309000 / rsPer) - (309000 / rsPer) % 1 + 1 : (309000 / rsPer)) : rsNow == 1 ? (((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer) % 1 &gt; 0 ? ((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer) - ((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer) % 1 + 1 : ((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer)) : 0)) : 0 : 0) + rsAhead * (rsLine == 1 ? (((167000 / rsPer) % 1 &gt; 0 ? (167000 / rsPer) - (167000 / rsPer) % 1 + 1 : (167000 / rsPer)) + ((225000 / rsPer) % 1 &gt; 0 ? (225000 / rsPer) - (225000 / rsPer) % 1 + 1 : (225000 / rsPer)) + ((315000 / rsPer) % 1 &gt; 0 ? (315000 / rsPer) - (315000 / rsPer) % 1 + 1 : (315000 / rsPer))) : rsLine == 2 ? (((232000 / rsPer) % 1 &gt; 0 ? (232000 / rsPer) - (232000 / rsPer) % 1 + 1 : (232000 / rsPer)) + ((309000 / rsPer) % 1 &gt; 0 ? (309000 / rsPer) - (309000 / rsPer) % 1 + 1 : (309000 / rsPer))) : 0)"/>
+<bind name="watch" value="&#x27;rsPay&#x27;; (rsOpen ? (rsLine == 1 ? (rsState1 == 0 ? 35700000 : rsState1 == 1 ? 23400000 : rsState1 == 2 ? 5100000 : 42200000) : rsLine == 2 ? (rsState2 == 0 ? 24900000 : rsState2 == 1 ? 5100000 : 35900000) : rsLine == 3 ? (rsState3 == 0 ? 29900000 : rsState3 == 1 ? 19100000 : rsState3 == 2 ? 3400000 : 35550000) : 0) : 0) + rsAhead * ((rsLine == 1 ? 42200000 : rsLine == 2 ? 35900000 : rsLine == 3 ? 35550000 : 0))"/>
+<bind name="watch" value="&#x27;rsDirect&#x27;; (rsAhead + (rsHere == -1 &amp;&amp; rsOpen ? 1 : 0)) * ((rsLine == 1 ? 151560 : rsLine == 2 ? 284300 : rsLine == 3 ? 139810 : 0))"/>
+<bind name="watch" value="&#x27;rsSail&#x27;; (rsOpen ? (rsLine == 1 ? ((rsNow == 0 ? (((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer) % 1 &gt; 0 ? ((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer) - ((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer) % 1 + 1 : ((167000 &gt; rsXp1 ? 167000 - rsXp1 : 0) / rsPer)) + ((225000 / rsPer) % 1 &gt; 0 ? (225000 / rsPer) - (225000 / rsPer) % 1 + 1 : (225000 / rsPer)) + ((315000 / rsPer) % 1 &gt; 0 ? (315000 / rsPer) - (315000 / rsPer) % 1 + 1 : (315000 / rsPer)) : rsNow == 1 ? (((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer) % 1 &gt; 0 ? ((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer) - ((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer) % 1 + 1 : ((225000 &gt; rsXp1 ? 225000 - rsXp1 : 0) / rsPer)) + ((315000 / rsPer) % 1 &gt; 0 ? (315000 / rsPer) - (315000 / rsPer) % 1 + 1 : (315000 / rsPer)) : rsNow == 2 ? (((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer) % 1 &gt; 0 ? ((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer) - ((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer) % 1 + 1 : ((315000 &gt; rsXp1 ? 315000 - rsXp1 : 0) / rsPer)) : 0)) : rsLine == 2 ? ((rsNow == 0 ? (((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer) % 1 &gt; 0 ? ((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer) - ((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer) % 1 + 1 : ((232000 &gt; rsXp2 ? 232000 - rsXp2 : 0) / rsPer)) + ((309000 / rsPer) % 1 &gt; 0 ? (309000 / rsPer) - (309000 / rsPer) % 1 + 1 : (309000 / rsPer)) : rsNow == 1 ? (((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer) % 1 &gt; 0 ? ((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer) - ((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer) % 1 + 1 : ((309000 &gt; rsXp2 ? 309000 - rsXp2 : 0) / rsPer)) : 0)) : rsLine == 3 ? ((rsNow == 0 ? (((135500 &gt; rsXp3 ? 135500 - rsXp3 : 0) / rsPer) % 1 &gt; 0 ? ((135500 &gt; rsXp3 ? 135500 - rsXp3 : 0) / rsPer) - ((135500 &gt; rsXp3 ? 135500 - rsXp3 : 0) / rsPer) % 1 + 1 : ((135500 &gt; rsXp3 ? 135500 - rsXp3 : 0) / rsPer)) + ((194000 / rsPer) % 1 &gt; 0 ? (194000 / rsPer) - (194000 / rsPer) % 1 + 1 : (194000 / rsPer)) + ((283000 / rsPer) % 1 &gt; 0 ? (283000 / rsPer) - (283000 / rsPer) % 1 + 1 : (283000 / rsPer)) : rsNow == 1 ? (((194000 &gt; rsXp3 ? 194000 - rsXp3 : 0) / rsPer) % 1 &gt; 0 ? ((194000 &gt; rsXp3 ? 194000 - rsXp3 : 0) / rsPer) - ((194000 &gt; rsXp3 ? 194000 - rsXp3 : 0) / rsPer) % 1 + 1 : ((194000 &gt; rsXp3 ? 194000 - rsXp3 : 0) / rsPer)) + ((283000 / rsPer) % 1 &gt; 0 ? (283000 / rsPer) - (283000 / rsPer) % 1 + 1 : (283000 / rsPer)) : rsNow == 2 ? (((283000 &gt; rsXp3 ? 283000 - rsXp3 : 0) / rsPer) % 1 &gt; 0 ? ((283000 &gt; rsXp3 ? 283000 - rsXp3 : 0) / rsPer) - ((283000 &gt; rsXp3 ? 283000 - rsXp3 : 0) / rsPer) % 1 + 1 : ((283000 &gt; rsXp3 ? 283000 - rsXp3 : 0) / rsPer)) : 0)) : 0) : 0) + rsAhead * ((rsLine == 1 ? (((167000 / rsPer) % 1 &gt; 0 ? (167000 / rsPer) - (167000 / rsPer) % 1 + 1 : (167000 / rsPer)) + ((225000 / rsPer) % 1 &gt; 0 ? (225000 / rsPer) - (225000 / rsPer) % 1 + 1 : (225000 / rsPer)) + ((315000 / rsPer) % 1 &gt; 0 ? (315000 / rsPer) - (315000 / rsPer) % 1 + 1 : (315000 / rsPer))) : rsLine == 2 ? (((232000 / rsPer) % 1 &gt; 0 ? (232000 / rsPer) - (232000 / rsPer) % 1 + 1 : (232000 / rsPer)) + ((309000 / rsPer) % 1 &gt; 0 ? (309000 / rsPer) - (309000 / rsPer) % 1 + 1 : (309000 / rsPer))) : rsLine == 3 ? (((135500 / rsPer) % 1 &gt; 0 ? (135500 / rsPer) - (135500 / rsPer) % 1 + 1 : (135500 / rsPer)) + ((194000 / rsPer) % 1 &gt; 0 ? (194000 / rsPer) - (194000 / rsPer) % 1 + 1 : (194000 / rsPer)) + ((283000 / rsPer) % 1 &gt; 0 ? (283000 / rsPer) - (283000 / rsPer) % 1 + 1 : (283000 / rsPer))) : 0))"/>
 <bind name="watch" value="&#x27;rsGapLine&#x27;; rsLine == 0"/>
 <bind name="watch" value="&#x27;rsGapAgree&#x27;; rsAhead &gt; 0 &amp;&amp; !rsAgree"/>
 <bind name="watch" value="&#x27;rsGapMods&#x27;; rsModN &lt; 6"/>
@@ -890,15 +893,15 @@
 <bind name="watch" value="&#x27;rsArt4&#x27;; (rsM4 == 23 ? &#x27;modernization_icons/icon_modernization_PCM023_DamageControl_Mod_II.png&#x27; : rsM4 == 24 ? &#x27;modernization_icons/icon_modernization_PCM024_Engine_Mod_II.png&#x27; : rsM4 == 25 ? &#x27;modernization_icons/icon_modernization_PCM025_SteeringGear_Mod_II.png&#x27; : rsM4 == 87 ? &#x27;modernization_icons/icon_modernization_PCM087_AirSupport_Mod_I.png&#x27; : &#x27;&#x27;)"/>
 <bind name="watch" value="&#x27;rsPrice4&#x27;; (rsM4 == 23 ? 1000000 : rsM4 == 24 ? 1000000 : rsM4 == 25 ? 1000000 : rsM4 == 87 ? 1000000 : 0)"/>
 <bind name="watch" value="&#x27;rsStock4&#x27;; (rsM4 == 23 ? (apFacts ? apFacts.mod23 : 0) : rsM4 == 24 ? (apFacts ? apFacts.mod24 : 0) : rsM4 == 25 ? (apFacts ? apFacts.mod25 : 0) : rsM4 == 87 ? (apFacts ? apFacts.mod87 : 0) : 0)"/>
-<bind name="watch" value="&#x27;rsArt5&#x27;; (rsM5 == 27 ? &#x27;modernization_icons/icon_modernization_PCM027_ConcealmentMeasures_Mod_I.png&#x27; : rsM5 == 26 ? &#x27;modernization_icons/icon_modernization_PCM026_LookoutStation_Mod_I.png&#x27; : rsM5 == 72 ? &#x27;modernization_icons/icon_modernization_PCM072_AbilityWorktimeBoost_Mod_I.png&#x27; : &#x27;&#x27;)"/>
-<bind name="watch" value="&#x27;rsPrice5&#x27;; (rsM5 == 27 ? 2000000 : rsM5 == 26 ? 2000000 : rsM5 == 72 ? 2000000 : 0)"/>
-<bind name="watch" value="&#x27;rsStock5&#x27;; (rsM5 == 27 ? (apFacts ? apFacts.mod27 : 0) : rsM5 == 26 ? (apFacts ? apFacts.mod26 : 0) : rsM5 == 72 ? (apFacts ? apFacts.mod72 : 0) : 0)"/>
+<bind name="watch" value="&#x27;rsArt5&#x27;; (rsM5 == 27 ? &#x27;modernization_icons/icon_modernization_PCM027_ConcealmentMeasures_Mod_I.png&#x27; : rsM5 == 26 ? &#x27;modernization_icons/icon_modernization_PCM026_LookoutStation_Mod_I.png&#x27; : rsM5 == 72 ? &#x27;modernization_icons/icon_modernization_PCM072_AbilityWorktimeBoost_Mod_I.png&#x27; : rsM5 == 35 ? &#x27;modernization_icons/icon_modernization_PCM035_SteeringGear_Mod_III.png&#x27; : &#x27;&#x27;)"/>
+<bind name="watch" value="&#x27;rsPrice5&#x27;; (rsM5 == 27 ? 2000000 : rsM5 == 26 ? 2000000 : rsM5 == 72 ? 2000000 : rsM5 == 35 ? 2000000 : 0)"/>
+<bind name="watch" value="&#x27;rsStock5&#x27;; (rsM5 == 27 ? (apFacts ? apFacts.mod27 : 0) : rsM5 == 26 ? (apFacts ? apFacts.mod26 : 0) : rsM5 == 72 ? (apFacts ? apFacts.mod72 : 0) : rsM5 == 35 ? (apFacts ? apFacts.mod35 : 0) : 0)"/>
 <bind name="watch" value="&#x27;rsArt6&#x27;; (rsM6 == 74 ? &#x27;modernization_icons/icon_modernization_PCM074_AuxiliaryArmament_Mod_I.png&#x27; : rsM6 == 13 ? &#x27;modernization_icons/icon_modernization_PCM013_MainGun_Mod_III.png&#x27; : rsM6 == 15 ? &#x27;modernization_icons/icon_modernization_PCM015_FireControl_Mod_II.png&#x27; : rsM6 == 14 ? &#x27;modernization_icons/icon_modernization_PCM014_Torpedo_Mod_III.png&#x27; : &#x27;&#x27;)"/>
 <bind name="watch" value="&#x27;rsPrice6&#x27;; (rsM6 == 74 ? 3000000 : rsM6 == 13 ? 3000000 : rsM6 == 15 ? 3000000 : rsM6 == 14 ? 3000000 : 0)"/>
 <bind name="watch" value="&#x27;rsStock6&#x27;; (rsM6 == 74 ? (apFacts ? apFacts.mod74 : 0) : rsM6 == 13 ? (apFacts ? apFacts.mod13 : 0) : rsM6 == 15 ? (apFacts ? apFacts.mod15 : 0) : rsM6 == 14 ? (apFacts ? apFacts.mod14 : 0) : 0)"/>
-<bind name="watch" value="&#x27;rsCost1&#x27;; (rsLine == 1 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 2 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : 0) + (rsLine == 1 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 2 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : 0) + (rsLine == 1 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 2 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : 0) + (rsLine == 1 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 2 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : 0) + (rsLine == 1 ? 0 : rsLine == 2 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice5 : 0) : 0) + (rsLine == 1 ? 0 : rsLine == 2 ? 0 : 0)"/>
-<bind name="watch" value="&#x27;rsCost2&#x27;; (rsLine == 1 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 2 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : 0) + (rsLine == 1 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 2 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : 0) + (rsLine == 1 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 2 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : 0) + (rsLine == 1 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 2 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : 0) + (rsLine == 1 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 1 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice5 : 0) : rsLine == 2 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice5 : 0) : 0) + (rsLine == 1 ? 0 : rsLine == 2 ? (rsM6 &gt; 0 &amp;&amp; rsStock6 &lt;= 1 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice6 : 0) : 0)"/>
-<bind name="watch" value="&#x27;rsCost3&#x27;; (rsLine == 1 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 2 ? 0 : 0) + (rsLine == 1 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 2 ? 0 : 0) + (rsLine == 1 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 2 ? 0 : 0) + (rsLine == 1 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 2 ? 0 : 0) + (rsLine == 1 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 2 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice5 : 0) : rsLine == 2 ? 0 : 0) + (rsLine == 1 ? (rsM6 &gt; 0 &amp;&amp; rsStock6 &lt;= 2 - (rsFrom &gt; 2 ? rsFrom : 2) ? rsPrice6 : 0) : rsLine == 2 ? 0 : 0)"/>
+<bind name="watch" value="&#x27;rsCost1&#x27;; ((rsLine == 1 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 2 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 3 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : 0)) + ((rsLine == 1 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 2 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 3 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : 0)) + ((rsLine == 1 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 2 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 3 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : 0)) + ((rsLine == 1 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 2 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 3 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : 0)) + ((rsLine == 1 ? 0 : rsLine == 2 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 0 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice5 : 0) : rsLine == 3 ? 0 : 0)) + ((rsLine == 1 ? 0 : rsLine == 2 ? 0 : rsLine == 3 ? 0 : 0))"/>
+<bind name="watch" value="&#x27;rsCost2&#x27;; ((rsLine == 1 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 2 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 3 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : 0)) + ((rsLine == 1 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 2 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 3 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : 0)) + ((rsLine == 1 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 2 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 3 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : 0)) + ((rsLine == 1 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 2 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 3 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : 0)) + ((rsLine == 1 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 1 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice5 : 0) : rsLine == 2 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 1 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice5 : 0) : rsLine == 3 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 1 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice5 : 0) : 0)) + ((rsLine == 1 ? 0 : rsLine == 2 ? (rsM6 &gt; 0 &amp;&amp; rsStock6 &lt;= 1 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice6 : 0) : rsLine == 3 ? 0 : 0))"/>
+<bind name="watch" value="&#x27;rsCost3&#x27;; ((rsLine == 1 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : rsLine == 2 ? 0 : rsLine == 3 ? (rsM1 &gt; 0 &amp;&amp; rsStock1 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice1 : 0) : 0)) + ((rsLine == 1 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : rsLine == 2 ? 0 : rsLine == 3 ? (rsM2 &gt; 0 &amp;&amp; rsStock2 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice2 : 0) : 0)) + ((rsLine == 1 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : rsLine == 2 ? 0 : rsLine == 3 ? (rsM3 &gt; 0 &amp;&amp; rsStock3 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice3 : 0) : 0)) + ((rsLine == 1 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : rsLine == 2 ? 0 : rsLine == 3 ? (rsM4 &gt; 0 &amp;&amp; rsStock4 &lt;= 2 - (rsFrom &gt; 0 ? rsFrom : 0) ? rsPrice4 : 0) : 0)) + ((rsLine == 1 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 2 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice5 : 0) : rsLine == 2 ? 0 : rsLine == 3 ? (rsM5 &gt; 0 &amp;&amp; rsStock5 &lt;= 2 - (rsFrom &gt; 1 ? rsFrom : 1) ? rsPrice5 : 0) : 0)) + ((rsLine == 1 ? (rsM6 &gt; 0 &amp;&amp; rsStock6 &lt;= 2 - (rsFrom &gt; 2 ? rsFrom : 2) ? rsPrice6 : 0) : rsLine == 2 ? 0 : rsLine == 3 ? (rsM6 &gt; 0 &amp;&amp; rsStock6 &lt;= 2 - (rsFrom &gt; 2 ? rsFrom : 2) ? rsPrice6 : 0) : 0))"/>
 <bind name="watch" value="&#x27;rsFits&#x27;; rsBerths"/>
 <bind name="watch" value="&#x27;dyPace&#x27;; apData &amp;&amp; apData.duty ? apData.duty : null"/>
 <bind name="watch" value="&#x27;dyIntact&#x27;; pvLive11 == (apSection &amp;&amp; apSection.gtxap_plan_c11 != null ? apSection.gtxap_plan_c11 : 0) &amp;&amp; pvLive12 == (apSection &amp;&amp; apSection.gtxap_plan_c12 != null ? apSection.gtxap_plan_c12 : 0) &amp;&amp; pvLive14 == (apSection &amp;&amp; apSection.gtxap_plan_c14 != null ? apSection.gtxap_plan_c14 : 0) &amp;&amp; pvLive15 == (apSection &amp;&amp; apSection.gtxap_plan_c15 != null ? apSection.gtxap_plan_c15 : 0) &amp;&amp; pvLive16 == (apSection &amp;&amp; apSection.gtxap_plan_c16 != null ? apSection.gtxap_plan_c16 : 0) &amp;&amp; pvLive17 == (apSection &amp;&amp; apSection.gtxap_plan_c17 != null ? apSection.gtxap_plan_c17 : 0) &amp;&amp; pvLive19 == (apSection &amp;&amp; apSection.gtxap_plan_c19 != null ? apSection.gtxap_plan_c19 : 0) &amp;&amp; pvLive110 == (apSection &amp;&amp; apSection.gtxap_plan_c110 != null ? apSection.gtxap_plan_c110 : 0) &amp;&amp; pvLive111 == (apSection &amp;&amp; apSection.gtxap_plan_c111 != null ? apSection.gtxap_plan_c111 : 0) &amp;&amp; pvLive112 == (apSection &amp;&amp; apSection.gtxap_plan_c112 != null ? apSection.gtxap_plan_c112 : 0) &amp;&amp; pvLive113 == (apSection &amp;&amp; apSection.gtxap_plan_c113 != null ? apSection.gtxap_plan_c113 : 0) &amp;&amp; pvLive114 == (apSection &amp;&amp; apSection.gtxap_plan_c114 != null ? apSection.gtxap_plan_c114 : 0) &amp;&amp; pvLive115 == (apSection &amp;&amp; apSection.gtxap_plan_c115 != null ? apSection.gtxap_plan_c115 : 0) &amp;&amp; pvLive116 == (apSection &amp;&amp; apSection.gtxap_plan_c116 != null ? apSection.gtxap_plan_c116 : 0) &amp;&amp; pvLive117 == (apSection &amp;&amp; apSection.gtxap_plan_c117 != null ? apSection.gtxap_plan_c117 : 0) &amp;&amp; pvLive118 == (apSection &amp;&amp; apSection.gtxap_plan_c118 != null ? apSection.gtxap_plan_c118 : 0) &amp;&amp; pvLive119 == (apSection &amp;&amp; apSection.gtxap_plan_c119 != null ? apSection.gtxap_plan_c119 : 0) &amp;&amp; pvLive120 == (apSection &amp;&amp; apSection.gtxap_plan_c120 != null ? apSection.gtxap_plan_c120 : 0) &amp;&amp; pvLive121 == (apSection &amp;&amp; apSection.gtxap_plan_c121 != null ? apSection.gtxap_plan_c121 : 0) &amp;&amp; pvLive122 == (apSection &amp;&amp; apSection.gtxap_plan_c122 != null ? apSection.gtxap_plan_c122 : 0) &amp;&amp; pvLive123 == (apSection &amp;&amp; apSection.gtxap_plan_c123 != null ? apSection.gtxap_plan_c123 : 0) &amp;&amp; pvLive124 == (apSection &amp;&amp; apSection.gtxap_plan_c124 != null ? apSection.gtxap_plan_c124 : 0) &amp;&amp; pvLive13 == (apSection &amp;&amp; apSection.gtxap_plan_c13 != null ? apSection.gtxap_plan_c13 : 0) &amp;&amp; pvLive21 == (apSection &amp;&amp; apSection.gtxap_plan_c21 != null ? apSection.gtxap_plan_c21 : 0) &amp;&amp; pvLive22 == (apSection &amp;&amp; apSection.gtxap_plan_c22 != null ? apSection.gtxap_plan_c22 : 0) &amp;&amp; pvLive24 == (apSection &amp;&amp; apSection.gtxap_plan_c24 != null ? apSection.gtxap_plan_c24 : 0) &amp;&amp; pvLive25 == (apSection &amp;&amp; apSection.gtxap_plan_c25 != null ? apSection.gtxap_plan_c25 : 0) &amp;&amp; pvLive26 == (apSection &amp;&amp; apSection.gtxap_plan_c26 != null ? apSection.gtxap_plan_c26 : 0) &amp;&amp; pvLive27 == (apSection &amp;&amp; apSection.gtxap_plan_c27 != null ? apSection.gtxap_plan_c27 : 0) &amp;&amp; pvLive29 == (apSection &amp;&amp; apSection.gtxap_plan_c29 != null ? apSection.gtxap_plan_c29 : 0) &amp;&amp; pvLive210 == (apSection &amp;&amp; apSection.gtxap_plan_c210 != null ? apSection.gtxap_plan_c210 : 0) &amp;&amp; pvLive211 == (apSection &amp;&amp; apSection.gtxap_plan_c211 != null ? apSection.gtxap_plan_c211 : 0) &amp;&amp; pvLive212 == (apSection &amp;&amp; apSection.gtxap_plan_c212 != null ? apSection.gtxap_plan_c212 : 0) &amp;&amp; pvLive213 == (apSection &amp;&amp; apSection.gtxap_plan_c213 != null ? apSection.gtxap_plan_c213 : 0) &amp;&amp; pvLive214 == (apSection &amp;&amp; apSection.gtxap_plan_c214 != null ? apSection.gtxap_plan_c214 : 0) &amp;&amp; pvLive215 == (apSection &amp;&amp; apSection.gtxap_plan_c215 != null ? apSection.gtxap_plan_c215 : 0) &amp;&amp; pvLive216 == (apSection &amp;&amp; apSection.gtxap_plan_c216 != null ? apSection.gtxap_plan_c216 : 0) &amp;&amp; pvLive217 == (apSection &amp;&amp; apSection.gtxap_plan_c217 != null ? apSection.gtxap_plan_c217 : 0) &amp;&amp; pvLive218 == (apSection &amp;&amp; apSection.gtxap_plan_c218 != null ? apSection.gtxap_plan_c218 : 0) &amp;&amp; pvLive219 == (apSection &amp;&amp; apSection.gtxap_plan_c219 != null ? apSection.gtxap_plan_c219 : 0) &amp;&amp; pvLive220 == (apSection &amp;&amp; apSection.gtxap_plan_c220 != null ? apSection.gtxap_plan_c220 : 0) &amp;&amp; pvLive221 == (apSection &amp;&amp; apSection.gtxap_plan_c221 != null ? apSection.gtxap_plan_c221 : 0) &amp;&amp; pvLive222 == (apSection &amp;&amp; apSection.gtxap_plan_c222 != null ? apSection.gtxap_plan_c222 : 0) &amp;&amp; pvLive223 == (apSection &amp;&amp; apSection.gtxap_plan_c223 != null ? apSection.gtxap_plan_c223 : 0) &amp;&amp; pvLive224 == (apSection &amp;&amp; apSection.gtxap_plan_c224 != null ? apSection.gtxap_plan_c224 : 0) &amp;&amp; pvLive23 == (apSection &amp;&amp; apSection.gtxap_plan_c23 != null ? apSection.gtxap_plan_c23 : 0) &amp;&amp; pvRow1 == (apSection &amp;&amp; apSection.gtxap_plan_first != null ? apSection.gtxap_plan_first : 0)"/>
@@ -1455,8 +1458,9 @@
 <bind name="catch" value="&#x27;rsStep4&#x27;; {rsPage: 4, rsSlot: 0}"/>
 <bind name="catch" value="&#x27;rsStep5&#x27;; {rsPage: 5, rsSlot: 0}"/>
 <bind name="catch" value="&#x27;rsNext&#x27;; {rsPage: rsPage &lt; 5 ? rsPage + 1 : 5, rsSlot: 0}"/>
-<bind name="catch" value="&#x27;rsLine1&#x27;; {rsLine: 1, rsSlot: 0, rsBerth: rsLine == 1 ? rsBerth : 0, rsAll: rsLine == 1 &amp;&amp; rsAll, rsRounds: rsLine == 1 ? rsRounds : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? rsRun.rounds : 1, rsAgree: rsLine == 1 ? rsAgree : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost &amp;&amp; (apSection &amp;&amp; apSection.gtxap_rs_agree != null ? apSection.gtxap_rs_agree : 0) == 1, rsFlags: rsFlags - (rsF12 ? 4096 : 0), rsC1: rsLine == 1 ? rsC1 : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c1 != null ? apSection.gtxap_rs_c1 : 0) : 0, rsC2: rsLine == 1 ? rsC2 : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c2 != null ? apSection.gtxap_rs_c2 : 0) : 0, rsC3: rsLine == 1 ? rsC3 : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c3 != null ? apSection.gtxap_rs_c3 : 0) : 0}"/>
-<bind name="catch" value="&#x27;rsLine2&#x27;; {rsLine: 2, rsSlot: 0, rsBerth: rsLine == 2 ? rsBerth : 0, rsAll: rsLine == 2 &amp;&amp; rsAll, rsRounds: rsLine == 2 ? rsRounds : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? rsRun.rounds : 1, rsAgree: rsLine == 2 ? rsAgree : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost &amp;&amp; (apSection &amp;&amp; apSection.gtxap_rs_agree != null ? apSection.gtxap_rs_agree : 0) == 1, rsFlags: rsFlags - (rsF6 ? 64 : 0) - (rsF12 ? 4096 : 0) - (rsF13 ? 8192 : 0), rsC1: rsLine == 2 ? rsC1 : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c1 != null ? apSection.gtxap_rs_c1 : 0) : 0, rsC2: rsLine == 2 ? rsC2 : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c2 != null ? apSection.gtxap_rs_c2 : 0) : 0, rsC3: rsLine == 2 ? rsC3 : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c3 != null ? apSection.gtxap_rs_c3 : 0) : 0, rsM2: (rsM2 == 41) ? 0 : rsM2, rsM3: (rsM3 == 70) ? 0 : rsM3, rsM4: (rsM4 == 24) ? 0 : rsM4, rsM6: (rsM6 == 14) ? 0 : rsM6}"/>
+<bind name="catch" value="&#x27;rsLine1&#x27;; {rsLine: 1, rsSlot: 0, rsBerth: rsLine == 1 ? rsBerth : 0, rsAll: rsLine == 1 &amp;&amp; rsAll, rsRounds: rsLine == 1 ? rsRounds : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? rsRun.rounds : 1, rsAgree: rsLine == 1 ? rsAgree : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost &amp;&amp; (apSection &amp;&amp; apSection.gtxap_rs_agree != null ? apSection.gtxap_rs_agree : 0) == 1, rsFlags: rsFlags - (rsF12 ? 4096 : 0), rsC1: rsLine == 1 ? rsC1 : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c1 != null ? apSection.gtxap_rs_c1 : 0) : 0, rsC2: rsLine == 1 ? rsC2 : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c2 != null ? apSection.gtxap_rs_c2 : 0) : 0, rsC3: rsLine == 1 ? rsC3 : rsRun != null &amp;&amp; rvLine == 1 &amp;&amp; rsRun.line == 1 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c3 != null ? apSection.gtxap_rs_c3 : 0) : 0, rsM5: (rsM5 == 35) ? 0 : rsM5}"/>
+<bind name="catch" value="&#x27;rsLine2&#x27;; {rsLine: 2, rsSlot: 0, rsBerth: rsLine == 2 ? rsBerth : 0, rsAll: rsLine == 2 &amp;&amp; rsAll, rsRounds: rsLine == 2 ? rsRounds : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? rsRun.rounds : 1, rsAgree: rsLine == 2 ? rsAgree : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost &amp;&amp; (apSection &amp;&amp; apSection.gtxap_rs_agree != null ? apSection.gtxap_rs_agree : 0) == 1, rsFlags: rsFlags - (rsF6 ? 64 : 0) - (rsF12 ? 4096 : 0) - (rsF13 ? 8192 : 0), rsC1: rsLine == 2 ? rsC1 : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c1 != null ? apSection.gtxap_rs_c1 : 0) : 0, rsC2: rsLine == 2 ? rsC2 : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c2 != null ? apSection.gtxap_rs_c2 : 0) : 0, rsC3: rsLine == 2 ? rsC3 : rsRun != null &amp;&amp; rvLine == 2 &amp;&amp; rsRun.line == 2 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c3 != null ? apSection.gtxap_rs_c3 : 0) : 0, rsM2: (rsM2 == 41) ? 0 : rsM2, rsM3: (rsM3 == 70) ? 0 : rsM3, rsM4: (rsM4 == 24) ? 0 : rsM4, rsM5: (rsM5 == 35) ? 0 : rsM5, rsM6: (rsM6 == 14) ? 0 : rsM6}"/>
+<bind name="catch" value="&#x27;rsLine3&#x27;; {rsLine: 3, rsSlot: 0, rsBerth: rsLine == 3 ? rsBerth : 0, rsAll: rsLine == 3 &amp;&amp; rsAll, rsRounds: rsLine == 3 ? rsRounds : rsRun != null &amp;&amp; rvLine == 3 &amp;&amp; rsRun.line == 3 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? rsRun.rounds : 1, rsAgree: rsLine == 3 ? rsAgree : rsRun != null &amp;&amp; rvLine == 3 &amp;&amp; rsRun.line == 3 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost &amp;&amp; (apSection &amp;&amp; apSection.gtxap_rs_agree != null ? apSection.gtxap_rs_agree : 0) == 1, rsFlags: rsFlags - (rsF12 ? 4096 : 0), rsC1: rsLine == 3 ? rsC1 : rsRun != null &amp;&amp; rvLine == 3 &amp;&amp; rsRun.line == 3 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c1 != null ? apSection.gtxap_rs_c1 : 0) : 0, rsC2: rsLine == 3 ? rsC2 : rsRun != null &amp;&amp; rvLine == 3 &amp;&amp; rsRun.line == 3 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c2 != null ? apSection.gtxap_rs_c2 : 0) : 0, rsC3: rsLine == 3 ? rsC3 : rsRun != null &amp;&amp; rvLine == 3 &amp;&amp; rsRun.line == 3 &amp;&amp; !rsRun.done &amp;&amp; !rsRun.lost ? (apSection &amp;&amp; apSection.gtxap_rs_c3 != null ? apSection.gtxap_rs_c3 : 0) : 0}"/>
 <bind name="catch" value="&#x27;rsFewer&#x27;; {rsRounds: rsRounds &gt; rsCycles + 1 ? rsRounds - 1 : rsRounds}"/>
 <bind name="catch" value="&#x27;rsMore&#x27;; {rsRounds: rsRounds &lt; 5 ? rsRounds + 1 : 5}"/>
 <bind name="catch" value="&#x27;rsTglAgree&#x27;; {rsAgree: !rsAgree}"/>
@@ -1504,6 +1508,7 @@
 <bind name="catch" value="&#x27;rsMod13&#x27;; {rsM6: 13, rsSlot: 0}"/>
 <bind name="catch" value="&#x27;rsMod15&#x27;; {rsM6: 15, rsSlot: 0}"/>
 <bind name="catch" value="&#x27;rsMod14&#x27;; {rsM6: 14, rsSlot: 0}"/>
+<bind name="catch" value="&#x27;rsMod35&#x27;; {rsM5: 35, rsSlot: 0}"/>
 <bind name="catch" value="&#x27;rsAdvise&#x27;; {rsM1: 30, rsM2: 20, rsM3: 12, rsM4: 23, rsM5: 27, rsM6: 74, rsSlot: 0}"/>
 <bind name="catch" value="&#x27;rsFlag0&#x27;; {rsFlags: rsF0 ? rsFlags - 1 : rsFlagN &lt; 8 &amp;&amp; !(false) ? rsFlags + 1 : rsFlags, rsNoflags: false}"/>
 <bind name="catch" value="&#x27;rsFlag1&#x27;; {rsFlags: rsF1 ? rsFlags - 2 : rsFlagN &lt; 8 &amp;&amp; !(false) ? rsFlags + 2 : rsFlags, rsNoflags: false}"/>
@@ -1517,7 +1522,7 @@
 <bind name="catch" value="&#x27;rsFlag9&#x27;; {rsFlags: rsF9 ? rsFlags - 512 : rsFlagN &lt; 8 &amp;&amp; !(false) ? rsFlags + 512 : rsFlags, rsNoflags: false}"/>
 <bind name="catch" value="&#x27;rsFlag10&#x27;; {rsFlags: rsF10 ? rsFlags - 1024 : rsFlagN &lt; 8 &amp;&amp; !(false) ? rsFlags + 1024 : rsFlags, rsNoflags: false}"/>
 <bind name="catch" value="&#x27;rsFlag11&#x27;; {rsFlags: rsF11 ? rsFlags - 2048 : rsFlagN &lt; 8 &amp;&amp; !(false) ? rsFlags + 2048 : rsFlags, rsNoflags: false}"/>
-<bind name="catch" value="&#x27;rsFlag12&#x27;; {rsFlags: rsF12 ? rsFlags - 4096 : rsFlagN &lt; 8 &amp;&amp; !((rsLine == 1) || (rsLine == 2)) ? rsFlags + 4096 : rsFlags, rsNoflags: false}"/>
+<bind name="catch" value="&#x27;rsFlag12&#x27;; {rsFlags: rsF12 ? rsFlags - 4096 : rsFlagN &lt; 8 &amp;&amp; !((rsLine == 1) || (rsLine == 2) || (rsLine == 3)) ? rsFlags + 4096 : rsFlags, rsNoflags: false}"/>
 <bind name="catch" value="&#x27;rsFlag13&#x27;; {rsFlags: rsF13 ? rsFlags - 8192 : rsFlagN &lt; 8 &amp;&amp; !((rsLine == 2)) ? rsFlags + 8192 : rsFlags, rsNoflags: false}"/>
 <bind name="catch" value="&#x27;rsNoFlags&#x27;; {rsFlags: 0, rsNoflags: !rsNoflags}"/>
 <bind name="catch" value="&#x27;rsDropFlags&#x27;; {rsFlags: 0}"/>
@@ -1721,7 +1726,7 @@
 <style><width value="924px"/><height value="148px"/><hitTest value="false"/></style>
 <bind name="visible" value="rvLine &gt; 0"/>
 <bind name="transition" value="dyDrag == 3; 0.1; {alpha: 1}; {alpha: 0.24}; {alpha: 1}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
-<bind name="instance" value="&#x27;AutoTaskDutyResearch&#x27;; {_amount: rvLine == 0 ? &#x27;&#x27; : (rvLine == 1 ? &#x27;施里芬线&#x27; : rvLine == 2 ? &#x27;自由线&#x27; : &#x27;&#x27;) + ((apSection &amp;&amp; apSection.gtxap_rs_mode != null ? apSection.gtxap_rs_mode : 1) == 2 ? &#x27; · 联合&#x27; : &#x27; · 非对称&#x27;), _state: dyState3, _tint: dyTint3, _live: dyLive == 3, _sortable: !apRunning, _line: rvLine, _at: rsRun == null || rsRun.done ? -1 : rsRun.open == 1 &amp;&amp; rsRun.at &gt; 0 ? rsRun.at : 0, _over: rsRun != null &amp;&amp; rsRun.done == true, _sailing: rsRun != null &amp;&amp; rsRun.open == 1 &amp;&amp; rsRun.owned == true, _xp: rsRun ? rsRun.xp : 0, _need: rsRun ? rsRun.need : 0, _left: rsRun ? rsRun.left : 0, _fresh: rsRun != null &amp;&amp; (rsRun.open == 0 || rsRun.at &lt; 0 || dyPhase == &#x27;重置&#x27; || dyPhase == &#x27;直达&#x27;), _step: dyLive == 3 ? ((dyPhase == &#x27;重置&#x27; ? 1 : dyPhase == &#x27;直达&#x27; ? 2 : dyPhase == &#x27;研发&#x27; ? 3 : dyPhase == &#x27;购买&#x27; ? 4 : dyPhase == &#x27;配件&#x27; ? 5 : dyPhase == &#x27;信号旗&#x27; ? 6 : dyPhase == &#x27;加成&#x27; ? 7 : dyPhase == &#x27;舰长&#x27; ? 8 : dyPhase == &#x27;出航&#x27; ? 9 : 0)) : 0, _rounds: rsRun ? rsRun.rounds : 0, _round: rsRun == null ? 0 : rsRun.done ? rsRun.rounds : rsRun.cycles + 1}"/>
+<bind name="instance" value="&#x27;AutoTaskDutyResearch&#x27;; {_amount: rvLine == 0 ? &#x27;&#x27; : (rvLine == 1 ? &#x27;施里芬线&#x27; : rvLine == 2 ? &#x27;自由线&#x27; : rvLine == 3 ? &#x27;德国大巡线&#x27; : &#x27;&#x27;) + ((apSection &amp;&amp; apSection.gtxap_rs_mode != null ? apSection.gtxap_rs_mode : 1) == 2 ? &#x27; · 联合&#x27; : &#x27; · 非对称&#x27;), _state: dyState3, _tint: dyTint3, _live: dyLive == 3, _sortable: !apRunning, _line: rvLine, _at: rsRun == null || rsRun.done ? -1 : rsRun.open == 1 &amp;&amp; rsRun.at &gt; 0 ? rsRun.at : 0, _over: rsRun != null &amp;&amp; rsRun.done == true, _sailing: rsRun != null &amp;&amp; rsRun.open == 1 &amp;&amp; rsRun.owned == true, _xp: rsRun ? rsRun.xp : 0, _need: rsRun ? rsRun.need : 0, _left: rsRun ? rsRun.left : 0, _fresh: rsRun != null &amp;&amp; (rsRun.open == 0 || rsRun.at &lt; 0 || dyPhase == &#x27;重置&#x27; || dyPhase == &#x27;直达&#x27;), _step: dyLive == 3 ? ((dyPhase == &#x27;重置&#x27; ? 1 : dyPhase == &#x27;直达&#x27; ? 2 : dyPhase == &#x27;研发&#x27; ? 3 : dyPhase == &#x27;购买&#x27; ? 4 : dyPhase == &#x27;配件&#x27; ? 5 : dyPhase == &#x27;信号旗&#x27; ? 6 : dyPhase == &#x27;加成&#x27; ? 7 : dyPhase == &#x27;舰长&#x27; ? 8 : dyPhase == &#x27;出航&#x27; ? 9 : 0)) : 0, _rounds: rsRun ? rsRun.rounds : 0, _round: rsRun == null ? 0 : rsRun.done ? rsRun.rounds : rsRun.cycles + 1}"/>
 </block>
 <block>
 <style><width value="924px"/><height value="76px"/><hitTest value="false"/></style>
@@ -1832,7 +1837,7 @@
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="190px"/><height value="148px"/></style>
 <bind name="visible" value="rvLine &gt; 0"/>
-<bind name="instance" value="!apRunning ? &#x27;AutoTaskDutyPlate&#x27; : &#x27;AutoTaskDutyPlateStill&#x27;; {_amount: rvLine == 0 ? &#x27;&#x27; : (rvLine == 1 ? &#x27;施里芬线&#x27; : rvLine == 2 ? &#x27;自由线&#x27; : &#x27;&#x27;) + ((apSection &amp;&amp; apSection.gtxap_rs_mode != null ? apSection.gtxap_rs_mode : 1) == 2 ? &#x27; · 联合&#x27; : &#x27; · 非对称&#x27;), _state: dyState3, _tint: dyTint3, _live: dyLive == 3, _sortable: !apRunning, _line: rvLine, _at: rsRun == null || rsRun.done ? -1 : rsRun.open == 1 &amp;&amp; rsRun.at &gt; 0 ? rsRun.at : 0, _over: rsRun != null &amp;&amp; rsRun.done == true, _sailing: rsRun != null &amp;&amp; rsRun.open == 1 &amp;&amp; rsRun.owned == true, _xp: rsRun ? rsRun.xp : 0, _need: rsRun ? rsRun.need : 0, _left: rsRun ? rsRun.left : 0, _fresh: rsRun != null &amp;&amp; (rsRun.open == 0 || rsRun.at &lt; 0 || dyPhase == &#x27;重置&#x27; || dyPhase == &#x27;直达&#x27;), _step: dyLive == 3 ? ((dyPhase == &#x27;重置&#x27; ? 1 : dyPhase == &#x27;直达&#x27; ? 2 : dyPhase == &#x27;研发&#x27; ? 3 : dyPhase == &#x27;购买&#x27; ? 4 : dyPhase == &#x27;配件&#x27; ? 5 : dyPhase == &#x27;信号旗&#x27; ? 6 : dyPhase == &#x27;加成&#x27; ? 7 : dyPhase == &#x27;舰长&#x27; ? 8 : dyPhase == &#x27;出航&#x27; ? 9 : 0)) : 0, _rounds: rsRun ? rsRun.rounds : 0, _round: rsRun == null ? 0 : rsRun.done ? rsRun.rounds : rsRun.cycles + 1, _key: 3, _press: &#x27;dyOpen3&#x27;, _blocked: false}"/>
+<bind name="instance" value="!apRunning ? &#x27;AutoTaskDutyPlate&#x27; : &#x27;AutoTaskDutyPlateStill&#x27;; {_amount: rvLine == 0 ? &#x27;&#x27; : (rvLine == 1 ? &#x27;施里芬线&#x27; : rvLine == 2 ? &#x27;自由线&#x27; : rvLine == 3 ? &#x27;德国大巡线&#x27; : &#x27;&#x27;) + ((apSection &amp;&amp; apSection.gtxap_rs_mode != null ? apSection.gtxap_rs_mode : 1) == 2 ? &#x27; · 联合&#x27; : &#x27; · 非对称&#x27;), _state: dyState3, _tint: dyTint3, _live: dyLive == 3, _sortable: !apRunning, _line: rvLine, _at: rsRun == null || rsRun.done ? -1 : rsRun.open == 1 &amp;&amp; rsRun.at &gt; 0 ? rsRun.at : 0, _over: rsRun != null &amp;&amp; rsRun.done == true, _sailing: rsRun != null &amp;&amp; rsRun.open == 1 &amp;&amp; rsRun.owned == true, _xp: rsRun ? rsRun.xp : 0, _need: rsRun ? rsRun.need : 0, _left: rsRun ? rsRun.left : 0, _fresh: rsRun != null &amp;&amp; (rsRun.open == 0 || rsRun.at &lt; 0 || dyPhase == &#x27;重置&#x27; || dyPhase == &#x27;直达&#x27;), _step: dyLive == 3 ? ((dyPhase == &#x27;重置&#x27; ? 1 : dyPhase == &#x27;直达&#x27; ? 2 : dyPhase == &#x27;研发&#x27; ? 3 : dyPhase == &#x27;购买&#x27; ? 4 : dyPhase == &#x27;配件&#x27; ? 5 : dyPhase == &#x27;信号旗&#x27; ? 6 : dyPhase == &#x27;加成&#x27; ? 7 : dyPhase == &#x27;舰长&#x27; ? 8 : dyPhase == &#x27;出航&#x27; ? 9 : 0)) : 0, _rounds: rsRun ? rsRun.rounds : 0, _round: rsRun == null ? 0 : rsRun.done ? rsRun.rounds : rsRun.cycles + 1, _key: 3, _press: &#x27;dyOpen3&#x27;, _blocked: false}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="840px"/><top value="108px"/><width value="68px"/></style>
@@ -3748,7 +3753,7 @@
 <bind name="transition" value="apPage == 3; 0.16; {alpha: 0, left: 10}; {alpha: 1, left: 0}; {alpha: 0, left: 10}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="180px"/><height value="56px"/></style>
-<bind name="instance" value="&#x27;AutoTaskStep&#x27;; {_title: &#x27;线路&#x27;, _number: &#x27;1&#x27;, _note: rsLine == 0 ? &#x27;—&#x27; : (rsLine == 1 ? &#x27;施里芬线&#x27; : rsLine == 2 ? &#x27;自由线&#x27; : &#x27;&#x27;) + (rsMode == 2 ? &#x27; · 联合&#x27; : &#x27; · 非对称&#x27;), _press: &#x27;rsStep1&#x27;, _active: rsPage == 1, _done: rsDone1, _blocked: false}"/>
+<bind name="instance" value="&#x27;AutoTaskStep&#x27;; {_title: &#x27;线路&#x27;, _number: &#x27;1&#x27;, _note: rsLine == 0 ? &#x27;—&#x27; : (rsLine == 1 ? &#x27;施里芬线&#x27; : rsLine == 2 ? &#x27;自由线&#x27; : rsLine == 3 ? &#x27;德国大巡线&#x27; : &#x27;&#x27;) + (rsMode == 2 ? &#x27; · 联合&#x27; : &#x27; · 非对称&#x27;), _press: &#x27;rsStep1&#x27;, _active: rsPage == 1, _done: rsDone1, _blocked: false}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="186px"/><top value="0px"/><width value="180px"/><height value="56px"/></style>
@@ -3802,7 +3807,7 @@
 </block>
 </block>
 <block>
-<style><width value="864px"/><height value="76px"/><marginBottom value="0px"/></style>
+<style><width value="864px"/><height value="76px"/><marginBottom value="8px"/></style>
 <block>
 <style><width value="864px"/><height value="76px"/></style>
 <bind name="instance" value="&#x27;AutoTaskLineRow&#x27;; {_title: &#x27;自由线&#x27;, _note: rsState2 == -3 ? &#x27;需重置&#x27; : rsState2 == -1 ? &#x27;未开始&#x27; : (rsState2 == 0 ? &#x27;当前 VIII 级&#x27; : rsState2 == 1 ? &#x27;当前 IX 级&#x27; : rsState2 == 2 ? &#x27;当前 X 级&#x27; : &#x27;&#x27;), _tint: rsState2 == -3 ? &#x27;$FontColorOrange&#x27; : rsState2 == -1 ? &#x27;$FontColorStrongBlueish&#x27; : &#x27;$FontColorTurquoise&#x27;, _active: rsLine == 2, _press: &#x27;rsLine2&#x27;, _blocked: false}"/>
@@ -3820,19 +3825,42 @@
 <bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;自由&#x27;, _tier: &#x27;X&#x27;, _hull: &#x27;PVSB010&#x27;, _flag: &#x27;Pan_America&#x27;, _dim: rsState2 &gt; 2, _tick: rsState2 &gt; 2, _mark: rsState2 == 2}"/>
 </block>
 </block>
+<block>
+<style><width value="864px"/><height value="76px"/><marginBottom value="0px"/></style>
+<block>
+<style><width value="864px"/><height value="76px"/></style>
+<bind name="instance" value="&#x27;AutoTaskLineRow&#x27;; {_title: &#x27;德国大巡线&#x27;, _note: rsState3 == -3 ? &#x27;需重置&#x27; : rsState3 == -1 ? &#x27;未开始&#x27; : (rsState3 == 0 ? &#x27;当前 VII 级&#x27; : rsState3 == 1 ? &#x27;当前 VIII 级&#x27; : rsState3 == 2 ? &#x27;当前 IX 级&#x27; : rsState3 == 3 ? &#x27;当前 X 级&#x27; : &#x27;&#x27;), _tint: rsState3 == -3 ? &#x27;$FontColorOrange&#x27; : rsState3 == -1 ? &#x27;$FontColorStrongBlueish&#x27; : &#x27;$FontColorTurquoise&#x27;, _active: rsLine == 3, _press: &#x27;rsLine3&#x27;, _blocked: false}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="158px"/><top value="8px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;舍尔&#x27;, _tier: &#x27;VII&#x27;, _hull: &#x27;PGSC017&#x27;, _flag: &#x27;Germany&#x27;, _dim: rsState3 &gt; 0, _tick: rsState3 &gt; 0, _mark: rsState3 == 0}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="334px"/><top value="8px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;克尼塞伯克&#x27;, _tier: &#x27;VIII&#x27;, _hull: &#x27;PGSC018&#x27;, _flag: &#x27;Germany&#x27;, _dim: rsState3 &gt; 1, _tick: rsState3 &gt; 1, _mark: rsState3 == 1}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="510px"/><top value="8px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;曼陀菲尔&#x27;, _tier: &#x27;IX&#x27;, _hull: &#x27;PGSC019&#x27;, _flag: &#x27;Germany&#x27;, _dim: rsState3 &gt; 2, _tick: rsState3 &gt; 2, _mark: rsState3 == 2}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="686px"/><top value="8px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;阿达尔伯特亲王&#x27;, _tier: &#x27;X&#x27;, _hull: &#x27;PGSC010&#x27;, _flag: &#x27;Germany&#x27;, _dim: rsState3 &gt; 3, _tick: rsState3 &gt; 3, _mark: rsState3 == 3}"/>
+</block>
+</block>
 </block>
 </block>
 <block>
 <style><position value="absolute"/><left value="890px"/><top value="0px"/><width value="28px"/><height value="22px"/></style>
-<bind name="instance" value="&#x27;AutoTaskPoolUp&#x27;; {_press: &#x27;rsLinesScrollPrev&#x27;, _blocked: !(false)}"/>
+<bind name="instance" value="&#x27;AutoTaskPoolUp&#x27;; {_press: &#x27;rsLinesScrollPrev&#x27;, _blocked: !(true)}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="890px"/><top value="186px"/><width value="28px"/><height value="22px"/></style>
-<bind name="instance" value="&#x27;AutoTaskPoolDown&#x27;; {_press: &#x27;rsLinesScrollNext&#x27;, _blocked: !(false)}"/>
+<bind name="instance" value="&#x27;AutoTaskPoolDown&#x27;; {_press: &#x27;rsLinesScrollNext&#x27;, _blocked: !(true)}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="901px"/><top value="28px"/><width value="6px"/><height value="152px"/><hitTest value="false"/><backgroundColor value="0x59394A52"/></style>
-<bind name="visible" value="!(false)"/>
+<bind name="visible" value="!(true)"/>
 </block>
 </block>
 <block>
@@ -4019,6 +4047,25 @@
 </block>
 </block>
 <block>
+<style><position value="absolute"/><left value="367px"/><top value="12px"/><width value="190px"/><height value="50px"/><backgroundSize value="fill"/><backgroundImage value="url:../ships_silhouettes/PGSC019.png"/><hitTest value="false"/></style>
+<bind name="visible" value="rsLine == 3"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="66px"/><width value="924px"/><height value="30px"/><hitTest value="false"/></style>
+<bind name="visible" value="rsLine == 3"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="924px"/><height value="30px"/><align value="center|middle"/><flow value="horizontal"/><hitTest value="false"/></style>
+<block>
+<style><width value="27px"/><height value="22px"/><marginRight value="6px"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/ship_classes/icon_default_cruiser.png"/><hitTest value="false"/></style>
+</block>
+<block type="text">
+<style><hitTest value="false"/><multiline value="false"/></style>
+<styleClass value="$TextDefaultBold19NM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="&#x27;IX 曼陀菲尔&#x27;"/>
+</block>
+</block>
+</block>
+<block>
 <style><position value="absolute"/><width value="924px"/><height value="210px"/><left value="0px"/><top value="0px"/><hitTest value="false"/></style>
 <bind name="transition" value="true; 0.11; {alpha: 0}; {alpha: 1}; {alpha: 0}; SC.Common.EASING_FUNCTIONS.OUT_QUAD; 0"/>
 <block>
@@ -4056,7 +4103,7 @@
 </block>
 <block>
 <style><position value="absolute"/><left value="602px"/><top value="114px"/><width value="140px"/><height value="86px"/></style>
-<bind name="instance" value="&#x27;AutoTaskSlot&#x27;; {_image: rsArt5, _title: (rsM5 == 27 ? &#x27;隐蔽系统修改型1&#x27; : rsM5 == 26 ? &#x27;鱼雷监控系统&#x27; : rsM5 == 72 ? &#x27;战舰消耗品修改型1&#x27; : &#x27;&#x27;), _advised: rsM5 == 27, _open: rsSlot == 5, _press: &#x27;rsSlot5&#x27;, _blocked: false}"/>
+<bind name="instance" value="&#x27;AutoTaskSlot&#x27;; {_image: rsArt5, _title: (rsM5 == 27 ? &#x27;隐蔽系统修改型1&#x27; : rsM5 == 26 ? &#x27;鱼雷监控系统&#x27; : rsM5 == 72 ? &#x27;战舰消耗品修改型1&#x27; : rsM5 == 35 ? &#x27;操舵装置修改型2&#x27; : &#x27;&#x27;), _advised: rsM5 == 27, _open: rsSlot == 5, _press: &#x27;rsSlot5&#x27;, _blocked: false}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="742px"/><top value="114px"/><width value="140px"/><height value="86px"/></style>
@@ -4291,6 +4338,112 @@
 <block>
 <style><position value="absolute"/><left value="530px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
 <bind name="style" value="&#x27;backgroundImage&#x27;; rsArt5 ? &#x27;url:../&#x27; + rsArt5 : &#x27;&#x27;"/>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><right value="42px"/></style>
+<bind name="visible" value="rsCost1 &gt; 0"/>
+<styleClass value="$TextDefaultNM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="format(rsCost1, -1)"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="888px"/><top value="11px"/><width value="20px"/><height value="20px"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/currencies/icon_credits.png"/><hitTest value="false"/></style>
+<bind name="visible" value="rsCost1 &gt; 0"/>
+</block>
+</block>
+<block>
+<style><width value="924px"/><height value="42px"/><hitTest value="false"/></style>
+<bind name="visible" value="rsLine == 3 &amp;&amp; rsOn1"/>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="0px"/><width value="896px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4978AEBD"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="12px"/><width value="104px"/><height value="20px"/><backgroundSize value="fill"/><backgroundImage value="url:../ship_bars/PGSC017_h.png"/><hitTest value="false"/></style>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><left value="130px"/><width value="30px"/><textAlign value="left"/></style>
+<styleClass value="$TextDefaultNM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;VII&#x27;"/>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><left value="162px"/></style>
+<styleClass value="$TextDefaultBoldNM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="&#x27;舍尔&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="330px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="330px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt1 ? &#x27;url:../&#x27; + rsArt1 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="380px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="380px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt2 ? &#x27;url:../&#x27; + rsArt2 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="430px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="430px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt3 ? &#x27;url:../&#x27; + rsArt3 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="480px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="480px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt4 ? &#x27;url:../&#x27; + rsArt4 : &#x27;&#x27;"/>
 </block>
 <block type="text">
 <style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><right value="42px"/></style>
@@ -4574,6 +4727,131 @@
 </block>
 <block>
 <style><width value="924px"/><height value="42px"/><hitTest value="false"/></style>
+<bind name="visible" value="rsLine == 3 &amp;&amp; rsOn2"/>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="0px"/><width value="896px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4978AEBD"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="12px"/><width value="104px"/><height value="20px"/><backgroundSize value="fill"/><backgroundImage value="url:../ship_bars/PGSC018_h.png"/><hitTest value="false"/></style>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><left value="130px"/><width value="30px"/><textAlign value="left"/></style>
+<styleClass value="$TextDefaultNM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;VIII&#x27;"/>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><left value="162px"/></style>
+<styleClass value="$TextDefaultBoldNM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="&#x27;克尼塞伯克&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="330px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="330px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt1 ? &#x27;url:../&#x27; + rsArt1 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="380px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="380px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt2 ? &#x27;url:../&#x27; + rsArt2 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="430px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="430px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt3 ? &#x27;url:../&#x27; + rsArt3 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="480px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="480px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt4 ? &#x27;url:../&#x27; + rsArt4 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="530px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="530px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt5 ? &#x27;url:../&#x27; + rsArt5 : &#x27;&#x27;"/>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><right value="42px"/></style>
+<bind name="visible" value="rsCost2 &gt; 0"/>
+<styleClass value="$TextDefaultNM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="format(rsCost2, -1)"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="888px"/><top value="11px"/><width value="20px"/><height value="20px"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/currencies/icon_credits.png"/><hitTest value="false"/></style>
+<bind name="visible" value="rsCost2 &gt; 0"/>
+</block>
+</block>
+<block>
+<style><width value="924px"/><height value="42px"/><hitTest value="false"/></style>
 <bind name="visible" value="rsLine == 1 &amp;&amp; rsOn3"/>
 <block>
 <style><position value="absolute"/><left value="14px"/><top value="0px"/><width value="896px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4978AEBD"/></style>
@@ -4590,6 +4868,150 @@
 <style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><left value="162px"/></style>
 <styleClass value="$TextDefaultBoldNM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
 <bind name="text" value="&#x27;鲁普雷希特亲王&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="330px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="330px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt1 ? &#x27;url:../&#x27; + rsArt1 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="380px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="380px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt2 ? &#x27;url:../&#x27; + rsArt2 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="430px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="430px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt3 ? &#x27;url:../&#x27; + rsArt3 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="480px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="480px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt4 ? &#x27;url:../&#x27; + rsArt4 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="530px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="530px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt5 ? &#x27;url:../&#x27; + rsArt5 : &#x27;&#x27;"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="580px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="35px"/><width value="36px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="35px"/><top value="1px"/><width value="1px"/><height value="34px"/><hitTest value="false"/><backgroundColor value="0x4D8CAAB4"/></style>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="580px"/><top value="3px"/><width value="36px"/><height value="36px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; rsArt6 ? &#x27;url:../&#x27; + rsArt6 : &#x27;&#x27;"/>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><right value="42px"/></style>
+<bind name="visible" value="rsCost3 &gt; 0"/>
+<styleClass value="$TextDefaultNM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="format(rsCost3, -1)"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="888px"/><top value="11px"/><width value="20px"/><height value="20px"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/currencies/icon_credits.png"/><hitTest value="false"/></style>
+<bind name="visible" value="rsCost3 &gt; 0"/>
+</block>
+</block>
+<block>
+<style><width value="924px"/><height value="42px"/><hitTest value="false"/></style>
+<bind name="visible" value="rsLine == 3 &amp;&amp; rsOn3"/>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="0px"/><width value="896px"/><height value="1px"/><hitTest value="false"/><backgroundColor value="0x4978AEBD"/></style>
+</block>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="12px"/><width value="104px"/><height value="20px"/><backgroundSize value="fill"/><backgroundImage value="url:../ship_bars/PGSC019_h.png"/><hitTest value="false"/></style>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><left value="130px"/><width value="30px"/><textAlign value="left"/></style>
+<styleClass value="$TextDefaultNM"/><bind name="class" value="&#x27;$FontColorStrongBlueish&#x27;"/>
+<bind name="text" value="&#x27;IX&#x27;"/>
+</block>
+<block type="text">
+<style><position value="absolute"/><top value="15px"/><hitTest value="false"/><multiline value="false"/><left value="162px"/></style>
+<styleClass value="$TextDefaultBoldNM"/><bind name="class" value="&#x27;$FontColorWhite&#x27;"/>
+<bind name="text" value="&#x27;曼陀菲尔&#x27;"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="330px"/><top value="3px"/><width value="36px"/><height value="36px"/><hitTest value="false"/></style>
@@ -4773,7 +5195,7 @@
 </block>
 <block>
 <style><width value="400px"/><height value="48px"/></style>
-<bind name="visible" value="rsLine == 1"/>
+<bind name="visible" value="(rsLine == 1) || (rsLine == 3)"/>
 <bind name="instance" value="&#x27;AutoTaskUpgrade&#x27;; {_image: &#x27;modernization_icons/icon_modernization_PCM041_SonarSearch_Mod_I.png&#x27;, _title: &#x27;对海搜索修改型1&#x27;, _note: (apFacts ? apFacts.mod41 : 0) &gt; 0 ? &#x27;库存 &#x27; + (apFacts ? apFacts.mod41 : 0) : &#x27;兵工厂&#x27;, _coin: &#x27;&#x27;, _tint: (apFacts ? apFacts.mod41 : 0) &gt; 0 ? &#x27;$FontColorTurquoise&#x27; : &#x27;$FontColorStrongBlueish&#x27;, _advised: false, _active: rsM2 == 41, _press: &#x27;rsMod41&#x27;, _blocked: (apFacts ? apFacts.mod41 : 0) &lt;= 0}"/>
 </block>
 </block>
@@ -4803,7 +5225,7 @@
 </block>
 <block>
 <style><width value="400px"/><height value="48px"/></style>
-<bind name="visible" value="rsLine == 1"/>
+<bind name="visible" value="(rsLine == 1) || (rsLine == 3)"/>
 <bind name="instance" value="&#x27;AutoTaskUpgrade&#x27;; {_image: &#x27;modernization_icons/icon_modernization_PCM070_Torpedo_Mod_IV.png&#x27;, _title: &#x27;鱼雷发射管修改型1&#x27;, _note: (apFacts ? apFacts.mod70 : 0) &gt; 0 ? &#x27;库存 &#x27; + (apFacts ? apFacts.mod70 : 0) : &#x27;500 000&#x27;, _coin: (apFacts ? apFacts.mod70 : 0) &gt; 0 ? &#x27;&#x27; : &#x27;service_kit/currencies/icon_credits.png&#x27;, _tint: (apFacts ? apFacts.mod70 : 0) &gt; 0 ? &#x27;$FontColorTurquoise&#x27; : &#x27;$FontColorWhite&#x27;, _advised: false, _active: rsM3 == 70, _press: &#x27;rsMod70&#x27;, _blocked: false}"/>
 </block>
 </block>
@@ -4821,7 +5243,7 @@
 </block>
 <block>
 <style><width value="400px"/><height value="48px"/></style>
-<bind name="visible" value="rsLine == 1"/>
+<bind name="visible" value="(rsLine == 1) || (rsLine == 3)"/>
 <bind name="instance" value="&#x27;AutoTaskUpgrade&#x27;; {_image: &#x27;modernization_icons/icon_modernization_PCM024_Engine_Mod_II.png&#x27;, _title: &#x27;推进系统修改型1&#x27;, _note: (apFacts ? apFacts.mod24 : 0) &gt; 0 ? &#x27;库存 &#x27; + (apFacts ? apFacts.mod24 : 0) : &#x27;1 000 000&#x27;, _coin: (apFacts ? apFacts.mod24 : 0) &gt; 0 ? &#x27;&#x27; : &#x27;service_kit/currencies/icon_credits.png&#x27;, _tint: (apFacts ? apFacts.mod24 : 0) &gt; 0 ? &#x27;$FontColorTurquoise&#x27; : &#x27;$FontColorWhite&#x27;, _advised: false, _active: rsM4 == 24, _press: &#x27;rsMod24&#x27;, _blocked: false}"/>
 </block>
 <block>
@@ -4853,6 +5275,11 @@
 <style><width value="400px"/><height value="48px"/></style>
 <bind name="instance" value="&#x27;AutoTaskUpgrade&#x27;; {_image: &#x27;modernization_icons/icon_modernization_PCM072_AbilityWorktimeBoost_Mod_I.png&#x27;, _title: &#x27;战舰消耗品修改型1&#x27;, _note: (apFacts ? apFacts.mod72 : 0) &gt; 0 ? &#x27;库存 &#x27; + (apFacts ? apFacts.mod72 : 0) : &#x27;2 000 000&#x27;, _coin: (apFacts ? apFacts.mod72 : 0) &gt; 0 ? &#x27;&#x27; : &#x27;service_kit/currencies/icon_credits.png&#x27;, _tint: (apFacts ? apFacts.mod72 : 0) &gt; 0 ? &#x27;$FontColorTurquoise&#x27; : &#x27;$FontColorWhite&#x27;, _advised: false, _active: rsM5 == 72, _press: &#x27;rsMod72&#x27;, _blocked: false}"/>
 </block>
+<block>
+<style><width value="400px"/><height value="48px"/></style>
+<bind name="visible" value="(rsLine == 3)"/>
+<bind name="instance" value="&#x27;AutoTaskUpgrade&#x27;; {_image: &#x27;modernization_icons/icon_modernization_PCM035_SteeringGear_Mod_III.png&#x27;, _title: &#x27;操舵装置修改型2&#x27;, _note: (apFacts ? apFacts.mod35 : 0) &gt; 0 ? &#x27;库存 &#x27; + (apFacts ? apFacts.mod35 : 0) : &#x27;2 000 000&#x27;, _coin: (apFacts ? apFacts.mod35 : 0) &gt; 0 ? &#x27;&#x27; : &#x27;service_kit/currencies/icon_credits.png&#x27;, _tint: (apFacts ? apFacts.mod35 : 0) &gt; 0 ? &#x27;$FontColorTurquoise&#x27; : &#x27;$FontColorWhite&#x27;, _advised: false, _active: rsM5 == 35, _press: &#x27;rsMod35&#x27;, _blocked: false}"/>
+</block>
 </block>
 </block>
 <block>
@@ -4876,7 +5303,7 @@
 </block>
 <block>
 <style><width value="400px"/><height value="48px"/></style>
-<bind name="visible" value="rsLine == 1"/>
+<bind name="visible" value="(rsLine == 1) || (rsLine == 3)"/>
 <bind name="instance" value="&#x27;AutoTaskUpgrade&#x27;; {_image: &#x27;modernization_icons/icon_modernization_PCM014_Torpedo_Mod_III.png&#x27;, _title: &#x27;鱼雷发射管修改型2&#x27;, _note: (apFacts ? apFacts.mod14 : 0) &gt; 0 ? &#x27;库存 &#x27; + (apFacts ? apFacts.mod14 : 0) : &#x27;3 000 000&#x27;, _coin: (apFacts ? apFacts.mod14 : 0) &gt; 0 ? &#x27;&#x27; : &#x27;service_kit/currencies/icon_credits.png&#x27;, _tint: (apFacts ? apFacts.mod14 : 0) &gt; 0 ? &#x27;$FontColorTurquoise&#x27; : &#x27;$FontColorWhite&#x27;, _advised: false, _active: rsM6 == 14, _press: &#x27;rsMod14&#x27;, _blocked: false}"/>
 </block>
 </block>
@@ -4957,7 +5384,7 @@
 </block>
 <block>
 <style><position value="absolute"/><left value="224px"/><top value="298px"/><width value="64px"/><height value="64px"/></style>
-<bind name="instance" value="&#x27;AutoTaskFlag&#x27;; {_image: &#x27;signal_flags/PCEF028_Smoke_SignalFlag.png&#x27;, _active: rsF12, _barred: (rsLine == 1) || (rsLine == 2), _blocked: (rsLine == 1) || (rsLine == 2), _count: apFacts ? apFacts.flag12 : &#x27;&#x27;, _press: &#x27;rsFlag12&#x27;}"/>
+<bind name="instance" value="&#x27;AutoTaskFlag&#x27;; {_image: &#x27;signal_flags/PCEF028_Smoke_SignalFlag.png&#x27;, _active: rsF12, _barred: (rsLine == 1) || (rsLine == 2) || (rsLine == 3), _blocked: (rsLine == 1) || (rsLine == 2) || (rsLine == 3), _count: apFacts ? apFacts.flag12 : &#x27;&#x27;, _press: &#x27;rsFlag12&#x27;}"/>
 </block>
 <block>
 <style><position value="absolute"/><left value="321px"/><top value="298px"/><width value="64px"/><height value="64px"/></style>
@@ -5393,6 +5820,11 @@
 <bind name="instance" value="&#x27;AutoTaskBerth&#x27;; {_title: &#x27;伊皮兰加&#x27;, _tier: &#x27;VIII&#x27;, _hull: &#x27;PVSB018&#x27;, _flag: &#x27;Pan_America&#x27;, _dim: false, _tick: false, _mark: false, _note: rsMan1 == null ? &#x27;未选择&#x27; : rsMan1.name + (rsTrain1 ? &#x27; · 需训练&#x27; : &#x27;&#x27;), _empty: rsMan1 == null, _active: rsSeat == 1, _press: &#x27;rsBerth1&#x27;, _blocked: false}"/>
 </block>
 <block>
+<style><position value="absolute"/><left value="14px"/><top value="48px"/><width value="210px"/><height value="84px"/></style>
+<bind name="visible" value="rsLine == 3 &amp;&amp; rsOn1"/>
+<bind name="instance" value="&#x27;AutoTaskBerth&#x27;; {_title: &#x27;舍尔&#x27;, _tier: &#x27;VII&#x27;, _hull: &#x27;PGSC017&#x27;, _flag: &#x27;Germany&#x27;, _dim: false, _tick: false, _mark: false, _note: rsMan1 == null ? &#x27;未选择&#x27; : rsMan1.name + (rsTrain1 ? &#x27; · 需训练&#x27; : &#x27;&#x27;), _empty: rsMan1 == null, _active: rsSeat == 1, _press: &#x27;rsBerth1&#x27;, _blocked: false}"/>
+</block>
+<block>
 <style><position value="absolute"/><left value="14px"/><top value="144px"/><width value="210px"/><height value="84px"/></style>
 <bind name="visible" value="rsLine == 1 &amp;&amp; rsOn2"/>
 <bind name="instance" value="&#x27;AutoTaskBerth&#x27;; {_title: &#x27;齐滕&#x27;, _tier: &#x27;VIII&#x27;, _hull: &#x27;PGSB208&#x27;, _flag: &#x27;Germany&#x27;, _dim: false, _tick: false, _mark: false, _note: rsMan2 == null ? &#x27;未选择&#x27; : rsMan2.name + (rsTrain2 ? &#x27; · 需训练&#x27; : &#x27;&#x27;), _empty: rsMan2 == null, _active: rsSeat == 2, _press: &#x27;rsBerth2&#x27;, _blocked: false}"/>
@@ -5403,14 +5835,24 @@
 <bind name="instance" value="&#x27;AutoTaskBerth&#x27;; {_title: &#x27;安第斯&#x27;, _tier: &#x27;IX&#x27;, _hull: &#x27;PVSB019&#x27;, _flag: &#x27;Pan_America&#x27;, _dim: false, _tick: false, _mark: false, _note: rsMan2 == null ? &#x27;未选择&#x27; : rsMan2.name + (rsTrain2 ? &#x27; · 需训练&#x27; : &#x27;&#x27;), _empty: rsMan2 == null, _active: rsSeat == 2, _press: &#x27;rsBerth2&#x27;, _blocked: false}"/>
 </block>
 <block>
+<style><position value="absolute"/><left value="14px"/><top value="144px"/><width value="210px"/><height value="84px"/></style>
+<bind name="visible" value="rsLine == 3 &amp;&amp; rsOn2"/>
+<bind name="instance" value="&#x27;AutoTaskBerth&#x27;; {_title: &#x27;克尼塞伯克&#x27;, _tier: &#x27;VIII&#x27;, _hull: &#x27;PGSC018&#x27;, _flag: &#x27;Germany&#x27;, _dim: false, _tick: false, _mark: false, _note: rsMan2 == null ? &#x27;未选择&#x27; : rsMan2.name + (rsTrain2 ? &#x27; · 需训练&#x27; : &#x27;&#x27;), _empty: rsMan2 == null, _active: rsSeat == 2, _press: &#x27;rsBerth2&#x27;, _blocked: false}"/>
+</block>
+<block>
 <style><position value="absolute"/><left value="14px"/><top value="240px"/><width value="210px"/><height value="84px"/></style>
 <bind name="visible" value="rsLine == 1 &amp;&amp; rsOn3"/>
 <bind name="instance" value="&#x27;AutoTaskBerth&#x27;; {_title: &#x27;鲁普雷希特亲王&#x27;, _tier: &#x27;IX&#x27;, _hull: &#x27;PGSB209&#x27;, _flag: &#x27;Germany&#x27;, _dim: false, _tick: false, _mark: false, _note: rsMan3 == null ? &#x27;未选择&#x27; : rsMan3.name + (rsTrain3 ? &#x27; · 需训练&#x27; : &#x27;&#x27;), _empty: rsMan3 == null, _active: rsSeat == 3, _press: &#x27;rsBerth3&#x27;, _blocked: false}"/>
 </block>
+<block>
+<style><position value="absolute"/><left value="14px"/><top value="240px"/><width value="210px"/><height value="84px"/></style>
+<bind name="visible" value="rsLine == 3 &amp;&amp; rsOn3"/>
+<bind name="instance" value="&#x27;AutoTaskBerth&#x27;; {_title: &#x27;曼陀菲尔&#x27;, _tier: &#x27;IX&#x27;, _hull: &#x27;PGSC019&#x27;, _flag: &#x27;Germany&#x27;, _dim: false, _tick: false, _mark: false, _note: rsMan3 == null ? &#x27;未选择&#x27; : rsMan3.name + (rsTrain3 ? &#x27; · 需训练&#x27; : &#x27;&#x27;), _empty: rsMan3 == null, _active: rsSeat == 3, _press: &#x27;rsBerth3&#x27;, _blocked: false}"/>
+</block>
 </block>
 <block>
 <style><position value="absolute"/><left value="248px"/><top value="0px"/><width value="676px"/><height value="356px"/><backgroundColor value="0xDC0C2434"/></style>
-<bind name="watch" value="&#x27;rsMen&#x27;; rsLine == 1 ? (apFacts ? apFacts.crew1 : null) : rsLine == 2 ? (apFacts ? apFacts.crew2 : null) : null"/>
+<bind name="watch" value="&#x27;rsMen&#x27;; (rsLine == 1 ? (apFacts ? apFacts.crew1 : null) : rsLine == 2 ? (apFacts ? apFacts.crew2 : null) : rsLine == 3 ? (apFacts ? apFacts.crew3 : null) : null)"/>
 <bind name="watch" value="&#x27;rsManN&#x27;; rsMen ? rsMen.length : 0"/>
 <block type="text">
 <style><position value="absolute"/><top value="14px"/><hitTest value="false"/><multiline value="false"/><left value="14px"/></style>
@@ -5422,6 +5864,7 @@
 <styleClass value="$DefaultScrollBar"/><bind name="scrollController" value="&#x27;rsMen&#x27;; 90; 1"/>
 <bind name="dispatch" value="&#x27;rsLine1&#x27;; &#x27;rsMenScrollToTop&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
 <bind name="dispatch" value="&#x27;rsLine2&#x27;; &#x27;rsMenScrollToTop&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
+<bind name="dispatch" value="&#x27;rsLine3&#x27;; &#x27;rsMenScrollToTop&#x27;; {}; SC.Common.UBSCOPE_EVENT_DIRECTIONS.NONE; 0"/>
 <block>
 <style><width value="612px"/><flow value="vertical"/></style>
 <bind name="repeat" value="rsMen; &#x27;AutoTaskMan&#x27;; {_now: rsSeatMan, _ship: rsSeatShip}"/>
@@ -7847,6 +8290,7 @@
 <bind name="watchDH" value="&#x27;specName&#x27;; [&#x27;specEntity.ship.evUpdate&#x27;]; specEntity ? tr(specEntity.ship.nameIDS) : &#x27;&#x27;"/>
 <bind name="primaryEntityDH" value="&#x27;postEntity&#x27;; CC.ship; ship; &#x27;evUpdate&#x27;"/>
 <bind name="watchDH" value="&#x27;postName&#x27;; [&#x27;postEntity.ship.evUpdate&#x27;]; postEntity ? tr(postEntity.ship.nameIDS) : &#x27;&#x27;"/>
+<bind name="watchDH" value="&#x27;specClass&#x27;; [&#x27;specEntity.ship.evUpdate&#x27;]; specEntity ? &#x27;service_kit/ship_classes/icon_default_&#x27; + toLowerCase(specEntity.ship.subtype) + &#x27;.png&#x27; : &#x27;&#x27;"/>
 <bind name="watch" value="&#x27;held&#x27;; _now != null &amp;&amp; _now.id == id"/>
 <block>
 <style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="612px"/><height value="84px"/><hitTest value="false"/><backgroundColor value="0x4D2C7874"/></style>
@@ -7874,7 +8318,8 @@
 <bind name="text" value="name"/>
 </block>
 <block>
-<style><position value="absolute"/><left value="97px"/><top value="35px"/><width value="22px"/><height value="18px"/><backgroundSize value="fill"/><backgroundImage value="url:../service_kit/ship_classes/icon_default_battleship.png"/><hitTest value="false"/></style>
+<style><position value="absolute"/><left value="97px"/><top value="35px"/><width value="22px"/><height value="18px"/><backgroundSize value="fill"/><hitTest value="false"/></style>
+<bind name="style" value="&#x27;backgroundImage&#x27;; specClass ? &#x27;url:../&#x27; + specClass : &#x27;&#x27;"/>
 </block>
 <block type="text">
 <style><position value="absolute"/><top value="36px"/><hitTest value="false"/><multiline value="false"/><left value="124px"/></style>
@@ -8123,6 +8568,26 @@
 <block>
 <style><position value="absolute"/><left value="356px"/><top value="0px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
 <bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;自由&#x27;, _tier: &#x27;X&#x27;, _hull: &#x27;PVSB010&#x27;, _flag: &#x27;Pan_America&#x27;, _dim: (_over || _at &gt; 2) &amp;&amp; !(_over &amp;&amp; 2 == 2), _tick: _over || _at &gt; 2, _mark: !_over &amp;&amp; _at == 2}"/>
+</block>
+</block>
+<block>
+<style><position value="absolute"/><left value="198px"/><top value="8px"/><width value="712px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="visible" value="_line == 3"/>
+<block>
+<style><position value="absolute"/><left value="0px"/><top value="0px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;舍尔&#x27;, _tier: &#x27;VII&#x27;, _hull: &#x27;PGSC017&#x27;, _flag: &#x27;Germany&#x27;, _dim: (_over || _at &gt; 0) &amp;&amp; !(_over &amp;&amp; 0 == 3), _tick: _over || _at &gt; 0, _mark: !_over &amp;&amp; _at == 0}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="178px"/><top value="0px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;克尼塞伯克&#x27;, _tier: &#x27;VIII&#x27;, _hull: &#x27;PGSC018&#x27;, _flag: &#x27;Germany&#x27;, _dim: (_over || _at &gt; 1) &amp;&amp; !(_over &amp;&amp; 1 == 3), _tick: _over || _at &gt; 1, _mark: !_over &amp;&amp; _at == 1}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="356px"/><top value="0px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;曼陀菲尔&#x27;, _tier: &#x27;IX&#x27;, _hull: &#x27;PGSC019&#x27;, _flag: &#x27;Germany&#x27;, _dim: (_over || _at &gt; 2) &amp;&amp; !(_over &amp;&amp; 2 == 3), _tick: _over || _at &gt; 2, _mark: !_over &amp;&amp; _at == 2}"/>
+</block>
+<block>
+<style><position value="absolute"/><left value="534px"/><top value="0px"/><width value="170px"/><height value="60px"/><hitTest value="false"/></style>
+<bind name="instance" value="&#x27;AutoTaskSmallFace&#x27;; {_title: &#x27;阿达尔伯特亲王&#x27;, _tier: &#x27;X&#x27;, _hull: &#x27;PGSC010&#x27;, _flag: &#x27;Germany&#x27;, _dim: (_over || _at &gt; 3) &amp;&amp; !(_over &amp;&amp; 3 == 3), _tick: _over || _at &gt; 3, _mark: !_over &amp;&amp; _at == 3}"/>
 </block>
 </block>
 <block type="text">

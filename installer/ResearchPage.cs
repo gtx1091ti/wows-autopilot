@@ -10,24 +10,26 @@ using System.Windows.Forms;
 internal sealed class ResearchPage : Panel {
     internal static readonly string[] Keys={"line","mode","rounds","agree","stamp","swap","flags","noflags","flagbuy","boostbuy","all",
         "retrain","at","m1","m2","m3","m4","m5","m6","b1","b2","b3","b4","c1","c2","c3"};
-    internal static readonly string[] Lines={"","施里芬线","自由线"};
+    internal static readonly string[] Lines={"","施里芬线","自由线","德国大巡线"};
     static readonly string[] Tiers={"","I","II","III","IV","V","VI","VII","VIII","IX","X"};
-    static readonly int[][] Levels={null,new[]{7,8,9,10},new[]{8,9,10}};
-    static readonly long[][] Ships={null,new long[]{4077860656,4076812080,4075763504,4074714928},new long[]{4276041040,4274992464,4284429648}};
-    static readonly string[][] Names={null,new[]{"海因里希亲王","齐滕","鲁普雷希特亲王","施里芬"},new[]{"伊皮兰加","安第斯","自由"}};
-    static readonly int[][] Needs={null,new[]{167000,225000,315000},new[]{232000,309000}};
+    static readonly int[][] Levels={null,new[]{7,8,9,10},new[]{8,9,10},new[]{7,8,9,10}};
+    static readonly long[][] Ships={null,new long[]{4077860656,4076812080,4075763504,4074714928},new long[]{4276041040,4274992464,4284429648},
+        new long[]{4277057328,4276008752,4274960176,4284397360}};
+    static readonly string[][] Names={null,new[]{"海因里希亲王","齐滕","鲁普雷希特亲王","施里芬"},new[]{"伊皮兰加","安第斯","自由"},
+        new[]{"舍尔","克尼塞伯克","曼陀菲尔","阿达尔伯特亲王"}};
+    static readonly int[][] Needs={null,new[]{167000,225000,315000},new[]{232000,309000},new[]{135500,194000,283000}};
     static readonly double[] Factors={2,3,9,17,25};
-    // number, slot, line or 0, armory, recommended
-    static readonly int[,] Mods={{30,0,0,0,1},{31,0,0,0,0},{39,0,0,1,0},{20,1,0,0,1},{69,1,0,0,0},{41,1,1,1,0},{12,2,0,0,1},{6,2,0,0,0},{33,2,0,0,0},
-        {18,2,0,0,0},{70,2,1,0,0},{23,3,0,0,1},{24,3,1,0,0},{25,3,0,0,0},{87,3,0,0,0},{27,4,0,0,1},{26,4,0,0,0},{72,4,0,0,0},{74,5,0,0,1},{13,5,0,0,0},
-        {15,5,0,0,0},{14,5,1,0,0}};
+    // number, slot, a bit for each line it fits or 0 for all, armory, recommended
+    static readonly int[,] Mods={{30,0,0,0,1},{31,0,0,0,0},{39,0,0,1,0},{20,1,0,0,1},{69,1,0,0,0},{41,1,10,1,0},{12,2,0,0,1},{6,2,0,0,0},{33,2,0,0,0},
+        {18,2,0,0,0},{70,2,10,0,0},{23,3,0,0,1},{24,3,10,0,0},{25,3,0,0,0},{87,3,0,0,0},{27,4,0,0,1},{26,4,0,0,0},{72,4,0,0,0},{74,5,0,0,1},{13,5,0,0,0},
+        {15,5,0,0,0},{14,5,10,0,0},{35,4,8,0,0}};
     static readonly string[] ModNames={"主要武器修改型1","辅助武器修改型1","伤害控制小组修改型1","伤害控制系统修改型1","机舱防护","对海搜索修改型1","副炮组修改型1",
         "主炮组修改型2","瞄准系统修改型1","防空炮修改型1","鱼雷发射管修改型1","伤害控制系统修改型2","推进系统修改型1","操舵装置修改型1","空袭修改型1","隐蔽系统修改型1",
-        "鱼雷监控系统","战舰消耗品修改型1","辅助武器修改型2","主炮组修改型3","舰炮火控系统修改型2","鱼雷发射管修改型2"};
+        "鱼雷监控系统","战舰消耗品修改型1","辅助武器修改型2","主炮组修改型3","舰炮火控系统修改型2","鱼雷发射管修改型2","操舵装置修改型2"};
     static readonly string[] FlagNames={"战舰生命值 +5%","灭火时间 −20%","进水恢复时间 −20%","造成撞击伤害 +50%","进水几率 +4%，大口径起火几率 +1%",
         "小口径起火几率 +0.5%，大口径 +1%","造成进水几率 +15%","副炮装填 −5%，射程 +5%","防空伤害 +5%","战舰航速 +5%","消耗品冷却时间 −5%",
         "每秒生命值 +20%","消耗品作用时间 +10%","水听器冷却时间 −10%"};
-    static readonly int[][] Useless={null,new[]{12},new[]{6,12,13}};
+    static readonly int[][] Useless={null,new[]{12},new[]{6,12,13},new[]{12}};
     static readonly string[] BoostNames={"银币","战舰经验","指挥官经验","全局经验"}, Grades={"普通","罕见","稀有","史诗","传奇"};
     static readonly string[] Bonus={"20 40 160 320 480","100 200 800 1600 2400","100 200 800 1600 2400","300 600 2400 4800 7200"};
     const int None=9, Sell=8, Dismount=2;
@@ -124,7 +126,7 @@ internal sealed class ResearchPage : Panel {
         drop=Put(new Button{Text="移除"},r+112,482,92,32);
         save=Put(new Button{Text="保存研发任务",BackColor=Color.FromArgb(0,111,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat},r+214,482,138,32);
         filling=true;
-        Fill(line,-1,new[]{1,2},new[]{Lines[1],Lines[2]});
+        Fill(line,-1,Enumerable.Range(1,Lines.Length-1).ToArray(),Lines.Skip(1).ToArray());
         Fill(mode,1,new[]{1,2},new[]{"非对称战斗","联合作战"});
         Fill(swap,Sell,new[]{Sell,Dismount},new[]{"使用银币","使用达布隆"});
         Fill(retrain,0,new[]{1,2,3},new[]{"免费重新训练","使用达布隆","使用精英指挥官经验"});
@@ -133,6 +135,7 @@ internal sealed class ResearchPage : Panel {
     }
     int seat=1;
     internal bool Pending;
+    static bool Fits(int mod,int line) {return Mods[mod,2]==0 || (Mods[mod,2]>>line&1)==1;}
     static int Count(int mask) {int n=0;for(;mask>0;mask>>=1)n+=mask&1;return n;}
     static void Fill(ComboBox box,int selected,IList<int> values,IList<string> texts) {
         box.BeginUpdate();
@@ -147,7 +150,7 @@ internal sealed class ResearchPage : Panel {
         stored=saved;run=progress;facts=stock;
         foreach(string key in Keys)draft[key]=(int)Number(saved,key,key=="mode" || key=="rounds" || key=="flagbuy"?1:key=="swap"?Sell:key=="at"?3:0);
         if(draft["rounds"]<1 || draft["rounds"]>5)draft["rounds"]=1;
-        if(draft["line"]<0 || draft["line"]>2)draft["line"]=0;
+        if(draft["line"]<0 || draft["line"]>=Lines.Length)draft["line"]=0;
         spent=false;
         Observe(progress,stock);
     }
@@ -170,7 +173,7 @@ internal sealed class ResearchPage : Panel {
         for(int i=1;i<=3;i++)draft["c"+i]=back?(int)Number(stored,"c"+i):0;
         foreach(int i in Useless[k])draft["flags"]&=~(1<<i);
         for(int i=0;i<Mods.GetLength(0);i++)
-            if(Mods[i,2]>0 && Mods[i,2]!=k && draft["m"+(Mods[i,1]+1)]==Mods[i,0])draft["m"+(Mods[i,1]+1)]=0;
+            if(!Fits(i,k) && draft["m"+(Mods[i,1]+1)]==Mods[i,0])draft["m"+(Mods[i,1]+1)]=0;
     }
     void Everyone(bool on) {
         int man=draft["c"+seat];
@@ -264,7 +267,7 @@ internal sealed class ResearchPage : Panel {
                 for(int i=0;i<Mods.GetLength(0);i++){
                     long stock=Number(facts,"mod"+Mods[i,0]);
                     bool mine=draft["m"+(s+1)]==Mods[i,0];
-                    if(Mods[i,1]!=s || Mods[i,2]>0 && Mods[i,2]!=k || Mods[i,3]==1 && stock<=0 && !mine)continue;
+                    if(Mods[i,1]!=s || !Fits(i,k) || Mods[i,3]==1 && stock<=0 && !mine)continue;
                     values.Add(Mods[i,0]);texts.Add(ModNames[i]+(Mods[i,4]==1?"（推荐）":"")+(stock>0?" · 库存 "+stock:Mods[i,3]==1?" · 兵工厂":""));
                 }
                 Refill(mods[s],draft["m"+(s+1)],values,texts);

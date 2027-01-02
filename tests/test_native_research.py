@@ -22,7 +22,7 @@ PANEL = ROOT/'sandbox/AutoTask/gui/unbound/mods/AutoTask/port.xml'
 
 def saved(line, rounds, agree, **changes):
     row = dict(line=line, mode=1, rounds=rounds, agree=agree, stamp=1000, swap=rules.SELL, flags=3, noflags=0, flagbuy=1, boostbuy=0,
-               all=0, retrain=rules.FREE, at=3, b1=3, b2=3, b3=3, b4=rules.NO_BOOST, c1=5, c2=5, c3=5 if line == 1 else 0)
+               all=0, retrain=rules.FREE, at=3, b1=3, b2=3, b3=3, b4=rules.NO_BOOST, c1=5, c2=5, c3=5 if len(rules.LINES[line]) > 3 else 0)
     row.update({'m%d' % (i+1): n for i, n in enumerate(rules.RECOMMENDED)}, **changes)
     return row
 
@@ -35,7 +35,7 @@ def price(line, at, ahead):
 
 
 def cases():
-    for line, rounds, agree in itertools.product((1, 2), (1, 2, 5), (0, 1)):
+    for line, rounds, agree in itertools.product(rules.LINES, (1, 2, 5), (0, 1)):
         last = len(rules.LINES[line])-1
         places = [(-3, 0), (-1, 0), *((i, 0) for i in range(last)), (last-1, 1)]
         for here, full in places:
@@ -80,7 +80,7 @@ class ResearchPanel(unittest.TestCase):
         used = set()
         for bind in ET.parse(PANEL).iter('bind'):
             used |= set(re.findall(r'(?<![\w$])([A-Za-z_][\w.]*)\s*\(', re.sub(r"'[^']*'", "''", bind.get('value') or '')))
-        self.assertLessEqual(used, {'Number', 'format', 'tr', 'math.round'})
+        self.assertLessEqual(used, {'Number', 'format', 'tr', 'math.round', 'toLowerCase'})
 
     def test_saved_keys_are_the_ones_the_service_reads(self):
         text = ' '.join(b.get('value') for b in ET.parse(PANEL).iter('bind') if b.get('name') == 'action')
@@ -105,17 +105,17 @@ class ResearchWindow(unittest.TestCase):
 
     def test_tables_are_those_of_the_service(self):
         numbers = [list(map(int, row.split(','))) for row in re.findall(r'\{([0-9,]+)\}', self.table('Mods'))]
-        self.assertEqual({n: (slot, line or None, bool(armory), bool(best)) for n, slot, line, armory, best in numbers},
+        self.assertEqual({n: (slot, tuple(k for k in rules.LINES if lines >> k & 1) or None, bool(armory), bool(best)) for n, slot, lines, armory, best in numbers},
                          {n: (row[0], row[3], not row[4], n in rules.RECOMMENDED) for n, row in rules.MODS.items()})
         self.assertEqual(len(re.findall(r'"[^"]+"', self.table('ModNames'))), len(rules.MODS))
         self.assertEqual(len(re.findall(r'"[^"]+"', self.table('FlagNames'))), len(rules.SIGNALS))
         lists = lambda name: [list(map(int, row.split(','))) for row in re.findall(r'\{([0-9,]+)\}', self.table(name))]
-        self.assertEqual(lists('Ships'), [list(rules.LINES[k]) for k in (1, 2)])
-        self.assertEqual(lists('Levels'), [list(rules.LEVELS[k]) for k in (1, 2)])
-        self.assertEqual(lists('Needs'), [[rules.need(k, i) for i in range(len(rules.LINES[k])-1)] for k in (1, 2)])
-        self.assertEqual(lists('Useless'), [list(rules.USELESS_SIGNALS[k]) for k in (1, 2)])
+        self.assertEqual(lists('Ships'), [list(row) for row in rules.LINES.values()])
+        self.assertEqual(lists('Levels'), [list(row) for row in rules.LEVELS.values()])
+        self.assertEqual(lists('Needs'), [[rules.need(k, i) for i in range(len(rules.LINES[k])-1)] for k in rules.LINES])
+        self.assertEqual(lists('Useless'), [list(row) for row in rules.USELESS_SIGNALS.values()])
         self.assertEqual(re.findall(r'"([a-z0-9]+)"', self.table('Keys')), list(rules.KEYS))
-        for k in (1, 2):
+        for k in rules.LINES:
             for ship in rules.LINES[k]:
                 self.assertIn('"%s"' % PORT_SHIPS[ship], self.table('Names'))
 

@@ -14,7 +14,7 @@ import time
 from .duty_plan import plan_token
 from .ship_identity import PORT_SHIPS, SHIP_CHOICES
 
-LINE_NAMES = {1: '施里芬线', 2: '自由线'}
+LINE_NAMES = {1: '施里芬线', 2: '自由线', 3: '德国大巡线'}
 LOGGED = ('重置', '直达', '研发', '购买')
 PROBLEM_SECONDS = 8.
 PHASE_SECONDS = 180.
