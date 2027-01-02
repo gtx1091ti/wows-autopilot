@@ -211,7 +211,10 @@ def _carried_radio(snapshot, fields, history, incidents, retained):
                         own.get('alive') is not False or not _number(own.get('respawn')) or
                         own['respawn']!=0 or windows.get('top')!='Battle'):return False
             unchanged=True
-    return unchanged
+    # Buying and fitting a ship rolls all eight changes. The observer logs
+    # every survey window, so a last event without one still proves it closed.
+    return unchanged or (snapshot['in_battle'] is False and len(snapshot['changes'])==8
+                         and snapshot['changes'][0]['seq']>retained['seq'])
 
 
 def _closed_survey(snapshot,fields,top):

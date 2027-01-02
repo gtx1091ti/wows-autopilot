@@ -105,6 +105,27 @@ class RetainedRadioTests(unittest.TestCase):
         p['transitions'][-5]['kind']='shown'
         self.assertEqual(self.inspect(p)['reason'],'surveyData')
 
+    def test_fitting_a_new_ship_rolls_the_changes_but_not_the_proof(self):
+        # Live 1.1.10: a ship bought and fitted with six modules after the
+        # battle left only later changes, and the duty stopped in a clear port.
+        p=copy.deepcopy(self.packet)
+        p['changes']=[dict(copy.deepcopy(self.packet['changes'][-1]),seq=16334+i,at=190.+i) for i in range(8)]
+        self.assertEqual(self.inspect(p)['phase'],'port_candidate')
+        self.assertTrue(self.inspect(p)['closed_survey_retained'])
+        self.assertFalse(known_survey(p))
+        self.assertEqual(self.inspect(dict(p,at=198.,seq=16343))['reason'],'survey_settling')
+        opened=dict(kind='survey_window',serial=19,in_battle=False,seq=16340,at=196.)
+        for bad in (dict(changes=p['changes'][1:]),dict(ui_incidents=p['ui_incidents'][-1:]),
+                    dict(ui_incidents=p['ui_incidents']+[opened]),dict(last_disconnect_seq=15610),
+                    dict(battle_serial=20),dict(transitions=p['transitions'][-1:])):
+            self.assertEqual(self.inspect(dict(p,**bad))['reason'],'surveyData',bad)
+        for key,value in [('type','text'),('satisfaction_prompt',False),('answered',True)]:
+            q=copy.deepcopy(p)
+            q['changes'][3]['fields']['surveyData']['rows'][0][key]=value
+            self.assertEqual(self.inspect(q)['reason'],'surveyData')
+        p['changes'][-1]['fields']['windowManager']['rows'][0]['windows']['top']='InGameSurveyWindow'
+        self.assertEqual(self.inspect(p)['reason'],'surveyData')
+
     def test_next_death_retains_entity_without_bypassing_respawn_or_enabling_requeue(self):
         q=copy.deepcopy(self.packet)
         q['transitions'].append(dict(kind='shown',serial=20,at=212.))
